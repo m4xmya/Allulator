@@ -40,6 +40,9 @@ android {
     // from files; nx loads from the APK or from files alike (vka_driver.c finds its hooks beside libnxhost.so).
     packaging {
         jniLibs { useLegacyPackaging = true }
+        // P12: junixsocket (a dependency of engines/wine) carries its libraries for Windows, macOS, AIX and OS/400 as plain
+        // files under lib/, some names twice (one per processor). None of them runs on Android.
+        resources { excludes += "lib/*-clang/**" }
     }
 
     buildFeatures {

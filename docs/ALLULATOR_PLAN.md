@@ -277,6 +277,7 @@ Rules for every patch:
     - wine keeps `libhook_impl.so` / `libmain_hook.so`; nx's are `libnxhook_impl.so` / `libnxmain_hook.so`.
     - The audit no longer counts the app manifest's `tools:node="merge"`/`"remove"` entries as components: 26 conflicts, all listed.
     - Still to see on the phone (P16): that nx runs with extracted libs.
+  - Fixed after P16's first full CI build: the duplicate check stopped on `junixsocket-native-2.6.0.dll` and `libjunixsocket-native-2.6.0.dylib`. The `junixsocket-native-common` jar (engines/wine) holds its desktop libraries as plain files under `lib/<processor>-<system>-clang/`; the app leaves that folder out (`packaging.resources.excludes`).
 - **P13 Authorities.** Every provider becomes `${applicationId}.<engine>.<name>`, and the code reads `packageName`.
   - Done:
     - The merged manifest's authorities: `com.allulator.app.wine.tileprovider`, `.wine.files`, `.mac.logs`, `.mac.saves`, `.nx.logs`, plus androidx's `.androidx-startup`.

@@ -26,7 +26,7 @@ jobs:
           python3 tools/audit.py
 
   apk:
-    name: Debug APK
+    name: APK
     needs: checks
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -62,7 +62,7 @@ jobs:
       - name: nx packer stage (P05)
         run: python3 engines/nx/allulator/make_stage.py
       - name: Build
-        run: ./gradlew --no-daemon --stacktrace assembleDebug
+        run: ./gradlew --no-daemon --stacktrace assembleDebug :app:assembleRelease :app:testDebugUnitTest
       - name: Engine libraries
         run: |
           # P03: the five Machlator libraries and Zink are in the engine's AAR.
@@ -86,8 +86,14 @@ jobs:
               assets/imagefs.tar.zst assets/proton-11.0-7-arm64ec.tar.zst assets/graphics_driver/opengl_freedreno.zip; do
             unzip -l "$aar" | grep -q "$f" || { echo "missing $f in $aar"; exit 1; }
           done
+      - name: One file per native library name in the APK (P12)
+        run: |
+          apk=app/build/outputs/apk/release/app-release.apk
+          dup=$(unzip -Z1 "$apk" 'lib/*' | xargs -n1 basename | sort | uniq -d)
+          [ -z "$dup" ] || { echo "duplicate libraries: $dup"; exit 1; }
+      # The phone build: the release type with stripped libraries, signed with the debug key until P42.
       - uses: actions/upload-artifact@v4
         with:
-          name: allulator-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: allulator-test-apk
+          path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error

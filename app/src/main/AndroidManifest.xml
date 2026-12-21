@@ -77,25 +77,25 @@
             tools:node="merge" />
 
         <!-- VR is not part of Allulator (Q9): Winlator's headset activity and its :vr_process go. The code stays. -->
-        <activity android:name="com.winlator.cmod.XrActivity" tools:node="remove" />
+        <activity android:name="com.winlator.cmod.XrActivity" tools:node="remove" tools:ignore="Instantiatable" />
 
         <!-- Stores are not part of v1 (Q3): their screens and services go, with Machlator's :steam process.
              The code stays in the libraries, unreachable. -->
-        <activity android:name="com.winlator.cmod.stores.StoreActivity" tools:node="remove" />
-        <activity android:name="com.winlator.cmod.stores.StoreSettingsScreen" tools:node="remove" />
-        <activity android:name="com.winlator.cmod.stores.StoreLoginActivity" tools:node="remove" />
-        <activity android:name="com.winlator.cmod.stores.StoreDetailActivity" tools:node="remove" />
-        <service android:name="com.winlator.cmod.stores.StoreDownloadService" tools:node="remove" />
-        <activity android:name="com.winlator.cmod.steam.StoresActivity" tools:node="remove" />
-        <activity android:name="com.winlator.cmod.steam.SteamFriendsActivity" tools:node="remove" />
-        <activity android:name="com.winlator.cmod.steam.StoreSettingsActivity" tools:node="remove" />
-        <activity android:name="com.winlator.cmod.steam.SteamActivity" tools:node="remove" />
-        <service android:name="com.winlator.cmod.steam.SteamService" tools:node="remove" />
-        <activity android:name="com.winlator.cmod.gog.GogSettingsActivity" tools:node="remove" />
-        <activity android:name="com.winlator.cmod.gog.GogActivity" tools:node="remove" />
-        <activity android:name="com.winlator.cmod.gog.GogLoginActivity" tools:node="remove" />
-        <service android:name="com.winlator.cmod.gog.GogDownloadService" tools:node="remove" />
-        <service android:name="com.K1rAQu.Machlator.DownloadService" tools:node="remove" />
-        <service android:name="com.K1rAQu.Machlator.SteamHostService" tools:node="remove" />
+        <activity android:name="com.winlator.cmod.stores.StoreActivity" tools:node="remove" tools:ignore="Instantiatable" />
+        <activity android:name="com.winlator.cmod.stores.StoreSettingsScreen" tools:node="remove" tools:ignore="Instantiatable" />
+        <activity android:name="com.winlator.cmod.stores.StoreLoginActivity" tools:node="remove" tools:ignore="Instantiatable" />
+        <activity android:name="com.winlator.cmod.stores.StoreDetailActivity" tools:node="remove" tools:ignore="Instantiatable" />
+        <service android:name="com.winlator.cmod.stores.StoreDownloadService" tools:node="remove" tools:ignore="Instantiatable" />
+        <activity android:name="com.winlator.cmod.steam.StoresActivity" tools:node="remove" tools:ignore="Instantiatable" />
+        <activity android:name="com.winlator.cmod.steam.SteamFriendsActivity" tools:node="remove" tools:ignore="Instantiatable" />
+        <activity android:name="com.winlator.cmod.steam.StoreSettingsActivity" tools:node="remove" tools:ignore="Instantiatable" />
+        <activity android:name="com.winlator.cmod.steam.SteamActivity" tools:node="remove" tools:ignore="Instantiatable" />
+        <service android:name="com.winlator.cmod.steam.SteamService" tools:node="remove" tools:ignore="Instantiatable" />
+        <activity android:name="com.winlator.cmod.gog.GogSettingsActivity" tools:node="remove" tools:ignore="Instantiatable" />
+        <activity android:name="com.winlator.cmod.gog.GogActivity" tools:node="remove" tools:ignore="Instantiatable" />
+        <activity android:name="com.winlator.cmod.gog.GogLoginActivity" tools:node="remove" tools:ignore="Instantiatable" />
+        <service android:name="com.winlator.cmod.gog.GogDownloadService" tools:node="remove" tools:ignore="Instantiatable" />
+        <service android:name="com.K1rAQu.Machlator.DownloadService" tools:node="remove" tools:ignore="Instantiatable" />
+        <service android:name="com.K1rAQu.Machlator.SteamHostService" tools:node="remove" tools:ignore="Instantiatable" />
     </application>
 </manifest>

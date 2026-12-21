@@ -311,6 +311,14 @@ Rules for every patch:
 
   Nothing in Phase D starts until this passes.
 
+  - Built (waiting for the phone):
+    - The app's MainActivity is the temporary list: Windows → `com.winlator.cmod.MainActivity`, Switch 2 → `dev.nxnative.android.MainActivity`, macOS → `com.K1rAQu.Machlator.LibraryActivity`.
+    - The phone build is the release type, signed with the debug key until P42: 680 MB, libraries stripped (the app sets the engines' `ndkVersion`, without which AGP packed them unstripped, 787 MB).
+    - Winlator's Stores buttons are hidden (they opened removed screens). Machlator's Store tab stays until the stores patch; it does not crash.
+    - Release lint read the manifest's `tools:node="remove"` entries as activities it cannot instantiate: they carry `tools:ignore="Instantiatable"`.
+    - CI builds the release type too, fails on a native library name that is in the APK twice, and uploads `allulator-test-apk`.
+    - What to try and what to send back: `docs/DEVICE_CHECK_1.md`.
+
 ### Phase D: the unified core
 - **P17 `:core` API + `LibraryIndex`.** Merged list sorted by last played and cached, with unit tests.
 - **P18 Bridges, read-only.**

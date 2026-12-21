@@ -242,7 +242,7 @@ private fun SettingsScreen(model: SettingsModel, callbacks: SettingsCallbacks) {
             item("theme") { WinlatorThemePreferenceCard() }
             item("language") { GroupCard { AppLanguagePreference() } }
 
-            item("stores") {
+            if (com.winlator.cmod.AllulatorFlags.STORES) item("stores") {
                 NavigationRow(Icons.Outlined.Storefront, uiStr(R.string.steam_ui_stores), null) {
                     context.startActivity(Intent(context, com.winlator.cmod.steam.StoresActivity::class.java))
                 }

@@ -7,6 +7,8 @@ plugins {
 android {
     namespace = "com.allulator.app"
     compileSdk = 36
+    // The NDK the engines build with: the app's packaging strips their libraries' debug symbols with its llvm-strip.
+    ndkVersion = "26.3.11579264"
 
     defaultConfig {
         applicationId = "com.allulator.app"
@@ -24,6 +26,8 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
+            // Until release signing (P42): test builds of the release type install with the debug key.
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
 
@@ -40,6 +44,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     lint {

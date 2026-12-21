@@ -189,7 +189,7 @@ object LibraryComposeHost {
                         val steamFilterAvailable = steamLibraryFilterAvailable(enabled, steam.signedIn, steam.savedAccount)
                         LaunchedEffect(enabled) {
                             val saved = withContext(Dispatchers.IO) { enabled && SteamCredentials.load(context) != null }
-                            if (saved) context.startForegroundService(Intent(context, SteamService::class.java))
+                            if (saved && com.winlator.cmod.AllulatorFlags.STORES) context.startForegroundService(Intent(context, SteamService::class.java))
                         }
                         val steamItems = rememberSteamLibrary(context, steam.library, enabled, mainLibraryOnly = !showUninstalled.value, includeDemos = true)
                         val merged = remember(items.value, steamItems, gogItems, gog.installed, gogEnabled, itchItems, itch.installed, itchEnabled) {

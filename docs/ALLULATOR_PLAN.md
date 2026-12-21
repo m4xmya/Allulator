@@ -208,6 +208,14 @@ Rules for every patch:
   - fetch MaliBridge and the Turnip zips at pinned hashes
 
   VERIFY: a downloadable URL for that exact APK. *Done when:* `-PnxPackEngine=native` builds in CI.
+  - *Done (P05).* `engines/nx/allulator/make_stage.py` makes `build/nx-stage` before Gradle runs, and reads every pin from `build-standalone.py`. The root `gradle.properties` builds with `nxPackEngine=native` and the bundled Turnip drivers.
+  - VERIFY result: the Banana APK is at `git.eden-emu.dev/Wick3dPhant0m/BananaNative/releases/download/v0.3.54/banana-native-v0.3.54.apk` (100 MB). Its SHA-256 matches Elden's pin.
+  - The two Turnip archives and `libthorflow_skel.so` have no download of their own. They come out of Elden's v0.30 release APK, which is pinned here, and each is checked against `build-standalone.py`'s SHA-256.
+  - Checked against Elden's release:
+    - `libnxpack`, `libdmsh_xlate`, `libpython3.14` and `python.zip` are byte-identical.
+    - `MaliBridge-source.zip` is identical apart from CRLF line endings (Elden builds on Windows).
+    - `liber_dcx.so` and the MaliBridge layer are within a few percent once stripped (NDK 28.2 here, NDK 30 there).
+  - nx's own translator check (`xlate_tree.py --check-lib`) passes.
 - **P06 nx: add the Banana games.** Add DK Bananza, Mario Kart World, Pokopia and the other "playable" profiles to `nxGames`. VERIFY: Elden's UI changes (`EldenHome`, `Edition`, `HomeEdition`) don't assume Elden Ring. *Done when:* every `libnxhost_<id>.so` builds, the APK size per host is measured, and DK Bananza boots on your phone.
   - *Built (P06).* `nxGames` is Elden Ring plus the 12 games nx builds for Android: 5 playable (DK Bananza, Mario Kart World, Pokopia, Fire Emblem Fortune's Weave, Star Fox) and 7 in bring-up.
   - 13 hosts build in about 2.5 minutes. Each is about 6.2 MB (Ocarina of Time is 7.1 MB): 81.6 MB uncompressed, 36 MB compressed in the AAR.

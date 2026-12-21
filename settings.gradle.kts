@@ -23,6 +23,12 @@ include(":core")
 include(":engine-mac")
 project(":engine-mac").projectDir = file("engines/mac/allulator")
 include(":engine-nx")
+// P05: the nx packer's stage is made before Gradle runs, because engines/nx reads it while it is configured.
+if (providers.gradleProperty("nxPackEngine").orNull == "native" && providers.gradleProperty("nxPackStage").orNull != null &&
+    !file("build/nx-stage/.complete").isFile && providers.gradleProperty("nxPackStage").get().endsWith("build/nx-stage")) {
+    throw GradleException("engines/nx needs its packer stage: run python3 engines/nx/allulator/make_stage.py " +
+        "(or build with -PnxPackEngine=fake)")
+}
 project(":engine-nx").projectDir = file("engines/nx/runtime/android/app")
 include(":engine-wine")
 project(":engine-wine").projectDir = file("engines/wine/app")

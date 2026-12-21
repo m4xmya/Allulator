@@ -9,14 +9,57 @@ on:
         description: Build with the PS4 engine (-Pps4=true). The APK is checked and not kept.
         type: boolean
         default: false
+      release_run:
+        description: Id of a finished run whose APK to publish as a test release (nothing is built)
+        type: string
+        default: ''
+      release_tag:
+        description: The release's tag (its draft is filled and published, or a new one is made)
+        type: string
+        default: ''
 
 concurrency:
-  group: build-${{ github.ref }}${{ inputs.ps4 && '-ps4' || '' }}
+  group: build-${{ github.ref }}${{ inputs.ps4 && '-ps4' || '' }}${{ inputs.release_run && '-release' || '' }}
   cancel-in-progress: true
 
 jobs:
+  # Publishing from here and not from a PC: the APK is 680 MB and is already on GitHub, as the run's artifact.
+  release:
+    name: Test release
+    if: ${{ inputs.release_run }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN: ${{ inputs.release_run }}
+      TAG: ${{ inputs.release_tag }}
+    steps:
+      - name: Publish the run's APK
+        run: |
+          [[ "$RUN" =~ ^[0-9]+$ && "$TAG" =~ ^v[0-9A-Za-z.-]+$ ]] || { echo "release_run is a run id, release_tag a tag like v0.1.0-test1"; exit 1; }
+          read -r result commit < <(gh run view "$RUN" --json conclusion,headSha --jq '"\(.conclusion) \(.headSha)"')
+          [ "$result" = success ] || { echo "run $RUN ended with: $result"; exit 1; }
+          gh run download "$RUN" -n allulator-test-apk -D apk
+          file="Allulator-${TAG#v}.apk"
+          mv apk/*.apk "$file"
+          sum=$(sha256sum "$file" | cut -d' ' -f1)
+          echo "$sum  $file  (commit $commit)" | tee -a "$GITHUB_STEP_SUMMARY"
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            # A draft written by hand names the APK it is about: it must be this one.
+            gh release view "$TAG" --json body --jq .body | grep -q "$sum" || { echo "the draft's notes do not name this APK's SHA-256"; exit 1; }
+          else
+            gh release create "$TAG" --draft --prerelease --target "$commit" --title "Allulator ${TAG#v}" --notes "SHA-256: \`$sum\`"
+          fi
+          gh release upload "$TAG" "$file" --clobber
+          gh release edit "$TAG" --draft=false --prerelease
+
   checks:
     name: Vendor and collision checks
+    if: ${{ !inputs.release_run }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

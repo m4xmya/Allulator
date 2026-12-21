@@ -59,6 +59,11 @@ def main(path: str) -> int:
             elif apk.read(LIB + name) != data:
                 problems.append(f"{name} is not the pinned library (the build changed it)")
         runtime = dynamic_symbols(apk.read(LIB + stage.LIBCXX))[0]
+        # C++ names a library takes from another one of the APK (libinnoextract.so from libboost_*.so) are not the runtime's
+        others = set()
+        for full in names:
+            if full.startswith(LIB) and full.endswith(".so") and apk.open(full).read(4) == b"\x7fELF":
+                others |= dynamic_symbols(apk.read(full))[0]
         users = resolved = 0
         for full in sorted(n for n in names if n.startswith(LIB) and n.endswith(".so")):
             data = apk.read(full)
@@ -67,7 +72,7 @@ def main(path: str) -> int:
             users += 1
             wanted = {s for s in dynamic_symbols(data)[1] if "__ndk1" in s or s.startswith(("__cxa_", "__gxx_"))}
             # "__cxa_*" also has bionic's own (atexit, finalize): only the C++ runtime's count
-            missing = {s for s in wanted - runtime if s not in BIONIC}
+            missing = {s for s in wanted - runtime if s not in BIONIC and s not in others}
             resolved += len(wanted & runtime)
             if missing:
                 problems.append(f"{stage.LIBCXX} lacks {len(missing)} symbols {full[len(LIB):]} needs, e.g. {sorted(missing)[:3]}")

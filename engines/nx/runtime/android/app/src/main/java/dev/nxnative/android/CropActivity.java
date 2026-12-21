@@ -45,6 +45,7 @@ public final class CropActivity extends Activity {
     private Bitmap src;
     private CropView view;
 
+    @Override protected void attachBaseContext(android.content.Context base) { super.attachBaseContext(base); NxApp.applyTheme(this); }   // Allulator: the nx theme, for this screen only
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         id = getIntent().getStringExtra(EXTRA_ID);

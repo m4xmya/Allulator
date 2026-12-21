@@ -66,6 +66,7 @@ public final class MainActivity extends Activity {
     private String pendingId;
     private File pendingPackPick;   // the pack folder the user just picked (remembered in Prefs once it is accepted)
 
+    @Override protected void attachBaseContext(android.content.Context base) { super.attachBaseContext(base); NxApp.applyTheme(this); }   // Allulator: the nx theme, for this screen only
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         if (saved != null) settingsPage = saved.getBoolean("settings");
@@ -744,7 +745,7 @@ public final class MainActivity extends Activity {
         look.addView(languageRow().view);
         Ui.Setting theme = new Ui.Setting(this, R.drawable.er_moon, Tx.s(R.string.settings_theme), null).chevron(this);
         theme.view.setOnClickListener(v -> new PadFocus.Builder(this).setTitle(Tx.s(R.string.settings_theme))
-                .setSingleChoiceItems(Tx.arr(R.array.arr_theme), Prefs.theme(this), (d, w) -> { Prefs.theme(this, w); d.dismiss(); NxApp.applyTheme(this); })
+                .setSingleChoiceItems(Tx.arr(R.array.arr_theme), Prefs.theme(this), (d, w) -> { Prefs.theme(this, w); d.dismiss(); recreate(); })
                 .setNegativeButton(Tx.s(R.string.common_cancel), null).show());
         theme.value(Tx.arr(R.array.arr_theme)[Prefs.theme(this)]);
         look.addView(theme.view);

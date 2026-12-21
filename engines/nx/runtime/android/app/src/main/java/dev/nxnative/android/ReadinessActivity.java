@@ -61,6 +61,7 @@ public final class ReadinessActivity extends Activity {
     private static String vulkan;
     private static String probedDriver;
 
+    @Override protected void attachBaseContext(android.content.Context base) { super.attachBaseContext(base); NxApp.applyTheme(this); }   // Allulator: the nx theme, for this screen only
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         FrameLayout frame = new FrameLayout(this);

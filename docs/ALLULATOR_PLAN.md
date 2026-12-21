@@ -254,6 +254,11 @@ Rules for every patch:
   - Move the `WinlatorApplication` and `NxApp` bodies into static `init(app)` calls.
   - Limit `applyTheme` to nx screens.
   - VERIFY which init each process needs, and init only that.
+  - Done:
+    - `AllulatorApp` reads its process name and runs `WinlatorApplication.init` and / or `NxApp.init` from one table (`Processes`): main = wine + nx, `:labs_gpu_test` = wine, `:game` / `:pack` / `:selftest` / `:readiness` = nx. Machlator has no Application. An unknown process gets every engine's start-up.
+    - `ProcessesTest` parses the engines' manifests (nx's `src/ondevice` one too, where `:pack` is) and fails on a declared process with no row. Components the app removes (`:vr_process`, `:steam`) are skipped.
+    - nx's theme now applies per nx screen (`applyOverrideConfiguration` in `attachBaseContext`), not app-wide.
+    - P11 changes the `game` row to `nx_game` and adds `mac_game` with no engine.
 - **P11 Process names.** `:game` becomes `:nx_game` / `:mac_game`, and the 9 checks listed in C4 are updated. *Done when:* the audit finds zero `":game"` literals.
 - **P12 Native libs.**
   - nx hooks become `libnxhook_impl.so` / `libnxmain_hook.so` (CMake `OUTPUT_NAME` + nx's loader).

@@ -1,5 +1,5 @@
 {
-  "application-class": "P10 one Application class (AllulatorApp)",
+  "application-class": "P10: the app manifest replaces both with .AllulatorApp (tools:replace), which runs WinlatorApplication.init / NxApp.init per process",
   "data-folder files/lsfg": "P14 per-engine data folders and prefs",
   "engine-self-updater mac: engines/mac/android-app/src/main/kotlin/com/K1rAQu/Machlator/AppRelease.kt": "P13b engine self-updaters off",
   "engine-self-updater mac: engines/mac/android-app/src/main/kotlin/com/K1rAQu/Machlator/AppUpdate.kt": "P13b engine self-updaters off",

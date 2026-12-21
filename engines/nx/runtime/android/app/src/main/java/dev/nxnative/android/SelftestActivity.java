@@ -31,6 +31,7 @@ public final class SelftestActivity extends Activity implements SurfaceHolder.Ca
     private final Handler ui = new Handler(Looper.getMainLooper());
     private boolean running;
 
+    @Override protected void attachBaseContext(android.content.Context base) { super.attachBaseContext(base); NxApp.applyTheme(this); }   // Allulator: the nx theme, for this screen only
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         Native.load(Profile.first().titleId);   // any game's host has the selftest: the APK's first game's

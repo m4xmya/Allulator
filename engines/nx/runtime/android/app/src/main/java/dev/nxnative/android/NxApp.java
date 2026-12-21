@@ -1,5 +1,6 @@
 package dev.nxnative.android;
 
+import android.app.Activity;
 import android.app.Application;
 
 /** Runs first in every process of the app (the launcher, :game, :pack, :readiness, :selftest): a .nup picked in place opens there as any .nup (PickedNup); the shader layer's fallback folder is known (ShaderLibs.appFiles) */
@@ -9,29 +10,35 @@ public final class NxApp extends Application {
 
     @Override public void onCreate() {
         super.onCreate();
-        app = this;
-        Words.source = new Words.Source() {   // the pure classes' text (Words) reads the same resources as Tx
-            @Override public String string(String key) {
-                int id = getResources().getIdentifier(key, "string", getPackageName());
-                return id == 0 ? null : getResources().getString(id);
-            }
-            @Override public String plural(String key, int count) {
-                int id = getResources().getIdentifier(key, "plurals", getPackageName());
-                return id == 0 ? null : getResources().getQuantityText(id, count).toString();
-            }
-        };
-        PickedNup.install(this);
-        ShaderLibs.appFiles = getExternalFilesDir(null);   // where the games' temporary folders are: the shader layer's fallback (ShaderLibs.layerWritable)
-        Readiness.minSdk = BuildConfig.NX_MIN_SDK;
-        UpdateCheck.android12 = BuildConfig.NX_MIN_SDK < 33;
-        applyTheme(this);
+        init(this);
     }
 
-    /** The theme the user picked (Prefs.theme): the app's night mode, for every screen of the launcher (minSdk 33: UiModeManager.setApplicationNightMode) */
-    static void applyTheme(android.content.Context c) {
-        android.app.UiModeManager m = c.getSystemService(android.app.UiModeManager.class);
-        if (m == null) return;
-        int t = Prefs.theme(c);
-        m.setApplicationNightMode(t == 1 ? android.app.UiModeManager.MODE_NIGHT_NO : t == 2 ? android.app.UiModeManager.MODE_NIGHT_YES : android.app.UiModeManager.MODE_NIGHT_AUTO);
+    /** nx's start-up, for the app's Application (Allulator's AllulatorApp) in each process that runs nx code */
+    public static void init(Application a) {
+        app = a;
+        Words.source = new Words.Source() {   // the pure classes' text (Words) reads the same resources as Tx
+            @Override public String string(String key) {
+                int id = a.getResources().getIdentifier(key, "string", a.getPackageName());
+                return id == 0 ? null : a.getResources().getString(id);
+            }
+            @Override public String plural(String key, int count) {
+                int id = a.getResources().getIdentifier(key, "plurals", a.getPackageName());
+                return id == 0 ? null : a.getResources().getQuantityText(id, count).toString();
+            }
+        };
+        PickedNup.install(a);
+        ShaderLibs.appFiles = a.getExternalFilesDir(null);   // where the games' temporary folders are: the shader layer's fallback (ShaderLibs.layerWritable)
+        Readiness.minSdk = BuildConfig.NX_MIN_SDK;
+        UpdateCheck.android12 = BuildConfig.NX_MIN_SDK < 33;
+    }
+
+    /** The theme the user picked (Prefs.theme), for one of nx's own screens: each nx Activity calls this from attachBaseContext.
+     *  Allulator holds other engines' screens too, so the app-wide night mode (UiModeManager.setApplicationNightMode) is not nx's to set. */
+    static void applyTheme(Activity a) {
+        int t = Prefs.theme(a);
+        if (t != 1 && t != 2) return;   // 0 follows the system
+        android.content.res.Configuration o = new android.content.res.Configuration();
+        o.uiMode = t == 1 ? android.content.res.Configuration.UI_MODE_NIGHT_NO : android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        a.applyOverrideConfiguration(o);
     }
 }

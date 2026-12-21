@@ -96,6 +96,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     private volatile AudioDeviceCallback route;
     private boolean routeReady;
 
+    @Override protected void attachBaseContext(android.content.Context base) { super.attachBaseContext(base); NxApp.applyTheme(this); }   // Allulator: the nx theme, for this screen only
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         fitOrientation();

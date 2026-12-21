@@ -19,7 +19,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 
-/** P22: the design system. Dark first, one accent (the icon's violet), neutral badges, and few sizes. */
+/** P22: the design system. Dark first, one accent (the icon's violet) and few sizes. */
 enum class ThemeChoice(val label: String) { DARK("Dark"), LIGHT("Light"), SYSTEM("Same as the phone") }
 
 private val Dark = darkColorScheme(

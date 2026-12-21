@@ -1,76 +1,131 @@
 package com.allulator.core
 
-import android.app.Activity
 import android.content.Context
-
-/** What the + dialog lets you pick for an engine. */
-class PickKind @JvmOverloads constructor(
-    val id: String,
-    val title: String,
-    /** A folder, or a file with one of [extensions] (lower case, with the dot). */
-    val folder: Boolean,
-    val extensions: List<String> = emptyList(),
-    val note: String = "",
-)
-
-/** A choice an import needs (Windows: which container). The first option is the default. */
-class ImportOption(val key: String, val title: String, val options: List<Option>)
-
-/** Told about an import's steps, on the import's own thread. */
-interface ImportProgress {
-    /** @param percent 0..100, or -1 when the step cannot say */
-    fun step(text: String, percent: Int)
-    /** True once the person cancelled: the engine stops at the next safe place and answers [ImportResult.cancelled]. */
-    fun cancelled(): Boolean
-}
-
-class ImportResult private constructor(val game: GameRef?, val error: String?, val cancelled: Boolean, val next: ActivityAction?) {
-    companion object {
-        /** @param next a screen of the engine that carries on from here (a check that needs the person), or null */
-        @JvmStatic @JvmOverloads fun added(game: GameRef?, next: ActivityAction? = null) = ImportResult(game, null, false, next)
-        @JvmStatic fun failed(error: String) = ImportResult(null, error, false, null)
-        @JvmStatic fun cancelled() = ImportResult(null, null, true, null)
-        /** Nothing is in the library yet: the engine's own screen does the rest. */
-        @JvmStatic fun handOver(next: ActivityAction) = ImportResult(null, null, false, next)
-    }
-}
+import java.io.File
 
 /**
- * One engine as the app sees it. Each engine has one bridge in its own package (so it reaches package-private classes) that
- * implements this. Blocking methods say so: the app calls them on a worker thread.
+ * One engine as Allulator sees it: a service behind the one library. The app never shows an engine's own screens or asks which
+ * engine a game needs. It hands a picked file or folder to all of them ([find]) and the one that knows it takes it.
  *
- * A method that can fail answers the reason as a sentence for the person, or null when it worked. It does not throw for a
- * problem the person can fix.
+ * Each engine has one bridge in its own package (so it reaches package-private classes) that implements this. Everything here is
+ * blocking and runs on a worker thread, unless it says otherwise. Text a method returns is shown to the person as it is.
  */
 interface GameEngine {
     val id: EngineId
 
-    /** False when this phone or build cannot run the engine at all. [unavailable] says why. */
+    /** False-y reason when this phone cannot run the engine at all, or null. Quick, any thread. */
     fun unavailable(ctx: Context): String? = null
 
-    /** Blocking. The engine's games, in any order. */
+    // ---- first start ----
+
+    /** True while the engine's own files are not on the phone yet, or are from an older version of the app. Quick, any thread. */
+    fun needsSetup(ctx: Context): Boolean = false
+
+    /** Puts the engine's files in place. @return why it did not work, or null */
+    fun setUp(ctx: Context, progress: Progress): String? = null
+
+    /** Once in every start of the app, before the first [games]: moves old data, reads the GPU. Must not fail the start. */
+    fun started(ctx: Context) = Unit
+
+    // ---- the library ----
+
+    /** The engine's games, in any order. */
     fun games(ctx: Context): List<GameRef>
 
-    /** Main thread. Starts the game after the engine's own checks. */
-    fun launch(activity: Activity, game: GameRef): String?
+    /** The games in [picked], which is a file or a folder. Empty when it is nothing this engine knows. */
+    fun find(ctx: Context, picked: File): List<Found>
 
-    val pickKinds: List<PickKind>
+    /** Adds one of the games from [find]. Work that takes long (Switch 2's Prepare) may go on afterwards: the game is then [GameStatus.BUSY]. */
+    fun add(ctx: Context, found: Found, progress: Progress): AddResult
 
-    /** Blocking. The choices an import of [path] needs, if any. */
-    fun importOptions(ctx: Context, path: String): List<ImportOption> = emptyList()
-
-    /** Blocking, for as long as the import takes. [path] is a file or folder as a POSIX path. */
-    fun import(ctx: Context, path: String, options: Map<String, String>, progress: ImportProgress): ImportResult
-
-    /** Blocking. Takes the game out of the library. [deleteFiles] also deletes its files, where the engine can. */
+    /** Takes the game out of the library. [deleteFiles] also deletes what [removableFiles] named. @return why it did not work, or null */
     fun remove(ctx: Context, game: GameRef, deleteFiles: Boolean): String?
 
-    /** What [remove] with deleteFiles would delete, for the confirm dialog, or null when only the entry can go. */
+    /** What [remove] with deleteFiles would delete, for the question, or null when only the entry can go. */
     fun removableFiles(ctx: Context, game: GameRef): String? = null
 
-    /** Blocking. The game's settings, with their current values. */
+    /** Every check before a start. Nothing is started here: the answer says what the app should do. */
+    fun play(ctx: Context, game: GameRef): Launch
+
+    // ---- settings ----
+
+    /** One game's settings, with their current values. */
     fun gameSettings(ctx: Context, game: GameRef): List<SettingsSection>
 
-    /** Blocking. The engine's own settings. */
-    fun globalSettings(ctx: Context): List<SettingsSection>
+    /** The engine's part of Allulator's settings. The app sorts them by [SettingsSection.topic], among the other engines'. */
+    fun settings(ctx: Context): List<SettingsSection> = emptyList()
+
+    /** The engine's GPU drivers, or null when it has none of its own. */
+    val drivers: GpuDrivers? get() = null
 }
+
+/** Told about the steps of long work, on that work's own thread. */
+interface Progress {
+    /** @param percent 0..100, or -1 when the step cannot say */
+    fun step(text: String, percent: Int)
+
+    /** True once the person cancelled: stop at the next safe place. */
+    fun cancelled(): Boolean
+
+    /** For work nobody watches. */
+    object None : Progress {
+        override fun step(text: String, percent: Int) = Unit
+        override fun cancelled() = false
+    }
+}
+
+/**
+ * A game that an engine recognised in what was picked.
+ *
+ * @param path what [GameEngine.add] gets: the program, the image, the game folder
+ * @param rank which of several is most likely the game itself (0 = surely). Extra programs beside a game (a launcher, a tool) come later.
+ * @param problem why it cannot be played (the wrong kind of processor, an encrypted file), or null
+ */
+class Found @JvmOverloads constructor(
+    val engine: EngineId, val path: String, val title: String, val note: String = "", val rank: Int = 0, val problem: String? = null,
+)
+
+class AddResult private constructor(val game: GameRef?, val error: String?, val cancelled: Boolean) {
+    companion object {
+        @JvmStatic fun added(game: GameRef) = AddResult(game, null, false)
+        @JvmStatic fun failed(error: String) = AddResult(null, error, false)
+        @JvmStatic fun cancelled() = AddResult(null, null, true)
+    }
+}
+
+/** What the checks before a start say. [Start.run], and the ones inside the others, run on the main thread. */
+sealed class Launch {
+    class Start(val run: ActivityAction) : Launch()
+
+    /** Something to agree to first: "This version is untested. Play anyway?" */
+    class Ask(val question: String, val yes: String, val run: ActivityAction) : Launch()
+
+    /** One of several to pick: a game with two programs. */
+    class Choose(val title: String, val options: List<Pick>) : Launch()
+
+    class Pick(val label: String, val run: ActivityAction)
+
+    /** It cannot start. [fix] is work that would help ("Prepare"), or null. */
+    class Blocked(val reason: String, val fix: Setting.Task? = null) : Launch()
+}
+
+/** An engine's GPU drivers. The app shows one list for all engines and installs a driver into every engine that takes it. Blocking. */
+interface GpuDrivers {
+    /** Without the phone's own driver, which is always there as [SYSTEM]. */
+    fun list(ctx: Context): List<GpuDriver>
+
+    /** The driver that games without one of their own use: a [GpuDriver.id] or [SYSTEM]. */
+    fun default(ctx: Context): String
+    fun setDefault(ctx: Context, id: String)
+
+    /** @param zip an AdrenoTools driver package. @return why the engine does not take it, or null */
+    fun install(ctx: Context, zip: File): String?
+
+    /** @return why it did not work, or null */
+    fun delete(ctx: Context, id: String): String?
+
+    companion object { const val SYSTEM = "system" }
+}
+
+/** @param bundled comes with the app and cannot be deleted */
+class GpuDriver @JvmOverloads constructor(val id: String, val name: String, val version: String = "", val bundled: Boolean = false)

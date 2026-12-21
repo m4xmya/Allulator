@@ -10,7 +10,21 @@ import android.content.Context
  * Values are read when the section is built. A setter writes where the engine reads (its own prefs, shortcut or JSON file) and
  * the app asks for the sections again after a change, so rows that depend on another one come and go by themselves.
  */
-class SettingsSection @JvmOverloads constructor(val title: String, val items: List<Setting>, val note: String = "")
+class SettingsSection @JvmOverloads constructor(
+    val topic: Topic, val title: String, val items: List<Setting>, val note: String = "",
+)
+
+/** What a section is about. Pages are made of topics, never of engines: every engine's picture settings are under Picture. */
+enum class Topic(val title: String) {
+    PICTURE("Picture"),
+    PERFORMANCE("Performance"),
+    CONTROLS("Controls"),
+    SOUND("Sound"),
+    SAVES("Saves"),
+    STORAGE("Storage"),
+    SYSTEM("System"),
+    ADVANCED("Advanced"),
+}
 
 sealed class Setting(val key: String, val title: String, val note: String) {
     /** A switch. */
@@ -57,7 +71,7 @@ sealed class Setting(val key: String, val title: String, val note: String) {
         /** The title of a text to type first, or null. */
         val input: String? = null, val inputValue: String = "",
         /** A file or folder to pick first, or null. */
-        val pick: PickKind? = null,
+        val pick: FilePick? = null,
         val run: TaskRun,
     ) : Setting(key, title, note)
 
@@ -84,4 +98,7 @@ class TaskResult private constructor(val message: String, val ok: Boolean) {
     }
 }
 
-fun interface TaskRun { fun run(ctx: Context, input: TaskInput, progress: ImportProgress): TaskResult }
+fun interface TaskRun { fun run(ctx: Context, input: TaskInput, progress: Progress): TaskResult }
+
+/** What a [Setting.Task] asks to pick: a folder, or a file with one of [extensions] (lower case, with the dot). */
+class FilePick @JvmOverloads constructor(val title: String, val folder: Boolean, val extensions: List<String> = emptyList())

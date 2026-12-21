@@ -3,7 +3,12 @@
 plugins {
     // Allulator (P04): a library of the one app; AGP's version is the root build's
     id 'com.android.library'
+    id 'org.jetbrains.kotlin.android'   // the bridge (../../../allulator/java) is Kotlin
 }
+
+kotlin { compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17 } }
+
+dependencies { implementation project(':core') }
 
 // The games this APK runs: -PnxGames=<title ID>,<title ID>,... (default: gradle.properties' nxGames, every game supported on Android). Each has its profile (dm/games/<title ID>) compiled into a host of its
 // own, libnxhost_<title ID>.so with its libnxlaunch_<title ID>.so (src/main/cpp/CMakeLists.txt): the host has its profile compiled in, as dm/host/Makefile's GAME, so a game

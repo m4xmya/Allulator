@@ -41,7 +41,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.allulator.core.EngineId
 import com.allulator.core.GameRef
 import com.allulator.core.GameStatus
 import java.io.File
@@ -97,16 +96,6 @@ fun rememberPicture(file: File?, widthPx: Int, hold: Boolean = false): ImageBitm
 
 /** What Home draws of a game: the library's entry and its artwork. */
 data class HomeGame(val ref: GameRef, val cover: File?, val banner: File?)
-
-@Composable
-fun EngineBadge(engine: EngineId, modifier: Modifier = Modifier) {
-    Text(
-        engine.badge,
-        style = MaterialTheme.typography.labelSmall,
-        color = Color.White,
-        modifier = modifier.clip(Radius.badge).background(Color(0xB30B0C10)).padding(horizontal = 6.dp, vertical = 3.dp),
-    )
-}
 
 /** The picture of a cover: the art, or a plain card with the engine's icon and the title. No input, no frame. */
 @Composable
@@ -182,7 +171,7 @@ fun CoverCard(
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .aspectRatio(COVER_RATIO)
             .semantics(mergeDescendants = true) {
-                contentDescription = listOfNotNull(game.ref.title, game.ref.engine.title, status).joinToString(", ")
+                contentDescription = listOfNotNull(game.ref.title, status).joinToString(", ")
             }
             .border(2.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = ring), Radius.cover)
             .clip(Radius.cover)
@@ -191,7 +180,6 @@ fun CoverCard(
         CoverArt(game, Modifier.fillMaxSize().padding(if (ring > 0f) (3.5.dp * ring) else 0.dp).graphicsLayer {
             alpha = if (game.ref.status == GameStatus.MISSING) 0.45f else 1f
         })
-        EngineBadge(game.ref.engine, Modifier.align(Alignment.TopStart).padding(Space.s))
         if (status != null) {
             Text(
                 status,

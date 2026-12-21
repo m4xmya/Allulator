@@ -2,12 +2,15 @@ package com.allulator.core
 
 import java.io.File
 
-/** The engines a game can belong to. [key] is stored on disk (uids, artwork names, the index): never change one. */
-enum class EngineId(val key: String, val badge: String, val title: String) {
-    WINDOWS("win", "WIN", "Windows"),
-    SWITCH2("ns2", "NS2", "Switch 2"),
-    PS4("ps4", "PS4", "PS4"),
-    MACOS("mac", "MAC", "macOS");
+/**
+ * The engines a game can belong to. [key] is stored on disk (uids, artwork names, the index): never change one. Nothing in the app
+ * is sorted or listed by engine. [title] is for a game's own details, where it helps to know what kind of game it is.
+ */
+enum class EngineId(val key: String, val title: String) {
+    WINDOWS("win", "Windows game"),
+    SWITCH2("ns2", "Switch 2 game"),
+    PS4("ps4", "PS4 game"),
+    MACOS("mac", "Mac game");
 
     companion object {
         @JvmStatic fun of(key: String): EngineId? = entries.firstOrNull { it.key == key }
@@ -28,8 +31,8 @@ enum class GameStatus {
 /**
  * One game of the merged library.
  *
- * @param key what the engine knows it by: the .desktop file's path (Windows), nx's order id (Switch 2), the game folder (PS4),
- *   the library id (macOS)
+ * @param key what the engine knows it by: the .desktop file's path (Windows), title id and game folder (Switch 2), the game folder
+ *   (PS4), the library id (macOS)
  * @param source where it comes from, for people: the container, the game folder
  * @param lastPlayed epoch milliseconds, 0 = never
  * @param icon the engine's own picture of it, shown until there is a cover

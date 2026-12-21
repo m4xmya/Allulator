@@ -115,7 +115,7 @@ private fun EmptyHome(add: () -> Unit) {
     ) {
         Text("No games yet", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onBackground)
         Text(
-            "Add a Windows, Switch 2 or macOS game from your phone's storage.",
+            "Pick a game file or folder on this phone. Allulator works out what it is.",
             style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center, modifier = Modifier.widthIn(max = 360.dp),
         )

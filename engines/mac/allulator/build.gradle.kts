@@ -100,6 +100,7 @@ fun steamNotation(lib: SteamLib) =
     "${lib.group}:${lib.artifact}:${lib.version}" + if (lib.file.endsWith(".aar")) "@aar" else ""
 
 dependencies {
+    implementation(project(":core"))   // MacBridge implements its GameEngine
     // Not transitive: the set is exactly what steam_libs.py lists, as build_apk.py compiles and dexes it.
     for (lib in steamForApk) {
         implementation(steamNotation(lib)) { isTransitive = false }

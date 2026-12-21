@@ -173,7 +173,7 @@ private fun Title(game: HomeGame) {
                 maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
             )
             Text(
-                listOfNotNull(g.ref.engine.title, g.ref.statusLabel()).joinToString("  ·  "),
+                g.ref.detail.ifEmpty { g.ref.statusLabel().orEmpty() },
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 2.dp),
             )

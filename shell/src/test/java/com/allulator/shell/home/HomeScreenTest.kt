@@ -37,8 +37,8 @@ class HomeScreenTest : ScreenTest() {
 
     @Test fun grid() {
         show { HomeScreen(games, HomeView.GRID, "", actions) }
-        compose.onNodeWithContentDescription("Elden Ring, Switch 2").performClick()
-        compose.onNodeWithContentDescription("Hollow Harbor, Windows").performTouchInput { longClick() }
+        compose.onNodeWithContentDescription("Elden Ring").performClick()
+        compose.onNodeWithContentDescription("Hollow Harbor").performTouchInput { longClick() }
         compose.onNodeWithContentDescription("Add a game").performClick()
         compose.onNodeWithContentDescription("Settings").performClick()
         compose.waitForIdle()

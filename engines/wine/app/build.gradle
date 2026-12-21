@@ -1,27 +1,16 @@
 import java.net.URL
 import java.security.MessageDigest
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
-buildscript {
-    repositories {
-        google()
-        mavenCentral()
-        gradlePluginPortal()
-    }
-    dependencies {
-        // Adjust Gradle plugin versions if needed
-        classpath 'com.android.tools.build:gradle:8.8.0'
-    }
-
-}
-
+// Allulator (P07): a library of the one app. AGP, Kotlin and Compose are the root build's.
 plugins {
-    id 'com.android.application'
+    id 'com.android.library'
     id 'org.jetbrains.kotlin.android'
     id 'org.jetbrains.kotlin.plugin.compose'
 }
 
 tasks.register("downloadImageFS") {
-    def assetDir = new File(project.rootDir, ["app","src","main","assets"].join(File.separator))
+    def assetDir = new File(project.projectDir, ["src","main","assets"].join(File.separator))
     File imageFS = new File(assetDir, "imagefs.tar.zst")
     int parts = 2
 
@@ -44,7 +33,7 @@ tasks.register("downloadImageFS") {
 }
 
 tasks.register("downloadProton") {
-    def assetDir = new File(project.rootDir, ["app","src","main","assets"].join(File.separator))
+    def assetDir = new File(project.projectDir, ["src","main","assets"].join(File.separator))
     File protonARM64EC = new File(assetDir, "proton-11.0-7-arm64ec.tar.zst")
     File staleProtonARM64EC = new File(assetDir, "proton-9.0-arm64ec.tar.zst")
     // The .wcp release is a Zstandard tar archive. Keep the bundled name aligned with wine_entries.
@@ -114,7 +103,7 @@ tasks.register("downloadProton") {
 tasks.register("prepareKotlinBuildScriptModel"){}
 tasks.register("downloadComponentTools") {
     def nativeTools = layout.buildDirectory.dir("generated/component-tools/arm64-v8a")
-    def manifestFile = rootProject.file("app/src/main/scripts/component-tools.json")
+    def manifestFile = file("src/main/scripts/component-tools.json")
     outputs.dir(nativeTools)
     inputs.file(manifestFile)
     doLast {
@@ -216,13 +205,8 @@ android {
     }
 
     defaultConfig {
-        applicationId "com.winlator.cmod"
-        minSdkVersion 28
-        // We’re preserving Winlator’s request to keep targetSdkVersion at 28
-        targetSdkVersion 28
-
-        versionCode 67
-        versionName "5.0"
+        // Allulator: the app's minSdk. Its targetSdk (28, which Winlator needs) is set by the app.
+        minSdkVersion 33
 
         // Signed provenance for the Actions updater; local builds have no CI identity.
         def ciBranch = System.getenv("GITHUB_REF_NAME") ?: ""
@@ -238,6 +222,13 @@ android {
         externalNativeBuild {
             cmake {
                 cppFlags ''
+                // Allulator: -PwineFetchDir=<dir> with dxbc/ and spirv-headers/ checked out at the commits
+                // src/main/cpp/lsfg-import/CMakeLists.txt names, for a machine that cannot download GitHub tarballs
+                def fetchDir = providers.gradleProperty('wineFetchDir').orNull
+                if (fetchDir) {
+                    arguments "-DFETCHCONTENT_SOURCE_DIR_LSFG_DXBC_SOURCE=${new File(fetchDir, 'dxbc').absolutePath}",
+                            "-DFETCHCONTENT_SOURCE_DIR_LSFG_SPIRV_HEADERS=${new File(fetchDir, 'spirv-headers').absolutePath}"
+                }
             }
         }
 
@@ -254,20 +245,6 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = '17'
-        freeCompilerArgs += ['-opt-in=androidx.compose.material3.ExperimentalMaterial3Api']
-    }
-
-    signingConfigs {
-        upstream {
-            storeFile file(System.getenv("LUDASHI_KEYSTORE_PATH") ?: "missing-upstream-signing.p12")
-            storeType "PKCS12"
-            storePassword System.getenv("LUDASHI_STORE_PASSWORD") ?: ""
-            keyAlias "upstream"
-            keyPassword System.getenv("LUDASHI_STORE_PASSWORD") ?: ""
-        }
-    }
 
     // Keep Winlator’s buildTypes
     buildTypes {
@@ -276,8 +253,6 @@ android {
         }
         release {
             minifyEnabled false
-            signingConfig signingConfigs.upstream
-            crunchPngs false
         }
     }
 
@@ -305,6 +280,14 @@ android {
     buildFeatures {
         prefab = true
         compose = true
+    }
+}
+
+// Kotlin 2.2+ has no kotlinOptions
+kotlin {
+    compilerOptions {
+        jvmTarget = JvmTarget.JVM_17
+        freeCompilerArgs.add('-opt-in=androidx.compose.material3.ExperimentalMaterial3Api')
     }
 }
 

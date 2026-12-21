@@ -311,21 +311,12 @@ public class BigPictureActivity extends AppCompatActivity {
         applyParallaxMode(savedParallaxMode);
 
         parallaxModeGroup.setOnCheckedChangeListener((group, checkedId) -> {
+            // if / else, not switch: a library's R ids are not constants (Allulator P07)
             String mode;
-            switch (checkedId) {
-                case R.id.rbParallaxOff:
-                    mode = "off";
-                    break;
-                case R.id.rbParallaxSlow:
-                    mode = "slow";
-                    break;
-                case R.id.rbParallaxFast:
-                    mode = "fast";
-                    break;
-                default:
-                    mode = "default";
-                    break;
-            }
+            if (checkedId == R.id.rbParallaxOff) mode = "off";
+            else if (checkedId == R.id.rbParallaxSlow) mode = "slow";
+            else if (checkedId == R.id.rbParallaxFast) mode = "fast";
+            else mode = "default";
             preferences.edit().putString("parallax_mode", mode).apply();
 
             applyParallaxMode(mode);

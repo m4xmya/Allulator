@@ -214,6 +214,11 @@ Rules for every patch:
   - The libadrenotools submodule comes along.
   - Signing and the applicationId move out.
   - *Done when:* the AAR builds.
+  - *Done (P07).* The AAR is 504 MB: ImageFS 193 MB, Proton 11 113 MB, Freedreno, the component tools, and 27 native libraries.
+  - The build needs `glslangValidator` and Rust's `aarch64-linux-android` target. CI installs both.
+  - Found for P09/P12: the engines bring clashing Java libraries. Bouncy Castle comes as `bcprov-jdk15on` 1.68 (wine) and `bcprov-jdk18on` 1.83 (mac). OkHttp comes as `okhttp` 4.9.3 (wine) and `okhttp-jvm` 5.3.2 (mac). zstd-jni and xz come in two versions each. Different module names mean Gradle keeps both, so the app build will report duplicate classes.
+  - Also for P12: wine ships `libc++_shared.so`, `libz.so`, `libbz2.so`, `liblzma.so` and `libiconv.so`. P12's APK-level duplicate check covers them.
+  - Left out for now: upstream's release CI bundles Khronos' Vulkan validation layer (about 20 MB) into jniLibs. Allulator does not.
 - **P08 PS4 (optional, per Q2).** Port `prepare_ps4.py` behind `-Pps4=true`, default off.
 
 ### Phase C: all engines in one APK, old screens, reached from a debug list

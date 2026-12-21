@@ -404,29 +404,15 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
             fragmentManager.popBackStack(null, FragmentManager.POP_BACK_STACK_INCLUSIVE);
         }
 
-        switch (item.getItemId()) {
-            case R.id.main_menu_steam:
-                com.winlator.cmod.steam.SteamLibrary.showMenu(this);
-                break;
-            case R.id.main_menu_shortcuts:
-                show(new ShortcutsFragment(), false);
-                break;
-            case R.id.main_menu_containers:
-                show(new ContainersFragment(), false);
-                break;
-            case R.id.main_menu_input_controls:
-                show(InputControlsFragment.newInstance(selectedProfileId), false);
-                break;
-            case R.id.main_menu_file_manager:
-                show(new FileManagerFragment(), false);
-                break;
-            case R.id.main_menu_settings:
-                show(new SettingsFragment(), false);
-                break;
-            case R.id.main_menu_about:
-                showAboutDialog();
-                break;
-        }
+        // if / else, not switch: a library's R ids are not constants (Allulator P07)
+        int id = item.getItemId();
+        if (id == R.id.main_menu_steam) com.winlator.cmod.steam.SteamLibrary.showMenu(this);
+        else if (id == R.id.main_menu_shortcuts) show(new ShortcutsFragment(), false);
+        else if (id == R.id.main_menu_containers) show(new ContainersFragment(), false);
+        else if (id == R.id.main_menu_input_controls) show(InputControlsFragment.newInstance(selectedProfileId), false);
+        else if (id == R.id.main_menu_file_manager) show(new FileManagerFragment(), false);
+        else if (id == R.id.main_menu_settings) show(new SettingsFragment(), false);
+        else if (id == R.id.main_menu_about) showAboutDialog();
         return true;
     }
 

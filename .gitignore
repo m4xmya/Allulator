@@ -17,3 +17,8 @@
 
 # Python byte code
 __pycache__/
+
+# Downloaded by engines/wine at build time (ImageFS, Proton)
+/engines/wine/app/src/main/assets/imagefs.tar.zst
+/engines/wine/app/src/main/assets/proton-*-arm64ec.tar.zst
+/engines/wine/app/src/main/assets/*.part

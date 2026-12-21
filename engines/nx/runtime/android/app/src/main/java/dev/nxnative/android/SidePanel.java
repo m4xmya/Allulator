@@ -96,7 +96,7 @@ final class SidePanel extends FrameLayout {
     }
 
     // The ids of the choices a rebuild gives the focus back to (restyle)
-    private static final int ID_SIZE = 5000, ID_TEXT = 5100, ID_FIT = 5200, ID_MAP = 5300, ID_ONE = 5400, ID_LABEL = 5450, ID_RES = 5500, ID_RES_PRESET = 5590;
+    private static final int ID_SIZE = 5000, ID_TEXT = 5100, ID_FIT = 5200, ID_FRAME = 5250, ID_MAP = 5300, ID_ONE = 5400, ID_LABEL = 5450, ID_RES = 5500, ID_RES_PRESET = 5590;
 
     SidePanel(Activity a, Rows rows) {
         super(a);
@@ -1297,6 +1297,19 @@ final class SidePanel extends FrameLayout {
         box.addView(ss);
         note(live ? Tx.s(R.string.game_fit_keeps_shape_note)
                 : Tx.s(R.string.game_applies_at_the_next_start));
+        head(Tx.s(R.string.game_aspect_frame));
+        RadioGroup af = new RadioGroup(act);
+        af.setOrientation(RadioGroup.VERTICAL);
+        String[] afNames = Tx.arr(R.array.arr_aspect_frame_short);
+        for (int i = 0; i < afNames.length; i++) { RadioButton b = new RadioButton(act); b.setId(ID_FRAME + i); b.setText(afNames[i]); af.addView(b); }
+        af.check(ID_FRAME + Prefs.aspectFrame(act, game()));
+        af.setOnCheckedChangeListener((g, id) -> {
+            int m = id - ID_FRAME;
+            if (m != AspectFrameView.MODE_BLACK && fit.getCheckedRadioButtonId() != ID_FIT) fit.check(ID_FIT);
+            if (ga != null) ga.aspectFrame(m); else Prefs.aspectFrame(act, game(), m);
+        });
+        box.addView(af);
+        note(Tx.s(R.string.game_aspect_frame_note));
         rows.position(box);
     }
 

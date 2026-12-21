@@ -701,6 +701,20 @@
         <item>Ajuster (garder le format)</item>
         <item>Étirer à l\'écran</item>
     </string-array>
+    <string-array name="arr_aspect_frame">
+        <item>Bandes noires (centré)</item>
+        <item>Motif Elden (centré)</item>
+        <item>Droite + Guide (panneau à gauche)</item>
+        <item>Droite + Stats (mesures en direct)</item>
+    </string-array>
+    <string-array name="arr_aspect_frame_short">
+        <item>Bandes noires</item>
+        <item>Motif Elden</item>
+        <item>Droite + Guide</item>
+        <item>Droite + Stats</item>
+    </string-array>
+    <string name="game_aspect_frame">Bandes latérales</string>
+    <string name="game_aspect_frame_note">Noires garde les bandes noires avec l’image centrée, Motif encadre le jeu de décors Elden Ring, Droite + Guide place un guide interactif à gauche, et Droite + Stats fait du panneau gauche un tableau en direct des FPS, du GPU, du CPU et des températures.</string>
     <string-array name="arr_touch_mode">
         <item>Auto</item>
         <item>Activé</item>

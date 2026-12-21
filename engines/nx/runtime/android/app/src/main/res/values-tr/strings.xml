@@ -698,6 +698,20 @@
         <item>Sığdır (oranı koru)</item>
         <item>Ekrana uzat</item>
     </string-array>
+    <string-array name="arr_aspect_frame">
+        <item>Siyah şeritler (ortalanmış)</item>
+        <item>Elden deseni (ortalanmış)</item>
+        <item>Sağ + Kılavuz (sol panel)</item>
+        <item>Sağ + Veriler (canlı veriler)</item>
+    </string-array>
+    <string-array name="arr_aspect_frame_short">
+        <item>Siyah şeritler</item>
+        <item>Elden deseni</item>
+        <item>Sağ + Kılavuz</item>
+        <item>Sağ + Veriler</item>
+    </string-array>
+    <string name="game_aspect_frame">Yan şeritler</string>
+    <string name="game_aspect_frame_note">Siyah, görüntüyü ortada tutup siyah şeritleri korur; Desen, oyunu Elden Ring süslemeleriyle çerçeveler; Sağ + Kılavuz sola etkileşimli bir kılavuz koyar; Sağ + Veriler ise sol paneli FPS, GPU, CPU ve sıcaklıkları canlı gösteren bir panoya çevirir.</string>
     <string-array name="arr_touch_mode">
         <item>Otomatik</item>
         <item>Açık</item>

@@ -704,6 +704,20 @@
         <item>Dopasuj (zachowaj proporcje)</item>
         <item>Rozciągnij na ekran</item>
     </string-array>
+    <string-array name="arr_aspect_frame">
+        <item>Czarne pasy (wyśrodkowane)</item>
+        <item>Wzór Elden (wyśrodkowane)</item>
+        <item>Prawo + Poradnik (panel po lewej)</item>
+        <item>Prawo + Dane (dane na żywo)</item>
+    </string-array>
+    <string-array name="arr_aspect_frame_short">
+        <item>Czarne pasy</item>
+        <item>Wzór Elden</item>
+        <item>Prawo + Poradnik</item>
+        <item>Prawo + Dane</item>
+    </string-array>
+    <string name="game_aspect_frame">Pasy boczne</string>
+    <string name="game_aspect_frame_note">Czarne zachowuje czarne pasy i obraz na środku, Wzór otacza grę motywami z Elden Ring, Prawo + Poradnik umieszcza po lewej interaktywny poradnik, a Prawo + Dane zamienia lewy panel w podgląd na żywo FPS, GPU, CPU i temperatur.</string>
     <string-array name="arr_touch_mode">
         <item>Auto</item>
         <item>Włączone</item>

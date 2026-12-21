@@ -146,6 +146,9 @@ final class Prefs {
     static final String[] DISPLAY_NAMES = {"Fit (keep aspect)", "Stretch to screen"};
     static boolean stretch(Context c, String titleId) { return of(c).getBoolean(gameKey("stretch", titleId), false); }
     static void stretch(Context c, String titleId, boolean on) { of(c).edit().putBoolean(gameKey("stretch", titleId), on).commit(); }
+    /** Side-bar mode around a fitted picture (AspectFrameView): 0 Black bars (centered), 1 Elden pattern (centered), 2 Right + Guide and 3 Right + Stats (picture flush right, left dock). */
+    static int aspectFrame(Context c, String titleId) { return AspectFrameView.clampMode(of(c).getInt(gameKey("aspect_frame", titleId), AspectFrameView.MODE_BLACK)); }
+    static void aspectFrame(Context c, String titleId, int mode) { of(c).edit().putInt(gameKey("aspect_frame", titleId), AspectFrameView.clampMode(mode)).commit(); }
     /** The in-game panel's Picture size (per game): the picture's share of its fitted or stretched size, PictureFit.SIZE_MIN..100 % (DM_VK_PICTURE_SIZE; 100, the default, is not passed) */
     static int pictureSize(Context c, String titleId) { return PictureFit.size(of(c).getInt(gameKey("picture_size", titleId), PictureFit.SIZE_MAX)); }
     static void pictureSize(Context c, String titleId, int pct) { of(c).edit().putInt(gameKey("picture_size", titleId), PictureFit.size(pct)).commit(); }
@@ -217,7 +220,7 @@ final class Prefs {
     /** The recommended frame rate cap as the launcher stores it (Recommend.cap), null for none */
     static Integer recCap(Context c, String titleId) { return Recommend.cap(rec(c, titleId, Recommend.FPS_CAP), limited(titleId)); }
     /** Game settings › Reset to defaults: every choice of the game's own back to the main screen's default (Extra environment's lines stay) */
-    static final String[] GAME_SETTINGS = {"er_graphics", "er_timing_60", "er_output", "er_scene", "window", "render_pct", "gfx_quality", "fps_cap", "gpu_driver", "gpu_ts", "pause_return", "ndsr_choice2", "ndsr_sharp", "drs2", "ram_saver", "ram_saver_strong", "decouple", "hold60", "vk_adpf_span_any", "full_vegetation", "gsr2_clarity", "dlss_sharp", "dlss_mode", "scene_res", "res_preset", "aspect", "cheats", "screen_scale", "custom_card"};
+    static final String[] GAME_SETTINGS = {"er_graphics", "er_timing_60", "er_output", "er_scene", "window", "render_pct", "gfx_quality", "fps_cap", "gpu_driver", "gpu_ts", "pause_return", "ndsr_choice2", "ndsr_sharp", "drs2", "ram_saver", "ram_saver_strong", "decouple", "hold60", "vk_adpf_span_any", "full_vegetation", "gsr2_clarity", "dlss_sharp", "dlss_mode", "scene_res", "res_preset", "aspect", "aspect_frame", "cheats", "screen_scale", "custom_card"};
     static boolean elden60(Context c, String id) {
         return of(c).getBoolean(gameKey("er_timing_60", id), false);
     }

@@ -136,6 +136,8 @@ object OverlayModel {
         OverlayItem("screen_rate", P, OverlayApply.NEXT_START),
         // Full screen, at once in every game: the runtime fills the screen with the picture of one that does not follow.
         OverlayItem("widescreen", P),
+        // What fills the bars beside a fitted picture: black, a pattern, or a left dock (guide / live readings).
+        OverlayItem("side_bars", P),
         // HDR output (off by default, user 2026-12-12): live; the game may need its own HDR menu or a restart to use it.
         OverlayItem("hdr", P),
         // Performance.

@@ -88,7 +88,7 @@ public final class NativeX11View extends XServerRendererView implements SurfaceH
     private final Runnable hudCheck = new Runnable() {
         @Override public void run() {
             synchronized (NativeX11View.this) {
-                if (destroyed || handle == 0 || hudMode == 0) return;
+                if (destroyed || handle == 0 || (hudMode == 0 && frameListener == null)) return;
                 String[] sample = nativeHudSnapshot(handle);
                 if (sample != null && sample.length == 4) {
                     long window = Long.parseLong(sample[0]);
@@ -109,6 +109,10 @@ public final class NativeX11View extends XServerRendererView implements SurfaceH
                         }
                         if (!changed && hudTime != 0 && frames >= hudFrames) {
                             long delta = frames - hudFrames;
+                            if (delta > 0 && frameListener != null) {
+                                if (frameBatchListener != null) frameBatchListener.onFrames(delta);
+                                else for (long i = 0; i < delta; i++) notifyFrameRendered();
+                            }
                             if (hudMode == 2 && modernHud != null) modernHud.onNativeFrames(delta);
                             if (hudMode == 1 && classicHud != null) classicHud.updateNativeFrames(delta, now - hudTime);
                         }
@@ -123,6 +127,18 @@ public final class NativeX11View extends XServerRendererView implements SurfaceH
             postDelayed(this, 100L);
         }
     };
+    public interface FrameBatchListener { void onFrames(long count); }
+    private volatile FrameBatchListener frameBatchListener;
+    public void setFrameBatchListener(FrameBatchListener listener) {
+        frameBatchListener = listener;
+        synchronized (this) {
+            if (listener != null && handle != 0 && !destroyed && hudMode == 0) {
+                nativeHudEnabled(handle, true);
+                removeCallbacks(hudCheck);
+                post(hudCheck);
+            }
+        }
+    }
     private final Runnable startupCheck = new Runnable() {
         @Override public void run() {
             synchronized (NativeX11View.this) {
@@ -394,8 +410,9 @@ public final class NativeX11View extends XServerRendererView implements SurfaceH
         hudRenderer = ""; hudGpu = "";
         if (classicHud != null) classicHud.reset();
         if (handle == 0 || destroyed) return;
-        nativeHudEnabled(handle, mode != 0);
-        if (mode != 0) post(hudCheck);
+        boolean needPoll = mode != 0 || frameListener != null || frameBatchListener != null;
+        nativeHudEnabled(handle, needPoll);
+        if (needPoll) post(hudCheck);
     }
     private void applyVisualOptions() {
         if (handle == 0 || destroyed) return;

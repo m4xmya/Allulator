@@ -1093,6 +1093,20 @@ class MainActivity : Activity() {
             setAspect(ScreenShape.ORDER.indexOf(live.aspectMode))
             resolutionBtn.text = resolutionLabel()
         }
+        pic.addView(ui.label(tr("Side bars", "Боковые полосы", "Бічні смуги")))
+        val (sideBarsSeg, setSideBars) = ui.segmented(LiveSettings.SIDE_BARS_LABELS, live.sideBarMode.coerceIn(0, 3)) { i ->
+            live.sideBarMode = i
+            live.save(this)
+        }
+        pic.addView(sideBarsSeg)
+        pic.addView(ui.body(tr("What fills the empty bars around a fitted picture (16:9, 16:10, 4:3): black bars, a game-themed pattern, " +
+            "or picture shifted right with a merged left dock for quick buttons & guide or a live telemetry dashboard (FPS, thermals, clocks, battery).",
+            "Чем заполнять пустые полосы вокруг картинки (16:9, 16:10, 4:3): чёрные полосы, узор игры или сдвиг картинки вправо с левой панелью " +
+                "быстрых кнопок и гида либо живой телеметрией (FPS, температуры, частоты, батарея).",
+            "Чим заповнювати порожні смуги навколо картинки (16:9, 16:10, 4:3): чорні смуги, візерунок гри або зсув картинки праворуч із лівою панеллю " +
+                "швидких кнопок і гіда або живою телеметрією (FPS, температури, частоти, батарея)."),
+            Ui.DIM, 11f))
+        liveSync += { setSideBars(live.sideBarMode.coerceIn(0, 3)) }
         val (fpsBox, fpsBar) = ui.slider(tr("FPS limit", "Лимит FPS", "Ліміт FPS"), LiveSettings.FPS_SLIDER_OFF, LiveSettings.FPS_LIMIT_MAX,
             LiveSettings.fpsToSlider(live.fpsLimit), { LiveSettings.fpsSliderText(it) },
             onChange = { live.fpsLimit = LiveSettings.fpsFromSlider(it) },

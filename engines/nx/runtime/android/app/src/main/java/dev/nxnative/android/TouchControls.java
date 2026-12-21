@@ -85,6 +85,38 @@ final class TouchControls extends View {
     private String prof;
     private final float[] gdx = new float[GROUPS], gdy = new float[GROUPS], gsc = new float[GROUPS];
     private float placeX = 0.5f, placeY = 0.5f;
+    private int aspectFrame = AspectFrameView.MODE_BLACK;
+    interface PictureRectListener { void onPictureRect(float x, float y, float w, float h); }
+    interface GuideTapHandler { boolean isTarget(float x, float y); boolean onTap(float x, float y); }
+    private PictureRectListener picRectListener;
+    private GuideTapHandler guideHandler;
+    private int guideId = -1;
+    void setPictureRectListener(PictureRectListener l) {
+        picRectListener = l;
+        if (l != null && getWidth() > 0 && getHeight() > 0) l.onPictureRect(picX * getWidth(), picY * getHeight(), picW * getWidth(), picH * getHeight());
+    }
+    void setGuideTapHandler(GuideTapHandler h) { guideHandler = h; }
+    void setAspectFrame(int mode) {
+        int m = AspectFrameView.clampMode(mode);
+        boolean changed = aspectFrame != m;
+        aspectFrame = m;
+        if (getWidth() > 0 && getHeight() > 0) {
+            layout(getWidth(), getHeight());
+            if (changed) invalidate();
+        } else if (input) {
+            Native.picturePlace(effectivePlaceX(), placeY);
+        }
+    }
+    private float effectivePlaceX() { return AspectFrameView.isRightDocked(aspectFrame) ? 1.0f : placeX; }
+    private boolean hitsControl(float x, float y) {
+        if (!active() || clean) return false;
+        for (int i = 0; i < n; i++) {
+            if (hid[i]) continue;
+            float dx = x - cx[i], dy = y - cy[i], rad = r[i] * 1.12f;
+            if (dx * dx + dy * dy <= rad * rad) return true;
+        }
+        return false;
+    }
     private boolean stretch;   // the replay stretches the picture over the whole view (DM_VK_STRETCH)
     private int pictureSize = PictureFit.SIZE_MAX;   // the picture's share of its fitted or stretched size (DM_VK_PICTURE_SIZE), %
     /** Stretch to screen and the picture size (GameActivity: from the game's environment at start, and the in-game panel's Picture rows while it runs, which send the
@@ -260,9 +292,11 @@ final class TouchControls extends View {
         float dp = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 1, getResources().getDisplayMetrics()), u = unit();
         String key = styleKey(Math.round(w / u / 40) + "x" + Math.round(h / u / 40));
         if (!key.equals(prof)) { prof = key; load(); }   // a new screen shape (a fold, an unfold): its own layout
-        float[] p = PictureFit.rect(w, h, placeX, placeY, stretch, pictureSize, aspect);
+        float effX = effectivePlaceX();
+        float[] p = PictureFit.rect(w, h, effX, placeY, stretch, pictureSize, aspect);
         picX = p[0]; picY = p[1]; picW = p[2]; picH = p[3];
-        if (input) { Native.picturePlace(placeX, placeY); Native.touchLayout(w, h, picX, picY, picW, picH); }
+        if (input) { Native.picturePlace(effX, placeY); Native.touchLayout(w, h, picX, picY, picW, picH); }
+        if (picRectListener != null) picRectListener.onPictureRect(picX * w, picY * h, picW * w, picH * h);
         // On a short screen (under 340 units high) everything shrinks with it
         float fit = Math.min(1f, h / u / 340f), d = u * scale * fit, m = 14 * u;
         // The controls take a band along the bottom no taller than a phone held in landscape (380 units, 2.8 inches): on a taller screen (a foldable's inner screen,
@@ -640,20 +674,28 @@ final class TouchControls extends View {
                 && pad.passThrough(e.getX() / getWidth(), e.getY() / getHeight())) return false;
         if (editing) return editTouch(e);
         int act = e.getActionMasked();
-        if (clean) {   // nothing is drawn; every touch in the picture is the game's touchscreen
+        if (clean) {   // nothing is drawn; a dock's buttons still answer, every other touch is the game's touchscreen
             switch (act) {
                 case MotionEvent.ACTION_DOWN:
-                case MotionEvent.ACTION_POINTER_DOWN:
+                case MotionEvent.ACTION_POINTER_DOWN: {
+                    int i = e.getActionIndex(), id = e.getPointerId(i);
+                    float ex = e.getX(i), ey = e.getY(i);
+                    if (guideId < 0 && guideHandler != null && guideHandler.isTarget(ex, ey)) { guideId = id; return true; }
+                    send(act, id, ex, ey);
+                    break;
+                }
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_POINTER_UP: {
-                    int i = e.getActionIndex();
-                    send(act, e.getPointerId(i), e.getX(i), e.getY(i));
+                    int i = e.getActionIndex(), id = e.getPointerId(i);
+                    if (id == guideId) { guideId = -1; if (guideHandler != null) guideHandler.onTap(e.getX(i), e.getY(i)); return true; }
+                    send(act, id, e.getX(i), e.getY(i));
                     break;
                 }
                 case MotionEvent.ACTION_MOVE:
-                    for (int i = 0; i < e.getPointerCount(); i++) send(act, e.getPointerId(i), e.getX(i), e.getY(i));
+                    for (int i = 0; i < e.getPointerCount(); i++) if (e.getPointerId(i) != guideId) send(act, e.getPointerId(i), e.getX(i), e.getY(i));
                     break;
                 case MotionEvent.ACTION_CANCEL:
+                    guideId = -1;
                     send(act, 0, 0, 0);
                     break;
                 default:
@@ -665,17 +707,22 @@ final class TouchControls extends View {
             case MotionEvent.ACTION_DOWN:
             case MotionEvent.ACTION_POINTER_DOWN: {
                 int i = e.getActionIndex(), id = e.getPointerId(i);
-                if (toggleId < 0 && onToggle(e.getX(i), e.getY(i))) {
+                float ex = e.getX(i), ey = e.getY(i);
+                if (toggleId < 0 && onToggle(ex, ey)) {
                     toggleId = id; toggleLong = false;
                     postDelayed(longPress, 600);
                     if (haptics) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
                     return true;
                 }
-                send(mobile && active() ? LOOK_DOWN : act, id, e.getX(i), e.getY(i));
+                if (guideId < 0 && guideHandler != null && guideHandler.isTarget(ex, ey) && !hitsControl(ex, ey)) {
+                    guideId = id;
+                    return true;
+                }
+                send(mobile && active() ? LOOK_DOWN : act, id, ex, ey);
                 break;
             }
             case MotionEvent.ACTION_MOVE:
-                for (int i = 0; i < e.getPointerCount(); i++) if (e.getPointerId(i) != toggleId) send(act, e.getPointerId(i), e.getX(i), e.getY(i));
+                for (int i = 0; i < e.getPointerCount(); i++) if (e.getPointerId(i) != toggleId && e.getPointerId(i) != guideId) send(act, e.getPointerId(i), e.getX(i), e.getY(i));
                 if (mobile && (input || pad != null) && active()) {
                     removeCallbacks(stopLook);
                     postDelayed(stopLook, 55);
@@ -690,12 +737,18 @@ final class TouchControls extends View {
                     if (!toggleLong && onToggle(e.getX(i), e.getY(i))) toggle();
                     return true;
                 }
+                if (id == guideId) {
+                    guideId = -1;
+                    if (guideHandler != null) guideHandler.onTap(e.getX(i), e.getY(i));
+                    return true;
+                }
                 send(act, id, e.getX(i), e.getY(i));
                 break;
             }
             case MotionEvent.ACTION_CANCEL:
                 removeCallbacks(stopLook);
                 toggleId = -1;
+                guideId = -1;
                 removeCallbacks(longPress);
                 send(act, 0, 0, 0);
                 break;

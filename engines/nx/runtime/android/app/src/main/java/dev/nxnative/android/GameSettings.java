@@ -424,6 +424,7 @@ final class GameSettings {
                 picture.add(new Ui.Setting(a, R.drawable.ic_tune, Tx.s(R.string.common_fsr_sharpness), v -> sharpness(a, g, again)).value(dflt(GameUpscaler.ownSharp(a, id), GameUpscaler.sharpName(a, id))).chevron(a).sub());
         }
         picture.add(new Ui.Setting(a, R.drawable.ic_display, Tx.s(R.string.common_display), v -> display(a, g, again)).value(Tx.arr(R.array.arr_display)[Prefs.stretch(a, id) ? 1 : 0]).chevron(a));
+        picture.add(new Ui.Setting(a, R.drawable.ic_display, Tx.s(R.string.game_aspect_frame), v -> aspectFramePicker(a, g, again)).value(Tx.arr(R.array.arr_aspect_frame)[Prefs.aspectFrame(a, id)]).chevron(a));
         if (!aspects(prof).isEmpty())   // a profile with a native aspect mod (game.tsv variant rows labelled w:h)
             picture.add(new Ui.Setting(a, R.drawable.ic_tune, Tx.s(R.string.game_aspect_ratio), v -> aspect(a, g, again)).value(aspectLabel(a, id)).chevron(a));
 
@@ -1019,6 +1020,15 @@ final class GameSettings {
     private static void display(MainActivity a, Game g, Runnable done) {
         new PadFocus.Builder(a).setTitle(Tx.s(R.string.game_title_for, Tx.s(R.string.common_display), g.name)).setSingleChoiceItems(Tx.arr(R.array.arr_display), Prefs.stretch(a, g.titleId) ? 1 : 0, (x, w) -> {
             Prefs.stretch(a, g.titleId, w == 1);
+            x.dismiss();
+            done.run();
+        }).setNegativeButton(Tx.s(R.string.common_cancel), null).show();
+    }
+
+    private static void aspectFramePicker(MainActivity a, Game g, Runnable done) {
+        new PadFocus.Builder(a).setTitle(Tx.s(R.string.game_title_for, Tx.s(R.string.game_aspect_frame), g.name)).setSingleChoiceItems(Tx.arr(R.array.arr_aspect_frame), Prefs.aspectFrame(a, g.titleId), (x, w) -> {
+            Prefs.aspectFrame(a, g.titleId, w);
+            if (w != AspectFrameView.MODE_BLACK) Prefs.stretch(a, g.titleId, false);
             x.dismiss();
             done.run();
         }).setNegativeButton(Tx.s(R.string.common_cancel), null).show();

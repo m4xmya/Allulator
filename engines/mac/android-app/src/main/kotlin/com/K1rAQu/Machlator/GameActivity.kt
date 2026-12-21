@@ -225,7 +225,72 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
     private val pipeHistory = ArrayDeque<LongArray>()
     private var cpuTempZones: List<File>? = null  // thermal_zone*/temp of CPU / GPU sensors, found on first use
     private var gpuTempZones: List<File>? = null
+    private var ddrTempZones: List<File>? = null  // these two for the left dock only
+    private var skinTempZones: List<File>? = null
     private var lastThermalStatus = -1  // PowerManager.currentThermalStatus last written to the log
+
+    // Live telemetry cache shared between the background sensor thread and AspectFrameView's left dock.
+    private class CpuCluster(val dir: File, val cores: Int, val maxKHz: Long)
+    private var cpuClusters: List<CpuCluster>? = null
+    @Volatile private var lastCpuTempC = Float.NaN
+    @Volatile private var lastGpuTempC = Float.NaN
+    @Volatile private var lastDdrTempC = Float.NaN
+    @Volatile private var lastSkinTempC = Float.NaN
+    @Volatile private var lastBatTempC = Float.NaN
+    @Volatile private var lastBatLevel = -1
+    @Volatile private var lastBatCharging = false
+    @Volatile private var lastBatWatts = Float.NaN
+    @Volatile private var lastBatVolts = Float.NaN
+    @Volatile private var lastThermalHeadroom = Float.NaN
+    @Volatile private var lastGpuLoadPct = -1
+    @Volatile private var lastCpuLoadPct = -1
+    @Volatile private var lastTopThreadPct = -1
+    @Volatile private var lastRssBytes = 0L
+    @Volatile private var lastMemTotalBytes = 0L
+    @Volatile private var lastMemAvailBytes = 0L
+    @Volatile private var lastMemLow = false
+    @Volatile private var lastCpuCapGHz = FloatArray(0)
+    @Volatile private var lastCpuMaxGHz = FloatArray(0)
+
+    private fun readLongFile(f: File): Long = try {
+        f.readText().trim().toLong()
+    } catch (_: Exception) {
+        -1L
+    }
+
+    private fun readCpuClusters() {
+        val list = cpuClusters ?: run {
+            val policies = File("/sys/devices/system/cpu/cpufreq").listFiles { _, n -> n.startsWith("policy") }
+                ?: emptyArray()
+            val found = ArrayList<CpuCluster>()
+            for (dir in policies) {
+                val maxKHz = readLongFile(File(dir, "cpuinfo_max_freq"))
+                if (maxKHz <= 0L) continue
+                val cores = try {
+                    File(dir, "related_cpus").readText().trim().split(Regex("\\s+")).count { it.isNotEmpty() }.coerceAtLeast(1)
+                } catch (_: Exception) {
+                    1
+                }
+                found += CpuCluster(dir, cores, maxKHz)
+            }
+            // Main (most-core) cluster first, then higher-clock prime cluster(s).
+            found.sortWith(compareByDescending<CpuCluster> { it.cores }.thenBy { it.maxKHz })
+            found.also { cpuClusters = it }
+        }
+        if (list.isEmpty()) return
+        val caps = ArrayList<Float>(list.size)
+        val maxs = ArrayList<Float>(list.size)
+        for (c in list) {
+            val cap = readLongFile(File(c.dir, "scaling_max_freq"))
+            if (cap > 0L) {
+                caps += cap / 1_000_000f
+                maxs += c.maxKHz / 1_000_000f
+            }
+        }
+        lastCpuCapGHz = caps.toFloatArray()
+        lastCpuMaxGHz = maxs.toFloatArray()
+    }
+
     private var lastBatteryKey = ""     // battery band / charging / power saver last written to the log
     private var lastGpuQueueNs = 0L
     private lateinit var controlsView: ControlsView
@@ -304,6 +369,8 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
         class Zone(val type: String, val file: File, val c: Double)
         val cpu = ArrayList<Zone>()
         val gpu = ArrayList<Zone>()
+        val ddr = ArrayList<Zone>()
+        val skin = ArrayList<Zone>()
         val left = ArrayList<String>()
         val fmt = { c: Double -> String.format(Locale.US, "%.1f", c) }
         try {
@@ -318,6 +385,8 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
                     val list = when {
                         type.contains("cpu") || type == "big" || type == "mid" || type == "little" -> cpu
                         type.contains("gpu") || type == "g3d" -> gpu
+                        type == "ddr" || type.startsWith("ddr-") -> ddr
+                        type == "shell_back" || type == "shell_front" || type == "shell_frame" -> skin
                         else -> return@forEach
                     }
                     if (NOT_A_SENSOR.any { type.contains(it) }) {
@@ -356,6 +425,8 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
         if (kgslC != null) gpuFiles.add(kgsl)
         cpuTempZones = cpuFiles
         gpuTempZones = gpuFiles
+        ddrTempZones = ddr.map { it.file }
+        skinTempZones = skin.map { it.file }
         fun names(list: ArrayList<Zone>, kept: List<File>) =
             list.filter { kept.contains(it.file) }.joinToString(", ") { "${it.type} ${fmt(it.c)}" }.ifEmpty { "none" }
         MachlatorJni.nativeLogLine(
@@ -464,6 +535,30 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
         }
     }
 
+    /** What the left dock shows on top of the HUD's temperatures: DDR, the phone's shell, battery power, the clock caps. */
+    private fun readDockSensors(battery: Intent?, pm: PowerManager, cpu: Double?, gpu: Double?, batt: Double?, pct: Int, plugged: Boolean) {
+        val voltMv = battery?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1) ?: -1
+        val bm = getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+        val rawCur = bm?.getLongProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW) ?: Long.MIN_VALUE
+        val watts: Double? = if (voltMv > 0 && rawCur != Long.MIN_VALUE && rawCur != 0L) {
+            // Microamperes by the documentation; some phones give milliamperes.
+            val absCur = kotlin.math.abs(rawCur)
+            val ma = if (absCur > 25_000L) absCur / 1000.0 else absCur.toDouble()
+            ((ma * voltMv) / 1_000_000.0).takeIf { it in 0.2..60.0 }
+        } else null
+        lastCpuTempC = cpu?.toFloat() ?: Float.NaN
+        lastGpuTempC = gpu?.toFloat() ?: Float.NaN
+        lastDdrTempC = maxTempC(ddrTempZones)?.toFloat() ?: Float.NaN
+        lastSkinTempC = maxTempC(skinTempZones)?.toFloat() ?: Float.NaN
+        lastBatTempC = batt?.toFloat() ?: Float.NaN
+        lastBatLevel = pct
+        lastBatCharging = plugged
+        lastBatWatts = watts?.toFloat() ?: Float.NaN
+        lastBatVolts = if (voltMv > 1000) voltMv / 1000f else if (voltMv in 1..19) voltMv.toFloat() else Float.NaN
+        runCatching { pm.getThermalHeadroom(10) }.getOrNull()?.let { if (!it.isNaN()) lastThermalHeadroom = it }
+        readCpuClusters()
+    }
+
     /**
      * CPU / GPU / battery temperatures for the detailed HUD. The system thermal status is not shown; it goes to the
      * log when it changes.
@@ -491,6 +586,7 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         val saver = pm.isPowerSaveMode
         if (pct in 0..15 && !plugged) parts += tr("charge", "заряд", "заряд") to hud.colored("$pct%", Ui.DANGER)
+        if (AspectFrameView.isRightDocked(live.sideBarMode)) readDockSensors(battery, pm, cpu, gpu, batt, pct, plugged)
         val tempsText = hud.line(*parts.toTypedArray())
         runOnUiThread { hud.temps.text = tempsText }
         val batteryKey = "${when { pct < 0 -> -1; pct <= 5 -> 5; pct <= 10 -> 10; pct <= 15 -> 15; pct <= 20 -> 20; else -> 100 }}" +
@@ -568,8 +664,10 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
         val now = SystemClock.elapsedRealtime()
         val cpuMs = Process.getElapsedCpuTime()
         val dtMs = now - lastLoadWallMs
-        // The busiest thread: read only while the detailed HUD shows it (a hundred-odd small files a second).
-        val topThreadPct = if (hud.detailed) busiestThreadPct(now) else { threadTicksMs = 0L; -1 }
+        // The busiest thread: read only while the detailed HUD or the Right + Stats dock shows it (a hundred-odd small
+        // files a second).
+        val dock = AspectFrameView.isRightDocked(live.sideBarMode)
+        val topThreadPct = if (hud.detailed || live.sideBarMode == LiveSettings.SIDE_BARS_RIGHT_STATS) busiestThreadPct(now) else { threadTicksMs = 0L; -1 }
         if (lastLoadWallMs != 0L && dtMs > 0) {
             // Apps cannot read /proc/stat since Android 8: CPU is this process's load (all its threads' CPU time,
             // CLOCK_PROCESS_CPUTIME_ID) over the cores it may run on: all of them, or the ones left by the "CPU cores
@@ -587,6 +685,16 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
             activityManager.getMemoryInfo(memInfo)
             val usedB = memInfo.totalMem - memInfo.availMem
             val gb = 1024.0 * 1024.0 * 1024.0
+            val rss = if (hud.detailed || dock) readProcessRss() else 0L
+            if (dock) {
+                lastCpuLoadPct = cpuPct.toInt()
+                lastTopThreadPct = topThreadPct
+                lastGpuLoadPct = gpuPct.toInt()
+                lastRssBytes = rss
+                lastMemTotalBytes = memInfo.totalMem
+                lastMemAvailBytes = memInfo.availMem
+                lastMemLow = memInfo.lowMemory
+            }
             // The row is built only while it is on screen; the counters below stay current either way.
             if (hud.detailed) {
                 val loadText = hud.line(
@@ -596,7 +704,7 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
                     tr("thread", "поток", "потік") to (if (topThreadPct >= 0) "$topThreadPct%" else "—"),
                     "GPU" to "$gpuPct%",
                     tr("RAM", "ОЗУ", "ОЗП") to String.format(Locale.US, tr("%.1f / %.1f GB", "%.1f / %.1f ГБ", "%.1f / %.1f ГБ"), usedB / gb, memInfo.totalMem / gb),
-                    tr("game", "игра", "гра") to String.format(Locale.US, tr("%.1f GB", "%.1f ГБ", "%.1f ГБ"), readProcessRss() / gb),
+                    tr("game", "игра", "гра") to String.format(Locale.US, tr("%.1f GB", "%.1f ГБ", "%.1f ГБ"), rss / gb),
                 )
                 runOnUiThread { hud.load.text = loadText }
             }
@@ -867,12 +975,61 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
                 fsrHint != FsrFgHint.NO_VECTORS_LSFG) "FSR" else "LSFG"
             val fgStr = if (fgRate > 0.5) String.format(Locale.US, tr("%.1f with $fgName", "%.1f с $fgName", "%.1f с $fgName"), fpsX10 / 10.0 + fgRate) else ""
             val mode = hudMode
-            // Temperatures (every 2 s) also when the HUD is off: their thermal-status log line keeps working.
+            // Temperatures (every 2 s, every 1 s for the Right + Stats dock) also when the HUD is off: their thermal-status log line keeps working.
             // The sensors and /proc are read on a thread of their own (up to 0.3.7 here: hundreds of small files on the
             // thread that draws the controls and takes the touches).
-            if (tick % 8 == 0) onSensorThread { updateTemps() }
+            if (tick % (if (live.sideBarMode == LiveSettings.SIDE_BARS_RIGHT_STATS) 4 else 8) == 0) onSensorThread { updateTemps() }
             // Frame count and draws per second are in the log ("Present frame" lines), not on screen.
             if (mode != LiveSettings.HUD_OFF) hud.setFps(fpsStr, msStr, fgStr)
+            if (::aspectFrameView.isInitialized && AspectFrameView.isRightDocked(live.sideBarMode) && tick % 2 == 0) {
+                val rawFps = fpsX10 / 10f
+                val fgOn = fgRate > 0.5
+                val dispFps = if (fgOn) (rawFps + fgRate.toFloat()) else rawFps
+                val frameMs = if (fpsX10 > 0) (10_000.0 / fpsX10).toFloat() else 0f
+                val caps = lastCpuCapGHz
+                val maxs = lastCpuMaxGHz
+                val mainRatio = if (caps.isNotEmpty() && maxs.isNotEmpty() && maxs[0] > 0.1f) caps[0] / maxs[0] else Float.NaN
+                val thLevel = when {
+                    lastThermalStatus >= PowerManager.THERMAL_STATUS_MODERATE ||
+                        (!lastThermalHeadroom.isNaN() && lastThermalHeadroom >= 1.0f) ||
+                        (!mainRatio.isNaN() && mainRatio < 0.65f) -> 2
+                    lastThermalStatus >= PowerManager.THERMAL_STATUS_LIGHT ||
+                        (!lastThermalHeadroom.isNaN() && lastThermalHeadroom >= 0.85f) ||
+                        (!mainRatio.isNaN() && mainRatio < 0.85f) -> 1
+                    lastThermalStatus >= 0 || !lastThermalHeadroom.isNaN() || !mainRatio.isNaN() -> 0
+                    else -> -1
+                }
+                aspectFrameView.updateStats(
+                    AspectFrameView.TelemetrySnapshot(
+                        fresh = fpsX10 > 0 || frames > 0,
+                        fps = rawFps,
+                        dispFps = dispFps,
+                        frameMs = frameMs,
+                        fgActive = fgOn,
+                        fgName = fgName,
+                        gpuLoadPct = lastGpuLoadPct,
+                        cpuLoadPct = lastCpuLoadPct,
+                        topThreadPct = lastTopThreadPct,
+                        cpuTempC = lastCpuTempC,
+                        gpuTempC = lastGpuTempC,
+                        ddrTempC = lastDdrTempC,
+                        skinTempC = lastSkinTempC,
+                        batTempC = lastBatTempC,
+                        batLevel = lastBatLevel,
+                        charging = lastBatCharging,
+                        batWatts = lastBatWatts,
+                        batVolts = lastBatVolts,
+                        rssBytes = lastRssBytes,
+                        memTotalBytes = lastMemTotalBytes,
+                        memAvailBytes = lastMemAvailBytes,
+                        memLow = lastMemLow,
+                        throttleLevel = thLevel,
+                        cpuCapGHz = caps,
+                        cpuMaxGHz = maxs,
+                        driverName = overlayFacts.driver,
+                    ),
+                )
+            }
             showShaderStubs(perfStats[5])
             updateStartupNote(frames)
             updatePreferredDisplayMode()
@@ -1129,14 +1286,55 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
         // chosen (a game that runs no MetalFX upscaler) it has the screen's own size and the runtime enlarges the frame.
         applySurfaceSize()
         surfaceView.holder.addCallback(this)
+        val pictureGravity = if (!psoWarmupOnly && AspectFrameView.isRightDocked(live.sideBarMode))
+            (Gravity.END or Gravity.CENTER_VERTICAL) else Gravity.CENTER
         root.addView(
             surfaceView,
             FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT,
-                Gravity.CENTER,
+                pictureGravity,
             ),
         )
+
+        // Side-bar frame view around the fitted picture (Black bars / Game pattern / Right + Guide / Right + Stats).
+        aspectFrameView = AspectFrameView(this)
+        aspectFrameView.setGameBranding(
+            GameLibrary.current?.name ?: "Machlator",
+            GameLibrary.current?.let { GameIcons.get(this, it.id) },
+        )
+        aspectFrameView.setActions(object : AspectFrameView.Actions {
+            override fun openSettings() = this@GameActivity.openSettings()
+            override fun togglePause() {
+                manualPaused = !manualPaused
+                applyGameFocus()
+                aspectFrameView.refreshState()
+            }
+            override fun toggleClean() {
+                cleanHud = !cleanHud
+                applyHudMode()
+                aspectFrameView.refreshState()
+            }
+            override fun cycleMode() {
+                val next = (live.sideBarMode + 1) % AspectFrameView.MODE_COUNT
+                live.sideBarMode = next
+                live.save(this@GameActivity)
+                applySideBarMode(next)
+                Toast.makeText(this@GameActivity, LiveSettings.SIDE_BARS_LABELS[next], Toast.LENGTH_SHORT).show()
+            }
+            override fun isPaused(): Boolean = manualPaused
+            override fun isClean(): Boolean = cleanHud
+        })
+        aspectFrameView.setMode(if (psoWarmupOnly) AspectFrameView.MODE_BLACK else live.sideBarMode)
+        root.addView(
+            aspectFrameView,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT),
+        )
+        surfaceView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> syncAspectFrameRect() }
+        root.setOnApplyWindowInsetsListener { v, insets ->
+            aspectFrameView.setSafeInsetLeft((insets.displayCutout?.safeInsetLeft ?: 0).toFloat())
+            v.onApplyWindowInsets(insets)
+        }
 
         // The HUD: one small card (GameHud) under the controls, so it never takes a touch. Its place, opacity and size
         // are the player's (applyHudMode).
@@ -1241,6 +1439,7 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
             live,
             overlayFacts,
             onAspect = { mode -> applyAspect(mode) },
+            onSideBars = { mode -> applySideBarMode(mode) },
             controls = { controls },
             onPadChanged = { applyPadSettings() },
             onEditLayout = { startLayoutEditor() },
@@ -1289,6 +1488,11 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
     }
 
     private lateinit var surfaceView: AspectSurfaceView
+    private lateinit var aspectFrameView: AspectFrameView
+    private var manualPaused = false   // the dock's Pause: the game loses its focus, as with the panel's pause
+    private var cleanHud = false
+    private var dockTouchActive = false
+    private var dockShown = false
     private lateinit var textInput: GameTextInput
     private lateinit var overlayFacts: OverlayFacts
     private lateinit var recorder: GameRecorder
@@ -1325,7 +1529,53 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
         overlayFacts.renderWidth = gameWidth
         applySurfaceSize()
         MachlatorJni.nativeSetDisplaySize(gameWidth, gameHeight)
+        surfaceView.post { syncAspectFrameRect() }
     }
+
+    /** Switches the side-bar frame mode live (Black / Game pattern / Right + Guide / Right + Stats). */
+    private fun applySideBarMode(mode: Int) {
+        if (!::aspectFrameView.isInitialized || !::surfaceView.isInitialized) return
+        val cm = if (psoWarmupOnly) AspectFrameView.MODE_BLACK else AspectFrameView.clampMode(mode)
+        aspectFrameView.setMode(cm)
+        val lp = surfaceView.layoutParams as? FrameLayout.LayoutParams
+        val wantGravity = if (AspectFrameView.isRightDocked(cm)) (Gravity.END or Gravity.CENTER_VERTICAL) else Gravity.CENTER
+        if (lp != null && lp.gravity != wantGravity) {
+            lp.gravity = wantGravity
+            surfaceView.layoutParams = lp
+            surfaceView.requestLayout()
+        }
+        aspectFrameView.refreshState()
+        applyHudMode()
+        surfaceView.post { syncAspectFrameRect() }
+        if (AspectFrameView.isRightDocked(cm)) onSensorThread { updateTemps() }
+    }
+
+    private fun syncAspectFrameRect() {
+        if (!::aspectFrameView.isInitialized || !::surfaceView.isInitialized) return
+        if (surfaceView.width <= 0 || surfaceView.height <= 0) return
+        aspectFrameView.setPictureRect(surfaceView.x, surfaceView.y, surfaceView.width.toFloat(), surfaceView.height.toFloat())
+        // Only on a change: the HUD's new place asks for a layout, which ends up here again.
+        val shown = aspectFrameView.hasDock()
+        if (shown != dockShown && ::hud.isInitialized) {
+            dockShown = shown
+            applyHudMode()
+        } else updateHudDockMargin()
+    }
+
+    /** Keeps the floating HUD card clear of the merged left dock when Right + Guide is active. */
+    private fun updateHudDockMargin() {
+        if (!::hud.isInitialized || !::surfaceView.isInitialized || psoWarmupOnly) return
+        val lp = hud.root.layoutParams as? FrameLayout.LayoutParams ?: return
+        val leftSidePos = live.hudPos == GameHud.POS_TOP_LEFT || live.hudPos == GameHud.POS_BOTTOM_LEFT
+        val baseLeft = (14f * resources.displayMetrics.density).toInt()
+        val dockOffset = if (AspectFrameView.isRightDocked(live.sideBarMode) && leftSidePos) surfaceView.x.toInt().coerceAtLeast(0) else 0
+        val wantLeft = baseLeft + dockOffset
+        if (lp.leftMargin != wantLeft) {
+            lp.leftMargin = wantLeft
+            hud.root.layoutParams = lp
+        }
+    }
+
 
     /** The spatial upscaler that runs: the player's choice, for a game that runs no MetalFX upscaler of its own. */
     private fun spatialUpscalerInUse(): Int = if (psoWarmupOnly || mfxRan) LiveSettings.SPATIAL_OFF else live.spatialUpscaler
@@ -1391,7 +1641,12 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
     private fun applyHudMode() {
         // The warm-up run shows the log: its card is wide and stays at the top left.
         if (psoWarmupOnly) hud.apply(hudMode, GameHud.POS_TOP_LEFT, 100, 100)
-        else hud.apply(hudMode, live.hudPos, live.hudOpacity, live.hudScale, live.hudPipelines)
+        else {
+            // The Right + Stats dock shows the same readings; a picture that leaves no room for the dock keeps the HUD.
+            val hide = cleanHud || (live.sideBarMode == LiveSettings.SIDE_BARS_RIGHT_STATS && dockShown)
+            hud.apply(if (hide) LiveSettings.HUD_OFF else hudMode, live.hudPos, live.hudOpacity, live.hudScale, live.hudPipelines)
+            updateHudDockMargin()
+        }
     }
 
     private lateinit var gyroAim: GyroAim
@@ -1514,6 +1769,24 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (::aspectFrameView.isInitialized && ::controlsView.isInitialized && gameTakesInput() && !controlsView.editing) {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    if (aspectFrameView.isGuideButton(ev.x, ev.y)) {
+                        dockTouchActive = true
+                        aspectFrameView.handleGuideTap(ev.x, ev.y)
+                        return true
+                    }
+                }
+                MotionEvent.ACTION_MOVE -> if (dockTouchActive) return true
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (dockTouchActive) {
+                    dockTouchActive = false
+                    return true
+                }
+            }
+        } else if (dockTouchActive && (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL)) {
+            dockTouchActive = false
+        }
         if (::keyMouse.isInitialized && !quitting) {
             if (keyMouse.onPointer(ev)) return true
             if (gameTakesInput()) {
@@ -1901,7 +2174,8 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
      */
     private fun applyGameFocus() {
         if (!launched) return
-        val paused = ::settingsPanel.isInitialized && settingsPanel.isShown && live.overlay.pauseOnOpen && !psoWarmupOnly
+        val paused = !psoWarmupOnly &&
+            (manualPaused || (::settingsPanel.isInitialized && settingsPanel.isShown && live.overlay.pauseOnOpen))
         val focused = resumed && !paused
         if (focusSent == focused) return
         focusSent = focused

@@ -44,7 +44,7 @@ internal object PicturePage {
     val builders: Map<String, OverlayBuilder> = mapOf(
         "upscaler" to ::upscaler, "frame_gen" to ::frameGen, "game_fg" to ::gameFg, "fps_limit" to ::fpsLimit,
         "screen_rate" to ::screenRate,
-        "widescreen" to ::widescreen, "hdr" to ::hdr)
+        "widescreen" to ::widescreen, "side_bars" to ::sideBars, "hdr" to ::hdr)
 
     /**
      * HDR output (user, 2026-12-12): off by default, switched here while the game runs. Off sends the swapchain back to
@@ -438,6 +438,20 @@ internal object PicturePage {
             live.fullScreenStretch = i == 1
             MachlatorJni.nativeSetScreenFill(ScreenShape.fill(live.aspectMode, live.fullScreenStretch))
             h.save()
+        }
+    }
+
+    @Suppress("UNUSED_PARAMETER")
+    private fun sideBars(h: OverlayHost, item: OverlayItem) {
+        val live = h.live
+        h.selectRow(tr("Side bars", "Боковые полосы", "Бічні смуги"),
+            tr("Applies when the aspect ratio leaves side bars (e.g. 16:9). Right + Guide puts quick shortcuts on the left; Right + Stats shows a live FPS, thermal, clock and battery dashboard.",
+                "Работает, когда соотношение оставляет боковые полосы (например, 16:9). «Справа + Гид» — быстрые кнопки слева; «Справа + Статы» — живая панель FPS, температур, частот и батареи.",
+                "Працює, коли співвідношення залишає бічні смуги (наприклад, 16:9). «Праворуч + Гід» — швидкі кнопки ліворуч; «Праворуч + Стати» — жива панель FPS, температур, частот і батареї."),
+            LiveSettings.SIDE_BARS_LABELS, live.sideBarMode.coerceIn(0, 3)) { i ->
+            live.sideBarMode = i
+            h.save()
+            h.onSideBars(i)
         }
     }
 }

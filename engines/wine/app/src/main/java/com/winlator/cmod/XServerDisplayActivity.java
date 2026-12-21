@@ -97,6 +97,7 @@ import com.winlator.cmod.math.Mathf;
 import com.winlator.cmod.math.XForm;
 import com.winlator.cmod.midi.MidiHandler;
 import com.winlator.cmod.midi.MidiManager;
+import com.winlator.cmod.widget.AspectFrameView;
 import com.winlator.cmod.widget.FrameRating;
 import com.winlator.cmod.widget.SeekBar;
 import com.winlator.cmod.widget.WinlatorHUD;
@@ -160,6 +161,8 @@ public class XServerDisplayActivity extends AppCompatActivity {
     public static String NOTIFICATION_CHANNEL_ID = "Winlator";
     public static int NOTIFICATION_ID = -1;
     private XServerRendererView xServerView;
+    private AspectFrameView aspectFrameView;
+    private int aspectFrameMode = AspectFrameView.MODE_BLACK;
     private InputControlsView inputControlsView;
     private TouchpadView touchpadView;
     private XEnvironment environment;
@@ -640,16 +643,19 @@ public class XServerDisplayActivity extends AppCompatActivity {
                 }
 
                 if (frameRatingWindowId == window.id) {
+                    if (aspectFrameView != null) aspectFrameView.recordFrame();
                     if (classicHud != null) classicHud.update();
                     if (modernHud != null) modernHud.onFrame();
                 } else if (frameRatingWindowId == -1 && lastRendererName != null
                         && window.isApplicationWindow()
                         && ((modernHud != null && modernHud.isUserEnabled())
-                         || (classicHud != null && classicHud.getVisibility() == View.VISIBLE))) {
+                         || (classicHud != null && classicHud.getVisibility() == View.VISIBLE)
+                         || (aspectFrameView != null && AspectFrameView.isRightDocked(aspectFrameMode)))) {
 
                     frameRatingWindowId = window.id;
                     activeRendererWindowId = window.id;
                     if (xServerView != null) xServerView.setFpsWindowId(window.id);
+                    if (aspectFrameView != null) aspectFrameView.recordFrame();
                     if (classicHud != null) classicHud.update();
                     if (modernHud != null) modernHud.onFrame();
                 }
@@ -888,6 +894,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
             }
             if (xServerView != null) xServerView.onResume();
         }
+        if (aspectFrameView != null) aspectFrameView.onActivityResume();
         startTime = System.currentTimeMillis();
         handler.removeCallbacks(savePlaytimeRunnable);
         handler.postDelayed(savePlaytimeRunnable, SAVE_INTERVAL_MS);
@@ -896,6 +903,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
     @Override
     public void onPause() {
         if (taskManagerSidebar != null) taskManagerSidebar.stop();
+        if (aspectFrameView != null) aspectFrameView.onActivityPause();
         super.onPause();
 
         if (!isInPictureInPictureMode()) {
@@ -1575,6 +1583,67 @@ public class XServerDisplayActivity extends AppCompatActivity {
 
         rootView.addView(xServerView);
 
+        aspectFrameView = new AspectFrameView(this);
+        aspectFrameView.setVisibility(View.GONE);
+        rootView.addView(aspectFrameView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        xServerView.setFrameListener(() -> {
+            if (aspectFrameView != null) aspectFrameView.recordFrame();
+        });
+        if (xServerView instanceof com.winlator.cmod.widget.NativeX11View) {
+            ((com.winlator.cmod.widget.NativeX11View) xServerView).setFrameBatchListener(count -> {
+                if (aspectFrameView != null) aspectFrameView.recordFrames(count);
+            });
+        }
+        if (xServerView instanceof VulkanRendererControls) {
+            aspectFrameView.setFrameGenerationSource((VulkanRendererControls) xServerView);
+        }
+
+        aspectFrameView.setActions(new AspectFrameView.Actions() {
+            @Override public void openMenu() {
+                if (drawerLayout != null) drawerLayout.openDrawer(GravityCompat.START);
+            }
+            @Override public void togglePause() {
+                View btPause = findViewById(R.id.BTItemPause);
+                if (btPause != null) btPause.performClick();
+                if (aspectFrameView != null) aspectFrameView.refreshState();
+            }
+            @Override public void toggleControls() {
+                if (inputControlsView == null) return;
+                if (inputControlsView.getVisibility() == View.VISIBLE) {
+                    hideInputControls();
+                } else {
+                    ControlsProfile cur = inputControlsView.getProfile();
+                    if (cur == null && inputControlsManager != null) {
+                        java.util.ArrayList<ControlsProfile> list = inputControlsManager.getProfiles();
+                        if (list != null && !list.isEmpty()) cur = list.get(0);
+                    }
+                    if (cur != null) showInputControls(cur);
+                    else if (drawerLayout != null) drawerLayout.openDrawer(GravityCompat.START);
+                }
+                if (aspectFrameView != null) aspectFrameView.refreshState();
+            }
+            @Override public void cycleMode() {
+                setAspectFrameMode((getAspectFrameMode() + 1) % AspectFrameView.MODE_COUNT);
+                if (modernSidebar != null) modernSidebar.onRuntimeStatusChanged();
+            }
+            @Override public boolean isPaused() { return isPaused; }
+            @Override public boolean isControlsVisible() {
+                return inputControlsView != null && inputControlsView.getVisibility() == View.VISIBLE;
+            }
+            @Override public String rendererLabel() {
+                return lastRendererName != null && !lastRendererName.isEmpty()
+                        ? lastRendererName : getHudGraphicsFallback();
+            }
+        });
+
+        rootView.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or2, ob) -> {
+            if ((r - l) != (or2 - ol) || (b - t) != (ob - ot)) {
+                updateAspectFrameLayout();
+            }
+        });
+
         globalCursorSpeed = preferences.getFloat("cursor_speed", 1.0f);
         touchpadView = new TouchpadView(this, xServer, timeoutHandler, hideControlsRunnable);
         touchpadView.setSensitivity(globalCursorSpeed);
@@ -1593,6 +1662,14 @@ public class XServerDisplayActivity extends AppCompatActivity {
         } : null);
         touchpadView.setFocusable(true);
         touchpadView.setFocusableInTouchMode(true);
+        touchpadView.setDockTapHandler(new TouchpadView.DockTapHandler() {
+            @Override public boolean isTarget(float x, float y) {
+                return aspectFrameView != null && aspectFrameView.isDockButton(x, y);
+            }
+            @Override public boolean onTap(float x, float y) {
+                return aspectFrameView != null && aspectFrameView.handleDockTap(x, y);
+            }
+        });
         rootView.addView(touchpadView);
         touchpadView.requestFocus();
 
@@ -1645,6 +1722,13 @@ public class XServerDisplayActivity extends AppCompatActivity {
 
             renderer.toggleFullscreen();
             touchpadView.toggleFullscreen();
+        }
+
+        int savedAspect = loadSavedAspectFrameMode();
+        if (savedAspect != AspectFrameView.MODE_BLACK && !shouldStretch) {
+            aspectFrameMode = savedAspect;
+            aspectFrameView.setMode(aspectFrameMode);
+            rootView.post(this::updateAspectFrameLayout);
         }
 
         if (shortcut != null) {
@@ -1739,6 +1823,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
                     if (pauseIcon != null) pauseIcon.setImageResource(R.drawable.icon_play);
                 }
                 isPaused = !isPaused;
+                if (aspectFrameView != null) aspectFrameView.refreshState();
                 drawerLayout.closeDrawers();
             });
         }
@@ -1976,8 +2061,91 @@ public class XServerDisplayActivity extends AppCompatActivity {
         if (fullscreenChanged) xServerView.toggleFullscreen();
         if ((fullscreenChanged || wasInteger != newInteger) && touchpadView != null)
             touchpadView.toggleFullscreen();
+        if (fullscreen && aspectFrameMode != AspectFrameView.MODE_BLACK) {
+            setAspectFrameModeInternal(AspectFrameView.MODE_BLACK, true);
+        } else {
+            updateAspectFrameLayout();
+        }
         View softButton = findViewById(R.id.BTItemSoftStretch);
         if (softButton != null) softButton.setSelected(newSoft);
+    }
+
+    private int loadSavedAspectFrameMode() {
+        String raw = null;
+        if (shortcut != null) raw = shortcut.getExtra("aspectFrameMode", null);
+        if ((raw == null || raw.isEmpty()) && container != null) raw = container.getExtra("aspectFrameMode", null);
+        if (raw != null && !raw.isEmpty()) {
+            try { return AspectFrameView.clampMode(Integer.parseInt(raw)); }
+            catch (NumberFormatException ignored) {}
+        }
+        return preferences != null
+                ? AspectFrameView.clampMode(preferences.getInt("aspect_frame_mode", AspectFrameView.MODE_BLACK))
+                : AspectFrameView.MODE_BLACK;
+    }
+
+    public int getAspectFrameMode() {
+        return aspectFrameMode;
+    }
+
+    public void setAspectFrameMode(int mode) {
+        int clamped = AspectFrameView.clampMode(mode);
+        if (clamped != AspectFrameView.MODE_BLACK && xServerView != null && xServerView.isFullscreen()) {
+            setSidebarDisplayMode(0); // Fit so pillarbox space is available for pattern / left dock
+        }
+        setAspectFrameModeInternal(clamped, true);
+    }
+
+    private void setAspectFrameModeInternal(int mode, boolean persist) {
+        int clamped = AspectFrameView.clampMode(mode);
+        aspectFrameMode = clamped;
+        if (persist) {
+            if (preferences != null) {
+                preferences.edit().putInt("aspect_frame_mode", clamped).apply();
+            }
+            if (shortcut != null) {
+                shortcut.putExtra("aspectFrameMode", String.valueOf(clamped));
+                shortcut.saveData();
+            } else if (container != null) {
+                container.putExtra("aspectFrameMode", String.valueOf(clamped));
+                container.saveData();
+            }
+        }
+        if (aspectFrameView != null) {
+            aspectFrameView.setMode(clamped);
+            aspectFrameView.refreshState();
+        }
+        updateAspectFrameLayout();
+    }
+
+    private void updateAspectFrameLayout() {
+        FrameLayout rootView = findViewById(R.id.FLXServerDisplay);
+        if (rootView == null || xServerView == null || xServer == null || xServer.screenInfo == null) return;
+        int outerW = rootView.getWidth();
+        int outerH = rootView.getHeight();
+        int innerW = xServer.screenInfo.width;
+        int innerH = xServer.screenInfo.height;
+        if (outerW <= 0 || outerH <= 0 || innerW <= 0 || innerH <= 0) return;
+
+        boolean stretched = xServerView.isFullscreen();
+        if (stretched) {
+            xServerView.setTranslationX(0f);
+            if (touchpadView != null) touchpadView.setDockShiftX(0);
+            if (aspectFrameView != null) aspectFrameView.setPictureRect(0f, 0f, outerW, outerH);
+            return;
+        }
+
+        com.winlator.cmod.renderer.ViewTransformation vt = new com.winlator.cmod.renderer.ViewTransformation();
+        vt.update(outerW, outerH, innerW, innerH, xServerView.isIntegerScaling());
+
+        int shiftX = 0;
+        if (AspectFrameView.isRightDocked(aspectFrameMode) && vt.viewWidth < outerW) {
+            shiftX = Math.max(0, (outerW - vt.viewWidth) - vt.viewOffsetX);
+        }
+        xServerView.setTranslationX(shiftX);
+        if (touchpadView != null) touchpadView.setDockShiftX(shiftX);
+        if (aspectFrameView != null) {
+            aspectFrameView.setPictureRect(vt.viewOffsetX + shiftX, vt.viewOffsetY, vt.viewWidth, vt.viewHeight);
+        }
     }
 
     private int activeSidebarItemId = R.id.BTItemFPS;

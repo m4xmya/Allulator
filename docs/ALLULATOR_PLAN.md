@@ -320,6 +320,10 @@ Rules for every patch:
     - CI builds the release type too, fails on a native library name that is in the APK twice, and uploads `allulator-test-apk`.
     - What to try and what to send back: `docs/DEVICE_CHECK_1.md`.
 
+- **P16b Side-bar frames.** The black bars / pattern / right + guide / right + stats modes of the owner's own standalone builds, in all three engines (`AspectFrameView` in each `engines/<engine>/allulator`).
+  - nx's art and words are Elden Ring's, whatever the game. mac's take the game's name and icon.
+  - Still to see on the phone: the look, the dock's buttons and the sensors.
+
 ### Phase D: the unified core
 - **P17 `:core` API + `LibraryIndex`.** Merged list sorted by last played and cached, with unit tests.
 - **P18 Bridges, read-only.**

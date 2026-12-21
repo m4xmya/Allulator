@@ -695,6 +695,20 @@
         <item>맞춤(비율 유지)</item>
         <item>화면에 맞게 늘이기</item>
     </string-array>
+    <string-array name="arr_aspect_frame">
+        <item>검은 띠 (가운데)</item>
+        <item>Elden 무늬 (가운데)</item>
+        <item>오른쪽 + 안내 (왼쪽 패널)</item>
+        <item>오른쪽 + 통계 (실시간 수치)</item>
+    </string-array>
+    <string-array name="arr_aspect_frame_short">
+        <item>검은 띠</item>
+        <item>Elden 무늬</item>
+        <item>오른쪽 + 안내</item>
+        <item>오른쪽 + 통계</item>
+    </string-array>
+    <string name="game_aspect_frame">양옆 띠</string>
+    <string name="game_aspect_frame_note">검은 띠는 화면을 가운데에 두고 검은 띠를 유지합니다. 무늬는 Elden Ring 장식으로 게임을 감쌉니다. 오른쪽 + 안내는 왼쪽에 대화형 안내를 표시하고, 오른쪽 + 통계는 왼쪽 패널에 FPS, GPU, CPU, 온도를 실시간으로 표시합니다.</string>
     <string-array name="arr_touch_mode">
         <item>자동</item>
         <item>켬</item>

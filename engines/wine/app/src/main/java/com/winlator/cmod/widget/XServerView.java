@@ -198,6 +198,7 @@ public class XServerView extends XServerRendererView implements SurfaceHolder.Ca
 
     private void reportFrame(int windowId) {
         if (windowId != fpsWindowId) return;
+        notifyFrameRendered();
         if (hudRef != null) hudRef.onFrame();
         if (classicHudRef != null) classicHudRef.update();
     }

@@ -68,6 +68,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     private String gpuLabel, driverLabel;
     private static Boolean overlayEnv;   // DM_OVERLAY in env.txt: overrides the setting for this run (static: a screen created again keeps it)
     private TouchControls controls;
+    private AspectFrameView aspectFrameView;
     private SidePanel panel;
     private View handle;   // the panel's strip along the right edge (clean mode hides it too; Back still opens the menu, and the panel from it)
     private final HashSet<Integer> pads = new HashSet<>();   // the gamepads with a player: the on-screen controls hide while there is one
@@ -128,6 +129,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         SurfaceView surface = new SurfaceView(this);
         surface.getHolder().addCallback(this);
         root.addView(surface);
+        aspectFrameView = new AspectFrameView(this);
+        root.addView(aspectFrameView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         // The log's last lines (tail()): bottom left, one block only as high as its text, so it stays clear of the build tag above
         overlay = overlayText(Gravity.BOTTOM | Gravity.START, 1f);
         root.addView(overlay, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.START));
@@ -157,6 +160,22 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         });
         root.addView(panel, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         controls.openSettings = panel::open;
+        aspectFrameView.setActions(new AspectFrameView.Actions() {
+            @Override public void openSettings() { if (panel != null) panel.open(); }
+            @Override public void togglePause() { if (paused) unpause(); else pause(); }
+            @Override public void toggleClean() { clean(!clean); }
+            @Override public void cycleMode() { aspectFrame((Prefs.aspectFrame(GameActivity.this, titleId()) + 1) % AspectFrameView.MODE_COUNT); }
+            @Override public boolean isPaused() { return paused; }
+            @Override public boolean isClean() { return clean; }
+        });
+        controls.setPictureRectListener((x, y, w, h) -> { if (aspectFrameView != null) aspectFrameView.setPictureRect(x, y, w, h); });
+        controls.setGuideTapHandler(new TouchControls.GuideTapHandler() {
+            @Override public boolean isTarget(float x, float y) { return aspectFrameView != null && aspectFrameView.isGuideButton(x, y); }
+            @Override public boolean onTap(float x, float y) { return aspectFrameView != null && aspectFrameView.handleGuideTap(x, y); }
+        });
+        int initFrame = Prefs.aspectFrame(this, id);
+        aspectFrameView.setMode(initFrame);
+        controls.setAspectFrame(initFrame);
         combo = new PadPanel.Combo(Prefs.panelPad(this, id));   // Settings › Controller: in-game panel
         panel.padButtons(PadPanel.confirmBack(Prefs.padMap(this, id), Prefs.xboxButtons(this, id) == 2 ? 2 : 0));   // the game's own A and B, as the host maps them from this start
         panel.onOpen = this::releaseGameInput;
@@ -292,6 +311,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (tag != null) tag.setVisibility(buildVersionOn() ? View.VISIBLE : View.GONE);
         if (overlay != null) overlay.setVisibility(logOverlayVisible() ? View.VISIBLE : View.GONE);
         if (controls != null) controls.setClean(hidden);
+        if (aspectFrameView != null) aspectFrameView.refreshState();
         updateHandle(controls == null || controls.normalVisible());
     }
 
@@ -417,7 +437,10 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
 
     void refreshHud() {
         boolean on = overlayOn();
-        Sundial.Reading reading = on ? stats.tick(gpuLabel,driverLabel) : null;
+        // A left dock (AspectFrameView) shows these readings itself: the movable HUD would cover it
+        boolean dock = aspectFrameView != null && aspectFrameView.hasDock();
+        if (dock) aspectFrameView.updateStats(stats.snapshot(gpuLabel,driverLabel));
+        Sundial.Reading reading = on && !dock ? stats.tick(gpuLabel,driverLabel) : null;
         boolean showTag = buildVersionOn();
         hud.update(reading,showTag);
         boolean host = tagBlock.host(showTag ? tag.getText() : null) & fpsBlock.host(reading);
@@ -951,8 +974,12 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
                 if (kv.startsWith("DM_TEST_CRASH=")) testCrash = kv.substring(14).trim();
             }
             runCtl = ctl == null || ctl.isEmpty() ? null : ctl;
+            int fm = Prefs.aspectFrame(this, id);
+            if (fm != AspectFrameView.MODE_BLACK && stretch) stretch = false;
             controls.setAspect(picAspect);
             controls.setPicture(runStretch = stretch, runPictureSize = picSize);
+            if (aspectFrameView != null) aspectFrameView.setMode(fm);
+            controls.setAspectFrame(fm);
             String[] args = {"nxhost", packDir.getPath()};
             int r = Native.start(args, env.toArray(new String[0]), log.getPath(), files.getPath());
             if (r != 0) throw new IOException("the host did not start (" + r + (r == -1 ? ": a start was already tried in this process" : "") + ")");
@@ -1050,6 +1077,19 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (stretch != runStretch || sz != runPictureSize) Native.note("picture: " + (stretch ? "stretched" : "fitted") + " at " + sz + " % (the in-game panel)");
         runStretch = stretch; runPictureSize = sz;
         controls.setPicture(stretch, sz);
+    }
+
+    /** Side-bar frame mode (AspectFrameView): 0 Black bars, 1 Elden pattern, 2 Right + Guide, 3 Right + Stats. Applied live without restart. */
+    void aspectFrame(int mode) {
+        int m = AspectFrameView.clampMode(mode);
+        String id = titleId();
+        Prefs.aspectFrame(this, id, m);
+        if (m != AspectFrameView.MODE_BLACK && runStretch) picture(false, runPictureSize);
+        if (aspectFrameView != null) aspectFrameView.setMode(m);
+        if (controls != null) controls.setAspectFrame(m);
+        if (hud != null) refreshHud();
+        String[] names = {"black bars", "elden pattern", "right + guide", "right + stats"};
+        Native.note("aspect frame: " + names[m] + " (live)");
     }
 
     /**
@@ -1401,6 +1441,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (padMotion != null) padMotion.pause();
         if (rumble != null) rumble.stopAll();
         pausedView.setVisibility(View.VISIBLE);
+        if (aspectFrameView != null) aspectFrameView.refreshState();
     }
 
     /** The game is paused (the in-game menu offers Resume instead of Pause) */
@@ -1412,6 +1453,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         paused = false;
         pausedView.setVisibility(View.GONE);
         Native.lifecycle(5);
+        if (aspectFrameView != null) aspectFrameView.refreshState();
         if (resumedNow) { Native.motionStart(); if (padMotion != null) padMotion.resume(); }
     }
 

@@ -491,6 +491,7 @@ public class VulkanXServerView extends XServerRendererView implements SurfaceHol
 
     public void onUpdateWindowContentDirect(Window window, Drawable pixmap, short xOff, short yOff) {
         if (window.id == fpsWindowId) {
+            notifyFrameRendered();
             if (hudRef != null) hudRef.onFrame();
             if (classicHudRef != null) classicHudRef.update();
         }

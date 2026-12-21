@@ -55,6 +55,26 @@ public class TouchpadView extends View {
     private float resolutionScale;
     private static final int UPDATE_FORM_DELAYED_TIME = 50;
     private boolean mouseEnabled = true;
+    private int dockShiftX = 0;
+    private DockTapHandler dockTapHandler;
+    private boolean dockTapActive = false;
+
+    public interface DockTapHandler {
+        boolean isTarget(float x, float y);
+        boolean onTap(float x, float y);
+    }
+
+    public void setDockTapHandler(DockTapHandler handler) {
+        this.dockTapHandler = handler;
+    }
+
+    public void setDockShiftX(int shiftX) {
+        if (this.dockShiftX == shiftX) return;
+        this.dockShiftX = shiftX;
+        if (getWidth() > 0 && getHeight() > 0) {
+            updateXform(getWidth(), getHeight(), xServer.screenInfo.width, xServer.screenInfo.height);
+        }
+    }
 
     private Handler timeoutHandler; // Reference to the activity's timeout handler
     private Runnable hideControlsRunnable; // Runnable to hide the controls
@@ -111,7 +131,7 @@ public class TouchpadView extends View {
 
         float invAspect = 1.0f / viewTransformation.aspect;
         if (!xServer.getXServerView().isFullscreen()) {
-            XForm.makeTranslation(xform, -viewTransformation.viewOffsetX, -viewTransformation.viewOffsetY);
+            XForm.makeTranslation(xform, -(viewTransformation.viewOffsetX + dockShiftX), -viewTransformation.viewOffsetY);
             XForm.scale(xform, invAspect, invAspect);
         } else
             XForm.makeScale(xform, (float) innerWidth / outerWidth, (float) innerHeight / outerHeight);
@@ -168,6 +188,20 @@ public class TouchpadView extends View {
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
+        if (dockTapHandler != null) {
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN && dockTapHandler.isTarget(event.getX(), event.getY())) {
+                dockTapActive = true;
+                dockTapHandler.onTap(event.getX(), event.getY());
+                return true;
+            }
+            if (dockTapActive) {
+                if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                    dockTapActive = false;
+                }
+                return true;
+            }
+        }
         // If mouse is disabled, ignore all input
         if (!mouseEnabled) return true;
         requestFocus();

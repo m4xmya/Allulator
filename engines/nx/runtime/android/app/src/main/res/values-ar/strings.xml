@@ -710,6 +710,20 @@
         <item>ملاءمة (مع الحفاظ على النسبة)</item>
         <item>تمديد إلى الشاشة</item>
     </string-array>
+    <string-array name="arr_aspect_frame">
+        <item>أشرطة سوداء (في الوسط)</item>
+        <item>نقش Elden (في الوسط)</item>
+        <item>يمين + الدليل (لوحة على اليسار)</item>
+        <item>يمين + الإحصاءات (قراءات مباشرة)</item>
+    </string-array>
+    <string-array name="arr_aspect_frame_short">
+        <item>أشرطة سوداء</item>
+        <item>نقش Elden</item>
+        <item>يمين + الدليل</item>
+        <item>يمين + الإحصاءات</item>
+    </string-array>
+    <string name="game_aspect_frame">الأشرطة الجانبية</string>
+    <string name="game_aspect_frame_note">الأسود يُبقي الأشرطة السوداء مع الصورة في الوسط، والنقش يحيط اللعبة برسوم Elden Ring، ويمين + الدليل يضع دليلاً تفاعلياً على اليسار، ويمين + الإحصاءات يحوّل اللوحة اليسرى إلى عرض مباشر لمعدل الإطارات والمعالج الرسومي والمعالج ودرجات الحرارة.</string>
     <string-array name="arr_touch_mode">
         <item>تلقائي</item>
         <item>مفعّل</item>

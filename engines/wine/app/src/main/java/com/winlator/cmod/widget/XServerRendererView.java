@@ -13,10 +13,20 @@ public abstract class XServerRendererView extends SurfaceView {
 
     public final ViewTransformation viewTransformation = new ViewTransformation();
     protected final XServer xServer;
+    protected volatile Runnable frameListener;
 
     protected XServerRendererView(Context context, XServer xServer) {
         super(context);
         this.xServer = xServer;
+    }
+
+    public void setFrameListener(Runnable listener) {
+        this.frameListener = listener;
+    }
+
+    protected final void notifyFrameRendered() {
+        Runnable l = frameListener;
+        if (l != null) l.run();
     }
 
     public abstract void onPause();

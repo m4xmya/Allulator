@@ -701,6 +701,20 @@
         <item>Ajustar (mantener proporción)</item>
         <item>Estirar a la pantalla</item>
     </string-array>
+    <string-array name="arr_aspect_frame">
+        <item>Barras negras (centrado)</item>
+        <item>Patrón Elden (centrado)</item>
+        <item>Derecha + Guía (panel izquierdo)</item>
+        <item>Derecha + Datos (datos en vivo)</item>
+    </string-array>
+    <string-array name="arr_aspect_frame_short">
+        <item>Barras negras</item>
+        <item>Patrón Elden</item>
+        <item>Derecha + Guía</item>
+        <item>Derecha + Datos</item>
+    </string-array>
+    <string name="game_aspect_frame">Barras laterales</string>
+    <string name="game_aspect_frame_note">Negras mantiene las barras negras con la imagen centrada, Patrón enmarca el juego con arte de Elden Ring, Derecha + Guía pone una guía interactiva a la izquierda y Derecha + Datos convierte el panel izquierdo en un panel en vivo de FPS, GPU, CPU y temperaturas.</string>
     <string-array name="arr_touch_mode">
         <item>Auto</item>
         <item>Activado</item>

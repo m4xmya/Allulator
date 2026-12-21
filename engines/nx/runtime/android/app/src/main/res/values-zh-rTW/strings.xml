@@ -695,6 +695,20 @@
         <item>適應（保持寬高比）</item>
         <item>拉伸至全屏</item>
     </string-array>
+    <string-array name="arr_aspect_frame">
+        <item>黑邊 (置中)</item>
+        <item>Elden 花紋 (置中)</item>
+        <item>靠右 + 指南 (左側面板)</item>
+        <item>靠右 + 數據 (即時數據)</item>
+    </string-array>
+    <string-array name="arr_aspect_frame_short">
+        <item>黑邊</item>
+        <item>Elden 花紋</item>
+        <item>靠右 + 指南</item>
+        <item>靠右 + 數據</item>
+    </string-array>
+    <string name="game_aspect_frame">兩側邊框</string>
+    <string name="game_aspect_frame_note">黑邊保持畫面置中並保留黑邊；花紋用 Elden Ring 圖案裝飾畫面四周；靠右 + 指南在左側顯示可操作的指南；靠右 + 數據把左側面板變成 FPS、GPU、CPU 與溫度的即時面板。</string>
     <string-array name="arr_touch_mode">
         <item>自動</item>
         <item>開</item>

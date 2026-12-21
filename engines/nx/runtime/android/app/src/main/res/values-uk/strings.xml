@@ -704,6 +704,20 @@
         <item>Вписати (зберегти пропорції)</item>
         <item>Розтягнути на весь екран</item>
     </string-array>
+    <string-array name="arr_aspect_frame">
+        <item>Чорні смуги (по центру)</item>
+        <item>Візерунок Elden (по центру)</item>
+        <item>Праворуч + Довідка (панель ліворуч)</item>
+        <item>Праворуч + Показники (дані наживо)</item>
+    </string-array>
+    <string-array name="arr_aspect_frame_short">
+        <item>Чорні смуги</item>
+        <item>Візерунок Elden</item>
+        <item>Праворуч + Довідка</item>
+        <item>Праворуч + Показники</item>
+    </string-array>
+    <string name="game_aspect_frame">Бічні смуги</string>
+    <string name="game_aspect_frame_note">Чорні залишає чорні смуги із зображенням по центру, Візерунок обрамляє гру мотивами Elden Ring, Праворуч + Довідка показує ліворуч інтерактивну довідку, а Праворуч + Показники перетворює ліву панель на показ FPS, GPU, CPU і температур наживо.</string>
     <string-array name="arr_touch_mode">
         <item>Авто</item>
         <item>Увімкнено</item>

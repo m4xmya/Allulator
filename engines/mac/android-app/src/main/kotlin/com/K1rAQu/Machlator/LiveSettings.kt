@@ -203,6 +203,8 @@ class LiveSettings {
 
     /** Full screen in a game that keeps drawing another shape: stretched over the screen; false = its edges are cut off. */
     var fullScreenStretch = false
+    /** What fills the bars beside a fitted picture (AspectFrameView): 0 black, 1 pattern, 2 right + guide, 3 right + stats. */
+    var sideBarMode = SIDE_BARS_BLACK
     /** The game renders at the screen's own aspect ratio instead of 16:9 (= aspectMode ASPECT_SCREEN). */
     var widescreen: Boolean
         get() = aspectMode == ASPECT_SCREEN
@@ -345,6 +347,7 @@ class LiveSettings {
         p.setProperty(K_WIDESCREEN, widescreen.toString())
         p.setProperty(K_ASPECT, aspectMode.toString())
         p.setProperty(K_STRETCH, fullScreenStretch.toString())
+        p.setProperty(K_SIDE_BARS, sideBarMode.toString())
         p.setProperty(K_REC_SIZE, recordSize.toString())
         p.setProperty(K_REC_QUALITY, recordQuality.toString())
         p.setProperty(K_REC_HEVC, recordHevc.toString())
@@ -458,6 +461,16 @@ class LiveSettings {
         const val ASPECT_4_3 = ScreenShape.RATIO_4_3
         /** The launcher's choices, in the order of ScreenShape.ORDER. */
         val ASPECT_LABELS get() = ScreenShape.ORDER.map { aspectLabel(it) }
+        const val SIDE_BARS_BLACK = 0
+        const val SIDE_BARS_PATTERN = 1
+        const val SIDE_BARS_RIGHT_GUIDE = 2
+        const val SIDE_BARS_RIGHT_STATS = 3
+        val SIDE_BARS_LABELS get() = listOf(
+            tr("Black bars", "Чёрные полосы", "Чорні смуги"),
+            tr("Game pattern", "Узор игры", "Візерунок гри"),
+            tr("Right + Guide", "Справа + Гид", "Праворуч + Гід"),
+            tr("Right + Stats", "Справа + Статы", "Праворуч + Стати"),
+        )
 
         fun aspectLabel(mode: Int): String = when (mode) {
             ASPECT_SCREEN -> tr("Screen", "Экран", "Екран")
@@ -577,6 +590,7 @@ class LiveSettings {
         val SCREEN_RATE_LABELS get() = listOf(tr("As the phone's", "Как у телефона", "Як у телефона"), tr("60 Hz", "60 Гц", "60 Гц"))
         private const val K_WIDESCREEN = "widescreen"
         private const val K_ASPECT = "aspect_mode"
+        private const val K_SIDE_BARS = "side_bars"
         private const val K_STRETCH = "full_screen_stretch"
         private const val K_REC_SIZE = "record_size"
         private const val K_REC_QUALITY = "record_quality"
@@ -777,6 +791,7 @@ class LiveSettings {
             // The ratio (0.2.45); a file from before it has only the widescreen switch, read just above.
             p.getProperty(K_ASPECT)?.trim()?.toIntOrNull()?.let { s.aspectMode = it.coerceIn(ASPECT_16_9, ASPECT_4_3) }
             s.fullScreenStretch = bool(K_STRETCH, s.fullScreenStretch)
+            s.sideBarMode = int(K_SIDE_BARS, SIDE_BARS_BLACK).coerceIn(SIDE_BARS_BLACK, SIDE_BARS_RIGHT_STATS)
             s.recordSize = p.getProperty(K_REC_SIZE)?.trim()?.toIntOrNull()?.takeIf { it in RECORD_SIZES } ?: 0
             s.recordQuality = (p.getProperty(K_REC_QUALITY)?.trim()?.toIntOrNull() ?: 1).coerceIn(0, 2)
             s.recordHevc = bool(K_REC_HEVC, s.recordHevc)

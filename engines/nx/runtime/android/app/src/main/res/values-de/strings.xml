@@ -698,6 +698,20 @@
         <item>Einpassen (Seitenverhältnis behalten)</item>
         <item>Auf Bildschirm strecken</item>
     </string-array>
+    <string-array name="arr_aspect_frame">
+        <item>Schwarze Balken (zentriert)</item>
+        <item>Elden-Muster (zentriert)</item>
+        <item>Rechts + Hilfe (Leiste links)</item>
+        <item>Rechts + Werte (Live-Werte)</item>
+    </string-array>
+    <string-array name="arr_aspect_frame_short">
+        <item>Schwarze Balken</item>
+        <item>Elden-Muster</item>
+        <item>Rechts + Hilfe</item>
+        <item>Rechts + Werte</item>
+    </string-array>
+    <string name="game_aspect_frame">Seitenbalken</string>
+    <string name="game_aspect_frame_note">Schwarz behält die schwarzen Balken mit zentriertem Bild, das Muster rahmt das Spiel mit Elden-Ring-Motiven, Rechts + Hilfe zeigt links eine interaktive Hilfe, und Rechts + Werte macht aus der linken Leiste eine Live-Anzeige für FPS, GPU, CPU und Temperaturen.</string>
     <string-array name="arr_touch_mode">
         <item>Auto</item>
         <item>An</item>

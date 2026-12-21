@@ -31,6 +31,8 @@ class OverlayHost(
     val controls: () -> ControlProfiles,
     /** Switches the screen's shape (LiveSettings.ASPECT_*). */
     val onAspect: (Int) -> Unit,
+    /** Switches what fills the side bars (LiveSettings.SIDE_BARS_*). */
+    val onSideBars: (Int) -> Unit,
     val onPadChanged: () -> Unit,
     /** Opens the editor of the layout on screen (the panel closes). */
     val onEditLayout: () -> Unit,
@@ -85,6 +87,7 @@ class GameSettingsPanel(
     private val live: LiveSettings,
     private val facts: OverlayFacts,
     onAspect: (Int) -> Unit,
+    onSideBars: (Int) -> Unit,
 controls: () -> ControlProfiles,
     onPadChanged: () -> Unit,
     onEditLayout: () -> Unit,
@@ -138,7 +141,7 @@ controls: () -> ControlProfiles,
         setOnClickListener { hide() }
     }
 
-    private val host = OverlayHost(activity, ui, live, facts, state, controls, onAspect, onPadChanged, onEditLayout,
+    private val host = OverlayHost(activity, ui, live, facts, state, controls, onAspect, onSideBars, onPadChanged, onEditLayout,
         onSwitchLayout, onHudChanged, onUpscaler, onExit, onFrameProbe,
         close = { hide() },
         open = { showSection(it) },

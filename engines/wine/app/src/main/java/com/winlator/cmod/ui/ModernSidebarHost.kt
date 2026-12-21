@@ -164,7 +164,10 @@ private fun Sidebar(state: ModernSidebarController) {
                             fontWeight = FontWeight.SemiBold)
                         if (panel == R.id.LLSubGraphics)
                             RuntimeStatusCard(state.activity.sidebarRuntimeStatusRows)
-                        if (panel == R.id.LLSubScreen) FullscreenModeSelector(state)
+                        if (panel == R.id.LLSubScreen) {
+                            FullscreenModeSelector(state)
+                            AspectFrameSelector(state)
+                        }
                         if (source is ViewGroup)
                             LegacyFields(source, revision, true, state::refresh,
                                 stringResource(section.label),
@@ -324,6 +327,34 @@ private fun FullscreenModeSelector(state: ModernSidebarController) {
                             onClick = { state.activity.setSidebarDisplayMode(selectedMode); state.refresh() },
                             enabled = selectedMode < 2 || state.activity.isSidebarSoftStretchSupported,
                             label = { Text(label, maxLines = 1, style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AspectFrameSelector(state: ModernSidebarController) {
+    val mode = remember(state.revision) { state.activity.aspectFrameMode }
+    val entries = listOf(
+        0 to "Black Bars",
+        1 to "Pattern",
+        2 to "Right + Guide",
+        3 to "Right + Stats"
+    )
+    Surface(shape = WinZShapes.Medium, color = MaterialTheme.colorScheme.surfaceVariant) {
+        Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Aspect Ratio Frame", style = MaterialTheme.typography.labelLarge)
+            entries.chunked(2).forEach { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    row.forEach { (selectedMode, label) ->
+                        FilterChip(
+                            selected = mode == selectedMode,
+                            onClick = { state.activity.setAspectFrameMode(selectedMode); state.refresh() },
+                            label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall) },
                             modifier = Modifier.weight(1f)
                         )
                     }

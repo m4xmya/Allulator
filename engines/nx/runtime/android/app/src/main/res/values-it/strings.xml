@@ -701,6 +701,20 @@
         <item>Adatta (mantieni le proporzioni)</item>
         <item>Estendi allo schermo</item>
     </string-array>
+    <string-array name="arr_aspect_frame">
+        <item>Barre nere (centrato)</item>
+        <item>Motivo Elden (centrato)</item>
+        <item>Destra + Guida (pannello a sinistra)</item>
+        <item>Destra + Dati (dati in tempo reale)</item>
+    </string-array>
+    <string-array name="arr_aspect_frame_short">
+        <item>Barre nere</item>
+        <item>Motivo Elden</item>
+        <item>Destra + Guida</item>
+        <item>Destra + Dati</item>
+    </string-array>
+    <string name="game_aspect_frame">Barre laterali</string>
+    <string name="game_aspect_frame_note">Nere mantiene le barre nere con l’immagine centrata, Motivo incornicia il gioco con decorazioni di Elden Ring, Destra + Guida mette a sinistra una guida interattiva e Destra + Dati trasforma il pannello sinistro in un quadro in tempo reale di FPS, GPU, CPU e temperature.</string>
     <string-array name="arr_touch_mode">
         <item>Auto</item>
         <item>Sì</item>

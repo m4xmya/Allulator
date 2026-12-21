@@ -806,6 +806,20 @@
         <item>Fit (keep aspect)</item>
         <item>Stretch to screen</item>
     </string-array>
+    <string-array name="arr_aspect_frame">
+        <item>Black bars (centered)</item>
+        <item>Elden pattern (centered)</item>
+        <item>Right + Guide (left dock)</item>
+        <item>Right + Stats (live telemetry)</item>
+    </string-array>
+    <string-array name="arr_aspect_frame_short">
+        <item>Black bars</item>
+        <item>Elden pattern</item>
+        <item>Right + Guide</item>
+        <item>Right + Stats</item>
+    </string-array>
+    <string name="game_aspect_frame">Side bars</string>
+    <string name="game_aspect_frame_note">Black keeps centered black bars, Pattern frames the game with Elden Ring art, Right + Guide puts an interactive guide on the left, and Right + Stats turns the left dock into a live FPS, GPU, CPU and temperature dashboard.</string>
     <string-array name="arr_touch_mode">
         <item>Auto</item>
         <item>On</item>

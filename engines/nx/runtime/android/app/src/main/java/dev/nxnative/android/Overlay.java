@@ -118,8 +118,15 @@ final class Overlay {
     private final PowerManager power;
     private List<Cluster> clusters;   // read once: /sys/devices/system/cpu/cpufreq/policy*, main cluster first
     private int ticks, thermal = -1, level = -1, noted = -2, batLevel = -1;
-    private float headroom = Float.NaN, batTemp = Float.NaN;
+    private float headroom = Float.NaN, batTemp = Float.NaN, batVolts = Float.NaN, batWatts = Float.NaN;
     private boolean charging;
+    private BatteryManager batMgr;
+    // Multi-sensor thermal zones (scanned once on background thread: CPU die, GPU die, DDR, skin/shell)
+    private volatile boolean sensors;   // a dock shows them (snapshot): only then are the zones read
+    private boolean zonesScanned;   // memory thread only
+    private final List<File> cpuTempFiles = new ArrayList<>(), gpuTempFiles = new ArrayList<>(),
+            ddrTempFiles = new ArrayList<>(), skinTempFiles = new ArrayList<>();
+    private volatile float cpuTempC = Float.NaN, gpuTempC = Float.NaN, ddrTempC = Float.NaN, skinTempC = Float.NaN;
     private long notedAt;
     private final float[] rate = new float[6];
 
@@ -131,19 +138,62 @@ final class Overlay {
     private volatile long rss = -1, memTotal, memAvail;
     private volatile boolean memLow;
 
-    Overlay(Context c) { ctx = c; power = c.getSystemService(PowerManager.class); am = c.getSystemService(ActivityManager.class); }
+    Overlay(Context c) {
+        ctx = c;
+        power = c.getSystemService(PowerManager.class);
+        am = c.getSystemService(ActivityManager.class);
+        batMgr = c.getSystemService(BatteryManager.class);
+    }
 
-    /** On the memory thread: this process's resident set (the host and the game run in it) and the phone's memory */
+    private void scanThermalZonesOnce() {
+        if (zonesScanned) return;
+        zonesScanned = true;
+        File[] zs = new File("/sys/class/thermal").listFiles((d, n) -> n.startsWith("thermal_zone"));
+        if (zs == null) return;
+        for (File z : zs) {
+            File tf = new File(z, "type"), vf = new File(z, "temp");
+            if (!tf.canRead() || !vf.canRead()) continue;
+            String t;
+            try { t = new String(Files.readAllBytes(tf.toPath()), StandardCharsets.US_ASCII).trim().toLowerCase(Locale.ROOT); }
+            catch (IOException | RuntimeException e) { continue; }
+            if (t.contains("trip") || t.contains("hyst") || t.contains("step") || t.contains("limits")) continue;
+            if (t.startsWith("gpuss") || t.startsWith("gpu-") || t.equals("gpu")) gpuTempFiles.add(vf);
+            else if (t.startsWith("cpu-") || t.startsWith("cpuss") || t.startsWith("cpullc")) cpuTempFiles.add(vf);
+            else if (t.equals("ddr") || t.startsWith("ddr-") || t.startsWith("ddr_")) ddrTempFiles.add(vf);
+            else if (t.startsWith("shell_") || t.contains("skin") || t.equals("quiet-therm") || t.equals("quiet_therm")) skinTempFiles.add(vf);
+        }
+    }
+
+    private static float readMaxTempC(List<File> files) {
+        float best = Float.NaN;
+        for (int i = 0; i < files.size(); i++) {
+            long raw = readLong(files.get(i));
+            if (raw <= 0) continue;
+            float c = raw > 200 ? raw / 1000f : (float) raw;
+            if (c < 5f || c > 135f) continue;
+            if (Float.isNaN(best) || c > best) best = c;
+        }
+        return best;
+    }
+
+    /** On the memory thread: this process's resident set, phone RAM, and hardware thermal zones */
     private void readMemory() {
         try { rss = MemText.vmRss(new String(Files.readAllBytes(new File("/proc/self/status").toPath()), StandardCharsets.US_ASCII)); }
         catch (IOException | RuntimeException e) { rss = -1; }
-        if (am == null) return;
-        am.getMemoryInfo(memInfo);
-        memAvail = memInfo.availMem; memLow = memInfo.lowMemory; memTotal = memInfo.totalMem;
+        if (am != null) {
+            am.getMemoryInfo(memInfo);
+            memAvail = memInfo.availMem; memLow = memInfo.lowMemory; memTotal = memInfo.totalMem;
+        }
+        if (!sensors) return;
+        scanThermalZonesOnce();
+        cpuTempC = readMaxTempC(cpuTempFiles);
+        gpuTempC = readMaxTempC(gpuTempFiles);
+        ddrTempC = readMaxTempC(ddrTempFiles);
+        skinTempC = readMaxTempC(skinTempFiles);
     }
 
     private void askMemory() {
-        if (ticks % 4 != 1 && memTotal > 0) return;   // every 2 s
+        if (ticks % (sensors ? 2 : 4) != 1 && memTotal > 0) return;   // every 2 s, every 1 s with the temperature sensors
         synchronized (Overlay.class) {
             if (memThread == null) memThread = Executors.newSingleThreadExecutor(r -> { Thread t = new Thread(r, "overlay-mem"); t.setDaemon(true); return t; });
         }
@@ -186,10 +236,20 @@ final class Overlay {
         if (b == null) return;
         int l = b.getIntExtra(BatteryManager.EXTRA_LEVEL, -1), s = b.getIntExtra(BatteryManager.EXTRA_SCALE, 100), t = b.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Integer.MIN_VALUE);
         int st = b.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
+        int mv = b.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1);
         batLevel = l >= 0 && s > 0 ? l * 100 / s : -1;
         batTemp = t != Integer.MIN_VALUE ? t / 10f : Float.NaN;
+        batVolts = mv > 1000 ? mv / 1000f : (mv > 0 && mv < 20 ? (float) mv : Float.NaN);
         // plugged in counts: the PNM-N49 reports "discharging" on a 5 V charger that only holds the level
         charging = st == BatteryManager.BATTERY_STATUS_CHARGING || st == BatteryManager.BATTERY_STATUS_FULL || b.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0;
+        if (batMgr != null && !Float.isNaN(batVolts)) {
+            int rawI = batMgr.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW);
+            if (rawI != Integer.MIN_VALUE && rawI != 0) {
+                float amps = Math.abs(rawI) > 10000 ? Math.abs(rawI) / 1e6f : Math.abs(rawI) / 1000f;
+                float w = amps * batVolts;
+                batWatts = (w > 0.05f && w < 120f) ? w : Float.NaN;
+            } else batWatts = Float.NaN;
+        } else batWatts = Float.NaN;
     }
 
     private float mainCap() {
@@ -222,12 +282,78 @@ final class Overlay {
         else s.append(" GHz");
     }
 
+    /** Live telemetry snapshot for AspectFrameView's Right + Stats dashboard and Right + Guide mini-footer. */
+    static final class Snapshot {
+        boolean fresh, charging, memLow;
+        float fps, dispFps, frameMs, gpuMs;
+        float batTemp, batVolts, batWatts;
+        float cpuTempC, gpuTempC, ddrTempC, skinTempC, headroom;
+        int fgState, throttleLevel, batLevel, thermalStatus;
+        String fgName, gpuName, driverName;
+        long rss, memTotal, memAvail;
+        float[] cpuCapGHz = new float[0], cpuMaxGHz = new float[0];
+    }
+
+    /** tick() for the left dock: the same readings (rate-limited the same way) and the temperature sensors, as numbers. Called in place of tick() while a dock is shown. */
+    Snapshot snapshot(String gpuLabel, String driverLabel) {
+        ticks++;
+        sensors = true;
+        askMemory();
+        readCpu();
+        readThermal();
+        level = level();
+        note();
+        readBattery();
+        boolean fresh = Native.fps(rate);
+        Snapshot sn = new Snapshot();
+        sn.fresh = fresh;
+        sn.fps = fresh ? rate[0] : 0f;
+        sn.dispFps = fresh ? rate[1] : 0f;
+        sn.frameMs = fresh ? rate[2] : 0f;
+        sn.fgState = (int) rate[3];
+        sn.fgName = Lsfg.zero(ctx) ? "ZeroFG" : "LSFG";
+        sn.gpuMs = fresh ? rate[5] : -1f;
+        sn.throttleLevel = level;
+        sn.thermalStatus = thermal;
+        sn.headroom = headroom;
+        sn.cpuTempC = cpuTempC;
+        sn.gpuTempC = gpuTempC;
+        sn.ddrTempC = ddrTempC;
+        sn.skinTempC = skinTempC;
+        sn.batTemp = batTemp;
+        sn.batVolts = batVolts;
+        sn.batWatts = batWatts;
+        sn.batLevel = batLevel;
+        sn.charging = charging;
+        sn.rss = rss;
+        sn.memTotal = memTotal;
+        sn.memAvail = memAvail;
+        sn.memLow = memLow;
+        sn.gpuName = gpuLabel;
+        sn.driverName = driverLabel;
+        if (clusters != null && !clusters.isEmpty()) {
+            int n = 0;
+            for (Cluster k : clusters) if (k.capKHz > 0) n++;
+            sn.cpuCapGHz = new float[n];
+            sn.cpuMaxGHz = new float[n];
+            int idx = 0;
+            for (Cluster k : clusters) {
+                if (k.capKHz <= 0) continue;
+                sn.cpuCapGHz[idx] = k.capKHz / 1e6f;
+                sn.cpuMaxGHz[idx] = k.maxKHz / 1e6f;
+                idx++;
+            }
+        }
+        return sn;
+    }
+
     Sundial.Reading tick(String gpuLabel, String driverLabel) {
         return tick(gpuLabel, driverLabel, null, style(Prefs.of(ctx)));
     }
 
     Sundial.Reading tick(String gpuLabel, String driverLabel, float[] external, int detail) {
         ticks++;
+        sensors = false;
         boolean compact = detail >= 1, full = detail >= 2;
         if (compact) {
             askMemory();

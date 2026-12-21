@@ -241,6 +241,15 @@ Rules for every patch:
   - Permissions are merged into one list.
   - Stores are out of v1 (Q3), so the store activities and services are removed from the merged manifest, along with Machlator's `:steam` process. Their code stays in the libraries, unreachable.
   - *Done when:* the merged manifest is reviewed line by line.
+  - *Done (P09).* The app manifest settles every attribute the engines disagree on. The reasons are in its comments: localeConfig is dropped, extractNativeLibs=true, Vulkan 1.1 not required.
+  - The merged manifest has:
+    - one LAUNCHER
+    - minSdk 33, targetSdk 28
+    - 20 permissions
+    - no `:vr_process`, no `:steam`, no VR features, no store components
+  - Its known conflicts are left for later patches: `:game` in three components (P11), and the authorities `com.winlator.cmod.*` and `com.K1rAQu.Machlator.*` plus nx's `com.allulator.app.logs` (P13).
+  - Java libraries: wine's `bcprov-jdk15on` 1.68, `okhttp` 4.9.3 and `okio` 2.x are moved to the newer ones mac pins (`bcprov-jdk18on` 1.83, `okhttp-jvm` 5.3.2, `okio-jvm` 3.16.4). `checkDebugDuplicateClasses` and the dex merge pass.
+  - The full APK stops at `mergeDebugNativeLibs`: `libhook_impl.so` comes from both wine and nx. That is P12's conflict.
 - **P10 AllulatorApp.**
   - Move the `WinlatorApplication` and `NxApp` bodies into static `init(app)` calls.
   - Limit `applyTheme` to nx screens.

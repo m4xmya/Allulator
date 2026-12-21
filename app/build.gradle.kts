@@ -47,8 +47,26 @@ kotlin {
     compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
 }
 
+// P09: the engines bring the same Java libraries under different module names, which Gradle cannot match, so the app
+// would hold two copies of their classes. Each older one is moved to the newer one engines/mac pins
+// (engines/mac/tools/steam_libs.py), which is the same library continued under a new name.
+//   Bouncy Castle: wine bcprov-jdk15on 1.68 -> bcprov-jdk18on 1.83 (mac)
+//   OkHttp / Okio: wine okhttp 4.9.3, okio 2.x -> okhttp-jvm 5.3.2, okio-jvm 3.16.4 (mac). OkHttp 5 keeps 4's API.
+// Same-named modules in two versions (zstd-jni, xz, kotlinx-*) resolve to the newer by Gradle's own rule.
+configurations.configureEach {
+    resolutionStrategy.dependencySubstitution {
+        substitute(module("org.bouncycastle:bcprov-jdk15on")).using(module("org.bouncycastle:bcprov-jdk18on:1.83"))
+        substitute(module("com.squareup.okhttp3:okhttp")).using(module("com.squareup.okhttp3:okhttp-jvm:5.3.2"))
+        substitute(module("com.squareup.okio:okio")).using(module("com.squareup.okio:okio-jvm:3.16.4"))
+    }
+}
+
 dependencies {
     implementation(project(":core"))
+    // The engines (P09): each one a library built from its vendored tree
+    implementation(project(":engine-wine"))
+    implementation(project(":engine-nx"))
+    implementation(project(":engine-mac"))
 
     implementation(platform(libs.compose.bom))
     implementation(libs.androidx.core.ktx)

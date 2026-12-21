@@ -1,14 +1,46 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- Vulkan: Machlator lists 1.1, nx 1.2. Neither is required (each engine checks the GPU when it starts); the
+         merged app lists the lower one. -->
+    <uses-feature android:name="android.hardware.vulkan.version" android:version="0x401000" android:required="false"
+        tools:replace="android:version,android:required" />
+
+    <!-- VR is not part of Allulator (Q9): the headset features Winlator lists go with its XrActivity -->
+    <uses-feature android:name="android.hardware.vr.headtracking" tools:node="remove" />
+    <uses-feature android:name="com.oculus.feature.PASSTHROUGH" tools:node="remove" />
+    <uses-feature android:name="oculus.software.handtracking" tools:node="remove" />
+    <uses-feature android:name="oculus.software.overlay_keyboard" tools:node="remove" />
+
+    <!-- P09: the app owns <application>. Each attribute an engine also sets is decided here:
+         name           AllulatorApp (P10 moves WinlatorApplication's and NxApp's start-up into it)
+         label, icon, roundIcon, theme   Allulator's own
+         localeConfig   left out: wine's and nx's lists differ, and Allulator's UI has one language for now
+         extractNativeLibs   true: every engine loads its libraries from files (P12). nx asked for false.
+         largeHeap (nx, mac), usesCleartextTraffic (mac: games' own http), requestLegacyExternalStorage (mac),
+         allowNativeHeapPointerTagging=false (nx), hasFragileUserData (nx), allowAudioPlaybackCapture (wine):
+         kept, because the engine needs them and they do not change how the others run. -->
     <application
+        android:name=".AllulatorApp"
         android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
         android:theme="@style/Theme.Allulator"
         android:appCategory="game"
         android:isGame="true"
         android:allowBackup="false"
-        android:supportsRtl="true">
+        android:supportsRtl="true"
+        android:extractNativeLibs="true"
+        android:largeHeap="true"
+        android:hardwareAccelerated="true"
+        android:usesCleartextTraffic="true"
+        android:requestLegacyExternalStorage="true"
+        android:allowNativeHeapPointerTagging="false"
+        android:allowAudioPlaybackCapture="true"
+        android:hasFragileUserData="true"
+        tools:remove="android:localeConfig"
+        tools:replace="android:name,android:label,android:icon,android:roundIcon,android:theme,android:extractNativeLibs">
 
         <activity
             android:name=".MainActivity"
@@ -19,5 +51,51 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- One launcher icon: the engines' own home screens are reached from inside the app -->
+        <activity android:name="com.winlator.cmod.MainActivity" tools:node="merge">
+            <intent-filter tools:node="remove">
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name="dev.nxnative.android.MainActivity" tools:node="merge">
+            <intent-filter tools:node="remove">
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <!-- Machlator's two screens took the application's theme: they keep Machlator's -->
+        <activity android:name="com.K1rAQu.Machlator.LibraryActivity" android:theme="@style/Theme.Machlator"
+            tools:node="merge">
+            <intent-filter tools:node="remove">
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name="com.K1rAQu.Machlator.MainActivity" android:theme="@style/Theme.Machlator"
+            tools:node="merge" />
+
+        <!-- VR is not part of Allulator (Q9): Winlator's headset activity and its :vr_process go. The code stays. -->
+        <activity android:name="com.winlator.cmod.XrActivity" tools:node="remove" />
+
+        <!-- Stores are not part of v1 (Q3): their screens and services go, with Machlator's :steam process.
+             The code stays in the libraries, unreachable. -->
+        <activity android:name="com.winlator.cmod.stores.StoreActivity" tools:node="remove" />
+        <activity android:name="com.winlator.cmod.stores.StoreSettingsScreen" tools:node="remove" />
+        <activity android:name="com.winlator.cmod.stores.StoreLoginActivity" tools:node="remove" />
+        <activity android:name="com.winlator.cmod.stores.StoreDetailActivity" tools:node="remove" />
+        <service android:name="com.winlator.cmod.stores.StoreDownloadService" tools:node="remove" />
+        <activity android:name="com.winlator.cmod.steam.StoresActivity" tools:node="remove" />
+        <activity android:name="com.winlator.cmod.steam.SteamFriendsActivity" tools:node="remove" />
+        <activity android:name="com.winlator.cmod.steam.StoreSettingsActivity" tools:node="remove" />
+        <activity android:name="com.winlator.cmod.steam.SteamActivity" tools:node="remove" />
+        <service android:name="com.winlator.cmod.steam.SteamService" tools:node="remove" />
+        <activity android:name="com.winlator.cmod.gog.GogSettingsActivity" tools:node="remove" />
+        <activity android:name="com.winlator.cmod.gog.GogActivity" tools:node="remove" />
+        <activity android:name="com.winlator.cmod.gog.GogLoginActivity" tools:node="remove" />
+        <service android:name="com.winlator.cmod.gog.GogDownloadService" tools:node="remove" />
+        <service android:name="com.K1rAQu.Machlator.DownloadService" tools:node="remove" />
+        <service android:name="com.K1rAQu.Machlator.SteamHostService" tools:node="remove" />
     </application>
 </manifest>

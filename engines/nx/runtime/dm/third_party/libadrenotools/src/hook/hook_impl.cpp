@@ -73,7 +73,7 @@ __attribute__((visibility("default"))) void *hook_android_dlopen_ext(const char 
 
     // Preload ourself, a new instance will be created since we have different linker ancestory
     // If we don't preload we get a weird issue where despite being in NEEDED of the hook lib the hook's symbols will overwrite ours and cause an infinite loop
-    auto hookImpl{linkernsbypass_namespace_dlopen("libhook_impl.so", RTLD_NOW, driverNs)};
+    auto hookImpl{linkernsbypass_namespace_dlopen("libnxhook_impl.so", RTLD_NOW, driverNs)};
     if (!hookImpl)
         return nullptr;
 

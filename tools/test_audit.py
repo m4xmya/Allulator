@@ -25,10 +25,19 @@ class AuditTest(unittest.TestCase):
 
     def test_plan_conflicts_found(self):
         # C4, C5, C7, C8, C9 of docs/ALLULATOR_PLAN.md
-        for key in ["process :game", "process-literal :game", "native-lib libhook_impl.so", "native-lib libmain_hook.so",
-                    "application-class", "hardcoded-authority wine: com.winlator.cmod.tileprovider",
+        for key in ["process :game", "process-literal :game", "application-class", "hardcoded-authority wine: com.winlator.cmod.tileprovider",
                     "hardcoded-authority mac: com.K1rAQu.Machlator.logs", "data-folder files/lsfg"]:
             self.assertIn(key, self.found)
+
+    def test_native_libs_resolved(self):
+        # C8, fixed in P12: engines/nx builds its hooks as libnxhook_impl.so and libnxmain_hook.so
+        for key in ["native-lib libhook_impl.so", "native-lib libmain_hook.so"]:
+            self.assertNotIn(key, self.found)
+        self.assertIn("libnxhook_impl.so", self.out.d["native-lib"])
+
+    def test_manifest_overlays_are_not_declarations(self):
+        # the app's tools:node="merge"/"remove" entries edit an engine's component, they do not declare a second one
+        self.assertNotIn("app", self.out.d["component"].get("com.K1rAQu.Machlator.DownloadService", {}))
 
     def test_relative_component_names_are_resolved(self):
         # .GameActivity of engines/nx and of engines/mac are different classes in different packages

@@ -259,6 +259,12 @@ Rules for every patch:
   - nx hooks become `libnxhook_impl.so` / `libnxmain_hook.so` (CMake `OUTPUT_NAME` + nx's loader).
   - Libs are extracted for all engines.
   - *Done when:* there are no duplicate `.so` names in the APK.
+  - Done:
+    - The app sets `packaging.jniLibs.useLegacyPackaging = true`.
+    - `./gradlew :app:assembleDebug` builds the first full APK: `com.allulator.app`, one launcher (`com.allulator.app.MainActivity`), 75 `.so` files with no name twice, 836 MB debug.
+    - wine keeps `libhook_impl.so` / `libmain_hook.so`; nx's are `libnxhook_impl.so` / `libnxmain_hook.so`.
+    - The audit no longer counts the app manifest's `tools:node="merge"`/`"remove"` entries as components: 26 conflicts, all listed.
+    - Still to see on the phone (P16): that nx runs with extracted libs.
 - **P13 Authorities.** Every provider becomes `${applicationId}.<engine>.<name>`, and the code reads `packageName`.
 - **P13b Self-updaters off** (nx `Updater`, mac `AppUpdate`, Winlator `ActionsUpdateService`), with their UI hidden.
 - **P14 Storage + prefs namespacing.** nx and mac data move under their own roots and their preferences get prefixes. Winlator stays as it is. VERIFY each engine passes its paths to native code from Java and never builds them in C.

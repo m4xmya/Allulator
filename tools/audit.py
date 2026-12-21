@@ -98,6 +98,10 @@ class Names:
         self.d[kind][name][unit].append(where)
 
 
+TOOLS = "{http://schemas.android.com/tools}"
+OVERLAY_NODES = {"merge", "merge-only-attributes", "remove", "removeAll"}
+
+
 def scan_manifests(unit, cfg, out, rules):
     for m in cfg["manifests"]:
         path = ROOT / m
@@ -111,6 +115,9 @@ def scan_manifests(unit, cfg, out, rules):
             out.add("application-class", "<application android:name>", unit, f"{m}: {app.get(ANDROID + 'name')}")
         procs = {app.get(ANDROID + "process")} if app.get(ANDROID + "process") else set()
         for comp in app:
+            # tools:node="merge"/"remove" only edits an element another manifest declares
+            if comp.get(TOOLS + "node") in OVERLAY_NODES:
+                continue
             tag = comp.tag
             name = comp.get(ANDROID + "name")
             if tag in ("activity", "activity-alias", "service", "receiver", "provider") and name:

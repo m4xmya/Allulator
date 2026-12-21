@@ -32,6 +32,12 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    // P12: every engine's native libraries are extracted to files at install. Winlator and Machlator load theirs
+    // from files; nx loads from the APK or from files alike (vka_driver.c finds its hooks beside libnxhost.so).
+    packaging {
+        jniLibs { useLegacyPackaging = true }
+    }
+
     buildFeatures {
         compose = true
     }

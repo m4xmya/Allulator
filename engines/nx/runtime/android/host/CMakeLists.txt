@@ -153,7 +153,8 @@ else()
 endif()
 
 # Custom GPU drivers (DM_VK_DRIVER, android/README.md "Custom GPU drivers"): libadrenotools and liblinkernsbypass (BSD-2-Clause, dm/third_party/libadrenotools), as Eden loads Turnip.
-# libnxadreno.so is the loader; libhook_impl.so and libmain_hook.so are the hooks it loads into a linker namespace of its own (they must keep these names). The host opens
+# libnxadreno.so is the loader; libnxhook_impl.so and libnxmain_hook.so are the hooks it loads into a linker namespace of its own (by these names: src/driver.cpp, src/hook/hook_impl.cpp;
+# Allulator P12 renamed them from libhook_impl.so / libmain_hook.so, which engines/wine's adrenotools ships in the same APK). The host opens
 # libnxadreno.so only when DM_VK_DRIVER names a driver (vka_driver.c): linkernsbypass's constructor patches dlopen's page, so the system driver path loads none of this
 enable_language(CXX)
 set(ADT ${TP}/libadrenotools)
@@ -172,11 +173,13 @@ target_compile_options(hook_impl PRIVATE -O2 -w)
 target_link_options(hook_impl PRIVATE -Wl,-z,global)
 set_target_properties(hook_impl PROPERTIES CXX_VISIBILITY_PRESET hidden)
 target_link_libraries(hook_impl PRIVATE nx_linkernsbypass android log dl)
+set_target_properties(hook_impl PROPERTIES OUTPUT_NAME nxhook_impl)
 add_library(main_hook SHARED ${ADT}/src/hook/main_hook.c)
 target_include_directories(main_hook PRIVATE ${ADT}/include)
 target_compile_options(main_hook PRIVATE -O2 -w)
 target_link_options(main_hook PRIVATE -Wl,-z,global)
 target_link_libraries(main_hook PRIVATE hook_impl)
+set_target_properties(main_hook PROPERTIES OUTPUT_NAME nxmain_hook)
 
 # nxreplay: the frame replayer, an executable for adb shell (pushed beside libnxhost.so, run with LD_LIBRARY_PATH; android/TESTING.md "Frame capture and replay"). Gradle does not
 # build it (the APK does not carry it): cmake --build <build> --target nxreplay

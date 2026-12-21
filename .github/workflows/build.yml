@@ -63,9 +63,10 @@ jobs:
           for so in libmachlator libmlr_vkhook libmlr_lsfg libmlr_fsr4lite libmlr_steamhost libEGL_mesa; do
             unzip -l "$aar" | grep -q "jni/arm64-v8a/$so.so" || { echo "missing $so.so in $aar"; exit 1; }
           done
-          # P04: the Elden Ring host, its JNI shim, the GPU driver loader and its hooks are in the nx AAR.
+          # P04/P06: the Elden Ring and DK Bananza hosts, the GPU driver loader and its hooks are in the nx AAR.
           aar=engines/nx/runtime/android/app/build/outputs/aar/engine-nx-debug.aar
-          for so in libnxhost_0400F5802371E000 libnxlaunch_0400F5802371E000 libnxadreno libhook_impl libmain_hook; do
+          for so in libnxhost_0400F5802371E000 libnxlaunch_0400F5802371E000 libnxhost_040074A01BF12000 \
+              libnxadreno libhook_impl libmain_hook; do
             unzip -l "$aar" | grep -q "jni/arm64-v8a/$so.so" || { echo "missing $so.so in $aar"; exit 1; }
           done
           # P07: Winlator's libraries and the large assets it downloads at build time are in the wine AAR.

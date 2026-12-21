@@ -209,6 +209,10 @@ Rules for every patch:
 
   VERIFY: a downloadable URL for that exact APK. *Done when:* `-PnxPackEngine=native` builds in CI.
 - **P06 nx: add the Banana games.** Add DK Bananza, Mario Kart World, Pokopia and the other "playable" profiles to `nxGames`. VERIFY: Elden's UI changes (`EldenHome`, `Edition`, `HomeEdition`) don't assume Elden Ring. *Done when:* every `libnxhost_<id>.so` builds, the APK size per host is measured, and DK Bananza boots on your phone.
+  - *Built (P06).* `nxGames` is Elden Ring plus the 12 games nx builds for Android: 5 playable (DK Bananza, Mario Kart World, Pokopia, Fire Emblem Fortune's Weave, Star Fox) and 7 in bring-up.
+  - 13 hosts build in about 2.5 minutes. Each is about 6.2 MB (Ocarina of Time is 7.1 MB): 81.6 MB uncompressed, 36 MB compressed in the AAR.
+  - VERIFY result: nx's own Home shows Elden's title screen only when the library is empty or holds just Elden Ring. With more games it shows the normal list. Allulator's Home replaces it in Phase E.
+  - Still open: DK Bananza booting on your phone, at device checkpoint P16.
 - **P07 `:engine-wine`.**
   - Library plugin, keeping the imagefs / Proton 11 (112.6 MB) / component-tools / Freedreno download tasks.
   - The libadrenotools submodule comes along.

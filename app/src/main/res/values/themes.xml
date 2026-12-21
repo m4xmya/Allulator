@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Window theme only; every screen draws with Compose. -->
+    <style name="Theme.Allulator" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/allulator_window</item>
+        <item name="android:statusBarColor">@color/allulator_window</item>
+        <item name="android:navigationBarColor">@color/allulator_window</item>
+    </style>
+    <color name="allulator_window">#FF0E0F13</color>
+</resources>

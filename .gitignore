@@ -11,3 +11,6 @@
 /engines/*/**/build/
 /engines/*/**/.cxx/
 /engines/*/**/.gradle/
+
+# Downloads the engine builds cache (Zink release archive)
+/.deps/

@@ -187,6 +187,13 @@ Rules for every patch:
 
 ### Phase B: each engine builds as a library (not in the APK yet)
 - **P03 `:engine-mac`.** Port `tools/build_apk.py` (flags, `c++_static`, NDK 26.3, generated assets) to Gradle + CMake. VERIFY: read all of `build_apk.py` for extra steps. *Done when:* the AAR has `libmachlator.so`, `libmlr_vkhook.so`, `libmlr_lsfg.so`, `libmlr_fsr4lite.so`, `libmlr_steamhost.so`.
+  - *Done (P03).* The glue is in `engines/mac/allulator/`: a library build file and a CMake wrapper around the upstream `android-app/CMakeLists.txt`. The Steam and Zink pins are read from `tools/steam_libs.py` and `tools/zink_libs.py`, and their SHA-256 sums are checked.
+  - Found while doing it:
+    - Upstream's CMake `RUNTIME_DIR` pointed outside the repo. That one line is fixed and listed in `engines/PATCHES.md`.
+    - The NDK's default flags break the runtime: `_FORTIFY_SOURCE=2` breaks `&umask` in `darwin_crt.cpp`. So the wrapper uses `build_apk.py`'s flags only.
+    - Kotlin moves to 2.3.10 for the whole build: the Steam libraries carry 2.2 metadata.
+    - The native code links at API 33 with `--no-undefined`, so API 34 is not needed.
+    - The translator id CMake computes matches `build_apk.py`'s.
 - **P04 `:engine-nx` (Switch 2, Elden Ring only).**
   - Library plugin. Strip applicationId, signing and the apk tasks. Keep the `NX_*` BuildConfig fields.
   - `-PnxPackEngine=fake` first, so CI doesn't need the packer.

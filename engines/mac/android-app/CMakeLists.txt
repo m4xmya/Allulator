@@ -4,7 +4,7 @@ project(machlator LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-set(RUNTIME_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../runtime")
+set(RUNTIME_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../runtime")
 
 # CPU baseline of every library below, the same as ARCH_FLAGS in tools/build_apk.py (docs/runtime-audit.md, 3.8): LSE
 # atomics (ldadd / cas / swp) and LDAPR inline instead of the NDK's ARMv8.0 outline helpers (__aarch64_ldadd8_acq_rel

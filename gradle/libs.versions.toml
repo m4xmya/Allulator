@@ -1,7 +1,9 @@
 [versions]
-# AGP 8.13.2 is what engines/nx builds with; Gradle 8.14.x runs it. Kotlin matches engines/wine (2.0.21).
+# AGP 8.13.2 is what engines/nx builds with; Gradle 8.14.x runs it.
 agp = "8.13.2"
-kotlin = "2.0.21"
+# Kotlin 2.3.10 is what engines/mac is written for (its tools/toolchain.py). Its Steam libraries carry Kotlin 2.2
+# metadata, which a 2.0 compiler cannot read. engines/wine (written for 2.0.21) compiles with it too.
+kotlin = "2.3.10"
 # The Compose BOM and activity versions engines/wine already uses, so its Compose screens and ours share one copy.
 composeBom = "2025.08.00"
 activityCompose = "1.10.1"

@@ -18,3 +18,7 @@ rootProject.name = "Allulator"
 
 include(":app")
 include(":core")
+
+// Engines: each one is an Android library built from its vendored tree. engines/<engine>/allulator holds the glue.
+include(":engine-mac")
+project(":engine-mac").projectDir = file("engines/mac/allulator")

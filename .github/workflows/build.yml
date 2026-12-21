@@ -17,7 +17,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0   # the vendor-import tag and its commit
+          fetch-depth: 0   # the vendor-import commit (the first one of main)
       - name: Vendored engines match their pinned upstream commits
         run: python3 tools/verify_vendor.py
       - name: Collision audit (tools/audit_allow.json lists the known conflicts and their patches)
@@ -41,9 +41,17 @@ jobs:
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
-            "platforms;android-36" "build-tools;36.0.0" > /dev/null
+            "platforms;android-36" "build-tools;36.0.0" "cmake;3.22.1" \
+            "ndk;26.3.11579264" > /dev/null
       - name: Build
         run: ./gradlew --no-daemon --stacktrace assembleDebug
+      - name: Engine libraries
+        run: |
+          # P03: the five Machlator libraries and Zink are in the engine's AAR.
+          aar=engines/mac/allulator/build/outputs/aar/engine-mac-debug.aar
+          for so in libmachlator libmlr_vkhook libmlr_lsfg libmlr_fsr4lite libmlr_steamhost libEGL_mesa; do
+            unzip -l "$aar" | grep -q "jni/arm64-v8a/$so.so" || { echo "missing $so.so in $aar"; exit 1; }
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: allulator-debug-apk

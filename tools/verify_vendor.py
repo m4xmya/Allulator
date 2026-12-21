@@ -78,10 +78,20 @@ def clone_at(url, commit, into):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--rev", default="vendor-import")
+    # The import is the tag vendor-import, and also the first commit of main. A clone without the tag (a push that
+    # carried only branches) checks that commit.
+    ap.add_argument("--rev", default=None)
     ap.add_argument("--upstream", action="store_true")
     ap.add_argument("--write-lock", metavar="CLONES_DIR")
     a = ap.parse_args()
+    if a.rev is None:
+        tag = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "-q", "--verify", "vendor-import^{commit}"],
+                             capture_output=True, text=True).stdout.strip()
+        root = subprocess.run(["git", "-C", str(ROOT), "rev-list", "--max-parents=0", "HEAD"],
+                              capture_output=True, text=True, check=True).stdout.split()
+        a.rev = tag or (root[-1] if len(root) == 1 else None)
+        if not a.rev:
+            sys.exit("verify_vendor: no tag vendor-import and no single first commit; pass --rev")
     lock = json.loads(LOCK.read_text())
 
     if a.write_lock:

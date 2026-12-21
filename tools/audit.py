@@ -59,11 +59,11 @@ UNITS = {
     },
     "mac": {
         "package": "com.K1rAQu.Machlator",
-        "gradle": ["engines/mac/android-app/build.gradle.kts"],
+        "gradle": ["engines/mac/android-app/build.gradle.kts", "engines/mac/allulator/build.gradle.kts"],
         "manifests": ["engines/mac/android-app/src/main/AndroidManifest.xml"],
         "code": ["engines/mac/android-app/src/main/kotlin"],
         "res": ["engines/mac/android-app/src/main/res"],
-        "cmake": ["engines/mac/android-app/CMakeLists.txt"],
+        "cmake": ["engines/mac/android-app/CMakeLists.txt", "engines/mac/allulator/CMakeLists.txt"],
     },
 }
 

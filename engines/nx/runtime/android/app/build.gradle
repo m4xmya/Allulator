@@ -14,8 +14,11 @@ nxGames.each { g ->
     if (!(g ==~ /[0-9A-F]{16}/)) throw new GradleException("nxGames: each game must be a title ID (16 upper-case hex digits), not $g")
 }
 // -PnxPlay=true builds a second app (dev.eldennative.android, "Elden Native") that installs beside the test app, so test installs leave it alone
-def dualStage = providers.gradleProperty('nxPs4Stage').orNull
-def isolatedPs4 = dualStage && providers.gradleProperty('nxPs4Main').orNull != 'true'
+// Allulator (P08): -Pps4=true takes the stage engines/nx/allulator/make_ps4_stage.py makes in .deps/ps4. Off by default
+def ps4 = providers.gradleProperty('ps4').getOrElse('false') == 'true'
+def dualStage = providers.gradleProperty('nxPs4Stage').orNull ?: (ps4 ? file('../../../../../.deps/ps4/dual-stage').absolutePath : null)
+if (ps4 && !file("${dualStage}/AndroidManifest.xml").isFile()) throw new GradleException("-Pps4=true needs $dualStage: run python3 engines/nx/allulator/make_ps4_stage.py")
+def isolatedPs4 = dualStage && !ps4 && providers.gradleProperty('nxPs4Main').orNull != 'true'
 def nxPlay = providers.gradleProperty('nxPlay').getOrElse('false') == 'true'
 // -PnxApp=<suffix> builds another test app, dev.nxnative.android.<suffix> ("Elden Native <suffix>", or -PnxLabel), beside the test app: one game's bring-up (-PnxApp=mkw) installs
 // without replacing the test app other agents run. It is a test app (saves-test/), with its own files folder (Android/data/dev.nxnative.android.<suffix>/files: env.txt, logs)

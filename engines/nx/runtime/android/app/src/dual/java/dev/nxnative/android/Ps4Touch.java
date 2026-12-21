@@ -35,7 +35,7 @@ public final class Ps4Touch implements TouchControls.MobilePad, Runnable {
     private final Runnable flush = () -> sendPad(-1, 0, 0, 0);
 
     public static Ps4Touch attach(Activity activity, ViewGroup layout) {
-        SharedPreferences prefs = activity.getSharedPreferences("ps4_launcher", 0);
+        SharedPreferences prefs = activity.getSharedPreferences("nx_ps4_launcher", 0);
         String mode = prefs.getString("touch_pad", "auto");
         if (!prefs.getBoolean("elden_mobile", true) || mode.equals("0") || layout == null) return null;
         System.loadLibrary("ps4platform");

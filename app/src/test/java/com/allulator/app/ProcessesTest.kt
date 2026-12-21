@@ -13,7 +13,7 @@ class ProcessesTest {
         assertEquals(setOf(Engine.WINE, Engine.NX), Processes.enginesFor(pkg, pkg))
 
     @Test fun nxProcessesRunOnlyNx() {
-        for (p in listOf("pack", "selftest", "readiness", "nx_game")) assertEquals(p, setOf(Engine.NX), Processes.enginesFor("$pkg:$p", pkg))
+        for (p in listOf("pack", "selftest", "readiness", "nx_game", "ps4", "ps4restart")) assertEquals(p, setOf(Engine.NX), Processes.enginesFor("$pkg:$p", pkg))
     }
 
     @Test fun wineGpuTestRunsOnlyWine() =
@@ -34,6 +34,10 @@ class ProcessesTest {
         ).map { File(root, it) }
         val removed = removedComponents(File(root, "app/src/main/AndroidManifest.xml"))
         val declared = mutableSetOf<String>()
+        // The PS4 build's activities (-Pps4=true) are a fragment prepare_ps4.py puts in nx's manifest, with no root element of its own
+        val ps4 = File(root, "engines/nx/runtime/android/app/src/dual/activities.xml").readText()
+        declared += Regex("android:process=\":(\\w+)\"").findAll(ps4).map { it.groupValues[1] }
+        assertEquals(setOf("ps4", "ps4restart"), declared)
         for (m in manifests) {
             assertTrue("$m", m.isFile)
             val doc = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }.newDocumentBuilder().parse(m)

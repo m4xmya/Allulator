@@ -48,7 +48,7 @@ public final class Ps4Overlay implements SidePanel.Alternate, Runnable {
         a = activity;
         touch = mobile;
         quit = exit;
-        prefs = a.getSharedPreferences("ps4_launcher", 0);
+        prefs = a.getSharedPreferences("nx_ps4_launcher", 0);
         gpu = a.getIntent().getStringExtra("ps4_gpu");
         driver = a.getIntent().getStringExtra("ps4_driver");
         stats = new Overlay(a);

@@ -42,6 +42,15 @@ class AuditTest(unittest.TestCase):
         self.assertEqual({"mac"}, set(self.out.d["process"][":mac_game"]))
         self.assertNotIn(":game", self.out.d["process-literal"])
 
+    def test_ps4_build(self):
+        # P08: what -Pps4=true adds has processes, preferences and hook libraries of its own
+        self.assertEqual({"ps4"}, set(self.out.d["process"][":ps4"]))
+        self.assertEqual({"ps4"}, set(self.out.d["process"][":ps4restart"]))
+        self.assertEqual({"ps4"}, set(self.out.d["shared-prefs"]["nx_ps4_launcher"]))
+        gradle = (audit.ROOT / "engines/nx/runtime/android/app/build.gradle").read_text(encoding="utf-8")
+        self.assertIn("gradleProperty('ps4').getOrElse('false')", gradle)
+        self.assertNotIn("ps4=true", (audit.ROOT / "gradle.properties").read_text(encoding="utf-8"))
+
     def test_authorities_resolved(self):
         # C7, fixed in P13: every engine provider is <applicationId>.<engine>.<name>
         self.assertFalse([k for k in self.found if k.startswith("hardcoded-authority")])

@@ -7,7 +7,7 @@ import java.io.File;
 /** The GPU library reads these paths in its static initializers, before SDL main. */
 final class Ps4Environment {
     static File root(Context context) {
-        File external = context.getExternalFilesDir("ps4");
+        File external = context.getExternalFilesDir("nx/ps4");
         return external != null ? external : context.getDir("ps4", 0);
     }
 

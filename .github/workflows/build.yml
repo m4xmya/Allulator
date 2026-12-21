@@ -4,9 +4,14 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      ps4:
+        description: Build with the PS4 engine (-Pps4=true). The APK is checked and not kept.
+        type: boolean
+        default: false
 
 concurrency:
-  group: build-${{ github.ref }}
+  group: build-${{ github.ref }}${{ inputs.ps4 && '-ps4' || '' }}
   cancel-in-progress: true
 
 jobs:
@@ -61,9 +66,17 @@ jobs:
           key: deps-${{ hashFiles('engines/nx/build-standalone.py', 'engines/nx/allulator/make_stage.py', 'engines/mac/tools/zink_libs.py') }}
       - name: nx packer stage (P05)
         run: python3 engines/nx/allulator/make_stage.py
+      - name: Build with the PS4 engine (P08)
+        if: inputs.ps4
+        run: |
+          python3 engines/nx/allulator/make_ps4_stage.py
+          ./gradlew --no-daemon --stacktrace :app:assembleRelease :app:testDebugUnitTest -Pps4=true
+          python3 engines/nx/allulator/check_ps4_apk.py app/build/outputs/apk/release/app-release.apk
       - name: Build
+        if: ${{ !inputs.ps4 }}
         run: ./gradlew --no-daemon --stacktrace assembleDebug :app:assembleRelease :app:testDebugUnitTest
       - name: Engine libraries
+        if: ${{ !inputs.ps4 }}
         run: |
           # P03: the five Machlator libraries and Zink are in the engine's AAR.
           aar=engines/mac/allulator/build/outputs/aar/engine-mac-debug.aar
@@ -91,8 +104,10 @@ jobs:
           apk=app/build/outputs/apk/release/app-release.apk
           dup=$(unzip -Z1 "$apk" 'lib/*' | xargs -n1 basename | sort | uniq -d)
           [ -z "$dup" ] || { echo "duplicate libraries: $dup"; exit 1; }
-      # The phone build: the release type with stripped libraries, signed with the debug key until P42.
+      # The phone build: the release type with stripped libraries, signed with the debug key until P41.
+      # A PS4 build is not kept: it carries another project's prebuilt, patched libraries (C14).
       - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.ps4 }}
         with:
           name: allulator-test-apk
           path: app/build/outputs/apk/release/*.apk

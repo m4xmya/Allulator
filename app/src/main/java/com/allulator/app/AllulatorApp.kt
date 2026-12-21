@@ -42,6 +42,8 @@ object Processes {
         "pack" to setOf(Engine.NX),              // nx PackService, LayerService
         "selftest" to setOf(Engine.NX),
         "readiness" to setOf(Engine.NX),
+        "ps4" to setOf(Engine.NX),               // -Pps4=true only: the PS4 launcher and game, drawn with nx's Ui
+        "ps4restart" to setOf(Engine.NX),        // -Pps4=true only: starts the PS4 process again
     )
 
     /** An unknown process gets every engine's start-up, as each engine's own app gave every process its Application. */

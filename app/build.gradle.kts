@@ -26,7 +26,7 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
-            // Until release signing (P42): test builds of the release type install with the debug key.
+            // Until release signing (P41): test builds of the release type install with the debug key.
             signingConfig = signingConfigs.getByName("debug")
         }
     }
@@ -39,7 +39,12 @@ android {
     // P12: every engine's native libraries are extracted to files at install. Winlator and Machlator load theirs
     // from files; nx loads from the APK or from files alike (vka_driver.c finds its hooks beside libnxhost.so).
     packaging {
-        jniLibs { useLegacyPackaging = true }
+        jniLibs {
+            useLegacyPackaging = true
+            // P08: the PS4 libraries are prebuilt and pinned by hash. They go in as they are, not through llvm-strip.
+            if (providers.gradleProperty("ps4").orNull == "true")
+                keepDebugSymbols += rootDir.resolve(".deps/ps4/dual-stage/jniLibs/arm64-v8a").listFiles().orEmpty().map { "**/${it.name}" }
+        }
         // P12: junixsocket (a dependency of engines/wine) carries its libraries for Windows, macOS, AIX and OS/400 as plain
         // files under lib/, some names twice (one per processor). None of them runs on Android.
         resources { excludes += "lib/*-clang/**" }

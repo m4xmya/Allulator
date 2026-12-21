@@ -1,13 +1,8 @@
 {
   "application-class": "P10: the app manifest replaces both with .AllulatorApp (tools:replace), which runs WinlatorApplication.init / NxApp.init per process",
-  "resource color/ic_launcher_background": "P15 resource names",
-  "resource color/ui_accent": "P15 resource names",
-  "resource color/ui_surface": "P15 resource names",
-  "resource drawable/ic_launcher_monochrome": "P15 resource names",
-  "resource drawable/ic_settings": "P15 resource names",
-  "resource mipmap/ic_launcher": "P15 resource names",
-  "resource mipmap/ic_launcher_foreground": "P15 resource names",
-  "resource mipmap/ic_launcher_round": "P15 resource names",
-  "resource string/app_name": "P15 resource names",
-  "resource xml/locales_config": "P15 resource names"
+  "resource mipmap/ic_launcher": "P15, meant: the app's adaptive icon (mipmap-anydpi-v26, the engines' own qualifier) wins over each engine's",
+  "resource mipmap/ic_launcher_foreground": "P15: wine's and mac's, used only by their own launcher icons, which the app's replace",
+  "resource mipmap/ic_launcher_round": "P15, meant: as ic_launcher",
+  "resource string/app_name": "P15, meant: the app's app_name (Allulator) wins, so every engine's text that names the app names Allulator",
+  "resource xml/locales_config": "P15: wine's and nx's, named only by their manifests' localeConfig, which the app's manifest removes"
 }

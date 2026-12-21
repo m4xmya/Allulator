@@ -564,7 +564,7 @@ final class Ui {
         v.setImageDrawable(new android.graphics.drawable.InsetDrawable(c.getDrawable(R.drawable.ic_launcher_foreground), -0.22f));
         GradientDrawable g = new GradientDrawable();
         g.setShape(GradientDrawable.OVAL);
-        g.setColor(c.getColor(R.color.ic_launcher_background));
+        g.setColor(c.getColor(R.color.nx_ic_launcher_background));
         v.setBackground(g);
         v.setScaleType(ImageView.ScaleType.FIT_CENTER);
         v.setLayoutParams(new LinearLayout.LayoutParams(dp(c, sizeDp), dp(c, sizeDp)));

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Elden Native launcher background -->
-    <color name="ic_launcher_background">#FF0C191B</color>
+    <color name="nx_ic_launcher_background">#FF0C191B</color>
 
     <color name="bn_bg">#FFF2F2EB</color>
     <color name="bn_card">#FFFFFEF8</color>

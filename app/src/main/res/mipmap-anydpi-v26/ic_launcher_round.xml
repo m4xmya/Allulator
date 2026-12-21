@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- mipmap-anydpi-v26, not mipmap-anydpi: the engines' icons sit in -anydpi-v26, which would win over a plain -anydpi of the app (P15). -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/allulator_window" />
+    <foreground android:drawable="@drawable/allulator_icon_foreground" />
+    <monochrome android:drawable="@drawable/allulator_icon_monochrome" />
+</adaptive-icon>

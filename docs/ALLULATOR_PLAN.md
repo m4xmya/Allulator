@@ -298,6 +298,11 @@ Rules for every patch:
       - Its test checks that Winlator never uses a top-level `nx` or `mac` folder.
     - nx's own `test_android_*` suite: the same 27 failures as the untouched upstream tree in this Linux build (JVM and Mac-only checks), none new.
 - **P15 Resources.** Rename the colliding names listed in C11, set `resourcePrefix` on new resources, and add the new app icon.
+  - Done:
+    - Renamed where two engines' copies differed and code used them: nx `nx_ic_settings`, `nx_ic_launcher_monochrome` (EldenHome's crest), `nx_ic_launcher_background` (a UI colour too). Machlator `mac_ui_accent`, `mac_ui_surface`.
+    - The app's icon moved from `mipmap-anydpi` to `mipmap-anydpi-v26`, plus `ic_launcher_round` and a monochrome layer: the engines' `-anydpi-v26` icons would otherwise win on every phone. `aapt2 dump` of the APK shows Allulator's icon as the one `mipmap/ic_launcher`.
+    - What the audit still lists is meant or unused: the app's `app_name` and launcher icons winning, wine's and mac's `ic_launcher_foreground` (only their replaced icons use it), and `xml/locales_config` (only the removed `localeConfig` names it). Its test pins that list.
+    - `resourcePrefix`: Allulator's resources start with `allulator_`. `:core` sets `resourcePrefix` when it gets resources (P17).
 - **P16 DEVICE CHECKPOINT #1.** A temporary debug list opens each engine's *original* home screen. On your phone, each engine has to run a game exactly as its standalone app does, under targetSdk 28:
   - Winlator: imagefs installs under the new app id, a game starts.
   - Switch 2: Prepare and Play.

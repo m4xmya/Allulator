@@ -464,7 +464,7 @@ public final class MainActivity extends Activity {
         dockRow.setBackground(new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[]{fill, gloss}));
         dockRow.setPadding(dp(6), dp(4), dp(6), dp(4));
         dockRow.addView(dockButton(R.drawable.ic_github, Tx.s(R.string.er_github), false, v -> openLink(UpdateCheck.PROJECT_URL)));
-        settingsButton = dockButton(R.drawable.ic_settings, Tx.s(R.string.home_settings), false, v -> page(true));
+        settingsButton = dockButton(R.drawable.nx_ic_settings, Tx.s(R.string.home_settings), false, v -> page(true));
         FrameLayout sb = new FrameLayout(this);   // the button with the update dot in its corner
         sb.setLayoutParams(settingsButton.getLayoutParams());
         settingsButton.setLayoutParams(new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));

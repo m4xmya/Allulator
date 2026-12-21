@@ -42,7 +42,7 @@ final class EldenHome extends LinearLayout {
         header.setGravity(Gravity.CENTER_VERTICAL);
         addView(header, new LayoutParams(-1, dp(48)));
         ImageView crest = new ImageView(a);
-        crest.setImageResource(R.drawable.ic_launcher_monochrome);
+        crest.setImageResource(R.drawable.nx_ic_launcher_monochrome);
         crest.setColorFilter(GOLD);
         header.addView(crest, new LayoutParams(dp(44), dp(44)));
         TextView version = text("v" + BuildConfig.VERSION_NAME, 13, GOLD);
@@ -121,7 +121,7 @@ final class EldenHome extends LinearLayout {
                     v -> { if (ps4) HomeEdition.open(a, "saves"); else GameSettings.openSaves(a, g); }), new LayoutParams(-1, -2));
         }
         FrameLayout box = new FrameLayout(a);
-        settings = entry(R.drawable.ic_settings, R.string.home_settings, rowHeight, false, v -> { if (ps4) HomeEdition.open(a, "settings"); else a.page(true); });
+        settings = entry(R.drawable.nx_ic_settings, R.string.home_settings, rowHeight, false, v -> { if (ps4) HomeEdition.open(a, "settings"); else a.page(true); });
         box.addView(settings, new FrameLayout.LayoutParams(-1, -2));
         dot = new View(a);
         dot.setBackground(Ui.round(GOLD, dp(6), 0, 0));

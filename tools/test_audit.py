@@ -77,6 +77,15 @@ class AuditTest(unittest.TestCase):
                 if unit in audit.PREFS_PREFIX:
                     self.assertTrue(name.startswith(audit.PREFS_PREFIX[unit]), f"{unit}: {name}")
 
+    def test_resources_resolved(self):
+        # C11, fixed in P15: what is left is the app's own icon and name winning (meant), and two files nothing uses
+        res = sorted(k for k in self.found if k.startswith("resource "))
+        self.assertEqual(["resource mipmap/ic_launcher", "resource mipmap/ic_launcher_foreground", "resource mipmap/ic_launcher_round",
+                          "resource string/app_name", "resource xml/locales_config"], res)
+        # the app's icon must have the engines' qualifier, or their -anydpi-v26 icon wins on every phone
+        self.assertTrue((audit.ROOT / "app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml").is_file())
+        self.assertFalse((audit.ROOT / "app/src/main/res/mipmap-anydpi").exists())
+
     def test_manifest_overlays_are_not_declarations(self):
         # the app's tools:node="merge"/"remove" entries edit an engine's component, they do not declare a second one
         self.assertNotIn("app", self.out.d["component"].get("com.K1rAQu.Machlator.DownloadService", {}))

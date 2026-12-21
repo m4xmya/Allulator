@@ -2442,16 +2442,16 @@ public final class MainActivity extends Activity {
 
     /** One log file, with its digest beside it when there is one (ExitWatch's notice: the log of the run that ended and LogDigest's text of it) */
     void shareLog(File log, File digest) {
-        Uri uri = LogProvider.uri(log);
+        Uri uri = LogProvider.uri(this, log);
         Intent send;
         if (digest == null) send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, uri);
         else {
-            Uri du = LogProvider.uri(digest);
+            Uri du = LogProvider.uri(this, digest);
             send = new Intent(Intent.ACTION_SEND_MULTIPLE).setType("text/plain").putParcelableArrayListExtra(Intent.EXTRA_STREAM, new ArrayList<>(List.of(uri, du)));
         }
         send.putExtra(Intent.EXTRA_SUBJECT, "nxnative log " + log.getName());
         ClipData clip = ClipData.newRawUri(log.getName(), uri);
-        if (digest != null) clip.addItem(new ClipData.Item(LogProvider.uri(digest)));
+        if (digest != null) clip.addItem(new ClipData.Item(LogProvider.uri(this, digest)));
         send.setClipData(clip);
         send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         startActivity(Intent.createChooser(send, "Share " + log.getName()));

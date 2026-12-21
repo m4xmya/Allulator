@@ -8,3 +8,6 @@ and are not listed.
 | Patch | File | Change | Why |
 |---|---|---|---|
 | P03 | `mac/android-app/CMakeLists.txt` | `RUNTIME_DIR` is `../runtime`, was `../../runtime` | The path pointed outside the repository. Upstream builds with `tools/build_apk.py`, which swaps `${RUNTIME_DIR}` for the right folder itself, so its CMake build was never run. |
+| P04 | `nx/runtime/android/app/build.gradle` | `com.android.library` with no version (the root build's AGP). The applicationId, versionName / versionCode, signing configs and the `apk` copy task are gone. `VERSION_NAME` and `VERSION_CODE` are BuildConfig fields now. | A library has none of those. The launcher reads `BuildConfig.VERSION_NAME` / `VERSION_CODE` in a dozen places. |
+| P04 | `nx/.../LogProvider.java`, `MainActivity.java` | The authority is `getPackageName() + ".logs"` at run time (`authority(Context)`, `uri(Context, File)`), was `BuildConfig.APPLICATION_ID + ".logs"`. | A library's BuildConfig has no APPLICATION_ID. The manifest's `${applicationId}.logs` becomes the app's package. |
+| P04 | `nx/.../Updater.java` | The "no updates for the PS4 build" check reads `BuildConfig.NX_PS4`, was `APPLICATION_ID.equals("dev.eldennative.android.dual")`. | Same reason. That application id was given exactly when `NX_PS4` is true (`isolatedPs4`). |

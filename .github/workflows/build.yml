@@ -42,7 +42,10 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
             "platforms;android-36" "build-tools;36.0.0" "cmake;3.22.1" \
-            "ndk;26.3.11579264" > /dev/null
+            "ndk;26.3.11579264" "ndk;28.2.13676358" > /dev/null
+      - name: Python tools of the engines
+        # engines/nx makes its button-icon font with fontTools (dm/tools/make_ext_font.py)
+        run: pip install fonttools
       - name: Build
         run: ./gradlew --no-daemon --stacktrace assembleDebug
       - name: Engine libraries
@@ -50,6 +53,11 @@ jobs:
           # P03: the five Machlator libraries and Zink are in the engine's AAR.
           aar=engines/mac/allulator/build/outputs/aar/engine-mac-debug.aar
           for so in libmachlator libmlr_vkhook libmlr_lsfg libmlr_fsr4lite libmlr_steamhost libEGL_mesa; do
+            unzip -l "$aar" | grep -q "jni/arm64-v8a/$so.so" || { echo "missing $so.so in $aar"; exit 1; }
+          done
+          # P04: the Elden Ring host, its JNI shim, the GPU driver loader and its hooks are in the nx AAR.
+          aar=engines/nx/runtime/android/app/build/outputs/aar/engine-nx-debug.aar
+          for so in libnxhost_0400F5802371E000 libnxlaunch_0400F5802371E000 libnxadreno libhook_impl libmain_hook; do
             unzip -l "$aar" | grep -q "jni/arm64-v8a/$so.so" || { echo "missing $so.so in $aar"; exit 1; }
           done
       - uses: actions/upload-artifact@v4

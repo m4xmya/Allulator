@@ -16,7 +16,8 @@ import java.util.Comparator;
 
 /** The run logs (<external files>/logs/*.log) and their digests (*.digest.txt, ExitWatch), read-only, for the Share log button: content://<application ID>.logs/<file name> */
 public final class LogProvider extends ContentProvider {
-    static final String AUTHORITY = BuildConfig.APPLICATION_ID + ".logs";
+    /** The authority the manifest gives it (${applicationId}.logs): the package of the app this library is in */
+    static String authority(Context c) { return c.getPackageName() + ".logs"; }
     /** The suffix of a run log's digest (<log name without .log>.digest.txt) */
     static final String DIGEST = ".digest.txt";
 
@@ -36,7 +37,7 @@ public final class LogProvider extends ContentProvider {
         return Arrays.stream(f).max(Comparator.comparingLong(File::lastModified)).get();
     }
 
-    static Uri uri(File log) { return Uri.parse("content://" + AUTHORITY + "/" + Uri.encode(log.getName())); }
+    static Uri uri(Context c, File log) { return Uri.parse("content://" + authority(c) + "/" + Uri.encode(log.getName())); }
 
     private File file(Uri uri) throws FileNotFoundException {
         String n = uri.getLastPathSegment();

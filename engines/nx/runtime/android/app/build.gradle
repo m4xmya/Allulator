@@ -1,7 +1,8 @@
 // The nxnative launcher: one APK with the host (libnxhost.so, built from android/host) and the launcher's JNI shim (libnxlaunch.so). No game code and no game data:
 // the user's pack and game folder stay on the phone's storage (android/README.md, android/TESTING.md)
 plugins {
-    id 'com.android.application' version '8.13.2'
+    // Allulator (P04): a library of the one app; AGP's version is the root build's
+    id 'com.android.library'
 }
 
 // The games this APK runs: -PnxGames=<title ID>,<title ID>,... (default: gradle.properties' nxGames, every game supported on Android). Each has its profile (dm/games/<title ID>) compiled into a host of its
@@ -248,12 +249,11 @@ android {
 
     defaultConfig {
         if (dualStage) testInstrumentationRunner 'dev.unchartedg2.game.DualProbe'
-        applicationId isolatedPs4 ? 'dev.eldennative.android.dual' : nxLive ? 'dev.bananative.android' : nxPlay ? 'dev.eldennative.android' : nxApp ? "dev.nxnative.android.$nxApp" : 'dev.nxnative.android'
         resValue 'string', 'app_name', isolatedPs4 ? 'Elden Native Dual' : nxPlay || nxLive ? 'Elden Native' : nxApp ? nxLabel : 'Elden Native test'
         minSdk nxMinSdk
-        targetSdk 35
-        versionCode nxVersionCode
-        versionName nxVersion
+        // A library has no versionName / versionCode of its own: the engine's version, which the launcher shows and stamps packs with
+        buildConfigField 'String', 'VERSION_NAME', "\"$nxVersion\""
+        buildConfigField 'int', 'VERSION_CODE', "$nxVersionCode"
         ndk { abiFilters 'arm64-v8a' }
         // The games this APK runs, with what the launcher needs of their profiles (Profile.java)
         buildConfigField 'boolean', 'NX_PS4', dualStage ? 'true' : 'false'
@@ -318,16 +318,8 @@ android {
         release { manifest.srcFile 'src/ondevice/AndroidManifest.xml' }
         debug { manifest.srcFile 'src/ondevice/AndroidManifest.xml' }
     }
-    signingConfigs {
-        if (nxLive) live { storeFile file(signStore); storePassword signPass; keyAlias signAlias; keyPassword signPass }
-    }
     buildTypes {
-        debug { jniDebuggable true }
-        release {
-            minifyEnabled false
-            debuggable !nxLive       // bring-up builds: run-as and the app's files stay reachable over adb; the release is not debuggable
-            signingConfig nxLive ? signingConfigs.live : signingConfigs.debug
-        }
+        release { minifyEnabled false }
     }
     externalNativeBuild {
         cmake { path 'src/main/cpp/CMakeLists.txt'; version '3.22.1' }
@@ -398,14 +390,6 @@ def nxFont = tasks.register('nxExtFont') {
 }
 android.sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/nxextfont/assets'))
 tasks.named('preBuild') { dependsOn nxFont }
-
-// ./gradlew apk → out/nxnative-android.apk (-PnxPlay=true: nxnative-android-play.apk; -PnxApp=<suffix>: nxnative-android-<suffix>.apk)
-tasks.register('apk', Copy) {
-    dependsOn 'assembleRelease'
-    from(layout.buildDirectory.dir('outputs/apk/release')) { include '*.apk' }
-    into layout.projectDirectory.dir('out')
-    rename { nxLive ? "banana-native-${nxVersion}${nxMinSdk < 33 ? '-android12' : ''}.apk" : nxPlay ? 'nxnative-android-play.apk' : nxApp ? "nxnative-android-${nxApp}.apk" : 'nxnative-android.apk' }
-}
 
 // The on-device packer's native side (android/ONDEVICE.md "In the APK"; not with -PnxPackEngine=fake). android/ondevice/build.sh makes its stage on the Mac;
 // -PnxPackStage=<that stage> (or the environment's NX_PACK_STAGE) names it. Into the APK go:

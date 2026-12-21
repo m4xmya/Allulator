@@ -199,6 +199,9 @@ Rules for every patch:
   - `-PnxPackEngine=fake` first, so CI doesn't need the packer.
   - Fix `LogProvider.java:19` and the `BuildConfig.APPLICATION_ID` check at `Updater.java:143`.
   - *Done when:* `libnxhost_0400F5802371E000.so` builds on Linux.
+  - *Done (P04).* The upstream `build.gradle` is converted in place and listed in `engines/PATCHES.md`.
+  - The root `gradle.properties` sets `nxGames=0400F5802371E000`, `nxVersion=0.30`, `nxPlay=true` (play-app behaviour, not the test app's) and `nxPackEngine=fake`.
+  - Found: Elden Ring is not in nx's own default `nxGames`. That list is Banana's 12 playable games, so P06 mostly means using it.
 - **P05 nx on-device packer on Linux.** Replace the Windows-only `build-standalone.py` with Gradle tasks that:
   - fetch the Banana v0.3.54 APK by its pinned sha256 and pull `libpython3.14`, `libnxpack`, `libzbicdec`, `libcra`, `libdmsh_xlate`, `libSPIRV-Tools-shared` and the Python home out of it
   - build the Rust decoder (`liber_dcx.so`)

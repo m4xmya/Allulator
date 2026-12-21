@@ -14,3 +14,6 @@
 
 # Downloads the engine builds cache (Zink release archive)
 /.deps/
+
+# Python byte code
+__pycache__/

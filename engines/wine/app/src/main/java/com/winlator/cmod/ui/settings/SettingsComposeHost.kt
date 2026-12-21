@@ -171,6 +171,7 @@ private fun SettingsScreen(model: SettingsModel, callbacks: SettingsCallbacks) {
     var updateNotice by remember { mutableStateOf<UpstreamUpdates.AvailableUpdate?>(null) }
     var openedUpdater by remember { mutableStateOf(false) }
     LaunchedEffect(activity) {
+        if (!UpstreamUpdates.ENABLED) return@LaunchedEffect
         val host = activity ?: return@LaunchedEffect
         if (ActionsUpdateService.state.value.active) return@LaunchedEffect
         val development = PreferenceManager.getDefaultSharedPreferences(host)
@@ -375,7 +376,7 @@ private fun SettingsScreen(model: SettingsModel, callbacks: SettingsCallbacks) {
             }
 
             item("about-title") { SectionTitle(uiStr(R.string.ui_about)) }
-            item("app-updates") {
+            if (UpstreamUpdates.ENABLED) item("app-updates") {
                 NavigationRow(Icons.Outlined.Refresh, uiStr(R.string.ui_app_updates), uiStr(R.string.ui_check_for_upstream_updates)) {
                     openedUpdater = true
                     updateNotice = null

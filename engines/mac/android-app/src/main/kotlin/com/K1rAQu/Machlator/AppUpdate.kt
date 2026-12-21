@@ -80,7 +80,11 @@ object AppUpdate {
     private fun variant(ctx: Context): String? = AppRelease.VARIANTS[ctx.packageName]
 
     /** Whether the releases are for this copy of the app at all. */
-    fun supported(ctx: Context): Boolean = variant(ctx) != null
+    /** allulator:updater-disabled. Allulator: Machlator's releases are another app; installing one would not update Allulator.
+     *  Off: [supported] is false, so nothing is checked and Settings only shows the installed version. */
+    const val ENABLED = false
+
+    fun supported(ctx: Context): Boolean = ENABLED && variant(ctx) != null
 
     fun available(ctx: Context): Boolean = latest?.let { AppRelease.newer(it.version, installed(ctx)) } ?: false
 
@@ -134,6 +138,7 @@ object AppUpdate {
     }
 
     fun check(ctx: Context) {
+        if (!supported(ctx)) return
         val app = ctx.applicationContext
         val tests = testBuilds(app)
         work(State.CHECKING, "check") {

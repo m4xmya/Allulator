@@ -283,6 +283,9 @@ Rules for every patch:
     - The code builds each one from `packageName` (wine `UpstreamUpdates`, mac `LogFileProvider.authority` / `SavesDocumentsProvider.authority`, nx `LogProvider.authority`).
     - The audit now wants `<applicationId>.<engine>.` on every engine provider: 20 conflicts, all listed. Its test checks every authority.
 - **P13b Self-updaters off** (nx `Updater`, mac `AppUpdate`, Winlator `ActionsUpdateService`), with their UI hidden.
+  - Done:
+    - One `ENABLED = false` per engine: Winlator `UpstreamUpdates`, nx `Updater`, Machlator `AppUpdate`. Off means no network check, no download, no install, and no Updates row in that engine's settings (Machlator still shows the installed version).
+    - Files only reached through a gate carry `allulator:updater-disabled`. The audit's test checks that each gate is there and is false: 12 conflicts left, all listed.
 - **P14 Storage + prefs namespacing.** nx and mac data move under their own roots and their preferences get prefixes. Winlator stays as it is. VERIFY each engine passes its paths to native code from Java and never builds them in C.
 - **P15 Resources.** Rename the colliding names listed in C11, set `resourcePrefix` on new resources, and add the new app icon.
 - **P16 DEVICE CHECKPOINT #1.** A temporary debug list opens each engine's *original* home screen. On your phone, each engine has to run a game exactly as its standalone app does, under targetSdk 28:

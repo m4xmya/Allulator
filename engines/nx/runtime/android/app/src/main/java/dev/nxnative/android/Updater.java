@@ -135,11 +135,16 @@ final class Updater {
         return m;
     }
 
+    /** allulator:updater-disabled. Allulator: nx's own releases are another app (dev.eldennative.android); installing one would not update Allulator.
+     *  Off: no source is asked, the release page never opens, and Settings has no Updates section (MainActivity). */
+    static final boolean ENABLED = false;
+
     /** Whether this app checks at all: the release app, or a test app with an update.txt naming a repository or a URL */
     static boolean available(Context c) { return !sources(c).isEmpty(); }
 
     /** The sources this app asks, in order: UpdateCheck.SOURCES in the release app, those update.txt names in a test app (none without it) */
     static List<UpdateCheck.Source> sources(Context c) {
+        if (!ENABLED) return java.util.Collections.emptyList();
         if (BuildConfig.NX_PS4)
             return java.util.Collections.emptyList();  // Test builds cannot install the Switch-only release.
         if (BuildConfig.NX_LIVE) return UpdateCheck.SOURCES;
@@ -406,7 +411,7 @@ final class Updater {
     private static void msg(Activity a, String title, String msg) { new PadFocus.Builder(a).setTitle(title).setMessage(msg).setPositiveButton(android.R.string.ok, null).show(); }
 
     /** The release page (ReleasePage): version, the release notes with their pictures, size; Later, Update */
-    static void popup(Activity a, UpdateCheck.Update u) { ReleasePage.show(a, u, version(a), () -> download(a, u)); }
+    static void popup(Activity a, UpdateCheck.Update u) { if (ENABLED) ReleasePage.show(a, u, version(a), () -> download(a, u)); }
 
     /** ReleaseNotes' blocks as styled text: headings bold and larger, bullets and numbers indented by their level, code monospace, links as their text */
     static CharSequence styled(Context c, List<ReleaseNotes.Block> blocks) {

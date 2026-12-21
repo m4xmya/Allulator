@@ -1,5 +1,7 @@
 package dev.nxnative.android;
 
+// allulator:updater-disabled: reached only through Updater, which Allulator turns off (Updater.ENABLED)
+
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.ArrayList;

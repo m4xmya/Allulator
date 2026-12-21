@@ -1,5 +1,7 @@
 package com.winlator.cmod.core
 
+// allulator:updater-disabled: reached only through UpstreamUpdates, which Allulator turns off (UpstreamUpdates.ENABLED)
+
 import android.content.Context
 import okhttp3.OkHttpClient
 import java.io.File

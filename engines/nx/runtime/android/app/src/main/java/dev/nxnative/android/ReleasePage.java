@@ -1,5 +1,7 @@
 package dev.nxnative.android;
 
+// allulator:updater-disabled: reached only through Updater, which Allulator turns off (Updater.ENABLED)
+
 import android.app.Activity;
 import android.graphics.Outline;
 import android.text.method.LinkMovementMethod;

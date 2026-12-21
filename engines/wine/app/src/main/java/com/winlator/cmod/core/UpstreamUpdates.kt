@@ -32,9 +32,14 @@ import java.security.MessageDigest
 
 /** Opt-in checks. Patches save bandwidth; Android still installs a normally signed APK. */
 object UpstreamUpdates {
+    /** allulator:updater-disabled. Allulator: Winlator's releases are another app; installing one would not update Allulator.
+     *  Off: nothing is checked or downloaded, and Settings has no App updates row (SettingsComposeHost). */
+    const val ENABLED = false
+
     const val MANIFEST = "https://raw.githubusercontent.com/Other-backup/winlator-imagefs-v2/upstream-updates/update.json"
 
     @JvmStatic fun show(activity: Activity) {
+        if (!ENABLED) return
         show(activity, onDismiss = {})
     }
 
@@ -55,7 +60,7 @@ object UpstreamUpdates {
     }
 
     internal suspend fun available(activity: Activity, development: Boolean): AvailableUpdate? =
-        withContext(Dispatchers.IO) {
+        if (!ENABLED) null else withContext(Dispatchers.IO) {
             if (development) {
                 val installed = ActionsUpdates.installedBuild(activity)
                 // A CI build can update in place; non-CI builds need a higher versionCode.

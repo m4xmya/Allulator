@@ -1,5 +1,7 @@
 package com.K1rAQu.Machlator
 
+// allulator:updater-disabled: used only through AppUpdate, which Allulator turns off (AppUpdate.ENABLED)
+
 /**
  * A release of Machlator on GitHub, as the launcher's own update needs it ([AppUpdate]). Android-free: the PC test
  * (tests/test_library/run_launcher_logic_test.py) checks the version order, which releases are refused, which one each

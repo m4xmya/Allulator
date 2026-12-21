@@ -731,6 +731,8 @@ public final class MainActivity extends Activity {
         content.addView(Ui.header(this, Ui.back(this, v -> page(false)), Tx.s(R.string.settings_settings), null));
 
         // Updates first, so the version and the check are easy to find (Updater: the release app also checks at every fresh start)
+        updateRow = null;
+        if (Updater.ENABLED) {   // Allulator: off (Updater.ENABLED)
         Ui.add(content, Ui.section(this, Tx.s(R.string.settings_updates)), 16);
         LinearLayout upd = settingsCard(content);
         updateRow = new Ui.Setting(this, R.drawable.er_update, Tx.s(R.string.common_check_for_updates), v -> Updater.checkNow(this)).chevron(this);
@@ -739,8 +741,9 @@ public final class MainActivity extends Activity {
         upd.addView(new Ui.Setting(this, R.drawable.er_save, Tx.s(R.string.settings_backup_before_update), null)   // UpdateBackupUi: the saves outside app storage before an update installs
                 .toggle(this, Prefs.backupBeforeUpdate(this), (b, on) -> Prefs.backupBeforeUpdate(this, on))
                 .value(Tx.s(R.string.settings_backup_before_update_note)).view);
+        }
 
-        Ui.add(content, Ui.section(this, Tx.s(R.string.common_appearance)), Ui.SECTION_GAP);
+        Ui.add(content, Ui.section(this, Tx.s(R.string.common_appearance)), Updater.ENABLED ? Ui.SECTION_GAP : 16);
         LinearLayout look = settingsCard(content);
         look.addView(languageRow().view);
         Ui.Setting theme = new Ui.Setting(this, R.drawable.er_moon, Tx.s(R.string.settings_theme), null).chevron(this);
@@ -899,7 +902,7 @@ public final class MainActivity extends Activity {
     /** The settings rows' current values (after a dialog, on resume) */
     private void refreshSettings() {
         if (overlayRow == null) return;
-        updateRow.value(Updater.versionText(this));
+        if (updateRow != null) updateRow.value(Updater.versionText(this));
         boolean ov = Prefs.overlay(this);
         if (overlayRow.toggle.isChecked() != ov) overlayRow.toggle.setChecked(ov);
         overlayRow.value(ov ? Tx.s(HudLayout.styleName(Overlay.style(Prefs.of(this)))) : Tx.s(R.string.game_off));

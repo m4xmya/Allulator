@@ -49,6 +49,17 @@ class AuditTest(unittest.TestCase):
             for unit in units:
                 self.assertTrue(auth.startswith(f"<applicationId>.{unit}."), f"{unit}: {auth}")
 
+    def test_updaters_off(self):
+        # P13b: a file the updater rule skips (the marker) belongs to an engine whose updater has a gate set to false
+        self.assertFalse([k for k in self.found if k.startswith("engine-self-updater")])
+        gates = {"wine": "engines/wine/app/src/main/java/com/winlator/cmod/core/UpstreamUpdates.kt",
+                 "nx": "engines/nx/runtime/android/app/src/main/java/dev/nxnative/android/Updater.java",
+                 "mac": "engines/mac/android-app/src/main/kotlin/com/K1rAQu/Machlator/AppUpdate.kt"}
+        for unit, path in gates.items():
+            text = (audit.ROOT / path).read_text(encoding="utf-8")
+            self.assertIn(audit.UPDATER_OFF, text, path)
+            self.assertRegex(text, r"(const val|static final boolean) ENABLED = false;?", path)
+
     def test_manifest_overlays_are_not_declarations(self):
         # the app's tools:node="merge"/"remove" entries edit an engine's component, they do not declare a second one
         self.assertNotIn("app", self.out.d["component"].get("com.K1rAQu.Machlator.DownloadService", {}))

@@ -1,0 +1,42 @@
+package com.allulator.shell.add
+
+import android.content.Context
+import android.os.Environment
+import android.os.storage.StorageManager
+import java.io.File
+import java.text.Collator
+
+/** The endings of files that can be a game. Which engine takes one is found out from the file itself. */
+val GAME_FILES = listOf(".exe", ".msi", ".bat", ".nup", ".nsp", ".dmg")
+
+/** A row of the file list. */
+class Entry(val file: File, val folder: Boolean, val label: String = file.name)
+
+object Files {
+    /** Where looking starts: the phone's storage, its Downloads, and each card or drive that is in. */
+    fun places(ctx: Context): List<Entry> {
+        val phone = Environment.getExternalStorageDirectory()
+        val list = mutableListOf(Entry(phone, true, "Phone storage"))
+        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).takeIf(File::isDirectory)?.let { list += Entry(it, true, "Downloads") }
+        val volumes = (ctx.getSystemService(Context.STORAGE_SERVICE) as? StorageManager)?.storageVolumes.orEmpty()
+        for (v in volumes) {
+            val dir = v.directory ?: continue
+            if (!v.isPrimary && dir.canRead()) list += Entry(dir, true, v.getDescription(ctx) ?: dir.name)
+        }
+        return list
+    }
+
+    /** Folders first, then files with one of [endings], by name as people sort them. Hidden ones are left out. */
+    fun list(dir: File, endings: List<String>): List<Entry> {
+        val names = Collator.getInstance()
+        return dir.listFiles().orEmpty()
+            .filter { !it.name.startsWith(".") }
+            .map { Entry(it, it.isDirectory) }
+            .filter { e -> e.folder || endings.any { e.file.name.endsWith(it, ignoreCase = true) } }
+            .sortedWith(compareByDescending<Entry> { it.folder }.then { a, b -> names.compare(a.label, b.label) })
+    }
+
+    /** The folder above, or null at a place's top. */
+    fun above(dir: File, places: List<Entry>): File? =
+        if (places.any { it.file == dir && it.label != "Downloads" }) null else dir.parentFile?.takeIf { up -> places.any { up.path.startsWith(it.file.path) } }
+}

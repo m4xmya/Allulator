@@ -1,0 +1,88 @@
+package com.allulator.shell
+
+import android.content.Context
+import com.allulator.core.AddResult
+import com.allulator.core.EngineId
+import com.allulator.core.Found
+import com.allulator.core.GameEngine
+import com.allulator.core.GameRef
+import com.allulator.core.GameStatus
+import com.allulator.core.GpuDriver
+import com.allulator.core.GpuDrivers
+import com.allulator.core.Launch
+import com.allulator.core.Option
+import com.allulator.core.Progress
+import com.allulator.core.Setting
+import com.allulator.core.SettingsSection
+import com.allulator.core.TaskResult
+import com.allulator.core.Topic
+import java.io.File
+
+/** An engine that keeps its games in memory and knows files by their ending. */
+class FakeEngine(override val id: EngineId, private val ending: String, vararg titles: String) : GameEngine {
+    val log = mutableListOf<String>()
+    val games = titles.map { GameRef(id, it, it, "Phone storage", 0, GameStatus.READY) }.toMutableList()
+    var setupError: String? = null
+    var ready = true
+    var bars = "0"
+    var turbo = false
+    var speed = 60
+    var launch: (GameRef) -> Launch = { g -> Launch.Start { log += "start ${g.title}" } }
+    override val drivers = FakeDrivers()
+
+    override fun needsSetup(ctx: Context) = !ready
+    override fun setUp(ctx: Context, progress: Progress): String? {
+        log += "setUp"
+        progress.step("Copying files", 50)
+        if (setupError == null) ready = true
+        return setupError
+    }
+    override fun started(ctx: Context) { log += "started" }
+    override fun games(ctx: Context): List<GameRef> = games.toList()
+    override fun find(ctx: Context, picked: File): List<Found> = when {
+        picked.name.endsWith(ending) -> listOf(Found(id, picked.path, picked.nameWithoutExtension, "Program"))
+        picked.isDirectory -> picked.listFiles().orEmpty().filter { it.name.endsWith(ending) }.sorted().mapIndexed { i, f -> Found(id, f.path, f.nameWithoutExtension, rank = i) }
+        else -> emptyList()
+    }
+    override fun add(ctx: Context, found: Found, progress: Progress): AddResult {
+        val game = GameRef(id, found.path, found.title, "Phone storage", 0, GameStatus.READY)
+        games += game
+        return AddResult.added(game)
+    }
+    override fun remove(ctx: Context, game: GameRef, deleteFiles: Boolean): String? {
+        log += "remove ${game.title} $deleteFiles"
+        games.removeAll { it.uid == game.uid }
+        return null
+    }
+    override fun removableFiles(ctx: Context, game: GameRef) = "Phone storage/Games/${game.title}"
+    override fun play(ctx: Context, game: GameRef) = launch(game)
+    override fun gameSettings(ctx: Context, game: GameRef) = listOf(
+        SettingsSection(Topic.PICTURE, "Resolution", listOf(
+            Setting.Choice("res", "Resolution", options = listOf(Option("720", "1280 × 720"), Option("1080", "1920 × 1080")), value = "1080") { log += "res $it" },
+            Setting.Choice("bars", "Side bars", "Beside the picture", listOf(Option("0", "Same as Allulator's setting"), Option("1", "Pattern")), bars) { bars = it },
+        )),
+        SettingsSection(Topic.PERFORMANCE, "Speed", listOf(
+            Setting.Toggle("turbo", "Keep the graphics chip fast", "Uses more battery", turbo) { turbo = it },
+            Setting.Range("fps", "Frame rate limit", min = 30, max = 120, step = 5, value = speed, unit = " fps") { speed = it },
+        ), "Changes count from the next start."),
+        SettingsSection(Topic.ADVANCED, "Start", listOf(
+            Setting.Text("args", "Arguments", value = "") { log += "args $it" },
+            Setting.Page("more", "Switches", "For experts") { listOf(SettingsSection(Topic.ADVANCED, "Switches", listOf(Setting.Info("i", "Nothing", "here")))) },
+            Setting.Task("reset", "Reset", "Puts everything back", danger = true, confirm = "All settings of this game go back to the recommended ones.") { _, _, _ -> log += "reset"; TaskResult.done("Done.") },
+        )),
+    )
+    override fun settings(ctx: Context) = listOf(
+        SettingsSection(Topic.STORAGE, "Logs", listOf(Setting.Info("logs", "Logs", "12 MB"))),
+        SettingsSection(Topic.PERFORMANCE, "Frame generation", listOf(Setting.Info("fg", "Lossless.dll", "Not added"))),
+    )
+}
+
+class FakeDrivers : GpuDrivers {
+    val all = mutableListOf(GpuDriver("t1", "Turnip", "26.1"), GpuDriver("b", "Turnip", "25.0", bundled = true))
+    var current = GpuDrivers.SYSTEM
+    override fun list(ctx: Context) = all.toList()
+    override fun default(ctx: Context) = current
+    override fun setDefault(ctx: Context, id: String) { current = id }
+    override fun install(ctx: Context, zip: File): String? = null
+    override fun delete(ctx: Context, id: String): String? { all.removeAll { it.id == id }; return null }
+}

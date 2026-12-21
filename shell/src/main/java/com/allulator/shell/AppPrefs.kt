@@ -15,6 +15,8 @@ enum class HomeView(val label: String) { GRID("Grid"), CAROUSEL("Carousel") }
 class AppPrefs(context: Context) {
     private val prefs: SharedPreferences = context.getSharedPreferences("allulator", Context.MODE_PRIVATE)
 
+    /** The version of the agreement the person agreed to, 0 = none. */
+    var agreement by number("agreement")
     var homeView by enum("home_view", HomeView.GRID)
     var theme by enum("theme", ThemeChoice.DARK)
     /** The person's own SteamGridDB key (Q5). Empty: no artwork is fetched. */
@@ -22,8 +24,11 @@ class AppPrefs(context: Context) {
     var fetchArt by flag("fetch_art", true)
     /** uid of the game Home last had in focus */
     var lastFocused by text("last_focused")
+    /** The folder games were last added from */
+    var lastFolder by text("last_folder")
 
     private fun text(key: String) = Pref(prefs.getString(key, "") ?: "") { prefs.edit().putString(key, it).apply() }
+    private fun number(key: String) = Pref(prefs.getInt(key, 0)) { prefs.edit().putInt(key, it).apply() }
     private fun flag(key: String, default: Boolean) = Pref(prefs.getBoolean(key, default)) { prefs.edit().putBoolean(key, it).apply() }
     private inline fun <reified E : Enum<E>> enum(key: String, default: E) =
         Pref(enumValues<E>().firstOrNull { it.name == prefs.getString(key, null) } ?: default) { prefs.edit().putString(key, it.name).apply() }

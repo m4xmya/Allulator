@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only the agreement is here: it has to be read in the person's own language. A change of its meaning needs a new AGREEMENT_VERSION. -->
+<resources>
+    <!-- The direction of the agreement's own language. The rest of the app is in English, whatever the phone's language is. -->
+    <bool name="agreement_rtl">false</bool>
+    <string name="agreement_title">Before you start</string>
+    <string name="agreement_intro">Allulator plays games that are already yours. Please read this and agree to it before you go on.</string>
+    <string name="agreement_own_title">Your own games only</string>
+    <string name="agreement_own">Allulator comes with no games. You bring your own, original copies. It does not sell or share games, and it will not help you find any.</string>
+    <string name="agreement_piracy_title">No piracy</string>
+    <string name="agreement_piracy">We do not support or encourage pirated games, cracks, or removing copy protection.</string>
+    <string name="agreement_sources_title">Official, trusted sources</string>
+    <string name="agreement_sources">Use games from the store, disc or card you bought them on. Files from unofficial or untrusted places can be illegal, and they can harm your phone and your data.</string>
+    <string name="agreement_you_title">Your responsibility</string>
+    <string name="agreement_you">You are responsible for the games and files you add, and for following the law where you live.</string>
+    <string name="agreement_marks">Allulator is an independent project. It is not made, approved or supported by the makers of the games, consoles or systems. All names belong to their owners.</string>
+    <string name="agreement_check">I have read this. I will only add original games that I own, from official sources.</string>
+    <string name="agreement_yes">Agree and continue</string>
+    <string name="agreement_no">I don\'t agree</string>
+</resources>

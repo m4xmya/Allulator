@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <bool name="agreement_rtl">true</bool>
+    <string name="agreement_title">قبل أن تبدأ</string>
+    <string name="agreement_intro">يشغّل Allulator الألعاب التي تملكها أنت. اقرأ ما يلي ووافق عليه قبل المتابعة.</string>
+    <string name="agreement_own_title">ألعابك أنت فقط</string>
+    <string name="agreement_own">لا يأتي Allulator بأي لعبة. أنت من يحضر نسخه الأصلية. التطبيق لا يبيع الألعاب ولا يشاركها ولا يساعدك في البحث عنها.</string>
+    <string name="agreement_piracy_title">لا للقرصنة</string>
+    <string name="agreement_piracy">نحن لا ندعم ولا نشجع الألعاب المقرصنة ولا كسر الحماية ولا إزالتها.</string>
+    <string name="agreement_sources_title">مصادر أصلية وموثوقة</string>
+    <string name="agreement_sources">استخدم الألعاب من المتجر أو القرص أو البطاقة التي اشتريتها. الملفات من مصادر غير رسمية أو غير موثوقة قد تكون مخالفة للقانون، وقد تضر هاتفك وبياناتك.</string>
+    <string name="agreement_you_title">مسؤوليتك</string>
+    <string name="agreement_you">أنت المسؤول عن الألعاب والملفات التي تضيفها، وعن الالتزام بالقانون في بلدك.</string>
+    <string name="agreement_marks">Allulator مشروع مستقل. لم يصنعه ولم يعتمده ولا يدعمه صانعو الألعاب أو الأجهزة أو الأنظمة. كل الأسماء ملك لأصحابها.</string>
+    <string name="agreement_check">قرأت ما سبق. لن أضيف إلا ألعابًا أصلية أملكها ومن مصادر رسمية.</string>
+    <string name="agreement_yes">أوافق وأتابع</string>
+    <string name="agreement_no">لا أوافق</string>
+</resources>

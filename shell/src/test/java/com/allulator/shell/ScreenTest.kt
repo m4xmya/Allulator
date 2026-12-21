@@ -44,7 +44,9 @@ abstract class ScreenTest {
         compose.runOnUiThread {
             val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
             view.draw(android.graphics.Canvas(bitmap))
-            file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            // smaller than the phone's own size: large enough to read, quick to look at
+            val small = Bitmap.createScaledBitmap(bitmap, view.width * 2 / 5, view.height * 2 / 5, true)
+            file.outputStream().use { small.compress(Bitmap.CompressFormat.PNG, 100, it) }
         }
     }
 }

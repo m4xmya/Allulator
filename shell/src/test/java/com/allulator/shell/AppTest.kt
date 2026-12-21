@@ -1,0 +1,278 @@
+package com.allulator.shell
+
+import android.app.Application
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.hasScrollAction
+import com.allulator.core.EngineId
+import com.allulator.core.GameStatus
+import com.allulator.core.Launch
+import com.allulator.core.SharedDefaults
+import com.allulator.shell.art.Http
+import com.allulator.shell.start.AGREEMENT_VERSION
+import com.allulator.shell.start.SetupState
+import java.io.File
+import java.util.concurrent.Executor
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+/** The app as a person uses it, with engines that keep their games in memory. */
+class AppTest : ScreenTest() {
+    private val app: Application get() = RuntimeEnvironment.getApplication()
+    private val now = Executor { it.run() }
+    private val win = FakeEngine(EngineId.WINDOWS, ".exe", "Hollow Harbor")
+    private val mac = FakeEngine(EngineId.MACOS, ".dmg", "Glass Garden")
+    private var access = true
+    private var refused = false
+    private val asked = mutableListOf<String>()
+
+    private fun start(agreed: Boolean = true, http: Http = Http { url, _ -> asked += url; error("no network") }): Model {
+        if (agreed) AppPrefs(app).agreement = AGREEMENT_VERSION
+        val model = Model(app, listOf(win, mac), About("0.2.0", "https://example.com/source", listOf(LegalText("Wine", "LGPL 2.1", "wine.txt"))), Workers(now) { now }, http) { access }
+        model.activity = compose.activity
+        model.prepare()
+        compose.setContent { AllulatorUi(model) { refused = true } }
+        compose.waitForIdle()
+        return model
+    }
+
+    private fun tap(text: String) { compose.onNodeWithText(text).performClick(); compose.waitForIdle() }
+
+    @Test fun nothingRunsBeforeTheAgreement() {
+        val model = start(agreed = false)
+        compose.onNodeWithText("Your own games only").assertIsDisplayed()
+        compose.onNodeWithText("Agree and continue").assertIsNotEnabled()
+        picture("agreement")
+        tap("I don't agree")
+        assertTrue(refused)
+        assertEquals(emptyList<String>(), win.log)
+        tap("I have read this. I will only add original games that I own, from official sources.")
+        tap("Agree and continue")
+        assertEquals(AGREEMENT_VERSION, AppPrefs(app).agreement)
+        assertEquals(SetupState.Done, model.setup)
+        compose.onNodeWithContentDescription("Hollow Harbor").assertIsDisplayed()
+    }
+
+    @Test @Config(qualifiers = "ar-w411dp-h914dp-xxhdpi") fun theAgreementIsInArabic() {
+        start(agreed = false)
+        compose.onNodeWithText("ألعابك أنت فقط").assertIsDisplayed()
+        picture("agreement_ar")
+    }
+
+    @Test fun setupAsksForAccessThenPreparesOnce() {
+        access = false
+        win.ready = false
+        win.setupError = "There is not enough free space. 4 GB are needed."
+        val model = start()
+        compose.onNodeWithText("Allow access").assertIsDisplayed()
+        picture("setup_access")
+        access = true
+        model.prepare()
+        compose.waitForIdle()
+        compose.onNodeWithText("Try again").assertIsDisplayed()
+        picture("setup_failed")
+        win.setupError = null
+        tap("Try again")
+        assertEquals(listOf("setUp", "setUp", "started"), win.log)
+        assertEquals(listOf("started"), mac.log)   // it needed no setup
+        compose.onNodeWithContentDescription("Glass Garden").assertIsDisplayed()
+    }
+
+    @Test fun oneLibraryAndNoPlatforms() {
+        start()
+        compose.onNodeWithContentDescription("Hollow Harbor").performClick()
+        compose.onNodeWithContentDescription("Glass Garden").performClick()
+        compose.waitForIdle()
+        assertEquals("start Hollow Harbor", win.log.last())
+        assertEquals("start Glass Garden", mac.log.last())
+        for (word in listOf("Windows", "Switch", "macOS", "Winlator", "Machlator")) compose.onAllNodesWithText(word, substring = true).fetchSemanticsNodes().let { assertEquals(word, 0, it.size) }
+    }
+
+    @Test fun addingFindsOutWhatItIs() {
+        val storage = android.os.Environment.getExternalStorageDirectory()
+        File(storage, "Games/Night Ferry").mkdirs()
+        File(storage, "Games/Night Ferry/ferry.exe").writeText("x")
+        File(storage, "Games/Night Ferry/tool.exe").writeText("x")
+        File(storage, "Games/photo.jpg").writeText("x")
+        File(storage, "Games/Orbit.dmg").writeText("x")
+        val model = start()
+        compose.onNodeWithContentDescription("Add a game").performClick()
+        compose.waitForIdle()
+        tap("Phone storage")
+        waitFor("Games")
+        tap("Games")
+        waitFor("Orbit.dmg")
+        compose.onAllNodesWithText("photo.jpg").fetchSemanticsNodes().let { assertEquals(0, it.size) }
+        picture("add_browse")
+        tap("Orbit.dmg")
+        picture("add_found")
+        tap("Add to library")
+        assertEquals("Orbit", mac.games.last().title)
+        assertTrue(model.screens.isEmpty())
+        compose.onNodeWithContentDescription("Orbit").assertIsDisplayed()
+
+        // the next time it opens where the last game was: a folder with two programs asks which one
+        compose.onNodeWithContentDescription("Add a game").performClick()
+        waitFor("Night Ferry")
+        tap("Night Ferry")
+        waitFor("ferry.exe")
+        tap("Add this folder")
+        compose.onNodeWithText("Which one is the game?").assertIsDisplayed()
+        picture("add_which")
+        compose.runOnUiThread { model.back(); model.over = null }
+    }
+
+    @Test fun aFolderWithoutAGameSaysSo() {
+        val dir = File(android.os.Environment.getExternalStorageDirectory(), "Photos").apply { mkdirs() }
+        val model = start()
+        compose.runOnUiThread { model.addGame() }
+        compose.waitForIdle()
+        tap("Phone storage")
+        waitFor(dir.name)
+        tap(dir.name)
+        tap("Add this folder")
+        compose.onNodeWithText("No game found").assertIsDisplayed()
+    }
+
+    @Test fun theGamesSheet() {
+        val model = start()
+        compose.onNodeWithContentDescription("Hollow Harbor").performTouchInput { longClick() }
+        compose.waitForIdle()
+        picture("game_sheet")
+        tap("Remove from library")
+        picture("game_remove")
+        tap("Also delete its files. This cannot be undone.")
+        tap("Remove and delete")
+        assertEquals("remove Hollow Harbor true", win.log.last())
+        assertNull(model.game("win:Hollow Harbor"))
+    }
+
+    @Test fun aGamesSettingsAreInTopics() {
+        val model = start()
+        compose.runOnUiThread { model.openGameSettings(model.game("win:Hollow Harbor")!!) }
+        compose.waitForIdle()
+        picture("game_settings")
+        tap("Side bars")
+        picture("game_settings_choice")
+        tap("Pattern")
+        assertEquals("1", win.bars)
+        compose.onNodeWithText("Pattern").assertIsDisplayed()   // read back from the engine
+        tap("Performance")
+        compose.onNodeWithContentDescription("Keep the graphics chip fast, Off").performClick()
+        compose.waitForIdle()
+        assertTrue(win.turbo)
+        compose.onNodeWithContentDescription("Keep the graphics chip fast, On").assertIsDisplayed()
+        picture("game_settings_speed")
+        tap("Advanced")
+        tap("Switches")
+        compose.onNodeWithText("here").assertIsDisplayed()
+        compose.runOnUiThread { model.back() }
+        compose.waitForIdle()
+        tap("Reset")
+        assertFalse("reset" in win.log)   // asks first
+        compose.onNodeWithText("All settings of this game go back to the recommended ones.").assertIsDisplayed()
+        compose.onAllNodesWithText("Reset")[1].performClick()
+        compose.waitForIdle()
+        assertTrue("reset" in win.log)
+    }
+
+    @Test fun settingsAreSortedByWhatTheyDo() {
+        val model = start()
+        compose.onNodeWithContentDescription("Settings").performClick()
+        compose.waitForIdle()
+        picture("settings")
+        tap("Picture")
+        tap("Side bars")
+        tap("Live numbers")
+        assertEquals(3, SharedDefaults.sideBars(app))
+        picture("settings_picture")
+        compose.runOnUiThread { model.back() }
+        compose.waitForIdle()
+        tap("Performance")
+        assertEquals(2, compose.onAllNodesWithText("Lossless.dll").fetchSemanticsNodes().size)   // both engines' rows on one page
+        tap("Graphics drivers")
+        tap("Driver for games")
+        picture("settings_drivers")
+        compose.onNodeWithText("26.1").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("t1", "t1"), listOf(win.drivers.current, mac.drivers.current))   // one choice, every engine
+    }
+
+    @Test fun whatCannotStartSaysWhy() {
+        win.launch = { Launch.Blocked("Its files are not where they were. Put the card back in.") }
+        start()
+        compose.onNodeWithContentDescription("Hollow Harbor").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Its files are not where they were. Put the card back in.").assertIsDisplayed()
+        picture("play_blocked")
+        tap("OK")
+        win.launch = { Launch.Ask("This version has not been tested. It may not work.", "Play anyway") { win.log += "anyway" } }
+        compose.onNodeWithContentDescription("Hollow Harbor").performClick()
+        compose.waitForIdle()
+        tap("Play anyway")
+        assertEquals("anyway", win.log.last())
+    }
+
+    @Test fun aBusyGameIsNotStarted() {
+        win.games[0] = win.games[0].copy(status = GameStatus.BUSY, detail = "Preparing 42%")
+        val model = start()
+        compose.mainClock.autoAdvance = false   // Home asks again every three seconds
+        compose.onNodeWithContentDescription("Hollow Harbor, Preparing").performClick()
+        assertEquals("Preparing 42%", model.message)
+        assertFalse(win.log.any { it.startsWith("start ") })
+    }
+
+    @Test fun oneBrokenEngineLeavesTheOthersGames() {
+        val broken = object : com.allulator.core.GameEngine by mac { override fun games(ctx: android.content.Context) = throw IllegalStateException("bad file") }
+        AppPrefs(app).agreement = AGREEMENT_VERSION
+        val model = Model(app, listOf(win, broken), About("1", "", emptyList()), Workers(now) { now }) { true }
+        model.prepare()
+        assertEquals(listOf("Hollow Harbor"), model.games!!.map { it.ref.title })
+        assertEquals("Some games could not be read: bad file", model.message)
+    }
+
+    @Test fun nothingIsSentWithoutAKey() {
+        start()
+        assertEquals(emptyList<String>(), asked)
+    }
+
+    @Test fun artComesWithThePersonsKey() {
+        val picture = java.io.ByteArrayOutputStream().also {
+            android.graphics.Bitmap.createBitmap(60, 90, android.graphics.Bitmap.Config.ARGB_8888).compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+        }.toByteArray()
+        val keys = mutableListOf<String?>()
+        AppPrefs(app).steamGridDbKey = "mine"
+        val model = start(http = { url, headers ->
+            keys += headers["Authorization"]
+            asked += url
+            when {
+                "/search/autocomplete/" in url -> """{"success":true,"data":[{"id":7,"name":"x"}]}""".toByteArray()
+                "/grids/game/7" in url -> """{"success":true,"data":[{"url":"https://cdn.example.com/a.png"}]}""".toByteArray()
+                else -> picture
+            }
+        })
+        assertTrue(model.games!!.all { it.cover != null && it.banner != null })
+        assertTrue(asked[0].endsWith("/search/autocomplete/Glass%20Garden"))
+        assertEquals(setOf("Bearer mine", null), keys.toSet())
+        assertTrue(asked.zip(keys).none { (url, key) -> "cdn.example.com" in url && key != null })   // the picture's server never sees the key
+        val before = asked.size
+        model.refresh()
+        assertEquals(before, asked.size)
+    }
+
+    private fun waitFor(text: String) = compose.waitUntil(5000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+}

@@ -19,6 +19,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -34,6 +37,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -117,20 +121,25 @@ fun CoverArt(game: HomeGame, modifier: Modifier = Modifier) {
 @Composable
 private fun PlainCover(game: HomeGame, widthPx: Int) {
     val icon = rememberPicture(game.ref.icon, widthPx)
-    val scheme = MaterialTheme.colorScheme
-    Box(
-        Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(scheme.surfaceContainerHighest, scheme.surfaceContainerLow))),
-    ) {
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    // a colour of its own for each game, always the same one
+    val hue = remember(game.ref.uid) { (game.ref.uid.hashCode() and 0x7fffffff) % 360f }
+    val top = Color.hsv(hue, 0.42f, if (dark) 0.40f else 0.88f)
+    val low = Color.hsv((hue + 24f) % 360f, 0.55f, if (dark) 0.16f else 0.66f)
+    BoxWithConstraints(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(top, low)))) {
+        val small = maxWidth < 90.dp   // beside the title, on a game's sheet
         if (icon != null) {
             Image(
                 icon, null, contentScale = ContentScale.Fit,
                 modifier = Modifier.align(Alignment.Center).fillMaxWidth(0.52f).aspectRatio(1f).padding(bottom = Space.s).clip(Radius.cover),
             )
+        } else if (small) {
+            Icon(Icons.Rounded.SportsEsports, null, Modifier.align(Alignment.Center), tint = Color.White)
         }
-        Text(
+        if (!small) Text(
             game.ref.title,
             style = MaterialTheme.typography.titleSmall,
-            color = scheme.onSurface,
+            color = Color.White,
             textAlign = TextAlign.Center,
             maxLines = if (icon != null) 2 else 5,
             overflow = TextOverflow.Ellipsis,

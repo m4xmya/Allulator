@@ -95,6 +95,23 @@ class AuditTest(unittest.TestCase):
         self.assertTrue((audit.ROOT / "app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml").is_file())
         self.assertFalse((audit.ROOT / "app/src/main/res/mipmap-anydpi").exists())
 
+    def test_no_engine_translates_what_the_app_names(self):
+        # a resource with a language qualifier beats the app's plain one on phones in that language: Winlator's values-en/app_name
+        # named the installed app "Winlator" in every English and Portuguese
+        import re
+        def names(folder):
+            for f in sorted(folder.glob("values*/*.xml")):
+                for m in re.finditer(r'<(string|color|dimen|style|bool|integer)\s[^>]*?name="([^"]+)"', f.read_text(encoding="utf-8")):
+                    yield f.parent.name, f"{m.group(1)}/{m.group(2)}"
+        ours = set(names(audit.ROOT / "app/src/main/res"))
+        self.assertIn(("values", "string/app_name"), ours)
+        app = {name for _, name in ours}
+        wrong = []
+        for res in ("engines/wine/app/src/main/res", "engines/nx/runtime/android/app/src/main/res", "engines/mac/android-app/src/main/res"):
+            self.assertTrue((audit.ROOT / res).is_dir(), res)
+            wrong += [f"{res}/{q}: {n}" for q, n in names(audit.ROOT / res) if n in app and q != "values" and (q, n) not in ours]
+        self.assertEqual([], wrong)
+
     def test_manifest_overlays_are_not_declarations(self):
         # the app's tools:node="merge"/"remove" entries edit an engine's component, they do not declare a second one
         self.assertNotIn("app", self.out.d["component"].get("com.K1rAQu.Machlator.DownloadService", {}))

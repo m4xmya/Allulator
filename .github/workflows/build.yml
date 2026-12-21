@@ -147,6 +147,10 @@ jobs:
           apk=app/build/outputs/apk/release/app-release.apk
           dup=$(unzip -Z1 "$apk" 'lib/*' | xargs -n1 basename | sort | uniq -d)
           [ -z "$dup" ] || { echo "duplicate libraries: $dup"; exit 1; }
+      - name: The app is called Allulator in every language
+        run: |
+          labels=$("$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging app/build/outputs/apk/release/app-release.apk | grep '^application-label')
+          [ -n "$labels" ] && ! grep -v ":'Allulator'$" <<< "$labels"
       # The phone build: the release type with stripped libraries, signed with the debug key until P41.
       # A PS4 build is not kept: it carries another project's prebuilt, patched libraries (C14).
       - uses: actions/upload-artifact@v4

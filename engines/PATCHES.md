@@ -51,3 +51,4 @@ and are not listed.
 | P08 | `nx/runtime/android/app/build.gradle` | `-Pps4=true` takes the PS4 stage from `.deps/ps4/dual-stage`, which `nx/allulator/make_ps4_stage.py` makes. | Elden Native builds its PS4 edition with `build-standalone.py --dual`, on Windows only. Off by default (Q2). |
 | P08 | `nx/.../src/dual/java/**/Ps4Overlay.java`, `Ps4Touch.java`, `Ps4Environment.java` | Preferences `nx_ps4_launcher`, was `ps4_launcher`. Files in `<external>/files/nx/ps4`, was `/ps4`. | P14's rule: nx keeps to its own folder and prefix. |
 | P08 | `wine/app/build.gradle` | A build with `-Pps4=true` leaves Winlator's `libc++_shared.so` out. | One APK holds one, and the PS4 libraries need a newer one (`std::__hash_memory`). |
+| P15 | `wine/app/src/main/res/values-en/strings.xml`, `values-pt-rBR/strings.xml` | No `app_name`. | A copy with a language beats the app's plain one, so phones in English or Portuguese showed the installed app as "Winlator". |

@@ -2664,7 +2664,7 @@ class MainActivity : Activity() {
         panel.addView(ui.ghost(tr("Delete this game's logs", "Удалить логи этой игры", "Видалити логи цієї гри"), Ui.MUTED) {
             val running = runCatching {
                 (getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager).runningAppProcesses.orEmpty()
-                    .any { it.processName.endsWith(":game") }
+                    .any { it.processName.endsWith(GameActivity.PROCESS) }
             }.getOrDefault(false)
             LogCleanup.confirmAndDelete(this, game, running) {
                 selectedLogFile = null

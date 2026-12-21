@@ -13,7 +13,7 @@ class ProcessesTest {
         assertEquals(setOf(Engine.WINE, Engine.NX), Processes.enginesFor(pkg, pkg))
 
     @Test fun nxProcessesRunOnlyNx() {
-        for (p in listOf("pack", "selftest", "readiness", "game")) assertEquals(p, setOf(Engine.NX), Processes.enginesFor("$pkg:$p", pkg))
+        for (p in listOf("pack", "selftest", "readiness", "nx_game")) assertEquals(p, setOf(Engine.NX), Processes.enginesFor("$pkg:$p", pkg))
     }
 
     @Test fun wineGpuTestRunsOnlyWine() =

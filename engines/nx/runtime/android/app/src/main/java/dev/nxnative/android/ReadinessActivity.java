@@ -418,7 +418,7 @@ public final class ReadinessActivity extends Activity {
             List<ApplicationExitInfo> exits = am.getHistoricalProcessExitReasons(c.getPackageName(), 0, 0);
             ApplicationExitInfo lastGame = null; int kills = 0; long lastKill = 0, since = System.currentTimeMillis() - KILL_WINDOW_MS;
             for (ApplicationExitInfo e : exits) {
-                if (e.getProcessName() == null || !e.getProcessName().endsWith(":game")) continue;
+                if (e.getProcessName() == null || !e.getProcessName().endsWith(GameActivity.PROCESS)) continue;
                 if (lastGame == null || e.getTimestamp() > lastGame.getTimestamp()) lastGame = e;
                 if (e.getTimestamp() >= since && memoryKill(e)) { kills++; lastKill = Math.max(lastKill, e.getTimestamp()); }
             }

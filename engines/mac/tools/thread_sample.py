@@ -52,9 +52,9 @@ def find_pid(name: str | None) -> tuple[str, str]:
     if name:
         hits = [r for r in rows if len(r) == 2 and r[1].strip() == name]
     else:
-        hits = [r for r in rows if len(r) == 2 and r[1].strip().endswith(":game")]
+        hits = [r for r in rows if len(r) == 2 and r[1].strip().endswith((":game", ":mac_game"))]
     if not hits:
-        sys.exit(f"process not found: {name or '<package>:game'} (is the game running?)")
+        sys.exit(f"process not found: {name or '<package>:mac_game'} (is the game running?)")
     return hits[0][0], hits[0][1].strip()
 
 
@@ -87,7 +87,7 @@ def snapshot(pid: str) -> tuple[dict[int, dict], float]:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--secs", type=float, default=10.0)
-    ap.add_argument("--process", help="exact process name; default: the one that ends with ':game'")
+    ap.add_argument("--process", help="exact process name; default: the one that ends with ':mac_game' (Allulator) or ':game' (Machlator)")
     ap.add_argument("--top", type=int, default=20)
     a = ap.parse_args()
     if not ADB.exists():

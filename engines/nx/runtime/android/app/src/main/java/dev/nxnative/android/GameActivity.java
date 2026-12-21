@@ -56,6 +56,8 @@ import java.util.Map;
  * Native (libnxlaunch.so → libnxhost.so's C interface); all of it reaches the host instance of this process. Leaving ends the process: the host starts once per process.
  */
 public final class GameActivity extends Activity implements SurfaceHolder.Callback, InputManager.InputDeviceListener {
+    /** This screen's process (the manifest's android:process). Allulator: ":nx_game", was ":game", which Machlator's game used too */
+    static final String PROCESS = ":nx_game";
     private static final int KEEP_LOGS = 10;
 
     private TextView overlay;

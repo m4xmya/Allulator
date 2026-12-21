@@ -136,7 +136,7 @@ final class ExitWatch {
     static boolean alive(Context c, int pid) {
         ActivityManager am = c.getSystemService(ActivityManager.class);
         List<ActivityManager.RunningAppProcessInfo> l = am == null ? null : am.getRunningAppProcesses();
-        if (l != null) for (ActivityManager.RunningAppProcessInfo p : l) if (p.pid == pid && p.processName != null && p.processName.endsWith(":game")) return true;
+        if (l != null) for (ActivityManager.RunningAppProcessInfo p : l) if (p.pid == pid && p.processName != null && p.processName.endsWith(GameActivity.PROCESS)) return true;
         return false;
     }
 
@@ -146,7 +146,7 @@ final class ExitWatch {
         if (am == null || pid <= 0) return null;
         try {
             for (ApplicationExitInfo e : am.getHistoricalProcessExitReasons(c.getPackageName(), pid, 4))
-                if (e.getProcessName() != null && e.getProcessName().endsWith(":game") && e.getTimestamp() >= start) return e;
+                if (e.getProcessName() != null && e.getProcessName().endsWith(GameActivity.PROCESS) && e.getTimestamp() >= start) return e;
         } catch (RuntimeException ignored) { /* not available: the record alone */ }
         return null;
     }

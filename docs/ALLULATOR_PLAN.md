@@ -260,6 +260,13 @@ Rules for every patch:
     - nx's theme now applies per nx screen (`applyOverrideConfiguration` in `attachBaseContext`), not app-wide.
     - P11 changes the `game` row to `nx_game` and adds `mac_game` with no engine.
 - **P11 Process names.** `:game` becomes `:nx_game` / `:mac_game`, and the 9 checks listed in C4 are updated. *Done when:* the audit finds zero `":game"` literals.
+  - Done:
+    - nx's GameActivity runs in `:nx_game`. Machlator's GameActivity and GameKeepAliveService run in `:mac_game`.
+    - Each engine compares process names with one constant (`GameActivity.PROCESS`).
+    - The audit finds no `":game"`: 24 conflicts, all listed. Its test checks each of the two names has one owner.
+    - The merged manifest's processes: `:labs_gpu_test`, `:mac_game` ×2, `:nx_game`, `:pack` ×2, `:readiness`, `:selftest`.
+    - AllulatorApp: `nx_game` gets nx's start-up, `mac_game` none.
+    - nx's own Python checks `test_log_digest` and `test_android_gametask` pass (28 tests).
 - **P12 Native libs.**
   - nx hooks become `libnxhook_impl.so` / `libnxmain_hook.so` (CMake `OUTPUT_NAME` + nx's loader).
   - Libs are extracted for all engines.

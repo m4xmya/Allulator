@@ -29,10 +29,10 @@ class SavesUi(
         /** Where the automatic backups taken before an import live (kept when the game's data is cleared). */
         fun backupDir(ctx: Context, id: String): File = File(GameLibrary.dataDir(ctx, id), "save_backups")
 
-        /** True while the game process (":game") of this app runs. */
+        /** True while the game process (":mac_game") of this app runs. */
         fun gameRunning(ctx: Context): Boolean {
             val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-            return am.runningAppProcesses.orEmpty().any { it.processName == ctx.packageName + ":game" }
+            return am.runningAppProcesses.orEmpty().any { it.processName == ctx.packageName + GameActivity.PROCESS }
         }
     }
 

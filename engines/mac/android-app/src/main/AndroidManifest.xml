@@ -81,7 +81,7 @@
         <activity
             android:name=".GameActivity"
             android:exported="false"
-            android:process=":game"
+            android:process=":mac_game"
             android:launchMode="singleTop"
             android:theme="@style/Theme.Machlator.Game"
             android:configChanges="orientation|screenSize|screenLayout|keyboard|keyboardHidden|navigation|touchscreen|smallestScreenSize|uiMode|density|fontScale|locale|layoutDirection|colorMode" />
@@ -89,7 +89,7 @@
         <service
             android:name=".GameKeepAliveService"
             android:exported="false"
-            android:process=":game"
+            android:process=":mac_game"
             android:foregroundServiceType="mediaPlayback" />
 
         <service

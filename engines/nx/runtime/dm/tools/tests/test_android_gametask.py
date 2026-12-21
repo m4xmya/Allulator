@@ -20,7 +20,7 @@ class Manifest(unittest.TestCase):
         self.assertIsNotNone(act)
         a = act.group(0)
         self.assertIn('android:launchMode="singleTask"', a)
-        self.assertIn('android:process=":game"', a)
+        self.assertIn('android:process=":nx_game"', a)
         self.assertIn('android:taskAffinity="${applicationId}.game"', a)   # never Home's task: the icon cannot close the game's screen
         self.assertIn('android:autoRemoveFromRecents="true"', a)   # no empty card left once the game ends
         self.assertNotIn('excludeFromRecents', a)   # the game's card is the one Recents keeps

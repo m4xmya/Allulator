@@ -195,7 +195,7 @@ class LibraryActivity : Activity() {
     }
 
     private fun gameRunning(): Boolean = runCatching {
-        (getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).runningAppProcesses.orEmpty().any { it.processName.endsWith(":game") }
+        (getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).runningAppProcesses.orEmpty().any { it.processName.endsWith(GameActivity.PROCESS) }
     }.getOrDefault(false)
 
     override fun onSaveInstanceState(outState: Bundle) {

@@ -18,7 +18,7 @@ A="adb${NX_SERIAL:+ -s $NX_SERIAL}"
 newest_log() { $A shell "ls -t $FILES/logs/*.log 2>/dev/null | head -1" | tr -d '\r'; }
 LOG=$(newest_log)
 if [ "$1" = log ]; then [ -n "$LOG" ] || { echo "no log in $FILES/logs" >&2; exit 1; }; $A shell "tail -n ${2:-40} '$LOG'"; exit 0; fi
-$A shell pidof "$PKG:game" >/dev/null 2>&1 || { echo "the game ($PKG:game) is not running" >&2; exit 1; }
+$A shell pidof "$PKG:nx_game" >/dev/null 2>&1 || { echo "the game ($PKG:nx_game) is not running" >&2; exit 1; }
 
 shot_local=
 if [ "$1" = screenshot ] && [ $# -ge 2 ]; then shot_local=$2; set -- screenshot; fi

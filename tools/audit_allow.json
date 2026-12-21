@@ -13,8 +13,6 @@
   "hardcoded-authority mac: com.K1rAQu.Machlator.saves": "P13 provider authorities",
   "hardcoded-authority wine: com.winlator.cmod.core.WinlatorFilesProvider": "P13 provider authorities",
   "hardcoded-authority wine: com.winlator.cmod.tileprovider": "P13 provider authorities",
-  "process :game": "P11 process names",
-  "process-literal :game": "P11 process names",
   "resource color/ic_launcher_background": "P15 resource names",
   "resource color/ui_accent": "P15 resource names",
   "resource color/ui_surface": "P15 resource names",

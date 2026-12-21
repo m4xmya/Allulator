@@ -28,6 +28,9 @@ import zipfile
 from pathlib import Path
 from typing import Any, Optional
 
+# The game's process: ":game" in nx's own app, ":nx_game" in Allulator, which also holds Machlator's ":mac_game"
+GAME_PROC = re.compile(r':(?:nx_)?game\b')
+
 REPO = Path(__file__).resolve().parents[2]
 RULES_TSV = REPO / 'dm/tools/log_rules.tsv'
 NOISE_TSV = REPO / 'dm/tools/log_noise.tsv'
@@ -333,7 +336,7 @@ def parse_record(text):
     if not text: return m
     if 'ApplicationExitInfo #' in text:
         for block in re.split(r'ApplicationExitInfo #\d+:', text)[1:]:
-            if not re.search(r'process=\S+:game\b', block): continue
+            if not re.search(r'process=\S+' + GAME_PROC.pattern, block): continue
             for k, rx in (('reason', r'\breason=(\d+)'), ('status', r'\bstatus=(-?\d+)'), ('description', r'\bdescription=(.*)'), ('importance', r'\bimportance=(\d+)')):
                 mm = re.search(rx, block)
                 if mm: m['android_' + k] = mm.group(1).strip()
@@ -639,7 +642,7 @@ JAVA_CRASH_RX = re.compile(r'\[RED\] crash: uncaught exception on thread (.+?), 
 
 # logcat
 LC_RX = re.compile(r'^(?:\d\d-\d\d \d\d:\d\d:\d\d\.\d+\s+)?(?:(\d+)\s+(\d+)\s+([VDIWEFA])\s+([^:]*?)\s*: |([VDIWEFA])/([^(]*?)\(\s*(\d+)\): )(.*)$')
-OURS = re.compile(r':game\b|dev\.nxnative\.android|dev\.bananative\.android|\[nxlaunch\]|\[dm\]')
+OURS = re.compile(GAME_PROC.pattern + r'|dev\.nxnative\.android|dev\.bananative\.android|\[nxlaunch\]|\[dm\]')
 
 
 class Digest:
@@ -765,10 +768,10 @@ class Digest:
                     tomb, keep = {'signal': None, 'abort': None, 'thread': None, 'frames': [], 'cmdline': None}, False
                     continue
                 if tomb is None: continue
-                if msg.startswith('Cmdline: '): tomb['cmdline'] = msg[9:]; keep = keep or ':game' in msg
+                if msg.startswith('Cmdline: '): tomb['cmdline'] = msg[9:]; keep = keep or bool(GAME_PROC.search(msg))
                 elif msg.startswith('pid: '):
                     mm = re.search(r'name: (.*?)\s+>>> (.*?) <<<', msg)
-                    if mm: tomb['thread'] = mm.group(1); keep = keep or ':game' in mm.group(2)
+                    if mm: tomb['thread'] = mm.group(1); keep = keep or bool(GAME_PROC.search(mm.group(2)))
                 elif msg.startswith('signal ') and tomb['signal'] is None: tomb['signal'] = msg
                 elif msg.startswith('Abort message: '): tomb['abort'] = msg[15:]
                 elif re.match(r'\s*#\d+ pc ', msg) and len(tomb['frames']) < 8: tomb['frames'].append(re.sub(r'\s*\(BuildId: [0-9a-f]+\)', '', msg.strip()))
@@ -779,9 +782,9 @@ class Digest:
             if not OURS.search(line): continue
             r = self.rules_rx.search(line)
             if r >= 0: self._hit(r, 0, msg, 'logcat')
-            if lvl == 'F' and tag == 'libc' and ':game' in msg: self.flags['logcat_signal'] += 1
+            if lvl == 'F' and tag == 'libc' and GAME_PROC.search(msg): self.flags['logcat_signal'] += 1
             if 'lowmemorykiller' in tag.lower() or 'am_kill' in tag or 'lowmemorykiller' in msg:
-                if ':game' in msg: self.flags['logcat_lmk'] += 1
+                if GAME_PROC.search(msg): self.flags['logcat_lmk'] += 1
         if tomb is not None and keep: self.tomb = tomb
 
     # -- results

@@ -29,7 +29,7 @@ final class StorageUi {
         List<ActivityManager.RunningAppProcessInfo> l = am == null ? null : am.getRunningAppProcesses();
         if (l != null) for (ActivityManager.RunningAppProcessInfo p : l) {
             if (p.processName == null) continue;
-            if (p.processName.endsWith(":game")) return "A game is running: stop it first (its in-game panel › Stop the game).";
+            if (p.processName.endsWith(GameActivity.PROCESS)) return "A game is running: stop it first (its in-game panel › Stop the game).";
             // :pack also hosts the shader build of the games played (LayerService), and Android keeps it cached after: only a process that runs something refuses
             if (p.processName.endsWith(":pack") && p.importance < ActivityManager.RunningAppProcessInfo.IMPORTANCE_CACHED)
                 return Tx.s(R.string.game_prepare_or_a_shader_build);

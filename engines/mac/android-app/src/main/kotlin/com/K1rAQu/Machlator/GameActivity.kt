@@ -36,6 +36,9 @@ import kotlin.math.abs
 
 class GameActivity : Activity(), SurfaceHolder.Callback {
     companion object {
+        /** This screen's process (the manifest's android:process). Allulator: ":mac_game", was ":game", which nx's game used too */
+        const val PROCESS = ":mac_game"
+
         // Process-wide (the game runs in the ":game" process): Android may destroy and recreate this
         // activity while it is in the background; the new instance must reattach to the running game
         // instead of starting a second nativeRunGame in the same process.
@@ -379,7 +382,7 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
             val am = getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
             val me = android.os.Process.myPid()
             val all = am.getHistoricalProcessExitReasons(packageName, 0, 16)
-            val prev = all.firstOrNull { it.processName.endsWith(":game") && it.pid != me }
+            val prev = all.firstOrNull { it.processName.endsWith(PROCESS) && it.pid != me }
             MachlatorJni.nativeLogLine(
                 if (prev == null) "Previous game process: no exit record kept by the system" else "Previous game process ${exitRecord(prev)}")
             // The Steam host's ends too: a game started with Steam ends when its host does (Valve's client asserts).
@@ -1094,7 +1097,7 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
         // onConfigurationChanged then keeps the screen on its side.
         requestedOrientation = if (turnWhenReady) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR
                                else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        L10n.load(this)  // the ":game" process: the language the launcher had when the game was started
+        L10n.load(this)  // the ":mac_game" process: the language the launcher had when the game was started
         // Which game: before any setting is read (live settings and the control layout are filed per game).
         GameLibrary.select(this, intent.getStringExtra(EXTRA_GAME_ID))
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)

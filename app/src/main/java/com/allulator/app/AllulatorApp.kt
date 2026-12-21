@@ -37,7 +37,8 @@ object Processes {
     val table: Map<String, Set<Engine>> = mapOf(
         "" to setOf(Engine.WINE, Engine.NX),
         "labs_gpu_test" to setOf(Engine.WINE),   // wine GpuTestWorkerService
-        "game" to setOf(Engine.NX),              // nx GameActivity; also Machlator's GameActivity until P11 splits it
+        "nx_game" to setOf(Engine.NX),           // nx GameActivity
+        "mac_game" to emptySet(),                // Machlator GameActivity, GameKeepAliveService: Machlator has no Application
         "pack" to setOf(Engine.NX),              // nx PackService, LayerService
         "selftest" to setOf(Engine.NX),
         "readiness" to setOf(Engine.NX),

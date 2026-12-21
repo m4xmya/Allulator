@@ -25,7 +25,7 @@ class AuditTest(unittest.TestCase):
 
     def test_plan_conflicts_found(self):
         # C4, C5, C7, C8, C9 of docs/ALLULATOR_PLAN.md
-        for key in ["process :game", "process-literal :game", "application-class", "hardcoded-authority wine: com.winlator.cmod.tileprovider",
+        for key in ["application-class", "hardcoded-authority wine: com.winlator.cmod.tileprovider",
                     "hardcoded-authority mac: com.K1rAQu.Machlator.logs", "data-folder files/lsfg"]:
             self.assertIn(key, self.found)
 
@@ -34,6 +34,14 @@ class AuditTest(unittest.TestCase):
         for key in ["native-lib libhook_impl.so", "native-lib libmain_hook.so"]:
             self.assertNotIn(key, self.found)
         self.assertIn("libnxhook_impl.so", self.out.d["native-lib"])
+
+    def test_game_processes_resolved(self):
+        # C4, fixed in P11: each engine's game has a process of its own
+        for key in ["process :game", "process-literal :game"]:
+            self.assertNotIn(key, self.found)
+        self.assertEqual({"nx"}, set(self.out.d["process"][":nx_game"]))
+        self.assertEqual({"mac"}, set(self.out.d["process"][":mac_game"]))
+        self.assertNotIn(":game", self.out.d["process-literal"])
 
     def test_manifest_overlays_are_not_declarations(self):
         # the app's tools:node="merge"/"remove" entries edit an engine's component, they do not declare a second one

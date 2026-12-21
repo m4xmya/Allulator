@@ -153,7 +153,7 @@ object GameRemoval {
 
     fun gameRunning(ctx: Context): Boolean = runCatching {
         (ctx.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).runningAppProcesses.orEmpty()
-            .any { it.processName.endsWith(":game") }
+            .any { it.processName.endsWith(GameActivity.PROCESS) }
     }.getOrDefault(false)
 
     // ------------------------------------------------------------------ walking and deleting (links are never followed)

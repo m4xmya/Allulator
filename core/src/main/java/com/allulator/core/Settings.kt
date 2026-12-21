@@ -1,6 +1,7 @@
 package com.allulator.core
 
 import android.app.Activity
+import android.content.Context
 
 /**
  * A settings page as data. A bridge describes its engine's settings this way and the app draws them all with one screen, so a
@@ -40,6 +41,26 @@ sealed class Setting(val key: String, val title: String, val note: String) {
         key: String, title: String, note: String = "", val value: String = "", val danger: Boolean = false, val run: ActivityAction,
     ) : Setting(key, title, note)
 
+    /** A page of its own: [sections] is read (blocking, on a worker thread) when it opens and again after every change on it. */
+    class Page @JvmOverloads constructor(
+        key: String, title: String, note: String = "", val value: String = "", val sections: Sections,
+    ) : Setting(key, title, note)
+
+    /**
+     * Work that takes a while: make, delete, install, export. The app asks for what it needs first ([input], [pick], [confirm], in
+     * that order), then runs it on a worker thread with a progress window.
+     */
+    class Task @JvmOverloads constructor(
+        key: String, title: String, note: String = "", val value: String = "", val danger: Boolean = false,
+        /** The question to agree to before it runs, or null. */
+        val confirm: String? = null,
+        /** The title of a text to type first, or null. */
+        val input: String? = null, val inputValue: String = "",
+        /** A file or folder to pick first, or null. */
+        val pick: PickKind? = null,
+        val run: TaskRun,
+    ) : Setting(key, title, note)
+
     /** Something to read. */
     class Info(key: String, title: String, note: String) : Setting(key, title, note)
 }
@@ -49,3 +70,18 @@ class Option @JvmOverloads constructor(val value: String, val label: String, val
 fun interface Setter<T> { fun set(value: T) }
 
 fun interface ActivityAction { fun run(activity: Activity) }
+
+fun interface Sections { fun read(ctx: Context): List<SettingsSection> }
+
+/** What a [Setting.Task] was given. */
+class TaskInput(val text: String, val path: String?)
+
+class TaskResult private constructor(val message: String, val ok: Boolean) {
+    companion object {
+        /** @param message shown for a moment, or empty */
+        @JvmStatic @JvmOverloads fun done(message: String = "") = TaskResult(message, true)
+        @JvmStatic fun failed(message: String) = TaskResult(message, false)
+    }
+}
+
+fun interface TaskRun { fun run(ctx: Context, input: TaskInput, progress: ImportProgress): TaskResult }

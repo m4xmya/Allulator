@@ -82,6 +82,7 @@ configurations.configureEach {
 
 dependencies {
     implementation(project(":core"))
+    implementation(project(":shell"))
     // The engines (P09): each one a library built from its vendored tree
     implementation(project(":engine-wine"))
     implementation(project(":engine-nx"))

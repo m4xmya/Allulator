@@ -1,0 +1,40 @@
+package com.allulator.shell
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.allulator.shell.ui.ThemeChoice
+import kotlin.properties.ReadWriteProperty
+import kotlin.reflect.KProperty
+
+enum class HomeView(val label: String) { GRID("Grid"), CAROUSEL("Carousel") }
+
+/** Allulator's own settings (the engines keep theirs). Each one is Compose state too, so a screen that reads it follows it. */
+class AppPrefs(context: Context) {
+    private val prefs: SharedPreferences = context.getSharedPreferences("allulator", Context.MODE_PRIVATE)
+
+    var homeView by enum("home_view", HomeView.GRID)
+    var theme by enum("theme", ThemeChoice.DARK)
+    /** The person's own SteamGridDB key (Q5). Empty: no artwork is fetched. */
+    var steamGridDbKey by text("steamgriddb_key")
+    var fetchArt by flag("fetch_art", true)
+    /** uid of the game Home last had in focus */
+    var lastFocused by text("last_focused")
+
+    private fun text(key: String) = Pref(prefs.getString(key, "") ?: "") { prefs.edit().putString(key, it).apply() }
+    private fun flag(key: String, default: Boolean) = Pref(prefs.getBoolean(key, default)) { prefs.edit().putBoolean(key, it).apply() }
+    private inline fun <reified E : Enum<E>> enum(key: String, default: E) =
+        Pref(enumValues<E>().firstOrNull { it.name == prefs.getString(key, null) } ?: default) { prefs.edit().putString(key, it.name).apply() }
+
+    private class Pref<T>(first: T, private val save: (T) -> Unit) : ReadWriteProperty<Any?, T> {
+        private var state by mutableStateOf(first)
+        override fun getValue(thisRef: Any?, property: KProperty<*>): T = state
+        override fun setValue(thisRef: Any?, property: KProperty<*>, value: T) {
+            if (state == value) return
+            state = value
+            save(value)
+        }
+    }
+}

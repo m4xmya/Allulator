@@ -75,7 +75,7 @@ final class ReleaseImages {
 
     private static String shorten(String u) { return u.length() > 90 ? u.substring(0, 90) + "…" : u; }
 
-    private static File dir(Context c) { return new File(c.getCacheDir(), "release-images"); }
+    private static File dir(Context c) { return new File(NxDirs.cache(c), "release-images"); }
 
     private static Pic fetch(Context c, String url, UpdateCheck.Source source, int maxEdge) throws IOException {
         if (!UpdateCheck.allowedImage(url, source)) throw new IOException("host not allowed");

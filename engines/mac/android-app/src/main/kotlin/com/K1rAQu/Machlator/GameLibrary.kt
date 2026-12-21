@@ -191,7 +191,7 @@ object GameLibrary {
     var current: GameEntry? = null
         private set
 
-    private fun libraryDir(ctx: Context): File = File(ctx.filesDir, "library").apply { mkdirs() }
+    private fun libraryDir(ctx: Context): File = File(ctx.macFilesDir, "library").apply { mkdirs() }
     private fun listFile(ctx: Context): File = File(libraryDir(ctx), "games.json")
 
     /** A bundle id as a file name: letters, digits, '.', '-' and '_' stay, anything else becomes '_'. */
@@ -199,12 +199,12 @@ object GameLibrary {
         .joinToString("").ifEmpty { "_" }
 
     fun iconFile(ctx: Context, id: String): File = File(File(libraryDir(ctx), "icons").apply { mkdirs() }, safeId(id) + ".png")
-    fun gameDir(ctx: Context, id: String): File = File(File(ctx.filesDir, "games"), safeId(id)).apply { mkdirs() }
+    fun gameDir(ctx: Context, id: String): File = File(File(ctx.macFilesDir, "games"), safeId(id)).apply { mkdirs() }
     fun dataDir(ctx: Context, id: String): File = File(gameDir(ctx, id), "data")
-    fun prefsName(id: String): String = "game_" + safeId(id)
+    fun prefsName(id: String): String = "machlator_game_" + safeId(id)   // Allulator: "machlator_" like the other Machlator prefs, was "game_"
 
     /** Folder of the current game's settings files; the app's files folder when no game is selected (never in use). */
-    fun currentDir(ctx: Context): File = current?.let { gameDir(ctx, it.id) } ?: ctx.filesDir
+    fun currentDir(ctx: Context): File = current?.let { gameDir(ctx, it.id) } ?: ctx.macFilesDir
 
     /** The list before the last change; read when games.json is damaged. */
     private fun backupFile(ctx: Context): File = File(libraryDir(ctx), "games.json.bak")
@@ -462,8 +462,8 @@ object GameLibrary {
         // A game from a PC: its mirror, block cache and overlay go with the entry (the PC's files are never touched).
         // Off the calling (UI) thread: the mirror holds every file name of the game.
         if (wasNet) {
-            val cache = File(File(File(ctx.filesDir, "games"), safeId(id)), "netcache")
-            val overlay = File(File(File(ctx.filesDir, "games"), safeId(id)), "overlay")
+            val cache = File(File(File(ctx.macFilesDir, "games"), safeId(id)), "netcache")
+            val overlay = File(File(File(ctx.macFilesDir, "games"), safeId(id)), "overlay")
             Thread({
                 GameRemoval.deleteTree(cache)
                 GameRemoval.deleteTree(overlay)
@@ -475,7 +475,7 @@ object GameLibrary {
 
     /** Machlator's settings and caches of a game; its saves only with [deleteSaves]. */
     fun deleteOwnData(ctx: Context, id: String, deleteSaves: Boolean) {
-        val dir = File(File(ctx.filesDir, "games"), safeId(id))  // not gameDir(): that would make it
+        val dir = File(File(ctx.macFilesDir, "games"), safeId(id))  // not gameDir(): that would make it
         if (deleteSaves) {
             GameRemoval.deleteTree(dir)
         } else {
@@ -670,7 +670,7 @@ object GameLibrary {
     fun migrateLegacy(ctx: Context) {
         if (listFile(ctx).isFile || !Environment.isExternalStorageManager()) return
         val old = ctx.getSharedPreferences(LogStorage.PREFS_NAME, Context.MODE_PRIVATE)
-        val legacyData = File(ctx.filesDir, "cp2077_data")
+        val legacyData = File(ctx.macFilesDir, "cp2077_data")
         val root = File(old.getString(LogStorage.KEY_GAME_ROOT, null)?.trim()?.takeIf { it.isNotEmpty() }
             ?: LogStorage.DEFAULT_GAME_ROOT)
         val app = MacBundles.child(root, "Cyberpunk2077.app")
@@ -687,7 +687,7 @@ object GameLibrary {
         if (lsfg.isDirectory && !sharedLsfgDir(ctx).exists()) lsfg.renameTo(sharedLsfgDir(ctx))
         if (legacyData.isDirectory && !dataDir(ctx, entry.id).exists()) legacyData.renameTo(dataDir(ctx, entry.id))
         for (name in listOf("live_settings.properties", "controls_layout.properties")) {
-            val f = File(ctx.filesDir, name)
+            val f = File(ctx.macFilesDir, name)
             if (f.isFile && !File(dir, name).exists()) f.renameTo(File(dir, name))
         }
         val game = ctx.getSharedPreferences(prefsName(entry.id), Context.MODE_PRIVATE)
@@ -707,5 +707,5 @@ object GameLibrary {
     }
 
     /** The player's Lossless.dll (LSFG frame generation), one copy for all games. */
-    fun sharedLsfgDir(ctx: Context): File = File(ctx.filesDir, "lsfg")
+    fun sharedLsfgDir(ctx: Context): File = File(ctx.macFilesDir, "lsfg")
 }

@@ -73,7 +73,7 @@ object GameRemoval {
         if (depth == 0) return tr("it is the storage itself", "это само хранилище", "це саме сховище")
         if (depth == 1 && !c.name.endsWith(".app", ignoreCase = true))
             return tr("it is a top folder of the storage", "это папка верхнего уровня хранилища", "це папка верхнього рівня сховища")
-        val guarded = gameRoots(ctx, library) + listOfNotNull(canon(File(root, "Android")), canon(ctx.filesDir))
+        val guarded = gameRoots(ctx, library) + listOfNotNull(canon(File(root, "Android")), canon(ctx.macFilesDir), canon(ctx.filesDir))   // allulator:shared-root-ok: the app's root is never a game's folder
         for (g in guarded) if (inside(g, c)) return tr("it is, or holds, a folder games are installed into: ${g.path}",
             "это папка установки игр или она её содержит: ${g.path}",
             "це папка встановлення ігор або вона її містить: ${g.path}")
@@ -281,7 +281,7 @@ object GameRemoval {
     }
 
     /** Where Machlator keeps a game's settings and caches, without creating it. */
-    fun ownDataDir(ctx: Context, id: String): File = File(File(ctx.filesDir, "games"), GameLibrary.safeId(id))
+    fun ownDataDir(ctx: Context, id: String): File = File(File(ctx.macFilesDir, "games"), GameLibrary.safeId(id))
 }
 
 /**

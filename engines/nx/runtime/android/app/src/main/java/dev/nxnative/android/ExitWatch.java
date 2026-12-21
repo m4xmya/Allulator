@@ -40,7 +40,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 final class ExitWatch {
     private ExitWatch() {}
 
-    static File record(Context c) { return new File(c.getFilesDir(), "last-exit.txt"); }
+    static File record(Context c) { return new File(NxDirs.files(c), "last-exit.txt"); }
 
     private static void append(File f, String text) {
         try (FileOutputStream o = new FileOutputStream(f, true)) { o.write(text.getBytes(StandardCharsets.UTF_8)); }

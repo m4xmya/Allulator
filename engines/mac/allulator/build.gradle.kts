@@ -48,6 +48,7 @@ android {
     sourceSets["main"].apply {
         manifest.srcFile(upstreamApp.resolve("src/main/AndroidManifest.xml"))
         kotlin.srcDir(upstreamApp.resolve("src/main/kotlin"))
+        kotlin.srcDir(file("kotlin"))   // Allulator's own Kotlin for Machlator (MacDirs.kt)
         res.srcDir(upstreamApp.resolve("src/main/res"))
         assets.srcDir(upstreamApp.resolve("src/main/assets"))
     }

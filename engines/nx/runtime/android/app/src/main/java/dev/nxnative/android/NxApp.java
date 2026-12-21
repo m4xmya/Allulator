@@ -27,7 +27,7 @@ public final class NxApp extends Application {
             }
         };
         PickedNup.install(a);
-        ShaderLibs.appFiles = a.getExternalFilesDir(null);   // where the games' temporary folders are: the shader layer's fallback (ShaderLibs.layerWritable)
+        ShaderLibs.appFiles = NxDirs.external(a, null);   // where the games' temporary folders are: the shader layer's fallback (ShaderLibs.layerWritable)
         Readiness.minSdk = BuildConfig.NX_MIN_SDK;
         UpdateCheck.android12 = BuildConfig.NX_MIN_SDK < 33;
     }

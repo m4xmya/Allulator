@@ -1855,7 +1855,7 @@ public final class MainActivity extends Activity {
      * they are
      */
     private void addWithoutAccess() {
-        File gamesDir = getExternalFilesDir("games");
+        File gamesDir = NxDirs.external(MainActivity.this, "games");
         File[] local = gamesDir == null ? null : gamesDir.listFiles(f -> f.isFile() && Nup.isNup(f));
         String[] options = {Tx.s(R.string.home_a_nup_or_nsp_file), Tx.s(R.string.home_a_dump_folder_copied_into),
                 Tx.s(R.string.home_allow_all_files_access)};

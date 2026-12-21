@@ -22,7 +22,7 @@ final class UiSound {
     private static long lastTick;
 
     /** The user's own sound, where it is kept */
-    static File custom(Context c) { return new File(c.getFilesDir(), "ui_sound"); }
+    static File custom(Context c) { return new File(NxDirs.files(c), "ui_sound"); }
 
     static synchronized void init(Context c) {
         if (pool != null) return;
@@ -64,7 +64,7 @@ final class UiSound {
 
     /** Copies the sound the user picked; false when it cannot be read as audio */
     static boolean pick(Context c, android.net.Uri uri) {
-        File tmp = new File(c.getFilesDir(), "ui_sound.tmp");
+        File tmp = new File(NxDirs.files(c), "ui_sound.tmp");
         try (InputStream in = c.getContentResolver().openInputStream(uri); FileOutputStream out = new FileOutputStream(tmp)) {
             byte[] b = new byte[16384];
             long n = 0;
@@ -85,7 +85,7 @@ final class UiSound {
 
     /** A WAV of notes (Hz, ms) with a fade-out each, written once to the cache */
     private static String wav(Context c, String name, int[] hz, int[] ms, float amp) throws IOException {
-        File f = new File(c.getCacheDir(), name);
+        File f = new File(NxDirs.cache(c), name);
         if (f.isFile()) return f.getPath();
         final int rate = 22050;
         ByteArrayOutputStream pcm = new ByteArrayOutputStream();

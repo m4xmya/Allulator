@@ -54,7 +54,7 @@ final class UsersUi {
 
     // ---- Pictures: the player's own (a square of 256 px made from a photo, in the app's files) or an icon ----
 
-    private static File photoFile(Activity a, String uid) { return new File(new File(a.getFilesDir(), "users"), uid + ".png"); }
+    private static File photoFile(Activity a, String uid) { return new File(new File(NxDirs.files(a), "users"), uid + ".png"); }
 
     /** The player's own picture, or null (the icon is shown) */
     static Bitmap photo(Activity a, String uid) {

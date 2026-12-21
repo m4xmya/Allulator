@@ -28,7 +28,7 @@ object LogCleanup {
     private const val PROBE = "machlator_probe"
 
     /** The app's own log folder (no all-files access; the store's log). */
-    private fun appLogsDir(ctx: Context): File = File(ctx.getExternalFilesDir(null) ?: ctx.filesDir, LogStorage.LOG_SUBDIR)
+    private fun appLogsDir(ctx: Context): File = File(ctx.macExternalFilesDir(null) ?: ctx.macFilesDir, LogStorage.LOG_SUBDIR)
 
     /** <game folder>/logs of a game, when it exists. Never created here. */
     private fun gameLogsDir(ctx: Context, e: GameEntry): File? =

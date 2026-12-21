@@ -1524,7 +1524,7 @@ class LibraryActivity : Activity() {
                 if (p.downloaded) "Maven Central" else p.source,
                 sizeText(p.size)).filter { it.isNotEmpty() }.joinToString(" · ")
             npu.addView(componentRow(p.title, meta, Components.npuWarning(p.arch),
-                if (p.id == inUse) null else ({ NpuPacks.choose(filesDir, p.id); showComponents() })) {
+                if (p.id == inUse) null else ({ NpuPacks.choose(macFilesDir, p.id); showComponents() })) {
                 Components.confirmDeleteNpu(this, p) { showComponents() }
             })
         }

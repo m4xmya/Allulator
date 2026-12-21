@@ -1,6 +1,5 @@
 {
   "application-class": "P10: the app manifest replaces both with .AllulatorApp (tools:replace), which runs WinlatorApplication.init / NxApp.init per process",
-  "data-folder files/lsfg": "P14 per-engine data folders and prefs",
   "resource color/ic_launcher_background": "P15 resource names",
   "resource color/ui_accent": "P15 resource names",
   "resource color/ui_surface": "P15 resource names",

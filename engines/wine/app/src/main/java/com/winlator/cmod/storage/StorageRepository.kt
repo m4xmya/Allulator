@@ -126,7 +126,8 @@ internal object StorageRepository {
                 try {
                     when (target.source) {
                         "cache", "logs", "partial" -> {
-                            val keep = targets(context).filter { it.category in listOf(StorageCategory.GAMES, StorageCategory.COMPONENTS, StorageCategory.CONTAINERS, StorageCategory.BACKUPS) }.map { it.file }
+                            val keep = targets(context).filter { it.category in listOf(StorageCategory.GAMES, StorageCategory.COMPONENTS, StorageCategory.CONTAINERS, StorageCategory.BACKUPS) }.map { it.file } +
+                                caches(context).flatMap { c -> com.winlator.cmod.core.FileUtils.OTHER_ENGINE_DIRS.map { File(c, it) } }   // Allulator: the other engines' caches stay
                             StorageScanner.clear(target.file, keep)
                             if (target.source == "partial") target.file.delete()
                         }

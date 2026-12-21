@@ -19,13 +19,13 @@ public final class HomeEdition {
     public static final String PANEL = "elden_panel";
 
     static boolean ps4(Context context) {
-        return DUAL && context.getSharedPreferences(PREFS, 0).getBoolean(PS4, false);
+        return DUAL && context.getSharedPreferences(NxDirs.PREFS + PREFS, 0).getBoolean(PS4, false);
     }
 
     // The PS4 launcher runs in another process. This is only a UI hint. The
     // launcher checks the actual folder and platform again before every launch.
     private static File marker(Context context) {
-        return new File(context.getNoBackupFilesDir(), "ps4-ready");
+        return new File(NxDirs.noBackup(context), "ps4-ready");
     }
 
     public static void publishReady(Context context, boolean ready) {
@@ -125,7 +125,7 @@ public final class HomeEdition {
             label.setPadding(0,0,0,0);
             label.setOnClickListener(v -> {
                 if (selected) return;
-                activity.getSharedPreferences(PREFS, 0).edit().putBoolean(PS4, playstation).apply();
+                activity.getSharedPreferences(NxDirs.PREFS + PREFS, 0).edit().putBoolean(PS4, playstation).apply();
                 activity.refresh();
             });
             group.addView(label, Ui.dp(activity, playstation ? 49 : 76), Ui.dp(activity, 48));

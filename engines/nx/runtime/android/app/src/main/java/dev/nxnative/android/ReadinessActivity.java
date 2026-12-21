@@ -372,7 +372,7 @@ public final class ReadinessActivity extends Activity {
     /** The newest start-up check of each game (GameActivity writes files/readiness-&lt;title ID&gt;.txt), for the report */
     private static String lastReports(Context c) {
         StringBuilder s = new StringBuilder();
-        File files = c.getExternalFilesDir(null);
+        File files = NxDirs.external(c, null);
         for (Profile p : Profile.all()) {
             File f = new File(files, "readiness-" + p.titleId + ".txt");
             if (!f.isFile()) continue;
@@ -402,8 +402,8 @@ public final class ReadinessActivity extends Activity {
                 access ? "Granted." : Tx.s(R.string.ready_not_granted_the_app_reads)
                         + Tx.s(R.string.ready_on_the_phone), "access"));
         try {
-            File ext = c.getExternalFilesDir(null);
-            long free = new StatFs((ext != null ? ext : c.getFilesDir()).getPath()).getAvailableBytes();
+            File ext = NxDirs.external(c, null);
+            long free = new StatFs((ext != null ? ext : NxDirs.files(c)).getPath()).getAvailableBytes();
             double gb = free / 1e9;
             l.add(new Readiness.Check(Tx.s(R.string.ready_free_storage), gb >= 10 ? Readiness.Status.PASS : Readiness.Status.WARNING, String.format(Locale.ROOT, "%.1f GB free%s", gb,
                     gb >= 10 ? "." : Tx.s(R.string.ready_a_game_s_pack_takes)), null));
@@ -438,7 +438,7 @@ public final class ReadinessActivity extends Activity {
             else l.add(new Readiness.Check(Tx.s(R.string.ready_memory_kills), Readiness.Status.PASS, Tx.s(R.string.ready_none_in_the_last_7), null));
         } catch (RuntimeException e) { /* not available on this phone: left out */ }
         if (GameActivity.testApp()) {   // the test app's switches (env.txt): a report says which were on
-            File env = new File(c.getExternalFilesDir(null), "env.txt");
+            File env = new File(NxDirs.external(c, null), "env.txt");
             List<String> keys = new ArrayList<>();
             try {
                 if (env.isFile()) for (String kv : GameActivity.envLines(new String(Files.readAllBytes(env.toPath()), StandardCharsets.UTF_8))) keys.add(kv.substring(0, kv.indexOf('=')).trim());

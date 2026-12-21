@@ -54,7 +54,7 @@ final class GpuDriver {
         String label() { return name + (version.isEmpty() ? "" : " (" + version + ")"); }
     }
 
-    static File root(Context c) { return new File(c.getFilesDir(), "gpu_drivers"); }
+    static File root(Context c) { return new File(NxDirs.files(c), "gpu_drivers"); }
 
     private static Info installBundled(Context c, BundledTurnip driver) throws IOException {
         try (InputStream in = c.getAssets().open("drivers/" + driver.archive)) {
@@ -172,7 +172,7 @@ final class GpuDriver {
     /** This app's own folder for driver zips, Android/data/<app>/files/gpu_drivers/ (null without external storage). The launcher never looks into other folders
      *  (Download, …): a zip from elsewhere comes through the system picker, which the user points at it. */
     static File zipFolder(Context c) {
-        File ext = c.getExternalFilesDir(null);
+        File ext = NxDirs.external(c, null);
         return ext == null ? null : new File(ext, "gpu_drivers");
     }
 

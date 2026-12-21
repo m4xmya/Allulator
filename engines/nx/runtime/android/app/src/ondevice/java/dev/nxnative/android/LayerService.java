@@ -177,7 +177,7 @@ public final class LayerService extends Service {
         PackEngine.setenv("DM_GAME", game);
         PackEngine.setenv("J", "1");
         PackEngine.setenv("DM_NUP_FD", nupFd);
-        PackEngine.setenv("TMPDIR", getCacheDir().getPath());
+        PackEngine.setenv("TMPDIR", NxDirs.cache(LayerService.this).getPath());
         PackEngine.setenv("DM_PACKER_COMMIT", BuildConfig.NX_COMMIT);
         root.mkdirs();
         long t0 = System.currentTimeMillis();
@@ -215,7 +215,7 @@ public final class LayerService extends Service {
         PackEngine.setenv("SPIRV_VAL", "libSPIRV-Tools-shared.so");
         PackEngine.setenv("DMSH_VK_XLATE_J", Integer.toString(procs));
         PackEngine.setenv("DMSH_VK_PROCS", Integer.toString(procs));
-        PackEngine.setenv("TMPDIR", getCacheDir().getPath());
+        PackEngine.setenv("TMPDIR", NxDirs.cache(LayerService.this).getPath());
         PackEngine.setenv("DM_PACKER_COMMIT", BuildConfig.NX_COMMIT);
         work.mkdirs();
         if (sampleStop) { Log.i(TAG, "sampled keep: stopped before it started"); return; }
@@ -250,7 +250,7 @@ public final class LayerService extends Service {
         PackEngine.setenv("SPIRV_VAL", "libSPIRV-Tools-shared.so");
         PackEngine.setenv("DMSH_VK_XLATE_J", Integer.toString(procs));     // the game is running: one or two translator calls at a time and as many workers (LayerGuard.procs)
         PackEngine.setenv("DMSH_VK_PROCS", Integer.toString(procs));
-        PackEngine.setenv("TMPDIR", getCacheDir().getPath());
+        PackEngine.setenv("TMPDIR", NxDirs.cache(LayerService.this).getPath());
         PackEngine.setenv("DM_PACKER_COMMIT", BuildConfig.NX_COMMIT);
         File log = new File(root, "layer.log");
         root.mkdirs();

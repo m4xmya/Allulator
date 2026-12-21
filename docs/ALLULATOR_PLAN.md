@@ -287,6 +287,16 @@ Rules for every patch:
     - One `ENABLED = false` per engine: Winlator `UpstreamUpdates`, nx `Updater`, Machlator `AppUpdate`. Off means no network check, no download, no install, and no Updates row in that engine's settings (Machlator still shows the installed version).
     - Files only reached through a gate carry `allulator:updater-disabled`. The audit's test checks that each gate is there and is false: 12 conflicts left, all listed.
 - **P14 Storage + prefs namespacing.** nx and mac data move under their own roots and their preferences get prefixes. Winlator stays as it is. VERIFY each engine passes its paths to native code from Java and never builds them in C.
+  - Done:
+    - nx keeps to `files/nx`, `cache/nx`, `no_backup/nx` and `<external>/files/nx` (`NxDirs`), Machlator to `files/mac`, `cache/mac` and `<external>/files/mac` (`MacDirs`). Winlator keeps the roots.
+    - Found on the way: both engines wrote `files/lsfg` and `<external>/files/logs`, and Machlator's `LogCleanup` would have deleted nx's logs. Winlator's "clear cache" empties the whole cache folder, so it now leaves `nx` and `mac`.
+    - Prefs: nx's are `nx_*`. Machlator's are all `machlator_*` (its per-game `game_<id>` too now). Winlator keeps its names and the default prefs file.
+    - Native code: nx's host gets HOME, TMPDIR and its driver folder from GameActivity's environment. Machlator's runtime gets HOME and its folders from the launcher's extras. Neither builds an app path. (nx's driver check compares only the folder's last name.)
+    - The audit:
+      - It counts nx's and mac's folders as `files/nx/...` and `files/mac/...`.
+      - It fails on a shared-root call in nx or mac code (`engine-shared-root`) or an unprefixed prefs name (`prefs-prefix`): 11 conflicts left, all resources (P15) and the Application class.
+      - Its test checks that Winlator never uses a top-level `nx` or `mac` folder.
+    - nx's own `test_android_*` suite: the same 27 failures as the untouched upstream tree in this Linux build (JVM and Mac-only checks), none new.
 - **P15 Resources.** Rename the colliding names listed in C11, set `resourcePrefix` on new resources, and add the new app icon.
 - **P16 DEVICE CHECKPOINT #1.** A temporary debug list opens each engine's *original* home screen. On your phone, each engine has to run a game exactly as its standalone app does, under targetSdk 28:
   - Winlator: imagefs installs under the new app id, a game starts.

@@ -312,6 +312,7 @@ android {
             assets.srcDir(layout.buildDirectory.dir('generated/cheats_assets'))
             res.srcDirs += nxPlay || nxLive ? 'src/variant-play/res' : 'src/variant-test/res'
             java.srcDirs += 'src/ondevice/java'
+            java.srcDirs += '../../../allulator/java'   // Allulator's own Java for nx (NxDirs)
         }
         if (dualStage) androidTest.java.srcDir 'src/dual/androidTest'
         // The service and its permissions, merged over the main manifest (a build type's manifest is an overlay)

@@ -47,7 +47,7 @@ object GogStore {
 
     private fun changed() { onChange?.invoke() }
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("machlator_gog", Context.MODE_PRIVATE)
-    private fun libraryFile(ctx: Context) = File(File(ctx.filesDir, "store").apply { mkdirs() }, "gog_library.tsv")
+    private fun libraryFile(ctx: Context) = File(File(ctx.macFilesDir, "store").apply { mkdirs() }, "gog_library.tsv")
     private fun clean(s: String) = s.replace('\t', ' ').replace('\n', ' ').replace('\r', ' ')
 
     @Synchronized
@@ -205,7 +205,7 @@ object GogStore {
     @Volatile private var archStop = false
     @Volatile var onArch: (() -> Unit)? = null
 
-    private fun archFile(ctx: Context) = File(File(ctx.filesDir, "store").apply { mkdirs() }, "gog_processor.tsv")
+    private fun archFile(ctx: Context) = File(File(ctx.macFilesDir, "store").apply { mkdirs() }, "gog_processor.tsv")
 
     private fun readArch(ctx: Context) {
         runCatching {
@@ -293,7 +293,7 @@ object GogStore {
                                         if (g.mac) log("processor: ${g.id} ${g.title}: no Mac build GOG's client installs")
                                     } else {
                                         if (!g.mac) log("processor: ${g.id} ${g.title}: GOG does not mark it for Mac, but has the Mac build ${from.build?.version}")
-                                        val gog = session.plan(from.product, g.title, File(app.cacheDir, "gog_probe"), File(app.cacheDir, "gog_probe.journal"), owned) { valid(app) }
+                                        val gog = session.plan(from.product, g.title, File(app.macCacheDir, "gog_probe"), File(app.macCacheDir, "gog_probe.journal"), owned) { valid(app) }
                                         val look = StoreDownload(gog, ::log).look(gog.plan)
                                         remember(app, g, key, look)
                                         log("processor: ${g.id} ${g.title}: ${look.describe()}")

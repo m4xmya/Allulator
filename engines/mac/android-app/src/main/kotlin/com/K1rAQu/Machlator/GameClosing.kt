@@ -22,7 +22,7 @@ object GameClosing {
     private const val WINDOW_MS = 16_000L
     private const val POLL_MS = 200L
 
-    private fun file(ctx: Context) = File(ctx.filesDir, FILE)
+    private fun file(ctx: Context) = File(ctx.macFilesDir, FILE)
 
     /** Called in the game's process as its way out begins. */
     fun mark(ctx: Context) {

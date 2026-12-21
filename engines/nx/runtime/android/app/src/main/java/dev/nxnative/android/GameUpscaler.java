@@ -109,7 +109,7 @@ final class GameUpscaler {
     static void env(Context c, String titleId, List<String> env) { env.addAll(lines(c, titleId)); }
 
     private static void push(Context c, String titleId) {
-        File ext = c.getExternalFilesDir(null);   // GameActivity's DM_CTL: <app files>/ctl.txt (only the running game reads it)
+        File ext = NxDirs.external(c, null);   // GameActivity's DM_CTL: <app files>/ctl.txt (only the running game reads it)
         if (ext == null) return;
         try (FileWriter w = new FileWriter(new File(ext, "ctl.txt"), true)) {
             List<String> ls = Prefs.dlssGame(titleId) ? DlssTune.ctlLines(dlssMode(c, titleId), clarity(c, titleId), dlssSharp(c, titleId), mode(c, titleId), sharp(c, titleId), storedScreen(c, titleId)) : lines(c, titleId);

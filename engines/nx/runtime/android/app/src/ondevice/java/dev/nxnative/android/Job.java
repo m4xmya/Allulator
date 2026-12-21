@@ -651,17 +651,17 @@ final class Job {
      * One folder a game; the files carry a digest of their inputs, so another job of the same game starts it over.
      */
     synchronized File splitScan(Context c) {
-        return new File(c.getNoBackupFilesDir(), "split.scan/" + titleId());
+        return new File(NxDirs.noBackup(c), "split.scan/" + titleId());
     }
 
     /** The shaders step's results (Outputs.results): in the app's own storage, one folder a game */
     synchronized File results(Context c) {
-        return Outputs.results(dir(), c.getNoBackupFilesDir(), titleId());
+        return Outputs.results(dir(), NxDirs.noBackup(c), titleId());
     }
 
     /** Deletes the shaders step's results, wherever results() kept them */
     synchronized void deleteResults(Context c) {
-        for (File f : Outputs.resultFolders(dir(), c.getNoBackupFilesDir(), titleId())) deleteTree(f);
+        for (File f : Outputs.resultFolders(dir(), NxDirs.noBackup(c), titleId())) deleteTree(f);
     }
 
     /** Deletes a folder of the job's own outputs: ondevice/ paths, and the pack the job made itself (Ondevice's Manage, asked first; never the dump or the saves) */

@@ -144,7 +144,7 @@ object DmgInstallJob {
     /** Called (on any thread) when anything above changes. */
     @Volatile var listener: (() -> Unit)? = null
 
-    fun journalDir(ctx: Context): File = File(ctx.filesDir, "dmg_install")
+    fun journalDir(ctx: Context): File = File(ctx.macFilesDir, "dmg_install")
 
     fun installer(ctx: Context): DmgInstaller = DmgInstaller(journalDir(ctx)) { ImageRoutes.open(ctx, it) }
 

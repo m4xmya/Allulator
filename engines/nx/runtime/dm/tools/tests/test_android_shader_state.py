@@ -42,7 +42,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('off == ShaderState.Off.SWITCH', gs)
         # (4) no folder the layer can be built in: not on demand
         self.assertIn('ShaderLibs.layerWritable(dir, ShaderLibs.tempOf(titleId))', pack)
-        self.assertIn('ShaderLibs.appFiles = getExternalFilesDir(null)', read(MAIN / 'NxApp.java'))
+        self.assertIn('ShaderLibs.appFiles = NxDirs.external(a, null)', read(MAIN / 'NxApp.java'))   # Allulator P10/P14
         # a .nup picked in place has no file at its stand-in path: its page still has the shader rows
         self.assertIn('!PickedNup.is(a, g.gameDir) && !new File(g.gameDir).exists()', gs)
         # (7) the Shaders row is always there (one small row, a tap opens its dialog): the state is never hidden

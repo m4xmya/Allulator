@@ -141,6 +141,22 @@ public abstract class FileUtils {
         return true;
     }
 
+    /** Allulator (P14): the folders the other engines keep in the app's cache folder (nx NxDirs, Machlator MacDirs). Clearing Winlator's cache leaves them. */
+    public static final java.util.List<String> OTHER_ENGINE_DIRS = java.util.Arrays.asList("nx", "mac");
+
+    /** clear() of the app's cache folder, except the other engines' folders (OTHER_ENGINE_DIRS) */
+    public static boolean clearCache(File cacheDir) {
+        if (cacheDir == null) return false;
+        File[] files = cacheDir.listFiles();
+        if (files != null) {
+            for (File file : files) {
+                if (OTHER_ENGINE_DIRS.contains(file.getName())) continue;
+                if (!delete(file)) return false;
+            }
+        }
+        return true;
+    }
+
     public static boolean isEmpty(File targetFile) {
         if (targetFile == null) return true;
         if (targetFile.isDirectory()) {

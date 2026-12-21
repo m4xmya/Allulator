@@ -12,7 +12,7 @@ import java.io.InputStream;
 final class UiLook {
     private UiLook() {}
 
-    static File backgroundFile(Context c) { return new File(c.getFilesDir(), "ui_background.jpg"); }
+    static File backgroundFile(Context c) { return new File(NxDirs.files(c), "ui_background.jpg"); }
 
     /** Reads the picked picture, scales its long side to 1920 px at most and keeps it; false when it is not a picture */
     static boolean pickBackground(Context c, android.net.Uri uri) {

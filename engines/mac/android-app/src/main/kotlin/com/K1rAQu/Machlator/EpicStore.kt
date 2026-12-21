@@ -50,7 +50,7 @@ object EpicStore {
     fun recentLog(): String = synchronized(logLines) { logLines.joinToString("\n") }
 
     private fun changed() { onChange?.invoke() }
-    private fun storeDir(ctx: Context) = File(ctx.filesDir, "store").apply { mkdirs() }
+    private fun storeDir(ctx: Context) = File(ctx.macFilesDir, "store").apply { mkdirs() }
     private fun authFile(ctx: Context) = File(storeDir(ctx), "epic_auth.json")
     private fun libraryFile(ctx: Context) = File(storeDir(ctx), "epic_library.tsv")
     private fun installedFile(ctx: Context) = File(storeDir(ctx), "epic_installed.tsv")
@@ -316,7 +316,7 @@ object EpicStore {
                                 // with one (reading 200 manifests at each start of the app would be wasted).
                                 if (known == null || (g.build.isNotEmpty() && known.key != g.build) || StoreListing.toCheck(known.result, known.rule, again)) {
                                     looked.incrementAndGet()
-                                    val epic = session.plan(g, File(app.cacheDir, "epic_probe"), File(app.cacheDir, "epic_probe.journal"), valid(app))
+                                    val epic = session.plan(g, File(app.macCacheDir, "epic_probe"), File(app.macCacheDir, "epic_probe.journal"), valid(app))
                                     val look = StoreDownload(epic, ::log).look(epic.plan)
                                     remember(app, g, epic.buildVersion, look)
                                     log("processor: ${g.appName} ${g.title}: ${look.describe()}")

@@ -131,7 +131,7 @@ final class PackNative {
             version = b.readLine().trim();
         }
         if (!version.matches("[0-9a-f]{16}")) throw new IOException("assets/pack/version.txt: " + version);
-        File base = new File(app.getFilesDir(), "pack"), dir = new File(base, version);
+        File base = new File(NxDirs.files(app), "pack"), dir = new File(base, version);
         if (!dir.isDirectory()) {
             long t0 = System.nanoTime();
             File tmp = new File(base, version + ".tmp");

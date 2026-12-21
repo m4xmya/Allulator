@@ -122,7 +122,7 @@ final class Updater {
     private static java.util.Map<String, String> override(Context c) {
         java.util.Map<String, String> m = new java.util.HashMap<>();
         if (BuildConfig.NX_PLAY) return m;
-        File f = new File(c.getExternalFilesDir(null), "update.txt");
+        File f = new File(NxDirs.external(c, null), "update.txt");
         try {
             if (!f.isFile()) return m;
             for (String line : new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8).split("\n")) {
@@ -466,7 +466,7 @@ final class Updater {
 
     // ---- Download and install ----
 
-    private static File dir(Context c) { return new File(c.getCacheDir(), "updates"); }
+    private static File dir(Context c) { return new File(NxDirs.cache(c), "updates"); }
 
     /** Old downloads: everything in the cache's updates/ except a download waiting for its install */
     static void cleanup(Context c) {

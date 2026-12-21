@@ -38,7 +38,7 @@ final class Covers {
         return clean + "-" + Integer.toHexString(id.hashCode()) + ".jpg";
     }
 
-    private static File dir(Context c) { return new File(c.getFilesDir(), "covers"); }
+    private static File dir(Context c) { return new File(NxDirs.files(c), "covers"); }
     private static File file(Context c, String id) { return new File(dir(c), key(id)); }
 
     static boolean has(Context c, Game g) { return file(c, g.orderId()).isFile(); }

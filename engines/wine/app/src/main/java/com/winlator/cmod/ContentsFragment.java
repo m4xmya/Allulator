@@ -77,7 +77,7 @@ public class ContentsFragment extends Fragment {
 
     @Override
     public void onDestroy() {
-        FileUtils.clear(getContext().getCacheDir());
+        FileUtils.clearCache(getContext().getCacheDir());
         super.onDestroy();
     }
 

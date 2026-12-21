@@ -1022,7 +1022,7 @@ final class SidePanel extends FrameLayout {
 
     /** `env NAME=value` to the running game through ctl.txt (an empty value clears the switch) */
     private void pushLiveEnv(String env, String value) {
-        java.io.File ext = act.getExternalFilesDir(null);
+        java.io.File ext = NxDirs.external(act, null);
         if (ext == null) return;
         try (java.io.FileWriter w = new java.io.FileWriter(new java.io.File(ext, "ctl.txt"), true)) {
             w.write("env " + env + "=" + value + "\n");

@@ -25,7 +25,7 @@ final class ModsUi {
     static final int PICK_MOD = 63;
     private static Game pendingFor;
 
-    static File root(Context c, String titleId) { return Mods.root(c.getFilesDir(), titleId); }
+    static File root(Context c, String titleId) { return Mods.root(NxDirs.files(c), titleId); }
 
     /** The row, into Game settings' Game options */
     static void row(MainActivity a, Game g, java.util.function.Consumer<Ui.Setting> add, Runnable again) {

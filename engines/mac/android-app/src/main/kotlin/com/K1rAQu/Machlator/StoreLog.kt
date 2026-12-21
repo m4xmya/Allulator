@@ -31,7 +31,7 @@ object StoreLog {
     fun init(ctx: Context) {
         if (dir != null) return
         val app = ctx.applicationContext ?: ctx
-        val d = runCatching { app.getExternalFilesDir("logs") }.getOrNull() ?: return
+        val d = runCatching { app.macExternalFilesDir("logs") }.getOrNull() ?: return
         synchronized(lock) {
             if (dir != null) return
             dir = d

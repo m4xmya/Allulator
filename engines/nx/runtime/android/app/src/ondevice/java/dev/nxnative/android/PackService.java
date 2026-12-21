@@ -608,7 +608,7 @@ public final class PackService extends Service {
         PackEngine.setenv("DM_PACKER_COMMIT", BuildConfig.NX_COMMIT);   // pack.tsv's packer: no repository on the phone to ask
         PackEngine.setenv("NX_PACK_WORK", od.getPath());
         PackEngine.setenv("NX_PACK_VERSION", v);
-        PackEngine.setenv("TMPDIR", getCacheDir().getPath());
+        PackEngine.setenv("TMPDIR", NxDirs.cache(PackService.this).getPath());
         // A .nup used where it is (PickedNup): the tools read its stand-in path through a descriptor this process holds (dm/tools/nup.py, DM_NUP_FD=<fd>:<path>);
         // empty for any other dump
         String nupFd = "";

@@ -88,7 +88,7 @@ object AppUpdate {
 
     fun available(ctx: Context): Boolean = latest?.let { AppRelease.newer(it.version, installed(ctx)) } ?: false
 
-    private fun dir(ctx: Context) = File(ctx.cacheDir, "update")
+    private fun dir(ctx: Context) = File(ctx.macCacheDir, "update")
 
     private fun set(s: State) {
         state = s

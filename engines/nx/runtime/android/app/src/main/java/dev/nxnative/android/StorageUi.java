@@ -41,7 +41,7 @@ final class StorageUi {
 
     /** The app's folders, with every save folder the app knows of protected */
     static StorageScan.Roots roots(Context c, List<Game> games) {
-        StorageScan.Roots r = new StorageScan.Roots(AppStorage.root(c), c.getFilesDir(), c.getCacheDir(), c.getNoBackupFilesDir());
+        StorageScan.Roots r = new StorageScan.Roots(AppStorage.root(c), NxDirs.files(c), NxDirs.cache(c), NxDirs.noBackup(c));
         Set<String> ids = new LinkedHashSet<>();
         for (Profile p : Profile.all()) ids.add(p.titleId);
         for (Game g : games) {

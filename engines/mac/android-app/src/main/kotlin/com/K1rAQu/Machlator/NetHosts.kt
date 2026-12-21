@@ -54,7 +54,7 @@ object NetHosts {
     /** Below this much free space the launcher warns: the cache (and the game's own files) has little room. */
     const val LOW_SPACE = 10L shl 30
 
-    private fun file(ctx: Context) = File(ctx.filesDir, "net_hosts.json")
+    private fun file(ctx: Context) = File(ctx.macFilesDir, "net_hosts.json")
 
     @Synchronized
     fun load(ctx: Context): List<NetHost> = try {
@@ -69,7 +69,7 @@ object NetHosts {
 
     @Synchronized
     private fun save(ctx: Context, hosts: List<NetHost>) {
-        val tmp = File(ctx.filesDir, "net_hosts.json.tmp")
+        val tmp = File(ctx.macFilesDir, "net_hosts.json.tmp")
         tmp.writeText(JSONArray(hosts.map { it.toJson() }).toString(1))
         tmp.renameTo(file(ctx))
     }
@@ -96,7 +96,7 @@ object NetHosts {
     }
 
     /** Free bytes where the caches live (the app's internal storage). */
-    fun freeBytes(ctx: Context): Long = runCatching { android.os.StatFs(ctx.filesDir.path).availableBytes }.getOrDefault(0L)
+    fun freeBytes(ctx: Context): Long = runCatching { android.os.StatFs(ctx.macFilesDir.path).availableBytes }.getOrDefault(0L)
 
     /** The limit a game will get now, as the runtime computes it ([cacheHeld]: what its cache already holds). */
     fun effectiveLimit(choiceMb: Int, free: Long, cacheHeld: Long = 0L): Long {

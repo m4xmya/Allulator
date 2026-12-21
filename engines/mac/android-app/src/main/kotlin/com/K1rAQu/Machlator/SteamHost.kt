@@ -23,7 +23,7 @@ import java.net.URL
  */
 object SteamRuntime {
     private const val TAG = "MLR_STEAM"
-    fun root(ctx: Context) = File(ctx.filesDir, "steam")
+    fun root(ctx: Context) = File(ctx.macFilesDir, "steam")
     private fun runtimeDir(ctx: Context) = File(root(ctx), "runtime")
     private fun currentFile(ctx: Context) = File(runtimeDir(ctx), "current")
 

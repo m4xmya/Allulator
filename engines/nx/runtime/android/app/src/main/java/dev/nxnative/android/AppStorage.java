@@ -20,8 +20,8 @@ final class AppStorage {
     private AppStorage() {}
 
     static File root(Context c) {
-        File f = c.getExternalFilesDir(null);
-        return f != null ? f : c.getFilesDir();
+        File f = NxDirs.external(c, null);
+        return f != null ? f : NxDirs.files(c);
     }
 
     /** A game's save in app storage (the default save folder) */

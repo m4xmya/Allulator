@@ -85,7 +85,7 @@ object LogStorage {
             chosen.mkdirs()
             if (chosen.isDirectory) return chosen
         }
-        return File(ctx.getExternalFilesDir(null) ?: ctx.filesDir, "logs").apply { mkdirs() }
+        return File(ctx.macExternalFilesDir(null) ?: ctx.macFilesDir, "logs").apply { mkdirs() }
     }
 
     /**
@@ -93,5 +93,5 @@ object LogStorage {
      * Android/data/<package>/files/logs/net_<id>/ (a file manager and the launcher's log buttons reach it).
      */
     fun netLogsDir(ctx: Context, game: GameEntry): File =
-        File(File(ctx.getExternalFilesDir(null) ?: ctx.filesDir, LOG_SUBDIR), "net_" + GameLibrary.safeId(game.id))
+        File(File(ctx.macExternalFilesDir(null) ?: ctx.macFilesDir, LOG_SUBDIR), "net_" + GameLibrary.safeId(game.id))
 }

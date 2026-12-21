@@ -146,7 +146,19 @@ PREFS_RE = re.compile(r'getSharedPreferences\(\s*"([^"]+)"|Prefs\.open\(\s*\w+\s
 DEFAULT_PREFS_RE = re.compile(r'getDefaultSharedPreferences\(')
 # File(<base>, "<first segment>...") where <base> is one of the app's own folders
 DIR_RE = re.compile(r'File\(\s*([\w.]*?(filesDir|getFilesDir\(\)|cacheDir|getCacheDir\(\)|noBackupFilesDir|getNoBackupFilesDir\(\)|'
-                    r'getExternalFilesDir\(\s*null\s*\)|externalCacheDir|AppStorage\.root\(\s*\w+\s*\)|root\(\s*c\s*\)))\s*,\s*"([^"]+)"')
+                    r'getExternalFilesDir\(\s*null\s*\)|externalCacheDir|AppStorage\.root\(\s*\w+\s*\)|root\(\s*c\s*\)|'
+                    r'NxDirs\.(?:files|cache|noBackup)\(\s*[\w.]+\s*\)|NxDirs\.external\(\s*[\w.]+\s*,\s*null\s*\)|'
+                    r'macFilesDir|macCacheDir|macExternalFilesDir\(\s*null\s*\)))\s*,\s*"([^"]+)"')
+# P14: nx and mac keep to their own folder of each app folder (NxDirs, MacDirs). Their code must not use the shared roots itself.
+ENGINE_SUB = {"nx": "nx", "mac": "mac"}
+SHARED_ROOT_RE = {
+    "nx": re.compile(r'(?<!NxDirs\.)\b(getFilesDir|getCacheDir|getNoBackupFilesDir|getExternalFilesDir|getExternalCacheDir|getDataDir)\('),
+    # Kotlin: a property read on a receiver (ctx.filesDir). A bare name is most often a local of the same name, so it is left to review.
+    "mac": re.compile(r'\.(filesDir|cacheDir|noBackupFilesDir|externalCacheDir|dataDir)\b(?!\s*\()|\bgetExternalFilesDir\('),   # not GameLibrary.dataDir(…)
+}
+SHARED_ROOT_OK = "allulator:shared-root-ok"   # a line that means the app's root itself (a guard), not a folder in it
+# P14: each engine's SharedPreferences files start with its prefix (Winlator keeps its names)
+PREFS_PREFIX = {"nx": "nx_", "mac": "machlator_"}
 PROC_LIT_RE = re.compile(r'"(:[A-Za-z0-9_]+)"')
 UPDATER_RE = re.compile(r'getPackageInstaller\(|\.packageInstaller\b|ACTION_INSTALL_PACKAGE|application/vnd\.android\.package-archive|"[^"]*\.apk"')
 # A file whose updater P13b switched off carries this marker; the rule then skips it.
@@ -154,14 +166,16 @@ UPDATER_OFF = "allulator:updater-disabled"
 STRING_COMMENT_RE = re.compile(r'^\s*(\*|//|/\*)')
 
 
-def dir_kind(base):
+def dir_kind(base, unit=None):
     if "External" in base or "external" in base or "root(" in base:
-        return "external-files"
-    if "cache" in base.lower():
-        return "cache"
-    if "noBackup" in base or "NoBackup" in base:
-        return "no-backup"
-    return "files"
+        kind = "external-files"
+    elif "cache" in base.lower():
+        kind = "cache"
+    elif "noBackup" in base or "NoBackup" in base:
+        kind = "no-backup"
+    else:
+        kind = "files"
+    return f"{kind}/{ENGINE_SUB[unit]}" if unit in ENGINE_SUB else kind
 
 
 def scan_code(unit, cfg, out, rules):
@@ -172,13 +186,20 @@ def scan_code(unit, cfg, out, rules):
                 continue
             where = f"{rel(f)}:{i}"
             for m in PREFS_RE.finditer(line):
-                out.add("shared-prefs", m.group(1) or m.group(2), unit, where)
+                name = m.group(1) or ("nx_" + m.group(2) if unit == "nx" else m.group(2))   # nx's Prefs.open adds NxDirs.PREFS
+                out.add("shared-prefs", name, unit, where)
+                if unit in PREFS_PREFIX and not name.startswith(PREFS_PREFIX[unit]):
+                    rules.append(("prefs-prefix", f"{unit}: {name}", where))
+            if unit == "nx" and re.search(r'getSharedPreferences\((?!NxDirs\.PREFS \+)', line):
+                rules.append(("prefs-prefix", f"{unit}: {rel(f)}:{i}", where))
             if DEFAULT_PREFS_RE.search(line):
                 out.add("shared-prefs", "<default: packageName_preferences>", unit, where)
             for m in DIR_RE.finditer(line):
                 seg = m.group(3).strip("/").split("/")[0]
                 if seg:
-                    out.add("data-folder", f"{dir_kind(m.group(1))}/{seg}", unit, where)
+                    out.add("data-folder", f"{dir_kind(m.group(1), unit)}/{seg}", unit, where)
+            if unit in SHARED_ROOT_RE and SHARED_ROOT_OK not in line and SHARED_ROOT_RE[unit].search(line):
+                rules.append(("engine-shared-root", f"{unit}: {rel(f)}:{i}", where))
             if "process" in line.lower() or "Process" in line:
                 for m in PROC_LIT_RE.finditer(line):
                     out.add("process-literal", m.group(1), unit, where)

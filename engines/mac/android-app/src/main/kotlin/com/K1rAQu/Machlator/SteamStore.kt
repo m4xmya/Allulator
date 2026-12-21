@@ -62,7 +62,7 @@ object SteamStore {
 
     private fun changed() { onChange?.invoke() }
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("machlator_steam", Context.MODE_PRIVATE)
-    private fun dir(ctx: Context) = File(ctx.filesDir, "store").apply { mkdirs() }
+    private fun dir(ctx: Context) = File(ctx.macFilesDir, "store").apply { mkdirs() }
     private fun libraryFile(ctx: Context) = File(dir(ctx), "steam_library.tsv")
 
     /** Reads what was kept on disk; cheap, safe to call on every opening of the tab. */
@@ -427,7 +427,7 @@ object SteamStore {
         return s to servers(ctx, s, anyRegion = true)
     }
 
-    private fun manifestCache(ctx: Context) = File(ctx.cacheDir, "steam_manifests")
+    private fun manifestCache(ctx: Context) = File(ctx.macCacheDir, "steam_manifests")
 
     // ---------------------------------------------------------------- the processor, read from the games' files
 
@@ -600,7 +600,7 @@ object SteamStore {
 
     /** Looks at one game's files in the lightest way: one depot at a time, each manifest let go before the next. */
     private fun probeGame(app: Context, g: SteamSession.Game, servers: List<Server>): StoreDownload.Look {
-        val steam = SteamDownload(session(app), ::log).plan(g, File(app.cacheDir, "steam_probe"), File(app.cacheDir, "steam_probe.journal"),
+        val steam = SteamDownload(session(app), ::log).plan(g, File(app.macCacheDir, "steam_probe"), File(app.macCacheDir, "steam_probe.journal"),
             servers, cacheDir = manifestCache(app), depotThreads = 1)
         return StoreDownload(steam, ::log).look(steam.plan)
     }

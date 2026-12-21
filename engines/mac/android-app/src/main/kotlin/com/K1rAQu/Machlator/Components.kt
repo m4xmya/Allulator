@@ -134,8 +134,8 @@ object Components {
 
     /** The sets of QNN libraries for FSR 4 Lite on the NPU ([NpuPacks]): downloaded here or installed from a file. */
     fun npuArch(): String? = NpuFiles.archOf(SocNames.model)
-    fun npuPacks(ctx: Context): List<NpuPacks.Pack> = NpuPacks.list(ctx.filesDir)
-    fun npuPack(ctx: Context): NpuPacks.Pack? = NpuPacks.active(ctx.filesDir, npuArch())
+    fun npuPacks(ctx: Context): List<NpuPacks.Pack> = NpuPacks.list(ctx.macFilesDir)
+    fun npuPack(ctx: Context): NpuPacks.Pack? = NpuPacks.active(ctx.macFilesDir, npuArch())
 
     /** The phone may have an NPU the files are for: any Qualcomm chip, whether or not its model is known here. */
     fun npuPossible(): Boolean = npuArch() != null || SocNames.vendor == "Qualcomm"
@@ -156,7 +156,7 @@ object Components {
         AlertDialog.Builder(activity)
             .setTitle(tr("NPU files", "Файлы для NPU", "Файли для NPU"))
             .setSingleChoiceItems(packs.map { npuLabel(it) }.toTypedArray(), packs.indexOfFirst { it.id == current }) { dialog, which ->
-                NpuPacks.choose(activity.filesDir, packs[which].id)
+                NpuPacks.choose(activity.macFilesDir, packs[which].id)
                 dialog.dismiss()
                 then()
             }
@@ -200,7 +200,7 @@ object Components {
                 val input = activity.contentResolver.openInputStream(uri)
                     ?: error(tr("the file cannot be opened", "файл не открывается", "файл не відкривається"))
                 val pack = input.use {
-                    NpuPacks.install(activity.filesDir, name, it, total, npuArch(), { cancelled.get() || activity.isDestroyed }) { share ->
+                    NpuPacks.install(activity.macFilesDir, name, it, total, npuArch(), { cancelled.get() || activity.isDestroyed }) { share ->
                         val percent = (share * 100).toInt()
                         if (percent != shown) {
                             shown = percent
@@ -208,7 +208,7 @@ object Components {
                         }
                     }
                 }
-                NpuPacks.choose(activity.filesDir, pack.id)
+                NpuPacks.choose(activity.macFilesDir, pack.id)
                 pack
             }
             result.onFailure { android.util.Log.w("MLR_NPU", "QNN files from a file: $it") }
@@ -278,7 +278,7 @@ object Components {
         val dialog = AlertDialog.Builder(activity).setTitle(title).setMessage("0 %").setCancelable(false)
             .setNegativeButton(tr("Cancel", "Отмена", "Скасувати")) { _, _ -> cancelled.set(true) }
             .show()
-        val dir = NpuPacks.downloadDir(activity.filesDir, arch)
+        val dir = NpuPacks.downloadDir(activity.macFilesDir, arch)
         Thread({
             var shown = -1
             val result = runCatching {
@@ -291,7 +291,7 @@ object Components {
                     }
                 }
             }
-            result.onSuccess { NpuPacks.choose(activity.filesDir, dir.name) }
+            result.onSuccess { NpuPacks.choose(activity.macFilesDir, dir.name) }
             result.onFailure { android.util.Log.w("MLR_NPU", "QNN runtime: $it") }
             activity.runOnUiThread {
                 if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
@@ -317,7 +317,7 @@ object Components {
                 "Без файлов для NPU этого телефона FSR 4 Lite работает на видеоядре.",
                 "Без файлів для NPU цього телефона FSR 4 Lite працює на відеоядрі."))
             .setPositiveButton(tr("Delete", "Удалить", "Видалити")) { _, _ ->
-                NpuPacks.delete(activity.filesDir, pack.id)
+                NpuPacks.delete(activity.macFilesDir, pack.id)
                 then()
             }
             .setNegativeButton(tr("Cancel", "Отмена", "Скасувати"), null)

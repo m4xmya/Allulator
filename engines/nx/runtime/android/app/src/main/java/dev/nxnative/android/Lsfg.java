@@ -54,7 +54,7 @@ final class Lsfg {
     static int[] multipliers(Context c) { return PanelRates.multipliers(maxHz(c)); }
     static int[] targets(Context c) { return PanelRates.targets(maxHz(c), panelModes(c)); }
 
-    static File privateCopy(Context c) { return new File(c.getFilesDir(), "lsfg/Lossless.dll"); }
+    static File privateCopy(Context c) { return new File(NxDirs.files(c), "lsfg/Lossless.dll"); }
 
     private static SharedPreferences prefs(Context c) { return Prefs.of(c); }
     static boolean zero(Context c) { return prefs(c).getBoolean("zerofg", false); }
@@ -96,7 +96,7 @@ final class Lsfg {
     /** The DLL to use: the first known place that has one (copied into private files when the copy differs from it), else an earlier copy. Null = none. */
     static File find(Context c) {
         File copy = privateCopy(c);
-        File ext = c.getExternalFilesDir(null);
+        File ext = NxDirs.external(c, null);
         String[] where = ext != null ? new String[KNOWN.length + 1] : KNOWN;
         if (ext != null) { System.arraycopy(KNOWN, 0, where, 0, KNOWN.length); where[KNOWN.length] = new File(ext, "Lossless.dll").getPath(); }
         for (String p : where) {
@@ -139,7 +139,7 @@ final class Lsfg {
         if (zero(c)) note = pacer(c) ? "ZeroFG + ZeroPacer" : "ZeroFG";
         if (dll != null) env.add("DM_LSFG_DLL=" + dll.getPath());
         if (dll != null && prefs(c).getBoolean("lsfg_npu", false)) {
-            File dir = new File(c.getFilesDir(), "lsfg/hexagon");
+            File dir = new File(NxDirs.files(c), "lsfg/hexagon");
             try (InputStream in = c.getAssets().open("lsfg/libthorflow_skel.so")) {
                 copy(in, new File(dir, "libthorflow_skel.so"));
                 env.add("DM_LSFG_DSP_DIR=" + dir.getAbsolutePath());

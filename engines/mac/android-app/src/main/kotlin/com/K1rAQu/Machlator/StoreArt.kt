@@ -86,7 +86,7 @@ object StoreArt {
     private fun shown(url: String): String = url.substringBefore('?').let { if (it.length > 120) "…" + it.takeLast(110) else it }
 
     private fun load(ctx: Context, name: String, urls: List<String>, w: Int, h: Int): Bitmap? {
-        val dir = File(ctx.cacheDir, "store_art").apply { mkdirs() }
+        val dir = File(ctx.macCacheDir, "store_art").apply { mkdirs() }
         val file = File(dir, name.replace(Regex("[^A-Za-z0-9_.-]"), "_") + ".img")
         if (file.isFile && file.length() > 0L) {
             decode(file.readBytes(), w, h)?.let { return it }

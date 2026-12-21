@@ -14,7 +14,7 @@ final class Prefs {
      * here, and writes use commit(): written before the call returns, so Stop (which ends the game's process) cannot drop one still queued by apply().
      */
     @SuppressWarnings("deprecation")
-    static SharedPreferences open(Context c, String name) { return c.getSharedPreferences(name, Context.MODE_MULTI_PROCESS); }
+    static SharedPreferences open(Context c, String name) { return c.getSharedPreferences(NxDirs.PREFS + name, Context.MODE_MULTI_PROCESS); }
     static SharedPreferences of(Context c) { return open(c, "launcher"); }
 
     /**

@@ -36,7 +36,7 @@ object DriverStore {
             libraryName.contains("freedreno", ignoreCase = true) || name.contains("turnip", ignoreCase = true)
     }
 
-    fun root(ctx: Context): File = File(ctx.filesDir, "drivers").apply { mkdirs() }
+    fun root(ctx: Context): File = File(ctx.macFilesDir, "drivers").apply { mkdirs() }
 
     fun list(ctx: Context): List<Driver> =
         root(ctx).listFiles { f -> f.isDirectory && !f.name.startsWith(".") }

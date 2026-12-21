@@ -25,7 +25,7 @@ class AuditTest(unittest.TestCase):
 
     def test_plan_conflicts_found(self):
         # C4, C5, C7, C8, C9 of docs/ALLULATOR_PLAN.md
-        for key in ["application-class", "data-folder files/lsfg"]:
+        for key in ["application-class"]:
             self.assertIn(key, self.found)
 
     def test_native_libs_resolved(self):
@@ -59,6 +59,23 @@ class AuditTest(unittest.TestCase):
             text = (audit.ROOT / path).read_text(encoding="utf-8")
             self.assertIn(audit.UPDATER_OFF, text, path)
             self.assertRegex(text, r"(const val|static final boolean) ENABLED = false;?", path)
+
+    def test_engine_folders_and_prefs(self):
+        # C9/C10, fixed in P14: nx and mac keep to their own folder of each app folder and prefix their prefs files
+        self.assertFalse([k for k in self.found if k.startswith(("data-folder", "engine-shared-root", "prefs-prefix"))])
+        for name, units in self.out.d["data-folder"].items():
+            kind, first = name.split("/")[0], name.split("/")[1]
+            for unit in units:
+                if unit in ("nx", "mac"):
+                    self.assertEqual(unit, first, f"{unit}: {name}")
+                elif unit == "wine":
+                    self.assertNotIn(first, ("nx", "mac"), f"wine uses the {first} folder: {name}")
+        self.assertIn("files/nx/lsfg", self.out.d["data-folder"])
+        self.assertIn("files/mac/lsfg", self.out.d["data-folder"])
+        for name, units in self.out.d["shared-prefs"].items():
+            for unit in units:
+                if unit in audit.PREFS_PREFIX:
+                    self.assertTrue(name.startswith(audit.PREFS_PREFIX[unit]), f"{unit}: {name}")
 
     def test_manifest_overlays_are_not_declarations(self):
         # the app's tools:node="merge"/"remove" entries edit an engine's component, they do not declare a second one

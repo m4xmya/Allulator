@@ -83,7 +83,7 @@ object StoreJob {
     const val THREADS = 8
 
     private fun log(line: String) { StoreLog.i("MLR_STORE", line) }
-    private fun dir(ctx: Context) = File(ctx.filesDir, "store").apply { mkdirs() }
+    private fun dir(ctx: Context) = File(ctx.macFilesDir, "store").apply { mkdirs() }
     private fun descriptor(ctx: Context) = File(dir(ctx), "download.tsv")
     fun journalDir(ctx: Context, store: String, id: String) = File(dir(ctx), "${store}_$id")
     private fun clean(s: String) = s.replace('\t', ' ').replace('\n', ' ').replace('\r', ' ')

@@ -352,7 +352,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     private void layerStart() {
         if (layer != null) { layer.stop(); layer = null; }
         if (!runLayer) return;   // Shaders while playing was off at the start (Game settings): the host has DM_VK_LAYER=0, nothing is requested; the in-game panel's switch is for the next start
-        java.io.File root = layerRoot != null ? layerRoot : new java.io.File(getExternalFilesDir(null), "temp/" + titleId() + "/" + LayerDir.TEMP_NAME);   // (DM_TEMP: the app's external files, as the host gets it)
+        java.io.File root = layerRoot != null ? layerRoot : new java.io.File(NxDirs.external(GameActivity.this, null), "temp/" + titleId() + "/" + LayerDir.TEMP_NAME);   // (DM_TEMP: the app's external files, as the host gets it)
         layer = new LayerWatch(this, titleId(), root, this::layerShow);
         layer.keep(runKept, titleId());
         layer.start();
@@ -645,7 +645,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     /** true: the start waits for the check (it calls start() again when the player may go on) */
     private boolean readinessHold(String id) {
         if (readinessDone) return false;
-        File files = getExternalFilesDir(null);
+        File files = NxDirs.external(GameActivity.this, null);
         Prefs.pinDriver(this, id);   // a recommended driver stays the one this check probes for the whole start (Prefs.pinDriver)
         // the game's environment as start() will set it (the launcher's settings, then the user's lines, which win), less the paths start() sets: the check makes the
         // process's first Vulkan device, and a driver reads some variables only then (FD_DEV_FEATURES, TU_DEBUG: GitHub #40)
@@ -703,7 +703,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         rChecks = l;
         readinessLine = Readiness.summary(id, f, l);
         String report = Readiness.report(ReadinessActivity.header(this, (p != null ? p.name + " " : "") + id + " (start-up check)"), f, l);
-        try { Files.write(new File(getExternalFilesDir(null), "readiness-" + id + ".txt").toPath(), report.getBytes(StandardCharsets.UTF_8)); } catch (IOException ignored) { /* the screen's report leaves it out */ }
+        try { Files.write(new File(NxDirs.external(GameActivity.this, null), "readiness-" + id + ".txt").toPath(), report.getBytes(StandardCharsets.UTF_8)); } catch (IOException ignored) { /* the screen's report leaves it out */ }
         readinessDone = true;
         List<Readiness.Check> fails = Readiness.of(l, Readiness.Status.FAIL), warns = Readiness.of(l, Readiness.Status.WARNING);
         String gpu = "GPU: " + Readiness.gpu(f) + "\nMemory: " + f.get("ram_gib") + " GiB as Android reports it.";
@@ -800,7 +800,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         java.util.Set<String> builds = Cheats.builds16(String.join(" ", pack.builds));
         String build = builds.isEmpty() ? null : builds.iterator().next();
         if (build == null) { unknownNotes.add("[nxlaunch] Cheats: the pack names no main build; this start runs without cheats"); return; }
-        File folder = new File(new File(getFilesDir(), "cheats"), id);
+        File folder = new File(new File(NxDirs.files(GameActivity.this), "cheats"), id);
         try (java.io.InputStream asset = getAssets().open("cheats/" + id + "/" + build + ".txt")) {
             java.util.Set<String> enabled = Prefs.cheatsOn(this, id);
             List<Cheats.Entry> entries = Cheats.install(asset, folder, build, enabled);
@@ -820,7 +820,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         String id = getIntent().getStringExtra("title_id"), name = getIntent().getStringExtra("name");
         bootName = name != null && !name.isEmpty() ? name : String.valueOf(id);
         File game = new File(getIntent().getStringExtra("game")), packDir = new File(getIntent().getStringExtra("pack"));
-        File files = getExternalFilesDir(null);
+        File files = NxDirs.external(GameActivity.this, null);
         try {
             Pack pack = Pack.read(packDir);
             // Also enforce this for shortcuts and external launches, before opening the save.
@@ -854,19 +854,19 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             File save = saveDir(files, game, saveId), temp = mkdirs(new File(files, "temp/" + id)), root = mkdirs(new File(files, "root"));
             // The DLC links live in internal app storage: the external files folder is shared storage (FUSE), which refuses symbolic links (errno not yet confirmed on a phone; a refused link is now a [RED] line), so
             // every link failed there and no game saw its DLC (docs/reference/packing.md "DLC links in shared storage"). Their targets stay where they are
-            File aoc = aocLinks(mkdirs(new File(getFilesDir(), "aoc/" + id)), game, pack, nupFd);
+            File aoc = aocLinks(mkdirs(new File(NxDirs.files(GameActivity.this), "aoc/" + id)), game, pack, nupFd);
             Pack.removeDir(new File(files, "aoc/" + id));   // the folder earlier builds used (empty, or links on a device that took them)
             log = new File(LogProvider.dir(this), id + "-" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date()) + ".log");
             pruneLogs(id);
             ExitWatch.log(log);
             List<String> env = new ArrayList<>(List.of(
                     "DM_ROMFS=" + romfs, "DM_SAVE=" + save, "DM_TEMP=" + temp, "DM_ROOT=" + root, "DM_AOC_DIR=" + aoc,
-                    "HOME=" + files, "TMPDIR=" + getCacheDir(), "DM_BUILD_COMMIT=" + BuildConfig.NX_COMMIT,
+                    "HOME=" + files, "TMPDIR=" + NxDirs.cache(GameActivity.this), "DM_BUILD_COMMIT=" + BuildConfig.NX_COMMIT,
                     "DM_CTL=" + new File(files, "ctl.txt"), "NX_EXIT_RECORD=" + ExitWatch.record(this)));   // live control lines (android/TESTING.md "Live control", android/tools/nxctl.sh); DM_CTL= in env.txt turns it off
             // Probe the real system driver first. Only Arm devices missing BC need the layer.
             if (Readiness.needsMaliBridge(rFacts)) {
                 env.add("DM_VK_MALIBRIDGE=1");
-                env.add("VKBRIDGE_CACHE_DIR=" + new File(getCacheDir(), "malibridge"));
+                env.add("VKBRIDGE_CACHE_DIR=" + new File(NxDirs.cache(GameActivity.this), "malibridge"));
                 // Direct decoding avoids the startup burst of GPU texture transcoding.
                 env.add("VKBRIDGE_BC_TRANSCODE=0");
                 env.add("VKBRIDGE_BC_BATCH=0");
@@ -892,12 +892,12 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             for (Map.Entry<Integer, String> e : pack.romfsProgramPaths(game).entrySet())
                 env.add("DM_ROMFS_PROGRAM_" + e.getKey() + "=" + e.getValue());
             try (java.io.InputStream fin = getAssets().open(GameFonts.ASSET)) {   // the shared-font stand-in (dm/third_party/fonts): the host serves it instead of the phone's own fonts; a DM_FONT_DIR line of the user's comes later and wins
-                File fontDir = new File(getFilesDir(), "fonts");
+                File fontDir = new File(NxDirs.files(GameActivity.this), "fonts");
                 GameFonts.place(fontDir, GameFonts.STANDARD, Streams.readAll(fin));
                 env.add(GameFonts.envLine(fontDir));
             } catch (IOException e) { unknownNotes.add("[nxlaunch] the shared font stand-in is not placed (" + e.getMessage() + "): the host uses the phone's own fonts"); }
             try (java.io.InputStream fin = getAssets().open(GameFonts.EXT_ASSET)) {   // the button icons in game text (shared-font type 5: hle_sdk16.c), in the same folder; without it they draw as '?'
-                GameFonts.place(new File(getFilesDir(), "fonts"), GameFonts.EXT, Streams.readAll(fin));
+                GameFonts.place(new File(NxDirs.files(GameActivity.this), "fonts"), GameFonts.EXT, Streams.readAll(fin));
             } catch (java.io.FileNotFoundException e) {   // an APK built without fontTools: the host's [YELLOW] line says so
             } catch (IOException e) { unknownNotes.add("[nxlaunch] the button-icon font is not placed (" + e.getMessage() + "): button icons in game text draw as '?'"); }
             String gpuNote = settingsEnv(id, env);

@@ -30,7 +30,7 @@ final class GameReturn {
     /** A game's screen is being started with these extras (Home's Play, a frontend): kept for {@link #back} */
     static void remember(Context c, String titleId, String name, String game, String pack) {
         if (titleId == null || game == null || pack == null) return;
-        c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        c.getSharedPreferences(NxDirs.PREFS + PREFS, Context.MODE_PRIVATE).edit()
                 .putString("title_id", titleId).putString("name", name == null ? "" : name).putString("game", game).putString("pack", pack).apply();
     }
 
@@ -38,7 +38,7 @@ final class GameReturn {
     static boolean back(Activity home, Intent launch) {
         if (launch == null || !Intent.ACTION_MAIN.equals(launch.getAction()) || !launch.hasCategory(Intent.CATEGORY_LAUNCHER)) return false;
         if (launch.getExtras() != null && !launch.getExtras().isEmpty()) return false;
-        SharedPreferences p = home.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        SharedPreferences p = home.getSharedPreferences(NxDirs.PREFS + PREFS, Context.MODE_PRIVATE);
         int pid = ExitNotice.runningPid(ExitWatch.read(home), p.getString("title_id", null));   // the run's own record names the game and its process
         if (pid <= 0 || !ExitWatch.alive(home, pid)) return false;
         Intent i = new Intent(home, GameActivity.class);

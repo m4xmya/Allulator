@@ -57,7 +57,7 @@ class SavesDocumentsProvider : DocumentsProvider() {
     }
 
     private lateinit var appCtx: Context
-    private val gamesDir get() = File(appCtx.filesDir, "games")
+    private val gamesDir get() = File(appCtx.macFilesDir, "games")
 
     override fun onCreate(): Boolean {
         appCtx = context!!.applicationContext

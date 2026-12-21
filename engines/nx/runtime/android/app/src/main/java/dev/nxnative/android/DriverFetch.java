@@ -107,7 +107,7 @@ final class DriverFetch {
     /** Downloads the asset into the cache, installs it and returns the driver (network: call off the UI thread) */
     static GpuDriver.Info fetch(Activity a, Asset as) throws IOException {
         if (as.size > MAX_ZIP) throw new Failure("the zip is larger than 512 MB: not a driver package");
-        File tmp = File.createTempFile("driver-", ".zip", a.getCacheDir());
+        File tmp = File.createTempFile("driver-", ".zip", NxDirs.cache(a));
         try {
             HttpsURLConnection c = open(as.url, "application/octet-stream");
             try (InputStream in = c.getInputStream(); OutputStream out = new FileOutputStream(tmp)) {

@@ -20,6 +20,10 @@ jobs:
           fetch-depth: 0   # the vendor-import tag and its commit
       - name: Vendored engines match their pinned upstream commits
         run: python3 tools/verify_vendor.py
+      - name: Collision audit (tools/audit_allow.json lists the known conflicts and their patches)
+        run: |
+          python3 tools/test_audit.py
+          python3 tools/audit.py
 
   apk:
     name: Debug APK

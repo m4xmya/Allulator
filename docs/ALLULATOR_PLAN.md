@@ -59,6 +59,18 @@ Elden Native is built on Banana Native v0.3.54 (`elden-native/BUILDING.md`). Its
 | C14 | PS4 path ships prebuilt, **binary-patched** libraries from the Daedalus 0.1.0 APK | `prepare_ps4.py` (`elden_overlay` patches instructions by address). DUAL.md: "review … redistribution … before any public release" | Behind a build flag, off by default (P08). Your call: Q2. |
 | C15 | Duplicate stores | Winlator: Steam, GOG, itch.io. Machlator: Steam, GOG, Epic | Your call: Q3 |
 
+### What the collision audit (P02) added
+`tools/audit.py` scans every unit's manifests, code, resources and CMake files. It found everything above plus:
+- **C9:** `files/lsfg` is used by both nx (`Lsfg.java:57`) and mac (`GameLibrary.kt:710`).
+- **C11:** `string/app_name` is defined by wine (`res/values/strings.xml`), by nx (a `resValue` in its `build.gradle`) and by `:app`.
+- **C12:** the self-updaters are spread over more files than listed:
+  - wine: `core/UpstreamUpdates.kt`, `core/ActionsUpdates.kt`, `core/StableApkTransfer.kt`
+  - nx: `Updater.java`, `UpdateCheck.java`, `ReleasePage.java`
+  - mac: `AppUpdate.kt`, `AppRelease.kt`
+- **Not conflicts:** `.GameActivity` / `.MainActivity` (different packages). Winlator's `components/offline/PackageInstaller.java` installs Windows packages into Wine, not APKs.
+
+The current list, each conflict with the patch that removes it, is `tools/audit_allow.json` (28 entries at P02).
+
 ---
 
 ## 3. What gets rewritten and what doesn't

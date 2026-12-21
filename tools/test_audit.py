@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+"""Checks of tools/audit.py itself: it finds the conflicts the plan names and none of its known false alarms."""
+import importlib.util
+import json
+import sys
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location("audit", HERE / "audit.py")
+audit = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(audit)
+
+
+class AuditTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        out, rules = audit.collect()
+        cls.out = out
+        cls.found = audit.conflicts(out, rules)
+
+    def test_allow_list_matches(self):
+        allow = json.loads((HERE / "audit_allow.json").read_text())
+        self.assertEqual(sorted(self.found), sorted(allow))
+
+    def test_plan_conflicts_found(self):
+        # C4, C5, C7, C8, C9 of docs/ALLULATOR_PLAN.md
+        for key in ["process :game", "process-literal :game", "native-lib libhook_impl.so", "native-lib libmain_hook.so",
+                    "application-class", "hardcoded-authority wine: com.winlator.cmod.tileprovider",
+                    "hardcoded-authority mac: com.K1rAQu.Machlator.logs", "data-folder files/lsfg"]:
+            self.assertIn(key, self.found)
+
+    def test_relative_component_names_are_resolved(self):
+        # .GameActivity of engines/nx and of engines/mac are different classes in different packages
+        self.assertFalse([k for k in self.found if k.startswith("component ")])
+        self.assertIn("dev.nxnative.android.GameActivity", self.out.d["component"])
+        self.assertIn("com.K1rAQu.Machlator.GameActivity", self.out.d["component"])
+
+    def test_winlator_msi_installer_is_not_an_updater(self):
+        # components/offline/PackageInstaller.java installs Windows packages into Wine, not APKs
+        self.assertFalse([k for k in self.found if "components/offline/PackageInstaller" in k])
+
+    def test_every_process_literal_is_known(self):
+        # every ":name" a unit's code compares process names with is declared by that unit's manifest
+        for name, units in self.out.d["process-literal"].items():
+            for unit in units:
+                self.assertIn(unit, self.out.d["process"].get(name, {}), f"{unit} tests {name} but does not declare it")
+
+
+if __name__ == "__main__":
+    sys.exit(unittest.main())

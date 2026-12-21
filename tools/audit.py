@@ -133,7 +133,9 @@ def scan_manifests(unit, cfg, out, rules):
                             continue
                         norm = auth.replace("${applicationId}", "<applicationId>")
                         out.add("authority", norm, unit, f"{m}: {name}")
-                        if not norm.startswith("<applicationId>."):
+                        # one app id for every engine: an engine's authorities are <applicationId>.<engine>.<name> (P13)
+                        want = "<applicationId>." if unit == "app" else f"<applicationId>.{unit}."
+                        if not norm.startswith(want):
                             rules.append(("hardcoded-authority", f"{unit}: {norm}", f"{m}: {name}"))
                 if tag != "activity-alias":
                     out.add("component", fq, unit, f"{m}: {tag}")

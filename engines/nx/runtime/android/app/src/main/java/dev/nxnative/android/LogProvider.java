@@ -16,8 +16,8 @@ import java.util.Comparator;
 
 /** The run logs (<external files>/logs/*.log) and their digests (*.digest.txt, ExitWatch), read-only, for the Share log button: content://<application ID>.logs/<file name> */
 public final class LogProvider extends ContentProvider {
-    /** The authority the manifest gives it (${applicationId}.logs): the package of the app this library is in */
-    static String authority(Context c) { return c.getPackageName() + ".logs"; }
+    /** The authority the manifest gives it (${applicationId}.nx.logs): the package of the app this library is in */
+    static String authority(Context c) { return c.getPackageName() + ".nx.logs"; }
     /** The suffix of a run log's digest (<log name without .log>.digest.txt) */
     static final String DIGEST = ".digest.txt";
 

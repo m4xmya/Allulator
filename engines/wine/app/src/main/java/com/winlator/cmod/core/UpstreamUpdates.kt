@@ -105,7 +105,7 @@ object UpstreamUpdates {
             activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${activity.packageName}")))
             error("Allow app installation, then tap Update again")
         }
-        val uri = FileProvider.getUriForFile(activity, activity.packageName + ".tileprovider", apk)
+        val uri = FileProvider.getUriForFile(activity, activity.packageName + ".wine.tileprovider", apk)
         activity.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
     }

@@ -18,7 +18,7 @@ class LogFileProvider : ContentProvider() {
          * built under a second package name (tools/build_apk.py, VARIANTS), and two installed apps cannot share a
          * provider authority.
          */
-        fun authority(ctx: Context): String = ctx.packageName + ".logs"
+        fun authority(ctx: Context): String = ctx.packageName + ".mac.logs"   // Allulator: "<package>.mac.logs", the manifest's ${applicationId}.mac.logs
 
         fun uriForLogFile(ctx: Context, file: File): Uri =
             Uri.Builder()

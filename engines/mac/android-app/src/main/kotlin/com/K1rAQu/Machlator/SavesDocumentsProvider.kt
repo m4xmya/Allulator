@@ -29,7 +29,7 @@ import java.util.Locale
 class SavesDocumentsProvider : DocumentsProvider() {
     companion object {
         /** "<package>.saves": the manifest declares the same (tools/build_apk.py rewrites it for another package). */
-        fun authority(ctx: Context): String = ctx.packageName + ".saves"
+        fun authority(ctx: Context): String = ctx.packageName + ".mac.saves"   // Allulator: "<package>.mac.saves", the manifest's ${applicationId}.mac.saves
 
         /**
          * The Files app shows the free space of the volume under the root (0.2.27): a summary would replace that line

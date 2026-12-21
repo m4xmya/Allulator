@@ -107,19 +107,19 @@
             android:exported="false"
             android:process=":steam" />
 
-        <!-- authorities = "<package>.logs" (LogFileProvider.authority): tools/build_apk.py rewrites it for the variant
+        <!-- authorities = "<package>.mac.logs" (Allulator) (LogFileProvider.authority): tools/build_apk.py rewrites it for the variant
              built under another package name. -->
         <provider
             android:name=".LogFileProvider"
-            android:authorities="com.K1rAQu.Machlator.logs"
+            android:authorities="${applicationId}.mac.logs"
             android:exported="false"
             android:grantUriPermissions="true" />
 
-        <!-- The games' saves in the system's Files app (SavesDocumentsProvider). authorities = "<package>.saves",
+        <!-- The games' saves in the system's Files app (SavesDocumentsProvider). authorities = "<package>.mac.saves" (Allulator),
              rewritten by tools/build_apk.py like the one above. -->
         <provider
             android:name=".SavesDocumentsProvider"
-            android:authorities="com.K1rAQu.Machlator.saves"
+            android:authorities="${applicationId}.mac.saves"
             android:exported="true"
             android:grantUriPermissions="true"
             android:permission="android.permission.MANAGE_DOCUMENTS">

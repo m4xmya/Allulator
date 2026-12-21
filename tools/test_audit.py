@@ -25,8 +25,7 @@ class AuditTest(unittest.TestCase):
 
     def test_plan_conflicts_found(self):
         # C4, C5, C7, C8, C9 of docs/ALLULATOR_PLAN.md
-        for key in ["application-class", "hardcoded-authority wine: com.winlator.cmod.tileprovider",
-                    "hardcoded-authority mac: com.K1rAQu.Machlator.logs", "data-folder files/lsfg"]:
+        for key in ["application-class", "data-folder files/lsfg"]:
             self.assertIn(key, self.found)
 
     def test_native_libs_resolved(self):
@@ -42,6 +41,13 @@ class AuditTest(unittest.TestCase):
         self.assertEqual({"nx"}, set(self.out.d["process"][":nx_game"]))
         self.assertEqual({"mac"}, set(self.out.d["process"][":mac_game"]))
         self.assertNotIn(":game", self.out.d["process-literal"])
+
+    def test_authorities_resolved(self):
+        # C7, fixed in P13: every engine provider is <applicationId>.<engine>.<name>
+        self.assertFalse([k for k in self.found if k.startswith("hardcoded-authority")])
+        for auth, units in self.out.d["authority"].items():
+            for unit in units:
+                self.assertTrue(auth.startswith(f"<applicationId>.{unit}."), f"{unit}: {auth}")
 
     def test_manifest_overlays_are_not_declarations(self):
         # the app's tools:node="merge"/"remove" entries edit an engine's component, they do not declare a second one

@@ -103,7 +103,7 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden" />
         <provider
             android:name=".LogProvider"
-            android:authorities="${applicationId}.logs"
+            android:authorities="${applicationId}.nx.logs"
             android:exported="false"
             android:grantUriPermissions="true" />
     </application>

@@ -278,6 +278,10 @@ Rules for every patch:
     - The audit no longer counts the app manifest's `tools:node="merge"`/`"remove"` entries as components: 26 conflicts, all listed.
     - Still to see on the phone (P16): that nx runs with extracted libs.
 - **P13 Authorities.** Every provider becomes `${applicationId}.<engine>.<name>`, and the code reads `packageName`.
+  - Done:
+    - The merged manifest's authorities: `com.allulator.app.wine.tileprovider`, `.wine.files`, `.mac.logs`, `.mac.saves`, `.nx.logs`, plus androidx's `.androidx-startup`.
+    - The code builds each one from `packageName` (wine `UpstreamUpdates`, mac `LogFileProvider.authority` / `SavesDocumentsProvider.authority`, nx `LogProvider.authority`).
+    - The audit now wants `<applicationId>.<engine>.` on every engine provider: 20 conflicts, all listed. Its test checks every authority.
 - **P13b Self-updaters off** (nx `Updater`, mac `AppUpdate`, Winlator `ActionsUpdateService`), with their UI hidden.
 - **P14 Storage + prefs namespacing.** nx and mac data move under their own roots and their preferences get prefixes. Winlator stays as it is. VERIFY each engine passes its paths to native code from Java and never builds them in C.
 - **P15 Resources.** Rename the colliding names listed in C11, set `resourcePrefix` on new resources, and add the new app icon.

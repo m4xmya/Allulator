@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Elden Native launcher background -->
+    <color name="ic_launcher_background">#FF0C191B</color>
+
+    <color name="bn_bg">#FFF2F2EB</color>
+    <color name="bn_card">#FFFFFEF8</color>
+    <color name="bn_card_stroke">#FFD6D8CA</color>
+    <color name="bn_tint">#FFE6E9DF</color>
+    <color name="bn_banana">#FFE5C98B</color>
+    <color name="bn_banana_deep">#FFCAA65F</color>
+    <color name="bn_on_banana">#FF241C0E</color>
+    <color name="bn_text">#FF142120</color>
+    <color name="bn_text_2">#FF53635F</color>
+    <color name="bn_accent">#FF805A16</color>
+    <color name="bn_leaf">#FF1E5B3A</color>
+    <color name="bn_on_leaf">#FFFFFFFF</color>
+    <color name="bn_danger">#FFB83A12</color>
+    <color name="bn_danger_tint">#FFFDE3D8</color>
+    <color name="bn_warn_tint">#FFFFE7B0</color>
+</resources>

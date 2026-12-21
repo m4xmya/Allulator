@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""Prove that the vendored engine trees are byte-for-byte the pinned upstream commits.
+
+Each engine in engines/VENDOR.lock has a digest: SHA-256 over the sorted lines
+"<mode> <git blob id> <path>" of every file in the upstream commit, with git
+submodules expanded into their own pinned commits. Git blob ids hash file
+contents, so equal digests mean identical files, modes and paths.
+
+  tools/verify_vendor.py                     check the vendor-import commit (tag) against the lock
+  tools/verify_vendor.py --rev <commit>      check another commit of this repo
+  tools/verify_vendor.py --upstream          also clone each upstream at its pinned commit and
+                                             recompute the lock's digests from the source
+  tools/verify_vendor.py --write-lock DIR    (maintainers) rebuild the lock from local clones in DIR
+
+Later patches change files under engines/ on purpose. To see every change made to an
+engine since the import: git diff vendor-import HEAD -- engines/<name>
+"""
+import argparse
+import hashlib
+import json
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+LOCK = ROOT / "engines" / "VENDOR.lock"
+
+
+def git(*args, cwd):
+    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout
+
+
+def ls_tree(cwd, treeish):
+    """[(mode, type, object id, path)] for every entry of a tree, recursively."""
+    out = []
+    for line in git("ls-tree", "-r", "-z", "--full-tree", treeish, cwd=cwd).split("\0"):
+        if not line:
+            continue
+        meta, path = line.split("\t", 1)
+        mode, kind, oid = meta.split()
+        out.append((mode, kind, oid, path))
+    return out
+
+
+def digest(entries):
+    lines = sorted(f"{m} {o} {p}" for m, k, o, p in entries)
+    return hashlib.sha256("\n".join(lines).encode()).hexdigest(), len(lines)
+
+
+def upstream_entries(clone, commit, submodules, prefix=""):
+    """Entries of an upstream commit with each pinned submodule expanded in place, nested ones too.
+    submodules is keyed by the submodule's path from the engine's root."""
+    entries = []
+    for mode, kind, oid, path in ls_tree(clone, commit):
+        full = prefix + path
+        if kind == "commit":
+            sub = submodules.get(full)
+            if sub is None:
+                raise SystemExit(f"{clone}: submodule {full} is not pinned in the lock")
+            if sub["commit"] != oid:
+                raise SystemExit(f"{clone}: submodule {full} is at {oid}, the lock pins {sub['commit']}")
+            entries += upstream_entries(Path(sub["clone"]), sub["commit"], submodules, full + "/")
+        else:
+            entries.append((mode, kind, oid, full))
+    return entries
+
+
+def repo_entries(rev, name):
+    return ls_tree(ROOT, f"{rev}:engines/{name}")
+
+
+def clone_at(url, commit, into):
+    subprocess.run(["git", "init", "-q", str(into)], check=True)
+    subprocess.run(["git", "-C", str(into), "fetch", "-q", "--depth=1", url, commit], check=True)
+    return into
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--rev", default="vendor-import")
+    ap.add_argument("--upstream", action="store_true")
+    ap.add_argument("--write-lock", metavar="CLONES_DIR")
+    a = ap.parse_args()
+    lock = json.loads(LOCK.read_text())
+
+    if a.write_lock:
+        base = Path(a.write_lock)
+        for name, e in lock["engines"].items():
+            subs = {p: dict(s, clone=str(base / s["clone_dir"])) for p, s in e.get("submodules", {}).items()}
+            e["digest"], e["files"] = digest(upstream_entries(base / e["clone_dir"], e["commit"], subs))
+        LOCK.write_text(json.dumps(lock, indent=2) + "\n")
+        print(f"wrote {LOCK}")
+        return 0
+
+    ok = True
+    for name, e in lock["engines"].items():
+        d, n = digest(repo_entries(a.rev, name))
+        good = d == e["digest"] and n == e["files"]
+        ok &= good
+        print(f"{'OK  ' if good else 'FAIL'} engines/{name} @ {a.rev}: {n} files, {d[:16]}… (lock {e['files']} files, {e['digest'][:16]}…)")
+
+    if a.upstream:
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, e in lock["engines"].items():
+                clone = clone_at(e["url"], e["commit"], Path(tmp) / name)
+                subs = {}
+                for path, s in e.get("submodules", {}).items():
+                    subs[path] = dict(s, clone=str(clone_at(s["url"], s["commit"], Path(tmp) / f"{name}-{path.replace('/', '_')}")))
+                d, n = digest(upstream_entries(clone, e["commit"], subs))
+                good = d == e["digest"] and n == e["files"]
+                ok &= good
+                print(f"{'OK  ' if good else 'FAIL'} upstream {e['url']} @ {e['commit'][:12]}: {n} files, {d[:16]}…")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

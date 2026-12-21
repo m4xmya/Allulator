@@ -1,0 +1,43 @@
+{
+  "engines": {
+    "wine": {
+      "name": "Winlator-Ludashi",
+      "url": "https://github.com/StevenMXZ/Winlator-Ludashi.git",
+      "commit": "88d076dbd3c8353d7282472670b3eef088b26368",
+      "license": "GPL-3.0",
+      "clone_dir": "Winlator-Ludashi",
+      "submodules": {
+        "app/src/main/cpp/adrenotools": {
+          "url": "https://github.com/Pipetto-crypto/libadrenotools.git",
+          "commit": "8483dfdaa2abf97ee89ad0e5f337e7b508550c6b",
+          "clone_dir": "Winlator-Ludashi/app/src/main/cpp/adrenotools"
+        },
+        "app/src/main/cpp/adrenotools/lib/linkernsbypass": {
+          "url": "https://github.com/Pipetto-crypto/liblinkernsbypass.git",
+          "commit": "b10d48548d608dfca38ffc449d0350335b2f3737",
+          "clone_dir": "Winlator-Ludashi/app/src/main/cpp/adrenotools/lib/linkernsbypass"
+        }
+      },
+      "files": 2531,
+      "digest": "5ce953cd06e67505475832ed0410270b999a3cf44578c511fb855ec5e955e611"
+    },
+    "nx": {
+      "name": "Elden Native (contains Banana Native v0.3.54)",
+      "url": "https://github.com/0xm3trix/elden-native.git",
+      "commit": "e615918ee4ebc62fe2eb3da34baa729ef2c81896",
+      "license": "MIT (GPL-3.0 parts: LSFG, dmsh_xlate)",
+      "clone_dir": "elden-native",
+      "files": 4352,
+      "digest": "5b6a1443ab8f8e0a186b7143480b570bef08897878487a23f2cb0e8879888a91"
+    },
+    "mac": {
+      "name": "Machlator",
+      "url": "https://github.com/K1rAQu/Machlator.git",
+      "commit": "9bcc0bdd8352c08da1ed72db61d84aaa396318fb",
+      "license": "MIT",
+      "clone_dir": "Machlator",
+      "files": 1067,
+      "digest": "2ffdc42dc7176ba487bc9d6ebe7239046d0d477da87527561c781352315111b8"
+    }
+  }
+}

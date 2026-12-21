@@ -1,0 +1,13 @@
+# Gradle and IDE (our modules; the engines keep their own .gitignore files)
+/.gradle/
+/build/
+/app/build/
+/core/build/
+/local.properties
+/.idea/
+*.iml
+.kotlin/
+# Engine build outputs Gradle writes next to the vendored sources
+/engines/*/**/build/
+/engines/*/**/.cxx/
+/engines/*/**/.gradle/

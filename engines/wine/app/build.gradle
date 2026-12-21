@@ -270,6 +270,8 @@ android {
         jniLibs {
             useLegacyPackaging = true
             pickFirsts += ['**/libc++_shared.so']
+            // Allulator (P08): a PS4 build ships the newer one its libraries need (engines/nx/allulator/make_ps4_stage.py)
+            if (providers.gradleProperty('ps4').getOrElse('false') == 'true') excludes += ['**/libc++_shared.so']
         }
         resources {
             pickFirsts += ["assets/dexopt/baseline.prof", "assets/dexopt/baseline.profm"]

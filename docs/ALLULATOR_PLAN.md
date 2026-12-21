@@ -232,8 +232,8 @@ Rules for every patch:
   - Also for P12: wine ships `libc++_shared.so`, `libz.so`, `libbz2.so`, `liblzma.so` and `libiconv.so`. P12's APK-level duplicate check covers them.
   - Left out for now: upstream's release CI bundles Khronos' Vulkan validation layer (about 20 MB) into jniLibs. Allulator does not.
 - **P08 PS4 (optional, per Q2).** Port `prepare_ps4.py` behind `-Pps4=true`, default off.
-  - *Built (P08).* `engines/nx/allulator/make_ps4_stage.py` runs `prepare_ps4.py` unchanged and fits its stage to Allulator: `nx_ps4_*` preferences, drivers and files under nx's folders, no second `libc++_shared.so`.
-  - `check_ps4_apk.py` compares every PS4 library in the APK with the pinned release and checks the shared C++ runtime has every symbol they need.
+  - *Built (P08).* `engines/nx/allulator/make_ps4_stage.py` runs `prepare_ps4.py` unchanged and fits its stage to Allulator: `nx_ps4_*` preferences, drivers and files under nx's folders.
+  - `check_ps4_apk.py` compares every PS4 library in the APK with the pinned release and checks the one `libc++_shared.so` (the PS4 one, which is newer) has every symbol any library needs.
   - CI builds it only when the workflow is started by hand with `ps4`, and does not keep that APK (C14).
   - Still to see on a phone: a PS4 game. It needs your own decrypted copy.
 

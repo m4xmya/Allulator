@@ -8,8 +8,10 @@ stage into Allulator:
   - downloads and stage in .deps/ps4 (prepare_ps4.py uses engines/nx/draft)
   - preferences nx_ps4_launcher, drivers in files/nx/ps4/drivers: the app's folders are shared by three engines (P14)
   - the app id com.allulator.app beside Elden Native's two
-  - no libc++_shared.so of its own: one APK holds one, engines/wine's. check_ps4_apk.py proves that one has every symbol
-    the PS4 libraries need
+
+One APK holds one libc++_shared.so. The PS4 libraries need a newer one than engines/wine's NDK has (std::__hash_memory), so a
+PS4 build takes theirs and leaves engines/wine's out (engines/wine/app/build.gradle). check_ps4_apk.py proves that it has every
+symbol the other libraries take from it.
 
 The PS4 runtime is prebuilt, and one library is patched by address, so a build made with it is for your own phone: review
 the redistribution terms before sharing one (engines/nx/runtime/android/DUAL.md).
@@ -53,7 +55,8 @@ def adapt(stage: Path) -> None:
             if '"ps4_launcher"' in f.read_text(encoding="utf-8") or '"launcher"' in f.read_text(encoding="utf-8")]
     if left:
         raise ValueError(f"unprefixed preferences left in {left}")
-    (stage / "jniLibs" / "arm64-v8a" / LIBCXX).unlink()
+    if not (stage / "jniLibs" / "arm64-v8a" / LIBCXX).is_file():
+        raise ValueError(f"the Daedalus release has no {LIBCXX}: engines/wine's must stay in the APK then")
 
 
 def main() -> Path:

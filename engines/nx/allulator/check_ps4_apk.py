@@ -2,7 +2,7 @@
 """Checks an APK built with -Pps4=true (patch P08), against the Daedalus release make_ps4_stage.py cached.
 
   - every PS4 library is in the APK, byte for byte (the renderer with prepare_ps4.py's overlay edits)
-  - the one libc++_shared.so of the APK defines every symbol the PS4 libraries take from theirs
+  - the one libc++_shared.so of the APK is the PS4 one, and defines every symbol any library of the APK takes from it
   - no game file came along
 
     python3 engines/nx/allulator/check_ps4_apk.py app/build/outputs/apk/release/app-release.apk
@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import make_ps4_stage as stage  # noqa: E402
 
 LIB = "lib/arm64-v8a/"
+BIONIC = {"__cxa_atexit", "__cxa_finalize", "__cxa_thread_atexit_impl"}
 
 
 def dynamic_symbols(elf: bytes) -> tuple[set[str], set[str]]:
@@ -46,14 +47,9 @@ def main(path: str) -> int:
     problems = []
     with zipfile.ZipFile(path) as apk, zipfile.ZipFile(stage.CACHE / "daedalus-0.1.0.apk") as original:
         names = set(apk.namelist())
-        needed = set()
         libs = [n for n in original.namelist() if n.startswith(LIB) and n.endswith(".so")]
         for full in libs:
             name, data = full[len(LIB):], original.read(full)
-            if name == stage.LIBCXX:
-                own = dynamic_symbols(data)[0]
-                continue
-            needed |= dynamic_symbols(data)[1]
             if name in stage.upstream.HOOKS:
                 name = "libps4_" + name[3:]
             if name == "libbbgpu.so":
@@ -62,9 +58,19 @@ def main(path: str) -> int:
                 problems.append(f"missing {name}")
             elif apk.read(LIB + name) != data:
                 problems.append(f"{name} is not the pinned library (the build changed it)")
-        missing = (needed & own) - dynamic_symbols(apk.read(LIB + stage.LIBCXX))[0]
-        if missing:
-            problems.append(f"{stage.LIBCXX} lacks {len(missing)} symbols, e.g. {sorted(missing)[:3]}")
+        runtime = dynamic_symbols(apk.read(LIB + stage.LIBCXX))[0]
+        users = resolved = 0
+        for full in sorted(n for n in names if n.startswith(LIB) and n.endswith(".so")):
+            data = apk.read(full)
+            if full == LIB + stage.LIBCXX or not data.startswith(b"\x7fELF") or stage.LIBCXX.encode() + b"\0" not in data:
+                continue
+            users += 1
+            wanted = {s for s in dynamic_symbols(data)[1] if "__ndk1" in s or s.startswith(("__cxa_", "__gxx_"))}
+            # "__cxa_*" also has bionic's own (atexit, finalize): only the C++ runtime's count
+            missing = {s for s in wanted - runtime if s not in BIONIC}
+            resolved += len(wanted & runtime)
+            if missing:
+                problems.append(f"{stage.LIBCXX} lacks {len(missing)} symbols {full[len(LIB):]} needs, e.g. {sorted(missing)[:3]}")
         for f in ("assets/ps4/licenses.txt", "assets/ps4/sources.txt", "assets/translations.json", LIB + "libps4platform.so"):
             if f not in names:
                 problems.append(f"missing {f}")
@@ -74,7 +80,7 @@ def main(path: str) -> int:
     for p in problems:
         print("FAIL", p)
     if not problems:
-        print(f"OK   {len(libs) - 1} PS4 libraries, {len(needed & own)} C++ runtime symbols resolved")
+        print(f"OK   {len(libs)} PS4 libraries; {users} libraries take {resolved} symbols from the one {stage.LIBCXX}")
     return 1 if problems else 0
 
 

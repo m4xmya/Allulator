@@ -330,6 +330,9 @@ Rules for every patch:
 
 ### Phase D: the unified core
 - **P17 `:core` API + `LibraryIndex`.** Merged list sorted by last played and cached, with unit tests.
+  - *Done (P17).* `core/`: `GameRef`, `GameEngine` (what each engine's bridge implements), `SettingsSection` (settings as data, drawn by one screen) and `LibraryIndex`, with 6 unit tests.
+  - The interface is blocking, not `suspend`: engines/nx is Java. The app calls it on a worker thread.
+  - P16 has not passed yet: no phone was connected. The owner asked for the rest of the plan to go on (2026-12-22), so Phase D starts before the device check. What it finds has to be fixed under the new screens.
 - **P18 Bridges, read-only.**
   - Wine: `ContainerManager` → each container's `desktopDir` shortcuts.
   - nx: `Game.load`.

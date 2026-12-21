@@ -70,11 +70,11 @@ jobs:
         if: inputs.ps4
         run: |
           python3 engines/nx/allulator/make_ps4_stage.py
-          ./gradlew --no-daemon --stacktrace :app:assembleRelease :app:testDebugUnitTest -Pps4=true
+          ./gradlew --no-daemon --stacktrace :app:assembleRelease :core:testDebugUnitTest :app:testDebugUnitTest -Pps4=true
           python3 engines/nx/allulator/check_ps4_apk.py app/build/outputs/apk/release/app-release.apk
       - name: Build
         if: ${{ !inputs.ps4 }}
-        run: ./gradlew --no-daemon --stacktrace assembleDebug :app:assembleRelease :app:testDebugUnitTest
+        run: ./gradlew --no-daemon --stacktrace assembleDebug :app:assembleRelease :core:testDebugUnitTest :app:testDebugUnitTest
       - name: Engine libraries
         if: ${{ !inputs.ps4 }}
         run: |

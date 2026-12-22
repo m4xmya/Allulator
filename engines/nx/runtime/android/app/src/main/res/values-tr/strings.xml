@@ -1123,7 +1123,7 @@
     <string name="prepare_simulated">" (simüle)"</string>
     <string name="prepare_starting">Başlıyor…</string>
     <string name="prepare_name_is_ready_title">%1$s oynamaya hazır</string>
-    <string name="prepare_open_and_tap_play">Elden Native\'i açın ve Oyna\'ya dokunun.</string>
+    <string name="prepare_open_and_tap_play">Allulator\'i açın ve Oyna\'ya dokunun.</string>
     <string name="prepare_waiting_name">Bekliyor: %1$s</string>
     <string name="prepare_could_not_prepare_name">Hazırlanamadı: %1$s</string>
     <string name="prepare_paused_name">Duraklatıldı: %1$s</string>
@@ -1140,7 +1140,7 @@
     <string name="prepare_copying_progress">%1$s kopyalanıyor: %2$s / %3$s GiB (%4$d %%)\n%5$s\n\nUygulamayı açık tutun. Kopya uygulamanın kendi depolamasına gider, bu yüzden Tüm dosyalara erişim gerekmez.</string>
     <string name="game_turnip_slow_note">Turnip sürücüleri bu oyunu yavaş çalıştırır (düşük performans). 891.14 gibi bir Qualcomm sürücüsü veya Sistem daha hızlıdır.</string>
     <string name="game_aspect_native_laid_out">" (yerel: kameralar ve menüler %1$s için düzenlenmiş)"</string>
-    <string name="game_hold60_text">Kapalı: oyun 60\'ı tutamadığında konsoldaki gibi 30 fps\'e düşer. Açık: oyun her zaman 60 fps modunda çalışır ve Elden Native kare tutmaz, bu yüzden hiç 30\'a düşmez; kare hızı daha az düzgün olur ve oyun 60\'ın altındayken biraz yavaş çalışır. Yalnızca 60 fps sınırıyla</string>
+    <string name="game_hold60_text">Kapalı: oyun 60\'ı tutamadığında konsoldaki gibi 30 fps\'e düşer. Açık: oyun her zaman 60 fps modunda çalışır ve Allulator kare tutmaz, bu yüzden hiç 30\'a düşmez; kare hızı daha az düzgün olur ve oyun 60\'ın altındayken biraz yavaş çalışır. Yalnızca 60 fps sınırıyla</string>
     <string name="game_present_only_note">Bu oyun için deneysel: sınır yalnızca görüntünün ne sıklıkla gösterildiğini sınırlar, oyunun kendisini değil. Hatalar bekleyin (örneğin oyunun daha yavaş veya daha hızlı çalışması).</string>
     <string name="prepare_save_default_earlier">" (varsayılan: oyunun yanındaki, önceki bir sürümden kaydınız. Oyunun bir sonraki başlatması onu uygulamanın depolamasına, %1$s, kopyalar ve oradan oynar; bu klasör asla değişmez)"</string>
     <string name="prepare_save_default_in_app_copied">" (varsayılan: uygulamanın depolamasında; %1$s konumundan kopyalandı, o olduğu gibi kalır)."</string>

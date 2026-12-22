@@ -851,7 +851,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             if (ShaderLibs.requiresPreparation(id)) {
                 String problem = Pack.libraryProblem(packDir, id);
                 if (problem != null || !ShaderLibs.whole(Pack.libraryOf(packDir), id))
-                    throw new IOException("Prepare shaders in Elden Native before starting the game.");
+                    throw new IOException("Prepare the shaders in Allulator before starting the game.");
             }
             String romfs = pack.romfsPath(game);   // a folder's RomFS folder, or <file>.nup:<selector>/romfs (NUP.md)
             if (romfs == null) throw new IOException(Nup.isNup(game) ? game.getName() + " has no " + pack.romfsSelector() + " with a RomFS" : "no RomFS in " + game);

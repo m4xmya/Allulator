@@ -61,8 +61,8 @@ final class Signer {
         return b + "@" + c;
     }
 
-    /** The build tag without its mark: "Elden Native &lt;buildId&gt;" (play app), "Elden Native test · &lt;buildId&gt;" (test app) */
-    static String buildTag(boolean play, String buildId) { return "Elden Native " + (play ? "" : "test · ") + buildId; }
+    /** The build tag without its mark: "Allulator &lt;buildId&gt;" (play app), "Allulator test · &lt;buildId&gt;" (test app) */
+    static String buildTag(boolean play, String buildId) { return "Allulator " + (play ? "" : "test · ") + buildId; }
 
     /** The build tag with its mark:"<tag> · official", "<tag> · unofficial build", or the tag alone (test app) */
     static String tag(String tag, boolean play, String[] signers) {

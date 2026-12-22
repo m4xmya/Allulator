@@ -35,7 +35,7 @@ final class Prefs {
     static void backupBeforeUpdate(Context c, boolean on) { of(c).edit().putBoolean("backup_before_update", on).commit(); }
 
     /** The overlay over the game (master switch: the frame rate and the other items top right, Overlay; the build tag top left is always shown); on by default. DM_OVERLAY=0 / 1 in env.txt overrides it for a run. */
-    static boolean overlay(Context c) { return of(c).getBoolean("overlay", true); }
+    static boolean overlay(Context c) { return of(c).getBoolean("overlay", com.allulator.core.SharedDefaults.overlay(c)); }   // Allulator's default for every game
     static void overlay(Context c, boolean on) { of(c).edit().putBoolean("overlay", on).commit(); }
 
     /** Whether GameActivity shows the newest log lines over the black screen until the game's first frame (on by default; crashes still show). */
@@ -102,8 +102,8 @@ final class Prefs {
     static void rumbleOwn(Context c, String titleId, Boolean on) {
         if (on == null) of(c).edit().remove(gameKey("rumble", titleId)).commit(); else rumble(c, titleId, on);
     }
-    /** Use fast cores (Native.pinThreads): the main screen's default (off: not measured yet, and it may work against the ADPF hint session of vka_perf.c), then each game's own */
-    static boolean pinThreads(Context c) { return of(c).getBoolean("pin_threads", false); }
+    /** Use fast cores (Native.pinThreads): the main screen's default (Allulator: on, as in the owner's build, which moves a thread off a core that heat holds down), then each game's own */
+    static boolean pinThreads(Context c) { return of(c).getBoolean("pin_threads", true); }
     static void pinThreadsDefault(Context c, boolean on) { of(c).edit().putBoolean("pin_threads", on).commit(); }
     static boolean pinThreads(Context c, String titleId) { return of(c).getBoolean(gameKey("pin_threads", titleId), pinThreads(c)); }
     static void pinThreads(Context c, String titleId, boolean on) { of(c).edit().putBoolean(gameKey("pin_threads", titleId), on).commit(); }
@@ -147,7 +147,7 @@ final class Prefs {
     static boolean stretch(Context c, String titleId) { return of(c).getBoolean(gameKey("stretch", titleId), false); }
     static void stretch(Context c, String titleId, boolean on) { of(c).edit().putBoolean(gameKey("stretch", titleId), on).commit(); }
     /** Side-bar mode around a fitted picture (AspectFrameView): 0 Black bars (centered), 1 Elden pattern (centered), 2 Right + Guide and 3 Right + Stats (picture flush right, left dock). */
-    static int aspectFrame(Context c, String titleId) { return AspectFrameView.clampMode(of(c).getInt(gameKey("aspect_frame", titleId), AspectFrameView.MODE_BLACK)); }
+    static int aspectFrame(Context c, String titleId) { return AspectFrameView.clampMode(of(c).getInt(gameKey("aspect_frame", titleId), com.allulator.core.SharedDefaults.sideBars(c))); }
     static void aspectFrame(Context c, String titleId, int mode) { of(c).edit().putInt(gameKey("aspect_frame", titleId), AspectFrameView.clampMode(mode)).commit(); }
     /** The in-game panel's Picture size (per game): the picture's share of its fitted or stretched size, PictureFit.SIZE_MIN..100 % (DM_VK_PICTURE_SIZE; 100, the default, is not passed) */
     static int pictureSize(Context c, String titleId) { return PictureFit.size(of(c).getInt(gameKey("picture_size", titleId), PictureFit.SIZE_MAX)); }

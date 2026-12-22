@@ -1,0 +1,81 @@
+package dev.nxnative.android
+
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import android.util.Log
+import com.allulator.core.AddResult
+import com.allulator.core.EngineId
+import com.allulator.core.Found
+import com.allulator.core.GameEngine
+import com.allulator.core.GameRef
+import com.allulator.core.GpuDrivers
+import com.allulator.core.Launch
+import com.allulator.core.Progress
+import com.allulator.core.SettingsSection
+import java.io.File
+
+/** Switch 2 games for Allulator. Each part has its own file: NxLibrary, NxFind, NxAdd, NxPrepare, NxLaunch, Nx…Settings. */
+object NxBridge : GameEngine {
+    override val id get() = EngineId.SWITCH2
+    override val drivers: GpuDrivers get() = NxDrivers
+
+    override fun unavailable(ctx: Context): String? =
+        if ("arm64-v8a" in Build.SUPPORTED_ABIS) null else "Switch 2 games need a phone with a 64-bit ARM processor."
+
+    override fun started(ctx: Context) {
+        quietly("GPU") { GpuGl.probe(ctx.applicationContext, null) }
+        quietly("list") { Game.collapse(ctx) }
+        quietly("preparing") { NxPrepare.pump(ctx) }
+    }
+
+    /** Asked every few seconds while a game is prepared: this is also where a finished preparation is taken over and the next one starts */
+    override fun games(ctx: Context): List<GameRef> {
+        quietly("preparing") { NxPrepare.pump(ctx) }
+        return NxLibrary.games(ctx)
+    }
+
+    override fun find(ctx: Context, picked: File): List<Found> = NxFind.find(ctx, picked)
+
+    override fun add(ctx: Context, found: Found, progress: Progress): AddResult = NxAdd.add(ctx, found, progress)
+
+    override fun remove(ctx: Context, game: GameRef, deleteFiles: Boolean): String? =
+        NxLibrary.of(ctx, game.key)?.let { NxLibrary.remove(ctx, it, deleteFiles) }   // gone already: nothing is left to do
+
+    override fun removableFiles(ctx: Context, game: GameRef): String? = NxLibrary.of(ctx, game.key)?.let { NxLibrary.removable(ctx, it) }
+
+    override fun play(ctx: Context, game: GameRef): Launch = NxLaunch.play(ctx, game)
+
+    /** A game that still runs comes back with the app's icon, and Allulator's card is the one Recents shows once no game is left */
+    override fun homeShown(home: Activity, opened: Intent?): Boolean {
+        GameReturn.homeInRecents(home, true)
+        return opened != null && GameReturn.back(home, opened)
+    }
+
+    override fun gameSettings(ctx: Context, game: GameRef): List<SettingsSection> = NxGameSettings.sections(ctx, game.key)
+
+    override fun settings(ctx: Context): List<SettingsSection> = NxAppSettings.sections(ctx)
+
+    /** Android's page for access to all files, for Allulator where the phone has one for each app */
+    internal fun openFileAccess(a: Activity) {
+        try {
+            a.startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + a.packageName)))
+        } catch (e: ActivityNotFoundException) {
+            a.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+        }
+    }
+
+    private fun quietly(what: String, work: () -> Unit) {
+        try {
+            work()
+        } catch (e: Exception) {
+            Log.w("nxnative", "start: $what", e)
+        } catch (e: LinkageError) {
+            Log.w("nxnative", "start: $what", e)
+        }
+    }
+}

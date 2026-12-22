@@ -8,7 +8,12 @@ plugins {
 
 kotlin { compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17 } }
 
-dependencies { implementation project(':core') }
+dependencies {
+    implementation project(':core')
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.14.1'
+    testImplementation 'org.conscrypt:conscrypt-openjdk-uber:2.5.2'
+}
 
 // The games this APK runs: -PnxGames=<title ID>,<title ID>,... (default: gradle.properties' nxGames, every game supported on Android). Each has its profile (dm/games/<title ID>) compiled into a host of its
 // own, libnxhost_<title ID>.so with its libnxlaunch_<title ID>.so (src/main/cpp/CMakeLists.txt): the host has its profile compiled in, as dm/host/Makefile's GAME, so a game
@@ -323,6 +328,7 @@ android {
             java.srcDirs += '../../../allulator/java'   // Allulator's own Java for nx (NxDirs)
         }
         if (dualStage) androidTest.java.srcDir 'src/dual/androidTest'
+        test.java.srcDirs += '../../../allulator/test'   // Allulator's tests of its own Java for nx
         // The service and its permissions, merged over the main manifest (a build type's manifest is an overlay)
         release { manifest.srcFile 'src/ondevice/AndroidManifest.xml' }
         debug { manifest.srcFile 'src/ondevice/AndroidManifest.xml' }
@@ -341,6 +347,7 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
     lint { abortOnError false; checkReleaseBuilds false }
+    testOptions { unitTests.includeAndroidResources = true }
 }
 
 // The log digest's tables (ExitWatch's notice, LogDigest.java): dm/tools/log_rules.tsv and log_noise.tsv, the files dm/tools/log_digest.py reads, copied at every build

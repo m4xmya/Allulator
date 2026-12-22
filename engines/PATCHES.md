@@ -77,3 +77,9 @@ and are not listed.
 | P45 | `mac/runtime/graphics/metal/metal_runtime_rec_cmd_buffer.inl`, `metal_runtime_rec_draw_dispatch.inl`, `metal_runtime_setup_register.inl`, `metal_runtime_submit_commit.inl` | The CPU is named once, at a command buffer's start, not before every dispatch (`MACHLATOR_HOST_PROLOGUE=1`: as before). Compute encoders in a row share one flush. One barrier fewer at an ordinary commit. | Owner's change. If a Mac game flickers, look here first. |
 | P45 | `mac/runtime/graphics/metal/metal_runtime_diag_ui_audit.inl` | The interface check runs on the Adreno 840 only with its marker file. | It costs frames. |
 | P45 | `mac/runtime/graphics/vulkan/perf_hint.cpp`, `perf_hint.hpp`, `mac/.../cpp/jni_bridge.cpp`, `MachlatorJni.kt`, `GameActivity.kt` | The phone's own sensors count while Android's heat forecast is below 0.1. The overlay also shows the heat of RAM and case, and the battery's watts. | Owner's change: OxygenOS answers 0.00 to 0.07 at 95 degrees. |
+| P40 | `nx/runtime/android/app/build.gradle` | Takes our tests from `nx/allulator/test`, with what they need. | |
+| P40 | `nx/.../GameReturn.java`, `FrontendLaunch.java`, `src/ondevice/.../PackService.java`, `LayerService.java` | "Home" is the app's launcher activity; the notifications carry a gamepad. | They opened nx's own home, which the app no longer has. The icon was a banana. |
+| P40 | `nx/.../Prefs.java`, `HudLayout.java` | Overlay and side bars follow the app's settings until the game has its own. | One setting for all games. |
+| P40 | `nx/.../Signer.java`, `GameActivity.java`, `res/values*/strings.xml` | Texts that name the app say Allulator. | |
+| P45 | `nx/.../Prefs.java` | The fast cores are on by default. | As in the owner's build. |
+| P40 | `wine/.../services/NotificationService.java` | `createChannel`, called when Home first shows. | With targetSdk 28 Android asks about notifications at the first channel. |

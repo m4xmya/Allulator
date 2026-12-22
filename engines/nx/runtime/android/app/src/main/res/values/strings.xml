@@ -1254,7 +1254,7 @@
     <string name="prepare_simulated">" (simulated)"</string>
     <string name="prepare_starting">Starting…</string>
     <string name="prepare_name_is_ready_title">%1$s is ready to play</string>
-    <string name="prepare_open_and_tap_play">Open Elden Native and tap Play.</string>
+    <string name="prepare_open_and_tap_play">Open Allulator and tap Play.</string>
     <string name="prepare_waiting_name">Waiting: %1$s</string>
     <string name="prepare_could_not_prepare_name">Could not prepare %1$s</string>
     <string name="prepare_paused_name">Paused: %1$s</string>
@@ -1273,7 +1273,7 @@
     <string name="prepare_copying_progress">Copying %1$s: %2$s of %3$s GiB (%4$d %%)\n%5$s\n\nKeep the app open. The copy goes to the app\'s own storage, so it needs no All files access.</string>
     <string name="game_turnip_slow_note">Turnip drivers run this game slowly (low performance). A Qualcomm driver, such as 891.14, or System is faster.</string>
     <string name="game_aspect_native_laid_out">" (native: cameras and menus laid out for %1$s)"</string>
-    <string name="game_hold60_text">Off: the game drops to 30 fps when it cannot keep 60, as on the console. On: the game always runs its 60 fps mode and Elden Native does not hold frames, so it never drops to 30; the frame rate is less even and the game runs a little slower while under 60. Only with the 60 fps cap</string>
+    <string name="game_hold60_text">Off: the game drops to 30 fps when it cannot keep 60, as on the console. On: the game always runs its 60 fps mode and Allulator does not hold frames, so it never drops to 30; the frame rate is less even and the game runs a little slower while under 60. Only with the 60 fps cap</string>
     <string name="game_present_only_note">Experimental for this game: the cap only limits how often the picture is shown, not the game itself. Expect bugs (for example the game running slower or faster).</string>
 
     <!-- second sweep: folders, packs, mapping, controls, profile -->

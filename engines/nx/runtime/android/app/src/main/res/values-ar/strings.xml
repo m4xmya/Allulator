@@ -1151,7 +1151,7 @@
     <string name="prepare_simulated">" (محاكاة)"</string>
     <string name="prepare_starting">جارٍ البدء…</string>
     <string name="prepare_name_is_ready_title">%1$s جاهزة للعب</string>
-    <string name="prepare_open_and_tap_play">افتح Elden Native واضغط «تشغيل».</string>
+    <string name="prepare_open_and_tap_play">افتح Allulator واضغط «تشغيل».</string>
     <string name="prepare_waiting_name">في الانتظار: %1$s</string>
     <string name="prepare_could_not_prepare_name">تعذّر تجهيز %1$s</string>
     <string name="prepare_paused_name">متوقف مؤقتًا: %1$s</string>
@@ -1168,7 +1168,7 @@
     <string name="prepare_copying_progress">جارٍ نسخ %1$s: %2$s من %3$s GiB (%4$d %%)\n%5$s\n\nأبقِ التطبيق مفتوحًا. يُنسخ إلى مساحة التطبيق الخاصة، لذا لا يحتاج إلى إذن الوصول إلى كل الملفات.</string>
     <string name="game_turnip_slow_note">تعريفات Turnip تشغّل هذه اللعبة ببطء (أداء منخفض). تعريف Qualcomm، مثل 891.14، أو «النظام» أسرع.</string>
     <string name="game_aspect_native_laid_out">" (أصلي: الكاميرات والقوائم مخططة لـ %1$s)"</string>
-    <string name="game_hold60_text">متوقف: تهبط اللعبة إلى 30 fps عندما لا تثبت على 60، كما على الجهاز الأصلي. مفعّل: تعمل اللعبة دائمًا بوضع 60 fps ولا يحجز Elden Native الإطارات، فلا تهبط إلى 30؛ ويكون معدل الإطارات أقل انتظامًا وتعمل اللعبة أبطأ قليلًا تحت 60. فقط مع حد 60 fps</string>
+    <string name="game_hold60_text">متوقف: تهبط اللعبة إلى 30 fps عندما لا تثبت على 60، كما على الجهاز الأصلي. مفعّل: تعمل اللعبة دائمًا بوضع 60 fps ولا يحجز Allulator الإطارات، فلا تهبط إلى 30؛ ويكون معدل الإطارات أقل انتظامًا وتعمل اللعبة أبطأ قليلًا تحت 60. فقط مع حد 60 fps</string>
     <string name="game_present_only_note">تجريبي لهذه اللعبة: الحد يقيّد عدد مرات عرض الصورة فقط، لا اللعبة نفسها. توقّع أخطاء (مثل أن تعمل اللعبة أبطأ أو أسرع).</string>
     <string name="prepare_save_default_earlier">" (افتراضي: حفظك من إصدار سابق، بجانب اللعبة. عند البدء التالي تنسخه اللعبة إلى مساحة التطبيق، %1$s، وتلعب منها؛ ولا يتغير هذا المجلد أبدًا)"</string>
     <string name="prepare_save_default_in_app_copied">" (افتراضي: في مساحة التطبيق؛ نُسخ من %1$s الذي يبقى كما كان)."</string>

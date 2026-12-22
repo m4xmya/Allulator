@@ -27,6 +27,12 @@ final class GameReturn {
 
     private GameReturn() {}
 
+    /** Allulator: the app's own home, which nx's MainActivity is not */
+    static Intent app(Context c) {
+        Intent i = c.getPackageManager().getLaunchIntentForPackage(c.getPackageName());
+        return i != null ? i : new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(c.getPackageName());
+    }
+
     /** A game's screen is being started with these extras (Home's Play, a frontend): kept for {@link #back} */
     static void remember(Context c, String titleId, String name, String game, String pack) {
         if (titleId == null || game == null || pack == null) return;
@@ -65,7 +71,8 @@ final class GameReturn {
     static void homeInRecents(Context c, boolean shown) {
         ActivityManager am = c.getSystemService(ActivityManager.class);
         if (am == null) return;
-        ComponentName home = new ComponentName(c, MainActivity.class);
+        ComponentName home = app(c).getComponent();
+        if (home == null) return;
         try {
             for (ActivityManager.AppTask t : am.getAppTasks()) {
                 ActivityManager.RecentTaskInfo info = t.getTaskInfo();

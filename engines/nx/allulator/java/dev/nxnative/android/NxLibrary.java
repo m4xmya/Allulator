@@ -1,0 +1,329 @@
+package dev.nxnative.android;
+
+import android.app.ActivityManager;
+import android.content.Context;
+import android.os.Environment;
+import android.util.Log;
+
+import com.allulator.core.EngineId;
+import com.allulator.core.GameRef;
+import com.allulator.core.GameStatus;
+
+import java.io.File;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/** The engine's list of games as Allulator sees it: keys, status, removing. Blocking; called on the engine's one worker thread. */
+final class NxLibrary {
+    private static final String TAG = "nxnative";
+    static final String NO_ACCESS = "Allulator may not read this place yet. Allow access to all files first.";
+
+    private NxLibrary() {}
+
+    // ---- Which game ----
+
+    /** The same on every start, whatever pack folder the game uses (Game.orderId changes with it) */
+    static String key(Game g) { return g.titleId + "|" + g.gameDir; }
+
+    static Game of(Context c, String key) {
+        for (Game g : Game.load(c)) if (key(g).equals(key)) return g;
+        return null;
+    }
+
+    static Game at(Context c, File dump) {
+        for (Game g : Game.load(c)) if (GameList.samePath(g.gameDir, dump.getPath())) return g;
+        return null;
+    }
+
+    static Game put(Context c, Game g, List<String> replace) {
+        forget(g);
+        return Game.put(c, g, replace);
+    }
+
+    /** The entry of this dump uses this pack from now on */
+    static void usePack(Context c, File dump, File pack) {
+        Game g = at(c, dump);
+        if (g == null || g.packDir.equals(pack.getPath())) return;
+        put(c, new Game(g.titleId, g.name, g.gameDir, pack.getPath(), g.used), null);
+    }
+
+    static boolean mayRead(Context c, File f) {
+        return CopyPlan.inApp(AppStorage.root(c), f.getPath()) || PickedNup.is(c, f) || Environment.isExternalStorageManager();
+    }
+
+    /** Whether f is dir or below it, links followed */
+    static boolean inside(File f, File dir) {
+        try {
+            return f.getCanonicalFile().toPath().startsWith(dir.getCanonicalFile().toPath());
+        } catch (IOException e) {
+            return f.getAbsoluteFile().toPath().startsWith(dir.getAbsoluteFile().toPath());
+        }
+    }
+
+    /** "Games/Name" for /storage/emulated/0/Games/Name */
+    static String place(String path) {
+        String home = Environment.getExternalStorageDirectory().getPath() + "/";
+        return path.startsWith(home) ? path.substring(home.length()) : path;
+    }
+
+    // ---- The list ----
+
+    static List<GameRef> games(Context c) {
+        List<Game> list = Game.load(c);
+        Map<String, File> icons = NxIcons.of(c, list);
+        List<GameRef> out = new ArrayList<>();
+        for (Game g : list) {
+            Status s = status(c, g);
+            out.add(ref(g, s, icons.get(key(g)), edition(c, g)));
+        }
+        return out;
+    }
+
+    static GameRef ref(Context c, Game g) { return ref(g, status(c, g), NxIcons.of(c, List.of(g)).get(key(g)), edition(c, g)); }
+
+    private static GameRef ref(Game g, Status s, File icon, boolean edition) {
+        return new GameRef(EngineId.SWITCH2, key(g), edition ? Edition.name(g) : g.name, place(g.gameDir), g.used, s.status, icon, s.detail);
+    }
+
+    private static boolean edition(Context c, Game g) {
+        try {
+            return Edition.on(c, g.titleId) && Edition.offered(g);
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    // ---- Status ----
+
+    static final class Status {
+        final GameStatus status;
+        final String detail;
+        Status(GameStatus status, String detail) { this.status = status; this.detail = detail; }
+    }
+
+    private static final class Seen {
+        final String stamp;
+        final long at;
+        final Status status;
+        Seen(String stamp, long at, Status status) { this.stamp = stamp; this.at = at; this.status = status; }
+    }
+
+    /** What nothing on disk tells apart (a file deep inside a folder dump) is looked at again after this long */
+    private static final long FRESH_MS = 60_000;
+    private static final Map<String, Seen> seen = new HashMap<>();
+    private static final Set<String> mended = new HashSet<>();
+
+    static void forget(Game g) { synchronized (seen) { seen.remove(key(g)); } }
+
+    static void forgetAll() { synchronized (seen) { seen.clear(); } }
+
+    static Status status(Context c, Game g) {
+        try {
+            File dump = new File(g.gameDir);
+            Job j = NxPrepare.running(c);
+            if (NxPrepare.isFor(j, g)) {
+                String text = NxPrepare.workingText(j);
+                if (!j.redoesCode() && plays(c, g)) return new Status(GameStatus.READY, text.replace("Preparing", "Building shaders"));   // only its shaders are made again
+                return new Status(GameStatus.BUSY, text);
+            }
+            if (NxPrepare.waits(c, dump)) {
+                if (plays(c, g)) return new Status(GameStatus.READY, "Its shaders are built later");
+                if (!NxPrepare.held(c)) return new Status(GameStatus.BUSY, "Waiting to be prepared");
+                return new Status(GameStatus.NEEDS_SETUP, "Waits for another game's preparation");
+            }
+            String stamp = stamp(c, g);
+            long now = System.currentTimeMillis();
+            synchronized (seen) {
+                Seen s = seen.get(key(g));
+                if (s != null && s.stamp.equals(stamp) && now - s.at >= 0 && now - s.at < FRESH_MS) return s.status;
+            }
+            Status s = look(c, g);
+            synchronized (seen) { seen.put(key(g), new Seen(stamp, now, s)); }
+            return s;
+        } catch (RuntimeException | OutOfMemoryError e) {
+            Log.w(TAG, "status of " + g.titleId, e);
+            return new Status(GameStatus.MISSING, "Its files cannot be read");
+        }
+    }
+
+    private static String stamp(Context c, Game g) {
+        File dump = new File(g.gameDir), pack = new File(g.packDir), tsv = new File(pack, "pack.tsv"), shaders = new File(pack, "shaders");
+        File job = Job.fileOf(DumpCheck.workOf(dump, g.titleId)), lib = Pack.libraryOf(pack);
+        return dump.lastModified() + ":" + dump.length() + ":" + tsv.lastModified() + ":" + tsv.length() + ":" + shaders.lastModified() + ":" + (lib == null ? 0 : lib.lastModified())
+                + ":" + job.lastModified() + ":" + g.packDir + ":" + Prefs.layerEnv(c, g.titleId) + ":" + Prefs.folder(c, "save_" + g.titleId) + ":" + Environment.isExternalStorageManager()
+                + ":" + Edition.on(c, g.titleId) + ":" + NxPrepare.problem(dump);
+    }
+
+    private static Status needs(String detail) { return new Status(GameStatus.NEEDS_SETUP, detail); }
+
+    private static Status missing(String detail) { return new Status(GameStatus.MISSING, detail); }
+
+    /** MainActivity.problem's order, in one line each. Everything on disk is looked at; no hash of a whole file is made */
+    private static Status look(Context c, Game card) {
+        if (Profile.of(card.titleId) == null) return missing("This version of Allulator cannot run it");
+        if (!mayRead(c, new File(card.gameDir))) return needs("Allow access to all files first");
+        Game g = Edition.forPlay(c, card);
+        if (g == null) return needs("The Switch 2 Edition is not prepared");
+        g = mend(c, g);
+        if (Folders.goneSave(c, g) != null) return needs("Its save folder is gone");
+        if (lost(c, g) != null) return missing("Files not found");
+        File pd = new File(g.packDir), dump = new File(g.gameDir);
+        boolean isDump = Pack.isDump(dump);
+        Pack p = pack(pd);
+        if (p == null || p.simulated || p.unfinishedModule() != null || PackCheck.rewriting(c, pd, dump, g.titleId) != null) {
+            Job j = NxPrepare.unfinished(dump, g.titleId);
+            if (j != null) return needs(NxPrepare.stoppedText(j));
+            if (NxPrepare.problem(dump) != null) return needs("Preparing did not start");
+            return needs(isDump ? "Prepare it first" : "Its prepared data is missing");
+        }
+        BuildCheck.Result b = BuildCheck.build(p, dump);
+        switch (b.kind) {
+            case OK: break;
+            case UNSUPPORTED: case ROMFS: return new Status(GameStatus.READY, "Untested version");
+            case UNREADABLE: return missing("The game file cannot be read");
+            default: return needs(isDump ? "Prepare it again" : "Its prepared data is for another version");
+        }
+        if (!hasShaders(c, pd, g.titleId)) return needs(isDump ? "Prepare it again" : "Its prepared data is for another version of Allulator");
+        return new Status(GameStatus.READY, "");
+    }
+
+    /** A pack folder that is gone is looked for again, and an older shader library that only needs a new header gets it: once in each start of the app */
+    static Game mend(Context c, Game g) {
+        Game n = Folders.repack(c, g);
+        if (mended.add(n.packDir) && pack(new File(n.packDir)) != null && Pack.libraryProblem(new File(n.packDir), n.titleId) != null) Pack.restamp(new File(n.packDir), n.titleId);
+        return n;
+    }
+
+    static Pack pack(File dir) {
+        try { return Pack.read(dir); } catch (IOException e) { return null; }
+    }
+
+    /** Whether the game draws something with this pack: its own shader library, an older one, or shaders made while it runs */
+    static boolean hasShaders(Context c, File pd, String id) {
+        return Pack.libraryProblem(pd, id) == null || Pack.shadersOnDemand(pd, id, Prefs.layerEnv(c, id)) || Pack.playableLibrary(pd, id) != null || Pack.legacyLibrary(pd, id) != null;
+    }
+
+    /** Whether it can be started as it is, a preparation of its shaders aside */
+    private static boolean plays(Context c, Game g) {
+        Pack p = pack(new File(g.packDir));
+        return p != null && !p.simulated && p.unfinishedModule() == null && lost(c, g) == null && BuildCheck.build(p, new File(g.gameDir)).ok() && hasShaders(c, p.dir, g.titleId);
+    }
+
+    /** What is gone of the game's own files, for the log; null while they are there or nothing can be told */
+    static String lost(Context c, Game g) {
+        File f = new File(g.gameDir);
+        if (PickedNup.is(c, g.gameDir)) return PickedNup.problem(c, f);
+        return GameFile.gone(f.exists(), Environment.isExternalStorageManager() || CopyPlan.inApp(AppStorage.root(c), g.gameDir)) ? f + " is not there" : null;
+    }
+
+    // ---- Work on one game that must not meet a start, or other work ----
+
+    private static final Set<String> busy = new HashSet<>();
+
+    static synchronized boolean take(String titleId) { return busy.add(titleId); }
+
+    static synchronized void give(String titleId) { busy.remove(titleId); }
+
+    static synchronized boolean isBusy(String titleId) { return busy.contains(titleId) || SaveUi.busy(titleId) || PackUi.busy(titleId); }
+
+    /** Whether a game of this engine is open now */
+    static boolean gameOpen(Context c) {
+        ActivityManager am = c.getSystemService(ActivityManager.class);
+        List<ActivityManager.RunningAppProcessInfo> l = am == null ? null : am.getRunningAppProcesses();
+        if (l != null) for (ActivityManager.RunningAppProcessInfo p : l) if (p.processName != null && p.processName.endsWith(GameActivity.PROCESS)) return true;
+        return false;
+    }
+
+    /** Why the app's own files must be left alone now, or null */
+    static String hold(Context c) {
+        if (gameOpen(c)) return "A game is running. Stop it first.";
+        if (NxPrepare.running(c) != null || NxPrepare.alive(c)) return "A game is being prepared. Wait until it is done, or pause it.";
+        String why = StorageUi.busy(c, Game.load(c));
+        return why == null ? null : why.endsWith(".") ? why : why + ".";
+    }
+
+    // ---- Removing ----
+
+    private static final class Files {
+        final List<StorageScan.Item> items;
+        final File copy, work;
+        Files(List<StorageScan.Item> items, File copy, File work) { this.items = items; this.copy = copy; this.work = work; }
+        boolean none() { return items.isEmpty() && copy == null && work == null; }
+    }
+
+    /** Only what the app made for this one game. Its saves and the person's own game files are never in it */
+    private static Files filesOf(Context c, Game g, List<Game> all) {
+        StorageScan.Roots r = StorageUi.roots(c, all);
+        List<StorageScan.Item> items = new ArrayList<>();
+        boolean twin = false;   // the same game from another folder shares the title's own folders
+        for (Game x : all) if (!x.gameDir.equals(g.gameDir) && x.titleId.equalsIgnoreCase(g.titleId)) twin = true;
+        if (!twin) items = StorageScan.distinct(StorageScan.gameData(r, new StorageScan.Listed(g.titleId, g.gameDir, g.packDir), StorageUi.listed(all)));
+        File copy = null;
+        if (CopyPlan.isCopy(AppStorage.root(c), g.gameDir) && new File(g.gameDir).exists()) {
+            copy = new File(g.gameDir);
+            for (File s : r.saves) if (inside(s, copy)) { copy = null; break; }
+        }
+        return new Files(items, copy, NxPrepare.workFiles(c, g));
+    }
+
+    static String removable(Context c, Game g) {
+        List<Game> all = Game.load(c);
+        Files f = filesOf(c, g, all);
+        if (f.none()) return null;
+        File packs = AppStorage.packs(c), temp = new File(AppStorage.root(c), "temp");
+        Map<String, Long> parts = new LinkedHashMap<>();
+        for (StorageScan.Item i : f.items) {
+            String what = inside(i.file, packs) ? "Its prepared data" : inside(i.file, temp) ? "Its shader cache and temporary files" : "Its logs and links";
+            parts.merge(what, i.bytes, Long::sum);
+        }
+        if (f.work != null) parts.merge("Files left by preparing it", StorageScan.size(f.work), Long::sum);
+        if (f.copy != null) parts.put("Allulator's own copy of the game", StorageScan.size(f.copy));
+        StringBuilder s = new StringBuilder();
+        for (Map.Entry<String, Long> e : parts.entrySet()) s.append(e.getKey()).append(" (").append(StorageScan.bytes(e.getValue())).append(")\n");
+        return s.append(f.copy != null ? "Your saves stay." : "The game's own files and your saves stay.").toString();
+    }
+
+    /** @return why it did not work, or null */
+    static String remove(Context c, Game g, boolean files) {
+        File dump = new File(g.gameDir);
+        if (NxPrepare.isFor(NxPrepare.running(c), g)) return g.name + " is being prepared. Pause that in its settings first, then remove it.";
+        if (isBusy(g.titleId)) return "A backup or an export of " + g.name + " is running. Wait until it is done.";
+        if (SaveUi.gameRunning(c, g)) return g.name + " is running. Stop it first.";
+        if (files) {
+            String why = hold(c);
+            if (why != null) return why;
+        }
+        List<Game> before = Game.load(c);   // with this game, so that its save folders stay protected
+        Files f = files ? filesOf(c, g, before) : null;
+        NxPrepare.dequeue(c, dump);
+        synchronized (Game.class) {
+            List<Game> list = Game.load(c);
+            list.removeIf(x -> x.gameDir.equals(g.gameDir) && x.titleId.equals(g.titleId));
+            Game.save(c, list);
+        }
+        forget(g);
+        Job j = NxPrepare.current(c);
+        if (NxPrepare.isFor(j, g)) Job.remember(c, null);
+        Covers.delete(c, g.orderId());
+        PickedNup.forget(c, dump);
+        NxIcons.forget(c, g);
+        if (f == null) return null;
+
+        List<String> left = new ArrayList<>(StorageScan.delete(StorageUi.roots(c, before), f.items).problems);
+        if (f.work != null) {
+            NxPrepare.deleteWorkFiles(c, g);
+            if (f.work.exists()) left.add(f.work.getPath());
+            else f.work.getParentFile().delete();   // only when nothing else is in it
+        }
+        if (f.copy != null && !GameCopy.deleteCopy(c, f.copy)) left.add(f.copy.getPath());
+        if (left.isEmpty()) return null;
+        Log.w(TAG, "remove " + g.titleId + ": " + left);
+        return g.name + " left the library, but some of its files could not be deleted.";
+    }
+}

@@ -33,14 +33,21 @@ public class NotificationService extends Service {
         return isRunning;
     }
 
+    /**
+     * Allulator: made when Home shows for the first time, not at the first game. For an app with our targetSdk Android asks the person
+     * about notifications when the first channel is made, and without the answer the service below never starts.
+     */
+    public static void createChannel(android.content.Context context) {
+        context.getSystemService(android.app.NotificationManager.class).createNotificationChannel(new android.app.NotificationChannel(
+                MainActivity.NOTIFICATION_CHANNEL_ID, "Running game", android.app.NotificationManager.IMPORTANCE_LOW));
+    }
+
     /** Allulator: runs as long as a game does; the game starts and stops it. */
     public static void start(android.content.Context context) {
+        createChannel(context);
         if (Build.VERSION.SDK_INT >= 33
                 && ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED) return;
-        android.app.NotificationChannel channel = new android.app.NotificationChannel(
-                MainActivity.NOTIFICATION_CHANNEL_ID, "Running game", android.app.NotificationManager.IMPORTANCE_LOW);
-        context.getSystemService(android.app.NotificationManager.class).createNotificationChannel(channel);
         try {
             ContextCompat.startForegroundService(context, new Intent(context, NotificationService.class));
         } catch (RuntimeException e) {

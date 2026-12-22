@@ -19,16 +19,17 @@ import com.winlator.cmod.core.ProtonPackageManager
 import com.winlator.cmod.core.WineInfo
 import com.winlator.cmod.core.WineRuntimeGuard
 import com.winlator.cmod.fexcore.FEXCorePreset
+import com.winlator.cmod.services.NotificationService
 import com.winlator.cmod.ui.UiStrings
 import com.winlator.cmod.ui.library.formatBinarySize
 import com.winlator.cmod.ui.toast.ForegroundActivityTracker
 import com.winlator.cmod.xenvironment.ImageFs
 import com.winlator.cmod.xenvironment.ImageFsInstaller
-import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import org.json.JSONObject
 
 /** Puts the system image, Wine and the drivers in place, and makes the one Windows environment that games run in. */
 internal object WineSetup {
@@ -143,6 +144,7 @@ internal object WineSetup {
         val prefs = PreferenceManager.getDefaultSharedPreferences(app)
         if (!prefs.contains("dark_mode")) prefs.edit().putBoolean("dark_mode", true).apply()
         UiStrings.install(app)
+        NotificationService.createChannel(app)
         (app as? Application)?.let { a -> Handler(Looper.getMainLooper()).post { ForegroundActivityTracker.install(a) } }
         File(SettingsFragment.DEFAULT_WINLATOR_PATH).mkdirs()
         WineLibrary.cleanUp(app)

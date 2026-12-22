@@ -1,0 +1,211 @@
+package dev.nxnative.android
+
+import android.content.Context
+import android.os.Environment
+import com.allulator.core.FilePick
+import com.allulator.core.Setting
+import com.allulator.core.SettingsSection
+import com.allulator.core.TaskResult
+import com.allulator.core.Topic
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.IOException
+
+/** Saves: back up, restore, export and import, what SaveUi does behind dialogs. A restore always backs the current save up first. */
+internal object NxSaves {
+    /** One game's saves. The same rows in its own settings and in Allulator's */
+    fun sections(ctx: Context, key: String): List<SettingsSection> {
+        val g = NxLibrary.of(ctx, key) ?: return emptyList()
+        val save = Folders.userSave(ctx, g)
+        val has = hasSave(save)
+        val list = backups(ctx, g)
+        val rows = mutableListOf<Setting>()
+        rows += Setting.Info(
+            "nx.save.where", "Save", when {
+                Folders.goneSave(ctx, g) != null -> "The folder picked for it is gone: ${NxLibrary.place(save.path)}"
+                !has -> "Nothing is saved yet"
+                else -> "In " + NxLibrary.place(save.path)
+            },
+        )
+        rows += Setting.Task("nx.save.backup", "Back up now", backupNote(ctx, g), value = list.firstOrNull { !it.beforeRestore() }?.let { time(it) } ?: "No backup yet") { c, _, p ->
+            NxRows.alone(c, key) {
+                p.step("Backing up the save", -1)
+                backup(c, key)
+            }
+        }
+        rows += Setting.Page("nx.save.restore", "Restore a backup", "The save as it is now is backed up first", list.size.toString()) { c -> restorePage(c, key) }
+        rows += Setting.Task("nx.save.export", "Export the save", "One .zip file in a folder you pick", pick = FilePick("Pick a folder for the save", true)) { c, input, p ->
+            val to = input.path?.let(::File) ?: return@Task TaskResult.failed("Pick a folder.")
+            if (!NxLibrary.mayRead(c, to)) return@Task TaskResult.failed(NxLibrary.NO_ACCESS)
+            NxRows.alone(c, key) {
+                p.step("Exporting the save", -1)
+                export(c, key, to)
+            }
+        }
+        rows += importRow(key, "nx.save.import", "Import a save", "A .zip with a save. The save as it is now is backed up first", FilePick("Pick the save", false, listOf(".zip")))
+        rows += importRow(key, "nx.save.import.dir", "Import a save folder", "For example from another emulator. The save as it is now is backed up first", FilePick("Pick the folder with the save", true))
+        if (Prefs.folder(ctx, "save_" + g.titleId) != null) rows += Setting.Task(
+            "nx.save.own", "Use Allulator's own save folder", "The save in the folder that was picked stays there", confirm = "${g.name} then starts with the save in Allulator's own folder. The other one is not changed.",
+        ) { c, _, _ ->
+            NxRows.alone(c, key) {
+                Prefs.folder(c, "save_" + NxLibrary.of(c, key).titleId, null)
+                TaskResult.done("${g.name} uses Allulator's own save folder now.")
+            }
+        }
+        return listOf(SettingsSection(Topic.SAVES, "Saves", rows))
+    }
+
+    fun section(ctx: Context): SettingsSection? {
+        val games = Game.load(ctx).filter { Profile.of(it.titleId) != null }
+        if (games.isEmpty()) return null
+        val all = Setting.Task("nx.saves.all", "Back up all saves", "For Switch 2 games. A game that runs is left out") { c, _, p ->
+            val l = Game.load(c)
+            var done = 0
+            val left = mutableListOf<String>()
+            for ((i, g) in l.withIndex()) {
+                if (p.cancelled()) break
+                p.step("Backing up ${g.name}", 100 * i / l.size)
+                if (!hasSave(Folders.userSave(c, g))) continue
+                val key = NxLibrary.key(g)
+                if (NxRows.alone(c, key) { backup(c, key) }.ok) done++ else left += g.name
+            }
+            when {
+                left.isNotEmpty() -> TaskResult.failed("$done backed up. Not backed up: ${left.joinToString()}. Stop a running game first, and look at the free space.")
+                done == 0 -> TaskResult.done("There is nothing to back up yet.")
+                else -> TaskResult.done(if (done == 1) "1 save backed up." else "$done saves backed up.")
+            }
+        }
+        val each = Setting.Page("nx.saves", "Switch 2 games", "Back up, restore, export or import the save of one game", games.size.toString()) { c ->
+            listOf(SettingsSection(Topic.SAVES, "Games", Game.load(c).map { g ->
+                val key = NxLibrary.key(g)
+                Setting.Page("nx.save." + g.titleId, g.name, "", if (hasSave(Folders.userSave(c, g))) "" else "No save yet") { x -> sections(x, key) }
+            }))
+        }
+        return SettingsSection(Topic.SAVES, "Saves", listOf(all, each))
+    }
+
+    private fun restorePage(ctx: Context, key: String): List<SettingsSection> {
+        val g = NxLibrary.of(ctx, key) ?: return emptyList()
+        val list = backups(ctx, g)
+        if (list.isEmpty()) return listOf(SettingsSection(Topic.SAVES, "Backups", listOf(Setting.Info("nx.save.none", "No backups yet", "Back up the save first."))))
+        return listOf(SettingsSection(Topic.SAVES, "Backups", list.map { b ->
+            val dir = b.dir
+            Setting.Task(
+                "nx.save.restore." + dir.path, time(b), "${files(b.files)}, ${SaveStore.size(b.bytes)}" + if (b.beforeRestore()) ". Made by itself before a restore" else "", danger = true,
+                confirm = "The save of ${g.name} is replaced by the one from ${time(b)}. The save as it is now is backed up first.",
+            ) { c, _, p ->
+                NxRows.alone(c, key) {
+                    p.step("Restoring the save", -1)
+                    restore(c, key, dir)
+                }
+            }
+        }))
+    }
+
+    private fun importRow(key: String, row: String, title: String, note: String, pick: FilePick) = Setting.Task(
+        row, title, note, danger = true, confirm = "The save of this game is replaced by the one you picked. The save as it is now is backed up first.", pick = pick,
+    ) { c, input, p ->
+        val from = input.path?.let(::File) ?: return@Task TaskResult.failed("Nothing was picked.")
+        if (!NxLibrary.mayRead(c, from)) return@Task TaskResult.failed(NxLibrary.NO_ACCESS)
+        NxRows.alone(c, key) {
+            p.step("Reading the save", -1)
+            importSave(c, key, from)
+        }
+    }
+
+    // ---- The work ----
+
+    private fun hasSave(save: File?): Boolean = save != null && SaveStore.parts(save).values.any { SaveStore.hasFiles(it) }
+
+    private fun time(b: SaveStore.Backup) = SaveStore.`when`(b.name).substringBefore(" (")
+
+    private fun files(n: Int) = if (n == 1) "1 file" else "$n files"
+
+    private fun backupNote(ctx: Context, g: Game) =
+        if (SaveUi.exports(ctx, g)) "In Allulator's own storage, which goes when the app is uninstalled. Export the save to keep a copy" else "Next to your games, where it stays when the app is uninstalled"
+
+    private fun backups(ctx: Context, g: Game): List<SaveStore.Backup> {
+        val shared = SaveUi.backups(g)
+        val own = SaveUi.appBackups(ctx, g)
+        val l = mutableListOf<SaveStore.Backup>()
+        if (Environment.isExternalStorageManager()) l += SaveStore.list(shared)
+        if (!SaveStore.same(own, shared)) l += SaveStore.list(own)
+        return l.sortedByDescending { it.name }
+    }
+
+    private fun backup(ctx: Context, key: String): TaskResult {
+        val g = NxLibrary.of(ctx, key) ?: return TaskResult.failed(NxPrepareRows.GONE)
+        val save = Folders.userSave(ctx, g)
+        if (!hasSave(save)) return TaskResult.failed("${g.name} has no save yet.")
+        val b = SaveStore.backup(save, SaveUi.target(ctx, g), SaveUi.stamp())
+        return TaskResult.done("Backed up: ${files(b.files)}, ${SaveStore.size(b.bytes)}.")
+    }
+
+    private fun restore(ctx: Context, key: String, from: File): TaskResult {
+        val g = NxLibrary.of(ctx, key) ?: return TaskResult.failed(NxPrepareRows.GONE)
+        val save = Folders.userSave(ctx, g)
+        return try {
+            val r = SaveStore.restore(from, save, SaveUi.target(ctx, g), SaveUi.stamp())
+            TaskResult.done("The save is in place: ${files(r.now.files)}, ${SaveStore.size(r.now.bytes)}.")
+        } catch (e: IOException) {
+            NxRows.failed(if (SaveStore.pending(save)) "The save could not be replaced. It is put in order at the next start of the game" else "The save was not replaced, it is as it was", e)
+        }
+    }
+
+    private fun export(ctx: Context, key: String, to: File): TaskResult {
+        val g = NxLibrary.of(ctx, key) ?: return TaskResult.failed(NxPrepareRows.GONE)
+        val save = Folders.userSave(ctx, g)
+        if (!hasSave(save)) return TaskResult.failed("${g.name} has no save yet.")
+        if (!SaveZip.writable(to)) return TaskResult.failed("Allulator cannot write in this folder. Pick another one.")
+        val b = SaveStore.backup(save, SaveUi.appBackups(ctx, g), SaveUi.stamp())
+        NxRows.noRoom(to, b.bytes + (16L shl 20))?.let { return it }
+        val out = PackZip.freeFile(to, SaveZip.zipName(g.titleId, b.name))
+        try {
+            FileOutputStream(out).use { o -> SaveZip.write(b.dir, o); o.fd.sync() }
+            FileInputStream(out).use { i -> SaveZip.check(i, b.dir) }?.let { throw IOException(it) }
+        } catch (e: IOException) {
+            out.delete()
+            throw e
+        }
+        return TaskResult.done("Saved as ${out.name}.")
+    }
+
+    private fun importSave(ctx: Context, key: String, from: File): TaskResult {
+        val g = NxLibrary.of(ctx, key) ?: return TaskResult.failed(NxPrepareRows.GONE)
+        val save = Folders.userSave(ctx, g)
+        val base = File(AppStorage.root(ctx), "save-import")
+        val stage = File(base, SaveUi.stamp())
+        try {
+            if (from.isDirectory) {
+                if (SaveStore.refuseSource(from, save) != null) return TaskResult.failed("This is the save folder the game uses already. Pick another one.")
+                val dev = SaveStore.device(from)
+                val size = measure(from) + if (dev.isDirectory) measure(dev) else 0
+                if (size < 0 || size > SaveZip.MAX_BYTES) return TaskResult.failed("This folder is too large to be a save. Pick the folder with the save itself.")
+                NxRows.noRoom(base, size + (64L shl 20))?.let { return it }
+                SaveStore.copyTree(from, File(stage.apply { mkdirs() }, from.name))
+                if (dev.isDirectory) SaveStore.copyTree(dev, File(stage, dev.name))
+            } else try {
+                FileInputStream(from).use { SaveZip.unpack(it, stage) }
+            } catch (e: IOException) {
+                return NxRows.failed("This file is not a save that can be read", e)
+            }
+            val root = SaveZip.importRoot(stage)
+            if (!hasSave(root)) return TaskResult.failed("No save was found in what you picked. Nothing was changed.")
+            return restore(ctx, key, root)
+        } finally {
+            SaveStore.deleteTree(stage)
+        }
+    }
+
+    /** Bytes in a folder; far too many files count as endless */
+    private fun measure(dir: File): Long {
+        var files = 0
+        var bytes = 0L
+        for (f in dir.walkTopDown()) {
+            if (++files > SaveZip.MAX_FILES || bytes > SaveZip.MAX_BYTES) return Long.MIN_VALUE / 2
+            if (f.isFile) bytes += f.length()
+        }
+        return bytes
+    }
+}

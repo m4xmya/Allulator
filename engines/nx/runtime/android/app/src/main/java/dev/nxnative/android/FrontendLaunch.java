@@ -152,7 +152,7 @@ public final class FrontendLaunch extends Activity {
 
     /** Home, with the game when there is one (MainActivity.fromFrontend: its card's Play, or the steps a picked game takes) */
     private void home(File game) {
-        Intent h = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        Intent h = GameReturn.app(this).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         if (game != null) h.putExtra("frontend_game", game.getPath());
         startActivity(h);
         finish();

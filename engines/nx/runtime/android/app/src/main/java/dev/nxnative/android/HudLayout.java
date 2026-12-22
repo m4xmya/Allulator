@@ -104,7 +104,7 @@ final class HudLayout {
     private static void toggle(LinearLayout box, SharedPreferences prefs, int title, String key, Runnable refresh) {
         CheckBox button = new CheckBox(box.getContext());
         button.setText(title);
-        button.setChecked(prefs.getBoolean(key,true));
+        button.setChecked(key.equals("overlay") ? Prefs.overlay(box.getContext()) : prefs.getBoolean(key,true));
         button.setOnCheckedChangeListener((view,checked) -> {
             prefs.edit().putBoolean(key,checked).apply();
             refresh.run();

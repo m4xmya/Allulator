@@ -242,10 +242,10 @@ public class ContentsManager {
         TarCompressorUtils.OnExtractProgressListener listener = progressCallback == null
                 ? null : progressCallback::onProgress;
         boolean ret = TarCompressorUtils.extract(
-                TarCompressorUtils.Type.XZ, context, uri, file, null, listener);
+                TarCompressorUtils.Type.XZ, context, uri, file, (target, size) -> insidePackage(file, target), listener);
         if (!ret) {
             ret = TarCompressorUtils.extract(
-                    TarCompressorUtils.Type.ZSTD, context, uri, file, null, listener);
+                    TarCompressorUtils.Type.ZSTD, context, uri, file, (target, size) -> insidePackage(file, target), listener);
         }
         if (!ret) {
             callback.onFailed(InstallFailedReason.ERROR_BADTAR, null);
@@ -284,6 +284,15 @@ public class ContentsManager {
             }
         }
         callback.onSucceed(profile);
+    }
+
+    // Allulator: a package writes only into its own folder, whatever its entries are named or linked to
+    private File insidePackage(File root, File target) {
+        try {
+            return isSubPath(root.getCanonicalPath(), target.getCanonicalPath()) ? target : null;
+        } catch (java.io.IOException e) {
+            return null;
+        }
     }
 
     public void finishInstallContent(ContentProfile profile, OnInstallFinishedCallback callback) {

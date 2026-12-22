@@ -17,7 +17,9 @@ HOME = "com.allulator.app.MainActivity"
 
 # The engines' own front screens and what only they use. Their code stays in the libraries.
 GONE = [
-    r"com\.winlator\.cmod\.(MainActivity|BigPictureActivity|XrActivity)",
+    r"com\.winlator\.cmod\.(MainActivity|BigPictureActivity|OnboardingActivity|XrActivity)",
+    r"com\.winlator\.cmod\.core\.ActionsUpdate(Service|Activity)",
+    r"com\.winlator\.cmod\.(storage|ui)\..*",
     r"com\.winlator\.cmod\.(stores|steam|gog)\..*",
     r"dev\.nxnative\.android\.(MainActivity|FrontendLaunch|Open|Launch)",
     r"com\.K1rAQu\.Machlator\.(LibraryActivity|DownloadService|SteamHostService)",

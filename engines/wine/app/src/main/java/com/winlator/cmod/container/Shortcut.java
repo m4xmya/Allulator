@@ -111,8 +111,10 @@ public class Shortcut {
         this.icon = icon;
         this.iconFile = iconFile;
 
-        if (execArgs.contains("wine ")) {
-            this.path = StringUtils.unescape(execArgs.substring(execArgs.lastIndexOf("wine ") + 4));
+        // Allulator: the command itself, not the last "wine " of a folder's name
+        int command = execArgs.startsWith("wine ") ? 0 : execArgs.indexOf(" wine ") + 1;
+        if (command > 0 || execArgs.startsWith("wine ")) {
+            this.path = StringUtils.unescape(execArgs.substring(command + 4));
         } else {
             this.path = execArgs;
         }
@@ -198,7 +200,7 @@ public class Shortcut {
             {"startupSelection", String.valueOf(container.getStartupSelection())},
             {"fullscreenStretched", flag(container.isFullscreenStretched())},
             {"hudMode", container.getExtra("hudMode").isEmpty()
-                    ? (container.isShowFPS() ? "2" : "0") : container.getExtra("hudMode")},
+                    ? (container.isShowFPS() ? "2" : null) : container.getExtra("hudMode")},   // Allulator: none = SharedDefaults.overlay
             {"displayServer", container.getExtra("displayServer", "native")},
             {"freedrenoVersion", container.getExtra("freedrenoVersion", "Bundled")},
             {"rendererNative", flag(getRendererNative())},

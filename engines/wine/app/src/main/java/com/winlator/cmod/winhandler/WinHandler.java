@@ -412,27 +412,33 @@ public class WinHandler {
     if (hasMultiMotor && vibratorManager != null
             && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
         int[] vibratorIds = vibratorManager.getVibratorIds();
-
-        if (vibratorIds.length >= 1) {
-            Vibrator vStrong = vibratorManager.getVibrator(vibratorIds[0]);
-            if (!shouldCancel && strong > 0) {
-                int amplitude = clampAmplitude(strong);
-                int duration = Math.max(1, durationMs);
-                vStrong.vibrate(VibrationEffect.createOneShot(duration, amplitude));
-            } else {
-                vStrong.cancel();
-            }
+        // Allulator: both motors in one effect: a second vibrate() would cancel the first
+        if (shouldCancel || (strong <= 0 && weak <= 0)) {
+            vibratorManager.cancel();
+            return;
         }
-
-        if (vibratorIds.length >= 2) {
-            Vibrator vWeak = vibratorManager.getVibrator(vibratorIds[1]);
-            if (!shouldCancel && weak > 0) {
-                int amplitude = clampAmplitude(weak);
-                int duration = Math.max(1, durationMs);
-                vWeak.vibrate(VibrationEffect.createOneShot(duration, amplitude));
-            } else {
-                vWeak.cancel();
-            }
+        int duration = Math.max(1, durationMs);
+        android.os.CombinedVibration.ParallelCombination combo = android.os.CombinedVibration.startParallel();
+        boolean added = false;
+        if (vibratorIds.length >= 1 && strong > 0) {
+            combo.addVibrator(vibratorIds[0], VibrationEffect.createOneShot(duration, clampAmplitude(strong)));
+            added = true;
+        }
+        if (vibratorIds.length >= 2 && weak > 0) {
+            combo.addVibrator(vibratorIds[1], VibrationEffect.createOneShot(duration, clampAmplitude(weak)));
+            added = true;
+        }
+        if (!added) {
+            vibratorManager.cancel();
+            return;
+        }
+        android.os.CombinedVibration cv = combo.combine();
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            android.os.VibrationAttributes attrs = new android.os.VibrationAttributes.Builder()
+                    .setUsage(android.os.VibrationAttributes.USAGE_MEDIA).build();
+            vibratorManager.vibrate(cv, attrs);
+        } else {
+            vibratorManager.vibrate(cv);
         }
         return;
     }
@@ -445,7 +451,11 @@ public class WinHandler {
         int amplitude = clampAmplitude(intensity);
         int duration = Math.max(1, durationMs);
 
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            android.os.VibrationAttributes attrs = new android.os.VibrationAttributes.Builder()
+                    .setUsage(android.os.VibrationAttributes.USAGE_MEDIA).build();
+            vibrator.vibrate(VibrationEffect.createOneShot(duration, amplitude), attrs);
+        } else if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
             vibrator.vibrate(VibrationEffect.createOneShot(duration, amplitude));
         } else {
             vibrator.vibrate(duration);

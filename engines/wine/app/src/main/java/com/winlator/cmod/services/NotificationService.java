@@ -33,6 +33,21 @@ public class NotificationService extends Service {
         return isRunning;
     }
 
+    /** Allulator: runs as long as a game does; the game starts and stops it. */
+    public static void start(android.content.Context context) {
+        if (Build.VERSION.SDK_INT >= 33
+                && ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) return;
+        android.app.NotificationChannel channel = new android.app.NotificationChannel(
+                MainActivity.NOTIFICATION_CHANNEL_ID, "Running game", android.app.NotificationManager.IMPORTANCE_LOW);
+        context.getSystemService(android.app.NotificationManager.class).createNotificationChannel(channel);
+        try {
+            ContextCompat.startForegroundService(context, new Intent(context, NotificationService.class));
+        } catch (RuntimeException e) {
+            Log.w(TAG, "No notification for this game", e);
+        }
+    }
+
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         // Handle Exit before checking the notification permission. The action must still
@@ -50,17 +65,17 @@ public class NotificationService extends Service {
             return START_NOT_STICKY;
         }
 
-        Intent launchIntent = new Intent(this, MainActivity.class)
-                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        PendingIntent contentIntent = PendingIntent.getActivity(
+        // Allulator: the app's own launcher activity: brings the task back as it is, with the game on top
+        Intent launchIntent = getPackageManager().getLaunchIntentForPackage(getPackageName());
+        PendingIntent contentIntent = launchIntent == null ? null : PendingIntent.getActivity(
                 this, 0, launchIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
         PendingIntent exitPendingIntent = exitPendingIntent(this);
 
         Notification notification = new NotificationCompat.Builder(this, MainActivity.NOTIFICATION_CHANNEL_ID)
-                .setSmallIcon(R.drawable.winlator_mark)
-                .setContentTitle("Winlator")
-                .setContentText("Winlator is running")
+                .setSmallIcon(R.drawable.icon_gamepad)
+                .setContentTitle(getApplicationInfo().loadLabel(getPackageManager()))
+                .setContentText("A Windows game is running")
                 .setPriority(NotificationCompat.PRIORITY_LOW)
                 .setContentIntent(contentIntent)
                 .addAction(R.drawable.icon_exit, "Exit", exitPendingIntent)

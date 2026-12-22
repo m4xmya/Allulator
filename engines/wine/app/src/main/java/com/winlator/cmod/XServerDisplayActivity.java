@@ -5,9 +5,6 @@ import static com.winlator.cmod.core.AppUtils.showToast;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
-import android.app.NotificationChannel;
-import android.app.NotificationManager;
-import android.app.PendingIntent;
 import android.app.PictureInPictureParams;
 import android.graphics.Rect;
 import android.graphics.Color;
@@ -51,7 +48,6 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
-import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
 import androidx.core.view.GravityCompat;
@@ -71,6 +67,7 @@ import com.winlator.cmod.contents.ContentsManager;
 import com.winlator.cmod.contents.AdrenotoolsManager;
 import com.winlator.cmod.core.AppUtils;
 import com.winlator.cmod.core.DefaultVersion;
+import com.winlator.cmod.core.DisplayMode;
 import com.winlator.cmod.core.AudioOutputSettings;
 import com.winlator.cmod.core.EnvVars;
 import com.winlator.cmod.core.FileUtils;
@@ -254,16 +251,6 @@ public class XServerDisplayActivity extends AppCompatActivity {
     private GuestProgramLauncherComponent guestProgramLauncherComponent;
     private EnvVars overrideEnvVars;
 
-    private void createNotifcationChannel() {
-        String name = "Winlator";
-        String description = com.winlator.cmod.ui.UiStrings.get(com.winlator.cmod.R.string.ui_winlator_xserver_messages);
-        int importance = NotificationManager.IMPORTANCE_HIGH;
-        NotificationChannel channel = new NotificationChannel(NOTIFICATION_CHANNEL_ID, name, importance);
-        channel.setDescription(description);
-        NotificationManager notificationManager = getSystemService(NotificationManager.class);
-        notificationManager.createNotificationChannel(channel);
-    }
-
     @Override
     public void onConfigurationChanged(@NonNull Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
@@ -333,15 +320,14 @@ public class XServerDisplayActivity extends AppCompatActivity {
         preloaderDialog = new PreloaderDialog(this);
         preferences = PreferenceManager.getDefaultSharedPreferences(this);
 
-        if (preferences.getBoolean("high_refresh_rate_mode", false)) {
-            android.view.WindowManager.LayoutParams params = getWindow().getAttributes();
-            params.preferredRefreshRate = pickHighestRefreshRate();
-            refreshRate = params.preferredRefreshRate;
-            getWindow().setAttributes(params);
+        if (com.allulator.core.SharedDefaults.maxRefresh(this)) {   // Allulator
+            float bestHz = DisplayMode.requestMaxRefresh(this);
+            refreshRate = bestHz > 0f ? bestHz : pickHighestRefreshRate();
         } else {
             android.view.Display display = getWindowManager().getDefaultDisplay();
             refreshRate = display.getRefreshRate();
         }
+        DisplayMode.setGameState(this, true, true);
 
         cursorLock = preferences.getBoolean("cursor_lock", true);
 
@@ -640,6 +626,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
                     applyCursorVisibility();
                     preloaderDialog.closeOnUiThread();
                     winStarted[0] = true;
+                    gameShown();
                 }
 
                 if (frameRatingWindowId == window.id) {
@@ -714,22 +701,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
 
         String controlsProfile = shortcut != null ? shortcut.getExtra("controlsProfile", "") : "";
 
-        createNotifcationChannel();
-
-        Intent notificationIntent = new Intent(this, XServerDisplayActivity.class);
-        PendingIntent pendingIntent = PendingIntent.getActivity(this, 0, notificationIntent,
-                PendingIntent.FLAG_IMMUTABLE);
-        NotificationCompat.Builder builder = new NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_stat_ab_gear_0011)
-                .setContentTitle("Winlator")
-                .setContentText("Winlator is running, do not kill or swipe this notification")
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setContentIntent(pendingIntent)
-                .setAutoCancel(false)
-                .setOngoing(true)
-                .addAction(R.drawable.icon_exit, "Exit", com.winlator.cmod.services.NotificationService.exitPendingIntent(this));
-
-        NotificationManagerCompat.from(this).notify(NOTIFICATION_ID, builder.build());
+        com.winlator.cmod.services.NotificationService.start(this);   // Allulator: one notification, by the service
 
         Runnable runnable = () -> {
             if (exiting.get()) return;
@@ -883,9 +855,20 @@ public class XServerDisplayActivity extends AppCompatActivity {
                 || !"RealSteam".equals(shortcut.getExtra("steamLaunchMode", "RealSteam"));
     }
 
+    private volatile boolean gameLoading = true;
+
+    private void gameShown() {   // Allulator: the game's first picture
+        if (!gameLoading) return;
+        gameLoading = false;
+        runOnUiThread(() -> DisplayMode.setGameState(this, !isPaused, false));
+    }
+
     @Override
     public void onResume() {
         super.onResume();
+
+        if (com.allulator.core.SharedDefaults.maxRefresh(this)) DisplayMode.requestMaxRefresh(this);
+        DisplayMode.setGameState(this, !isPaused, gameLoading);
 
         if (!isInPictureInPictureMode()) {
             if (shouldSuspendGuestOnPause(shortcut)) {
@@ -904,6 +887,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
     public void onPause() {
         if (taskManagerSidebar != null) taskManagerSidebar.stop();
         if (aspectFrameView != null) aspectFrameView.onActivityPause();
+        DisplayMode.setGameState(this, false, false);
         super.onPause();
 
         if (!isInPictureInPictureMode()) {
@@ -1075,6 +1059,8 @@ public class XServerDisplayActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         NotificationManagerCompat.from(this).cancel(NOTIFICATION_ID);
+        if (isFinishing())
+            stopService(new Intent(this, com.winlator.cmod.services.NotificationService.class));
         runtimeStatusProbeStopped = true;
         if (runtimeStatusProbeThread != null) runtimeStatusProbeThread.interrupt();
         if (winlatorLogcatLogger != null) {
@@ -1487,6 +1473,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
             nativeView.setReadyCallback(() -> {
                 preloaderDialog.closeOnUiThread();
                 applyCursorVisibility();
+                gameShown();
             });
             xServerView = nativeView;
         } else if (useDisplayX || useEGL) {
@@ -1823,6 +1810,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
                     if (pauseIcon != null) pauseIcon.setImageResource(R.drawable.icon_play);
                 }
                 isPaused = !isPaused;
+                DisplayMode.setGameState(this, !isPaused, false);
                 if (aspectFrameView != null) aspectFrameView.refreshState();
                 drawerLayout.closeDrawers();
             });
@@ -2078,9 +2066,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
             try { return AspectFrameView.clampMode(Integer.parseInt(raw)); }
             catch (NumberFormatException ignored) {}
         }
-        return preferences != null
-                ? AspectFrameView.clampMode(preferences.getInt("aspect_frame_mode", AspectFrameView.MODE_BLACK))
-                : AspectFrameView.MODE_BLACK;
+        return AspectFrameView.clampMode(com.allulator.core.SharedDefaults.sideBars(this));
     }
 
     public int getAspectFrameMode() {
@@ -2099,9 +2085,6 @@ public class XServerDisplayActivity extends AppCompatActivity {
         int clamped = AspectFrameView.clampMode(mode);
         aspectFrameMode = clamped;
         if (persist) {
-            if (preferences != null) {
-                preferences.edit().putInt("aspect_frame_mode", clamped).apply();
-            }
             if (shortcut != null) {
                 shortcut.putExtra("aspectFrameMode", String.valueOf(clamped));
                 shortcut.saveData();
@@ -3170,10 +3153,13 @@ public class XServerDisplayActivity extends AppCompatActivity {
         if (btInputControlsSettings != null) {
             btInputControlsSettings.setOnClickListener(v -> {
                 int position = spInputControlsProfile.getSelectedItemPosition();
-                Intent intent = new Intent(this, MainActivity.class);
-                intent.putExtra("edit_input_controls", true);
-                intent.putExtra("selected_profile_id",
-                        position > 0 ? inputControlsManager.getProfiles().get(position - 1).id : 0);
+                if (position <= 0) {
+                    AppUtils.showToast(this, R.string.no_profile_selected);
+                    return;
+                }
+                // Allulator: straight to the layout's editor
+                Intent intent = new Intent(this, ControlsEditorActivity.class);
+                intent.putExtra("profile_id", inputControlsManager.getProfiles().get(position - 1).id);
                 editInputControlsCallback = () -> {
                     hideInputControls();
                     inputControlsManager.loadProfiles(true);
@@ -3237,10 +3223,12 @@ public class XServerDisplayActivity extends AppCompatActivity {
 
         dialog.findViewById(R.id.BTSettings).setOnClickListener((v) -> {
             int position = sProfile.getSelectedItemPosition();
-            Intent intent = new Intent(this, MainActivity.class);
-            intent.putExtra("edit_input_controls", true);
-            intent.putExtra("selected_profile_id",
-                    position > 0 ? inputControlsManager.getProfiles().get(position - 1).id : 0);
+            if (position <= 0) {
+                AppUtils.showToast(this, R.string.no_profile_selected);
+                return;
+            }
+            Intent intent = new Intent(this, ControlsEditorActivity.class);
+            intent.putExtra("profile_id", inputControlsManager.getProfiles().get(position - 1).id);
             editInputControlsCallback = () -> {
                 hideInputControls();
                 inputControlsManager.loadProfiles(true);
@@ -4051,7 +4039,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
         if (container == null) return 0;
         String base = container.getExtra("hudMode");
         String mode = shortcut != null ? shortcut.getExtra("hudMode", base) : base;
-        if (mode.isEmpty()) return container.isShowFPS() ? 2 : 0;
+        if (mode.isEmpty()) return container.isShowFPS() || com.allulator.core.SharedDefaults.overlay(this) ? 2 : 0;
         int parsed = safeParseInt(mode);
         return parsed == 1 || parsed == 2 ? parsed : 0;
     }

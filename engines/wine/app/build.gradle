@@ -195,7 +195,8 @@ android {
     sourceSets.main.assets.srcDir(pulseAudioAssets)
     sourceSets.main.jniLibs.srcDir(layout.buildDirectory.dir("generated/component-tools"))
     sourceSets.main.assets.srcDir(bundledFreedrenoAssets)
-    sourceSets.main.java.srcDir("../allulator/java")   // Allulator's own code for Winlator (AllulatorFlags)
+    sourceSets.main.java.srcDir("../allulator/java")   // Allulator's own code for Winlator (AllulatorFlags, WineBridge)
+    sourceSets.test.java.srcDir("../allulator/test")
     namespace 'com.winlator.cmod'
     // Keep compileSdk from your current config. If you want to match Termux-X11, you could set to 34.
     compileSdk 35

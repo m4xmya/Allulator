@@ -226,6 +226,50 @@ public abstract class ImageFsInstaller {
         return false;
     }
 
+    // Allulator: the same installation for the app's own setup: blocking, with a plain Context, without Goldberg,
+    // and it fails when Wine does. The version file comes last, so a broken-off setup starts over.
+    public static boolean installBlocking(final Context context, final InstallationProgressListener listener) {
+        ImageFs imageFs = ImageFs.find(context);
+        File rootDir = imageFs.getRootDir();
+        SettingsFragment.resetEmulatorsVersion(context);
+        FileUtils.delete(imageFs.getImgVersionFile());
+        clearRootDir(rootDir);
+
+        if (!extractAsset(context, "imagefs.tar.zst", rootDir, 0, 60, listener)) return false;
+        String[] versions = context.getResources().getStringArray(R.array.wine_entries);
+        for (int i = 0; i < versions.length; i++) {
+            File outFile = new File(rootDir, "opt/" + versions[i]);
+            outFile.mkdirs();
+            if (!extractAsset(context, versions[i] + ".tar.zst", outFile,
+                    60 + 35 * i / versions.length, 60 + 35 * (i + 1) / versions.length, listener)) return false;
+        }
+        AdrenotoolsManager adrenotoolsManager = new AdrenotoolsManager(context);
+        for (String driver : context.getResources().getStringArray(R.array.wrapper_graphics_driver_version_entries)) {
+            if (!driver.equalsIgnoreCase("System") && adrenotoolsManager.isFromResources(driver))
+                adrenotoolsManager.extractDriverFromResources(driver);
+        }
+        if (listener != null) listener.onProgress(98);
+        FileUtils.symlink("libSDL2-2.0.so", new File(imageFs.getLibDir(), "libSDL2-2.0.so.0").getAbsolutePath());
+        resetContainerImgVersions(context);
+        imageFs.createImgVersionFile(LATEST_VERSION);
+        return imageFs.isValid();
+    }
+
+    private static boolean extractAsset(Context context, String asset, File outDir, int from, int to,
+                                        InstallationProgressListener listener) {
+        final long contentLength = (long)(FileUtils.getSize(context, asset) * (100.0f / 22));
+        AtomicLong totalSizeRef = new AtomicLong();
+        AtomicInteger last = new AtomicInteger(-1);
+        return TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, context, asset, outDir, (file, size) -> {
+            if (size > 0 && contentLength > 0) {
+                float part = Math.min(1f, (float)totalSizeRef.addAndGet(size) / contentLength);
+                int progress = from + (int)((to - from) * part);
+                if (progress > last.getAndSet(progress) && listener != null) listener.onProgress(progress);
+            }
+            return file;
+        });
+    }
+
     private static void clearOptDir(File optDir) {
         File[] files = optDir.listFiles();
         if (files != null) {

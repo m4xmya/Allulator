@@ -172,8 +172,7 @@ public final class NativeX11View extends XServerRendererView implements SurfaceH
                          String driverPath, String libraryName, String nativeLibDir, int presentMode, boolean swapRB, int backend, int displayXFlags) {
         super(context, inputProxy);
         this.backend = backend == 1 || backend == 2 ? backend : 0;
-        highRefreshRate = PreferenceManager.getDefaultSharedPreferences(context)
-                .getBoolean("high_refresh_rate_mode", false);
+        highRefreshRate = com.allulator.core.SharedDefaults.maxRefresh(context);   // Allulator
         displayManager = (DisplayManager) context.getSystemService(Context.DISPLAY_SERVICE);
         handle = nativeCreate(inputProxy.screenInfo.width, inputProxy.screenInfo.height, validationEnabled,
                 driverPath, libraryName, nativeLibDir, presentMode, swapRB, this.backend, displayXFlags);

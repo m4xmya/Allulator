@@ -143,11 +143,14 @@ changes with each Prepare), `GameEntry.id` (Mac).
 5. **A game's page** (hold its cover): Play, Game settings, Choose a cover, Remove (with its files or without). Only here a small line says
    what kind of game it is.
 6. **⚙** is sorted by what things do. Graphics drivers are one list: a driver is installed into every engine that takes it.
+   Lossless.dll, from the person's own copy of Lossless Scaling, is picked once for all of them too.
 7. **Artwork** from SteamGridDB with the person's own key, off until there is one. Only the game's name is sent. The method is Winlator's
    (search, first result, a 600x900 cover, a 920x430 banner), with a memory of names that were not found. A picture of your own always
    wins. Without art, a cover is the game's icon and name on a colour of its own.
 
-Allulator never says where to get games, and does not install a Steam emulator (Goldberg) that Winlator offers.
+Allulator never says where to get games, and offers nothing that stands in for a store or lets a changed copy in. Three things the engines
+had are therefore not in its screens: Winlator's Steam emulator (Goldberg), Machlator's "Play without Steam", and Machlator's switch for disk
+images whose files were changed after the maker signed them. The price: a Mac game that asks for Steam at its start may not run.
 
 ---
 
@@ -313,6 +316,8 @@ Rules for every patch:
 - **P18-P20 One bridge per engine:** `WineBridge`, `NxBridge`, `MacBridge` in `engines/<engine>/allulator`. Each one sets the engine up, lists,
   recognises, adds, removes and starts its games. *Done when:* unit tests on made-up game folders pass for finding and naming, adding,
   stable keys, removal safety, the checks before a start, and settings written and read back.
+  - *Done.* Tests: 53 (Windows), 48 (Switch 2), 48 (Mac). CI runs them. Of Winlator's own 368 tests 195 fail here: 189 ask for Android
+    versions below our minSdk, 6 fail in code we did not change (2 for a Windows privilege, 4 not looked into). CI leaves them out.
   - Correction to v3: the start code is `ShortcutsFragment.runFromShortcut` (Windows), nx `MainActivity.launch` and Machlator's
     `MainActivity` launch extras. Each bridge makes every check those made.
   - A Windows game runs in the app's main process and ends it when it is left (as in Winlator), so Home starts again from its cached list.
@@ -323,9 +328,10 @@ Rules for every patch:
 - **P27 Adding.** *Done:* `BrowseScreen` over real paths (all three engines need paths, not the system picker's documents), then `find`.
 - **P28 A game's page.** *Done.*
 - **P29-P39 Settings.** One renderer and one page per topic replace v3's eleven screens, one per engine and kind. *Done* for what the
-  bridges give; the list of what is not there yet is in section 7.
+  bridges give; the list of what is not there yet is in section 7. `WholeAppTest` (`-Pscreens=true`, on a PC) opens the app with its three
+  real engines and visits every page.
 - **P40 The engines' own screens are out.** The app's manifest removes their home, library, first-start, store, frontend and updater
-  components, and closes every way in from outside but the icon. `tools/check_apk.py` checks the built APK in CI: on the rejected
+  components, their settings and test screens, and closes every way in from outside but the icon. `tools/check_apk.py` checks the built APK in CI: on the rejected
   build it reports 14 problems.
 - **P43 The agreement** (new in v4). *Done:* `AgreementScreen`, before any engine is asked for anything. Tests: nothing runs before it.
 - **P44 First setup** (new in v4). *Done:* storage access, then the engines' files, in one screen.
@@ -338,7 +344,11 @@ Rules for every patch:
 - **P45 The owner's own changes** (new in v4). The tweaks of the owner's five projects for their phone, moved in: side-bar frames (P16b),
   highest refresh rate, Android's game state, two-motor rumble, display mode, GPU heat relief, memory trimming, fast cores, background
   shaders, sensors, drivers and NPU packs. Each is listed in `engines/PATCHES.md`.
-  - Left out: package ids that imitate other games. Of two versions of the GPU heat relief, elden-native's (the newer) is used.
+  - *Done*, compiled for all games; none of it has run on a phone. Two of them did nothing in the owner's own build, because the library did
+    not export the functions: memory trimming (works now) and the live GPU floor (exported, but nothing calls it, as before).
+  - Changed on the way: `DM_VK_ADPF_SPAN_ANY` stays 0, or "Keep GPU clock up" off would do nothing. Machlator's folder of drivers is not looked
+    for in Download, where every app may put files.
+  - Left out: package ids that imitate other games, and compiler flags for the OnePlus 15 alone (other phones would crash). Of two versions of the GPU heat relief, elden-native's (the newer) is used.
 
 ---
 
@@ -349,6 +359,18 @@ Rules for every patch:
   Switch 2 and Mac engines under targetSdk 28 with extracted libraries.
 - **PS4** is only in builds made with `-Pps4=true`, by hand, and has no place in Allulator's screens yet. Those builds carry another
   project's prebuilt, patched libraries (C14), so they are not published.
+- **Look first at**, on the phone:
+  - Mac games that flicker or have broken effects: the barrier changes of P45 (`MACHLATOR_HOST_PROLOGUE=1` puts the first one back).
+  - Ocarina of Time's walls and trees: with "Keep cave walls" on, every 3rd split may not be enough on an Adreno 840
+    (`DM_VK_OQ_SPLIT_EVERY=1` is every one).
+  - Switch 2 hosts: `-O3` with ThinLTO is new here.
+- **Smaller gaps.**
+  - Switch 2: after an update of the app a game's shaders are not made again by themselves ("Prepare again" does it). A preparation that was
+    cut off waits for "Go on". The message after a crash is not shown; the log can be shared. Renaming a game, nx's user profiles and
+    home-screen shortcuts are out.
+  - Mac: the layout editor, graphics presets and the recorder are in the running game's own menu only. A long `.dmg` installation needs the
+    app to stay open.
+  - Windows: leaving a game restarts the app, so other work that runs in it stops.
 - **Stores** (Steam, GOG, Epic, itch.io) are not in v1 (Q3). Valve's Steam client files that Winlator carries are left out of the APK.
 - The app's own texts are in English. The agreement is in English and Arabic.
 - No update check. A new version is a new APK.
@@ -371,6 +393,7 @@ Rules for every patch:
 | Q10 | One app or a launcher | **One app** (2026-12-22). Engines are services. |
 | Q11 | Agreement | Needed, before anything else (2026-12-22). |
 | Q12 | Platform names on covers | None. The kind of game is only on the game's own page. |
+| Q13 | Steam stand-ins, changed disk images | Not offered (section 5). The code stays in the engines. |
 
 ---
 

@@ -59,10 +59,10 @@ jobs:
           gh release edit "$TAG" --draft=false --prerelease
 
   checks:
-    name: Vendor and collision checks
+    name: Checks and tests
     if: ${{ !inputs.release_run }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -73,6 +73,34 @@ jobs:
         run: |
           python3 tools/test_audit.py
           python3 tools/audit.py
+      # The tests come before the long build and need none of its native code, so a failing one costs minutes and not an hour and a half.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - name: Android SDK packages
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null
+      - name: Python tools of the engines
+        run: pip install fonttools
+      - name: Unit tests
+        # Of the engines, Allulator's own: most of Winlator's ask for Android versions below our minSdk and cannot start.
+        # The engines' large files (Wine, Proton, the Switch 2 packer, a library from the NDK) are not in it: no test reads them.
+        run: >
+          ./gradlew --no-daemon --stacktrace --continue -PnxPackEngine=fake
+          :app:testDebugUnitTest :core:testDebugUnitTest :shell:testDebugUnitTest
+          :engine-wine:testDebugUnitTest --tests 'com.winlator.cmod.Wine*'
+          :engine-nx:testDebugUnitTest --tests 'dev.nxnative.android.Nx*'
+          :engine-mac:testDebugUnitTest --tests 'com.K1rAQu.Machlator.Mac*'
+          -x :engine-wine:downloadImageFS -x :engine-wine:downloadProton -x :engine-wine:downloadComponentTools -x :engine-wine:downloadBundledFreedreno
+          -x :engine-wine:preparePulseAudioCpp
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: test-reports
+          path: '**/build/reports/tests/'
 
   apk:
     name: APK
@@ -134,13 +162,7 @@ jobs:
       # Only the release type: a debug APK would build every native library a second time.
       - name: Build
         if: ${{ !inputs.ps4 }}
-        # Of the engines, Allulator's own tests: most of Winlator's ask for Android versions below our minSdk and cannot start.
-        run: >
-          ./gradlew --no-daemon --stacktrace :app:assembleRelease
-          :app:testDebugUnitTest :core:testDebugUnitTest :shell:testDebugUnitTest
-          :engine-wine:testDebugUnitTest --tests 'com.winlator.cmod.Wine*'
-          :engine-nx:testDebugUnitTest --tests 'dev.nxnative.android.Nx*'
-          :engine-mac:testDebugUnitTest --tests 'com.K1rAQu.Machlator.Mac*'
+        run: ./gradlew --no-daemon --stacktrace :app:assembleRelease
       - name: The engines are in the APK
         if: ${{ !inputs.ps4 }}
         run: |

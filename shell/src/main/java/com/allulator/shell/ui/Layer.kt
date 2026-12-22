@@ -1,0 +1,29 @@
+package com.allulator.shell.ui
+
+import androidx.compose.foundation.focusGroup
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.semantics.clearAndSetSemantics
+
+/**
+ * One of the things that lie over each other: Home, a screen, a sheet. Only the one in front can be reached, with a controller or a
+ * screen reader. With a controller it takes the focus when it comes to the front, where it was the last time.
+ */
+@Composable
+fun Modifier.layer(front: Boolean): Modifier {
+    val focus = remember { FocusRequester() }
+    val mode = LocalInputModeManager.current.inputMode
+    LaunchedEffect(front, mode) { if (front && mode == InputMode.Keyboard) runCatching { focus.requestFocus() } }
+    return focusRequester(focus).focusRestorer()
+        .focusProperties { onEnter = { if (!front) cancelFocusChange() } }
+        .focusGroup()
+        .then(if (front) Modifier else Modifier.clearAndSetSemantics { })
+}

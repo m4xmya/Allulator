@@ -39,7 +39,7 @@ fun GridHome(games: List<HomeGame>, focusedUid: String, actions: HomeActions, sh
     val inputMode = LocalInputModeManager.current
     val first = remember { FocusRequester() }
     // With a controller the last game has the focus at once. With a finger nothing has: a ring would mean nothing.
-    LaunchedEffect(Unit) { if (inputMode.inputMode == InputMode.Keyboard) runCatching { first.requestFocus() } }
+    LaunchedEffect(inputMode.inputMode) { if (inputMode.inputMode == InputMode.Keyboard) runCatching { first.requestFocus() } }
     LazyVerticalGrid(
         GridCells.Adaptive(116.dp),
         Modifier.fillMaxSize(),

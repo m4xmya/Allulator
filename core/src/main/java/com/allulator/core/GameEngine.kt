@@ -1,6 +1,8 @@
 package com.allulator.core
 
+import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import java.io.File
 
 /**
@@ -46,6 +48,14 @@ interface GameEngine {
 
     /** Every check before a start. Nothing is started here: the answer says what the app should do. */
     fun play(ctx: Context, game: GameRef): Launch
+
+    /**
+     * Allulator's window comes to the front. Main thread, quick.
+     *
+     * @param opened the intent when the window was just opened (the app's icon), null when the person only came back to it
+     * @return true when one of the engine's games still runs and its screen was put in front again
+     */
+    fun homeShown(home: Activity, opened: Intent?): Boolean = false
 
     // ---- settings ----
 

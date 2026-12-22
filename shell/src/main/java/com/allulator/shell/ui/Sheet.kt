@@ -66,7 +66,7 @@ fun Sheet(title: String, close: (() -> Unit)?, content: @Composable ColumnScope.
     val input = LocalInputModeManager.current
     BackHandler { close?.invoke() }
     // With a controller the first thing in the sheet has the focus at once.
-    LaunchedEffect(Unit) { if (input.inputMode == InputMode.Keyboard) runCatching { focus.requestFocus() } }
+    LaunchedEffect(input.inputMode) { if (input.inputMode == InputMode.Keyboard) runCatching { focus.requestFocus() } }
     Box(Modifier.fillMaxSize().semantics { paneTitle = title }, contentAlignment = Alignment.BottomCenter) {
         AnimatedVisibility(shown, enter = fadeIn(Motion.fade()), exit = fadeOut(Motion.fade())) {
             Box(

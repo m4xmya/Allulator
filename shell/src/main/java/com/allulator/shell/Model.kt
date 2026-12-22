@@ -413,7 +413,8 @@ class Model(
         on(engine, { job(w) }) { result ->
             engine?.let(busy::remove)
             work = null
-            result.onSuccess { if (!w.stopping || it is AddResult) then(it) }.onFailure { over = Over.Note(title, words(it)) }
+            // cancelled: what it had done by then may still have changed the library
+            result.onSuccess { if (!w.stopping || it is AddResult) then(it) else refresh() }.onFailure { over = Over.Note(title, words(it)) }
         }
     }
 

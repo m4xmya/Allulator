@@ -2,6 +2,7 @@ package com.allulator.shell.settings
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -36,6 +37,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -45,12 +47,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -86,6 +93,10 @@ fun SettingsScreen(page: SettingsPage, actions: SettingsActions) {
     val topics = if (page.topics) sections.orEmpty().map { it.section.topic }.distinct().sorted() else emptyList()
     val topic = page.topic?.takeIf { it in topics } ?: topics.firstOrNull()
     val scope = rememberCoroutineScope()
+    val rows = remember { FocusRequester() }
+    val mode = LocalInputModeManager.current.inputMode
+    // a controller starts on the first row, not on the back arrow
+    LaunchedEffect(sections != null, topic, mode) { if (sections != null && mode == InputMode.Keyboard) runCatching { rows.requestFocus() } }
     fun turnTo(to: Topic) {
         if (to == topic) return
         page.topic = to
@@ -113,7 +124,7 @@ fun SettingsScreen(page: SettingsPage, actions: SettingsActions) {
             LinearProgressIndicator(Modifier.fillMaxWidth().padding(Space.xl))
         } else {
             LazyColumn(
-                Modifier.widthIn(max = 720.dp).fillMaxSize(), page.scroll,
+                Modifier.widthIn(max = 720.dp).fillMaxSize().focusRequester(rows).focusRestorer().focusGroup(), page.scroll,
                 contentPadding = PaddingValues(start = Space.l, end = Space.l, top = Space.s, bottom = WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding() + Space.xl),
                 verticalArrangement = Arrangement.spacedBy(Space.l),
             ) {
@@ -222,7 +233,17 @@ private fun RangeRow(s: Setting.Range, set: (Int) -> Unit) {
     val scheme = MaterialTheme.colorScheme
     var at by remember(s) { mutableFloatStateOf(s.value.toFloat()) }
     fun snapped() = (s.min + ((at - s.min) / s.step).roundToInt() * s.step).coerceIn(s.min, s.max)
-    Column(Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.m)) {
+    val done = { snapped().let { if (it != s.value) set(it) } }
+    Column(
+        Modifier.fillMaxWidth()
+            // a controller: left and right move it by one step, and letting go keeps the value
+            .onPreviewKeyEvent { e ->
+                val step = when (e.key) { Key.DirectionLeft -> -s.step; Key.DirectionRight -> s.step; else -> return@onPreviewKeyEvent false }
+                if (e.type == KeyEventType.KeyDown) at = (snapped() + step).coerceIn(s.min, s.max).toFloat() else done()
+                true
+            }
+            .padding(horizontal = Space.l, vertical = Space.m),
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(s.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = scheme.onSurface)
             Text("${snapped()}${s.unit}", style = MaterialTheme.typography.bodyMedium, color = scheme.primary)
@@ -231,7 +252,7 @@ private fun RangeRow(s: Setting.Range, set: (Int) -> Unit) {
         Slider(
             at, { at = it }, Modifier.semantics { contentDescription = s.title },
             valueRange = s.min.toFloat()..s.max.toFloat(), steps = ((s.max - s.min) / s.step - 1).coerceIn(0, 200),
-            onValueChangeFinished = { snapped().let { if (it != s.value) set(it) } },
+            onValueChangeFinished = done,
         )
     }
 }

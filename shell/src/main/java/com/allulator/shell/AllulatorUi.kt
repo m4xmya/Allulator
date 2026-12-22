@@ -46,13 +46,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.LayoutDirection
@@ -88,6 +86,7 @@ import com.allulator.shell.ui.Sheet
 import com.allulator.shell.ui.SheetText
 import com.allulator.shell.ui.SheetTitle
 import com.allulator.shell.ui.Space
+import com.allulator.shell.ui.layer
 import java.io.File
 import kotlinx.coroutines.delay
 
@@ -116,8 +115,7 @@ private fun Main(model: Model) {
     val covered = model.over != null || model.work != null
     LaunchedEffect(model.anyBusy) { while (model.anyBusy) { delay(3000); model.refresh() } }
 
-    // What a sheet covers cannot be reached: not with a controller, not with a screen reader.
-    Box(Modifier.fillMaxSize().then(if (covered) Modifier.focusProperties { onEnter = { cancelFocusChange() } }.clearAndSetSemantics { } else Modifier)) {
+    Box(Modifier.fillMaxSize().layer(front = !covered && model.screens.isEmpty())) {
         HomeScreen(
             model.games, model.prefs.homeView, model.prefs.lastFocused,
             HomeActions(
@@ -125,6 +123,8 @@ private fun Main(model: Model) {
                 focused = { model.prefs.lastFocused = it.ref.uid },
             ),
         )
+    }
+    Box(Modifier.fillMaxSize()) {
         AnimatedContent(
             model.screens.lastOrNull(), contentKey = { it?.hashCode() },
             transitionSpec = { (slideInHorizontally(Motion.fade()) { it / 8 } + fadeIn(Motion.fade())) togetherWith (slideOutHorizontally(Motion.fade()) { it / 8 } + fadeOut(Motion.fade())) },
@@ -132,7 +132,7 @@ private fun Main(model: Model) {
         ) { screen ->
             if (screen != null) {
                 BackHandler { model.back() }
-                Above(model, app, screen)
+                Box(Modifier.fillMaxSize().layer(front = !covered && screen === model.screens.lastOrNull())) { Above(model, app, screen) }
             }
         }
     }

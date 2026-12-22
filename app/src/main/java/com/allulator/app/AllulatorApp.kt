@@ -1,9 +1,18 @@
 package com.allulator.app
 
 import android.app.Application
+import android.content.res.AssetManager
 import android.content.res.Configuration
+import com.K1rAQu.Machlator.MacBridge
+import com.allulator.shell.About
+import com.allulator.shell.LegalText
+import com.allulator.shell.Model
+import com.allulator.shell.Workers
+import com.winlator.cmod.WineBridge
 import com.winlator.cmod.WinlatorApplication
 import dev.nxnative.android.NxApp
+import dev.nxnative.android.NxBridge
+import java.util.concurrent.Executors
 
 /**
  * The one Application of the app. Each engine had its own (WinlatorApplication, NxApp; Machlator none). Their start-up
@@ -11,6 +20,14 @@ import dev.nxnative.android.NxApp
  */
 class AllulatorApp : Application() {
     private var engines: Set<Engine> = emptySet()
+
+    /** What the app shows and does. Only the main process asks for it. */
+    val model: Model by lazy {
+        Model(
+            this, listOf(WineBridge, NxBridge, MacBridge), About(BuildConfig.VERSION_NAME, SOURCE, Legal.texts(assets)),
+            Workers(mainExecutor) { name -> Executors.newSingleThreadExecutor { Thread(it, "allulator-$name") } },
+        )
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -23,6 +40,23 @@ class AllulatorApp : Application() {
         super.onConfigurationChanged(newConfig)
         if (Engine.WINE in engines) WinlatorApplication.configurationChanged(newConfig)
     }
+}
+
+private const val SOURCE = "https://github.com/maar102398/Allulator"
+
+/** The licence texts in the APK: the app's own list (app/legal.txt), then what the engines pack under assets/licenses. */
+internal object Legal {
+    /** Already in the app's list under a better name. */
+    private val listed = setOf("LICENSE.txt", "THIRD_PARTY_NOTICES.md", "GPL-3.0.txt", "ZeroFG.txt")
+
+    fun texts(assets: AssetManager): List<LegalText> =
+        rows(assets.open("legal/index.txt").use { it.readBytes().toString(Charsets.UTF_8) }) +
+            assets.list("licenses").orEmpty().filter { it !in listed }.sorted().map { LegalText(title(it), "", "licenses/$it") }
+
+    fun rows(index: String): List<LegalText> = index.lines().filter(String::isNotBlank).map { line -> line.split("|").let { LegalText(it[0], it[1], it[2]) } }
+
+    /** "Steam-commons-lang3-3.20.0-NOTICE.txt" is "Steam commons lang3 3.20.0 NOTICE" */
+    fun title(file: String): String = file.removeSuffix(".txt").removeSuffix(".md").replace('-', ' ')
 }
 
 /** The engines whose start-up a process needs. */

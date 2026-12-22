@@ -17,17 +17,32 @@ android {
         // 28 on purpose: the Windows engine runs Wine / Box64 binaries from app storage, which Android
         // blocks for apps that target 29 or newer (engines/wine/app/build.gradle keeps 28 for this). C2 in the plan.
         targetSdk = 28
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
 
         ndk { abiFilters += listOf("arm64-v8a") }
+    }
+
+    // P41: the owner's own key, named by the environment (docs/SIGNING.md). Without it a build is signed with the debug key of the
+    // computer that made it: it installs, but not over a build from another computer, GitHub's included.
+    val ownKey = System.getenv("ALLULATOR_KEYSTORE")?.takeIf(String::isNotEmpty)
+    if (ownKey != null) signingConfigs.create("own") {
+        storeFile = file(ownKey)
+        storePassword = System.getenv("ALLULATOR_KEYSTORE_PASSWORD")
+        keyAlias = System.getenv("ALLULATOR_KEY_ALIAS")
+        keyPassword = System.getenv("ALLULATOR_KEY_PASSWORD") ?: System.getenv("ALLULATOR_KEYSTORE_PASSWORD")
+    }
+
+    // Valve's own Steam client files, which engines/wine carries for its Steam login. Allulator has no stores (Q3), nothing here
+    // reads them, and they are not ours to pass on. The rest of the pattern is aapt's default.
+    androidResources {
+        ignoreAssetsPattern = "!.svn:!.git:!.ds_store:!*.scc:.*:<dir>_*:!CVS:!thumbs.db:!picasa.ini:!*~:!ludashisteam"
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
-            // Until release signing (P41): test builds of the release type install with the debug key.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (ownKey != null) "own" else "debug")
         }
     }
 
@@ -60,6 +75,42 @@ android {
         disable += "ExpiredTargetSdkVersion"
         disable += "OldTargetApi"
     }
+}
+
+// The licence texts the app shows (legal.txt): assets/legal/<n>.txt and assets/legal/index.txt ("title|about|asset").
+abstract class LegalTexts : DefaultTask() {
+    @get:InputFile abstract val list: RegularFileProperty
+    @get:InputFiles abstract val texts: ConfigurableFileCollection
+    @get:Internal abstract val root: DirectoryProperty
+    @get:OutputDirectory abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun run() {
+        val out = outputDir.get().asFile.resolve("legal")
+        out.deleteRecursively()
+        out.mkdirs()
+        val index = rows(list.get().asFile).mapIndexed { i, (title, about, path) ->
+            root.get().asFile.resolve(path).copyTo(out.resolve("$i.txt"))
+            "$title|$about|legal/$i.txt"
+        }
+        out.resolve("index.txt").writeText(index.joinToString("\n"))
+    }
+
+    companion object {
+        fun rows(list: File) = list.readLines().filter { it.isNotBlank() && !it.startsWith("#") }
+            .map { line -> line.split("|").map(String::trim).also { require(it.size == 3) { "legal.txt: $line" } } }
+    }
+}
+
+val legalTexts = tasks.register<LegalTexts>("legalTexts") {
+    list.set(layout.projectDirectory.file("legal.txt"))
+    root.set(rootProject.layout.projectDirectory)
+    texts.from(LegalTexts.rows(file("legal.txt")).map { rootProject.file(it[2]) })
+    outputDir.set(layout.buildDirectory.dir("generated/legal"))
+}
+
+androidComponents.onVariants { variant ->
+    variant.sources.assets?.addGeneratedSourceDirectory(legalTexts, LegalTexts::outputDir)
 }
 
 kotlin {

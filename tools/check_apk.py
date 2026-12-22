@@ -21,7 +21,7 @@ GONE = [
     r"com\.winlator\.cmod\.core\.ActionsUpdate(Service|Activity)",
     r"com\.winlator\.cmod\.(storage|ui)\..*",
     r"com\.winlator\.cmod\.(stores|steam|gog)\..*",
-    r"dev\.nxnative\.android\.(MainActivity|FrontendLaunch|Open|Launch)",
+    r"dev\.nxnative\.android\.(MainActivity|FrontendLaunch|CropActivity|Open|Launch)",
     r"com\.K1rAQu\.Machlator\.(MainActivity|LibraryActivity|AppUpdateReceiver|DownloadService|SteamHostService)",
     r"dev\.(bananative|eldennative)\.android\..*",
 ]

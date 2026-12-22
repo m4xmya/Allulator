@@ -13,6 +13,12 @@
     <uses-feature android:name="oculus.software.handtracking" tools:node="remove" />
     <uses-feature android:name="oculus.software.overlay_keyboard" tools:node="remove" />
 
+    <!-- No engine installs APKs any more (P13b): their updaters are off and gone -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" tools:node="remove" />
+
+    <!-- Winlator lists it and nothing in the engine uses it: only adb can grant it -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:node="remove" />
+
     <!-- P09: the app owns <application>. Each attribute an engine also sets is decided here:
          name           AllulatorApp (P10 moves WinlatorApplication's and NxApp's start-up into it)
          label, icon, roundIcon, theme   Allulator's own
@@ -45,6 +51,8 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|density|uiMode">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -52,29 +60,32 @@
             </intent-filter>
         </activity>
 
-        <!-- One launcher icon: the engines' own home screens are reached from inside the app -->
-        <activity android:name="com.winlator.cmod.MainActivity" tools:node="merge">
-            <intent-filter tools:node="remove">
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity>
-        <activity android:name="dev.nxnative.android.MainActivity" tools:node="merge">
-            <intent-filter tools:node="remove">
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity>
-        <!-- Machlator's two screens took the application's theme: they keep Machlator's -->
-        <activity android:name="com.K1rAQu.Machlator.LibraryActivity" android:theme="@style/Theme.Machlator"
-            tools:node="merge">
-            <intent-filter tools:node="remove">
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity>
-        <activity android:name="com.K1rAQu.Machlator.MainActivity" android:theme="@style/Theme.Machlator"
-            tools:node="merge" />
+        <!-- One app (P40): the engines are services behind Allulator's screens. Their own home, library, first-start and updater
+             screens go. Their code stays in the libraries, unreachable. tools/check_apk.py checks the built APK. -->
+        <activity android:name="com.winlator.cmod.MainActivity" tools:node="remove" tools:ignore="Instantiatable" />
+        <activity android:name="com.winlator.cmod.BigPictureActivity" tools:node="remove" tools:ignore="Instantiatable" />
+        <activity android:name="com.winlator.cmod.OnboardingActivity" tools:node="remove" tools:ignore="Instantiatable" />
+        <service android:name="com.winlator.cmod.core.ActionsUpdateService" tools:node="remove" tools:ignore="Instantiatable" />
+        <activity android:name="com.winlator.cmod.core.ActionsUpdateActivity" tools:node="remove" tools:ignore="Instantiatable" />
+        <activity android:name="com.winlator.cmod.storage.StorageActivity" tools:node="remove" tools:ignore="Instantiatable" />
+        <activity android:name="com.winlator.cmod.ui.settings.ContainersSettingsActivity" tools:node="remove" tools:ignore="Instantiatable" />
+        <activity android:name="com.winlator.cmod.ui.settings.WinlatorLabsActivity" tools:node="remove" tools:ignore="Instantiatable" />
+        <activity android:name="com.winlator.cmod.ui.settings.GpuTestsActivity" tools:node="remove" tools:ignore="Instantiatable" />
+        <service android:name="com.winlator.cmod.ui.settings.GpuTestWorkerService" tools:node="remove" tools:ignore="Instantiatable" />
+        <activity android:name="dev.nxnative.android.MainActivity" tools:node="remove" tools:ignore="Instantiatable" />
+        <activity android:name="dev.nxnative.android.CropActivity" tools:node="remove" tools:ignore="Instantiatable" />
+        <activity android:name="com.K1rAQu.Machlator.LibraryActivity" tools:node="remove" tools:ignore="Instantiatable" />
+        <activity android:name="com.K1rAQu.Machlator.MainActivity" tools:node="remove" tools:ignore="Instantiatable" />
+        <receiver android:name="com.K1rAQu.Machlator.AppUpdateReceiver" tools:node="remove" tools:ignore="Instantiatable" />
+
+        <!-- Nothing starts a game from outside: it would go around the agreement. nx opened game files and frontends' requests,
+             Winlator took home-screen shortcuts. -->
+        <activity android:name="dev.nxnative.android.FrontendLaunch" tools:node="remove" tools:ignore="Instantiatable" />
+        <activity-alias android:name="${applicationId}.Launch" tools:node="remove" tools:ignore="Instantiatable" />
+        <activity-alias android:name="${applicationId}.Open" tools:node="remove" tools:ignore="Instantiatable" />
+        <receiver android:name="com.winlator.cmod.ShortcutBroadcastReceiver" tools:node="remove" tools:ignore="Instantiatable" />
+        <activity android:name="com.winlator.cmod.XServerDisplayActivity" android:exported="false" tools:node="merge"
+            tools:replace="android:exported" />
 
         <!-- VR is not part of Allulator (Q9): Winlator's headset activity and its :vr_process go. The code stays. -->
         <activity android:name="com.winlator.cmod.XrActivity" tools:node="remove" tools:ignore="Instantiatable" />

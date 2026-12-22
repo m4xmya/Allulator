@@ -1,0 +1,40 @@
+# What Settings > About > Open-source licences lists: title | about | the text's file in this repository.
+# :app:legalTexts puts the texts in the APK and fails when one is missing. Texts an engine already packs under
+# assets/licenses are added to the list by the app itself.
+Allulator | GNU General Public License 3.0 | LICENSE
+All projects and where they come from | Upstream addresses, commits and licences | NOTICE.md
+Winlator and Winlator Ludashi | Windows games. By brunodev85, StevenMXZ and contributors. GPL 3.0 | engines/wine/LICENSE
+Winlator Ludashi: other projects in it | Wine, Box64, FEX, DXVK, 7-Zip and more | engines/wine/THIRD_PARTY_NOTICES.txt
+Elden Native, Banana Native and nxnative | Switch 2 games. By 0xm3trix, Raphix91, seedds and contributors. MIT | engines/nx/runtime/LICENSE
+Elden Native: other projects in it | | engines/nx/runtime/android/NOTICE.md
+Machlator | Mac games. By K1rAQu and contributors. MIT | engines/mac/LICENSE
+Machlator: other projects in it | | engines/mac/THIRD_PARTY_NOTICES.md
+libadrenotools | Loads graphics drivers. BSD 2-Clause | engines/nx/runtime/dm/third_party/libadrenotools/LICENSE
+liblinkernsbypass | BSD 2-Clause | engines/nx/runtime/dm/third_party/libadrenotools/lib/linkernsbypass/LICENSE
+PRoot | GPL 2.0 or later | engines/wine/app/src/main/cpp/proot/src/COPYING
+MidiSynth | Apache 2.0 | engines/wine/app/libs/MidiSynth/LICENSE.txt
+Instrument sounds for MIDI | Creative Commons Attribution 3.0 | engines/wine/app/src/main/assets/soundfonts/wt_210k_G_LICENSE.txt
+OpenXR SDK | Apache 2.0 | engines/wine/app/src/main/cpp/OpenXR-SDK/LICENSE
+OpenXR SDK: jnipp | MIT | engines/wine/app/src/main/cpp/OpenXR-SDK/src/external/jnipp/LICENSE
+OpenXR SDK: JsonCpp | Public domain or MIT | engines/wine/app/src/main/cpp/OpenXR-SDK/src/external/jsoncpp/LICENSE
+{fmt} | MIT | engines/wine/app/src/main/cpp/ludashix11/third_party/LICENSE
+X11 cursor font | | engines/wine/app/src/main/cpp/ludashix11/third_party/cursor-font/COPYING
+Lossless Scaling frame generation | GPL 3.0 or later | engines/nx/runtime/dm/gfx/vk_android/lsfg/LICENSE.md
+Lossless Scaling frame generation: licence text | GPL 3.0 | engines/nx/runtime/dm/gfx/vk_android/lsfg/COPYING
+Snapdragon Game Super Resolution 2 | BSD 3-Clause | engines/nx/runtime/dm/gfx/vk_android/gsr2/LICENSE
+Ryujinx | Shader translator. MIT | engines/nx/runtime/dm/third_party/ryujinx/LICENSE.txt
+Ryujinx: GPL parts | GPL 3.0 | engines/nx/runtime/dm/third_party/ryujinx/COPYING.GPL-3.0
+Ryujinx: Spv.Generator | MIT | engines/nx/runtime/dm/third_party/ryujinx/src/Spv.Generator/LICENSE
+SPIRV-Cross | Apache 2.0 | engines/nx/runtime/dm/gfx/tools/spirv_cross_bin/LICENSE
+dav1d | BSD 2-Clause | engines/nx/runtime/dm/third_party/dav1d/COPYING
+libvpx | BSD 3-Clause | engines/nx/runtime/dm/third_party/libvpx/LICENSE
+stb_vorbis | MIT or public domain | engines/nx/runtime/dm/third_party/stb_vorbis/LICENSE
+AMD FidelityFX Super Resolution 1 | MIT | engines/nx/runtime/dm/third_party/fidelityfx-fsr1/LICENSE.txt
+AMD FidelityFX Super Resolution 3 | MIT | engines/nx/runtime/dm/third_party/fidelityfx-fsr3/LICENSE.txt
+NVIDIA FLIP | BSD 3-Clause | engines/nx/runtime/dm/third_party/flip/LICENSE
+MacNativeGames | MIT | engines/nx/runtime/dm/third_party/macnativegames/LICENSE
+Vulkan headers | Apache 2.0 or MIT | engines/nx/runtime/dm/third_party/vulkan-headers/LICENSE.md
+ZeroFG | Frame generation. Apache 2.0 | engines/nx/runtime/dm/third_party/zerofg/LICENSE
+ZeroFG: GPL parts | GPL 2.0 | engines/nx/runtime/dm/third_party/zerofg/LICENSE-GPL-2.0
+Zstandard | BSD | engines/nx/runtime/dm/third_party/zstd/LICENSE
+Zstandard with ZBIC | BSD | engines/nx/runtime/dm/third_party/zstd-zbic/LICENSE

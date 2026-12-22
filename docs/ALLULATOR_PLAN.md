@@ -1,6 +1,15 @@
-# Allulator plan: Winlator-Ludashi + BananaNative + Elden Native + Machlator
+# Allulator plan: one app that plays Windows, Switch 2 and Mac games
 
-Status: **v3, all questions answered (2026-12-21).** App **Allulator**, package `com.allulator.app`, Android 13+. Test phone: OnePlus 15.
+Status: **v4 (2026-12-22).** App **Allulator**, package `com.allulator.app`, Android 13+. Test phone: OnePlus 15.
+
+**What v4 changes, and why.** v3 joined four apps in one package and kept their screens for a while behind a list with a row for each
+one. The owner installed that build and rejected it: *take their open-source code as services, and make one application that has all
+their functions together, not a list with Windows, Switch and Mac in it.* So:
+- One library, one way to add a game, one set of settings sorted by what they do. The engines are services behind it (section 4).
+- An agreement comes first: people bring their own games, and Allulator does not support piracy or untrusted sources (section 5).
+- The engines' home, library, store, first-start and updater screens are not in the app at all (P40), and a check on the built APK
+  keeps it so (`tools/check_apk.py`).
+- v3's facts were checked again. Section 9 lists what was wrong or missing.
 
 Every fact in sections 1 and 2 was read from the cloned repos at these commits:
 
@@ -73,102 +82,72 @@ The current list, each conflict with the patch that removes it, is `tools/audit_
 
 ---
 
-## 3. What gets rewritten and what doesn't
+## 3. What is new and what is kept
 
-You asked to rewrite every class, config and screen. This plan rewrites **the screens and the config layer**. Each engine's runtime classes stay as they are, apart from the surgical collision fixes above. Reasons:
-- **JNI.** Native code binds to exact class names: `Java_com_winlator_cmod_core_GPUInformation_*` (`winlator/vulkan.c:308`), `FindClass("com/winlator/cmod/core/AppUtils")` (`vulkan.c:54`), nx loads `libnxhost_<titleId>.so` from `dev.nxnative.android.Native` (`Native.java:23`). Renaming those packages means editing and rebuilding native code across ~180k lines of Java/Kotlin plus the C/C++.
-- **Risk.** Rewriting runtime code nobody can test here is exactly how hallucinated bugs get in. Screens and configs can be checked by looking at them. Emulator internals can't.
-
-So:
-- **Rewritten:** Home, Add-game flow, Settings hub, per-game screen, per-game settings screens, global settings screens, artwork, the unified game index, app config.
-- **Kept, fixed only for collisions:** Wine/X server/Box64/FEX, the nx host + packer, the Machlator runtime, all gameplay activities (`XServerDisplayActivity`, nx `GameActivity`, mac `GameActivity`) and their in-game overlays.
-
----
-
-## 4. Target architecture
-
-```
-:app          new shell, Compose. Home, Add dialog, Settings hub, game sheet, artwork,
-              LibraryIndex, AllulatorApp, owns the merged manifest
-:core         Engine API, GameRef, process-name constants, path/prefs namespacing helpers
-:engine-wine  Winlator-Ludashi as an Android library   (namespace com.winlator.cmod)
-:engine-nx    Elden Native runtime as an Android library (namespace dev.nxnative.android)
-              Switch 2 games (Banana's + Elden's), PS4 behind -Pps4=true
-:engine-mac   Machlator as an Android library          (namespace com.K1rAQu.Machlator)
-```
-
-Rules:
-- Engines never depend on each other. Only `:app` sees all of them.
-- Each engine gets **one new file in its own package**, e.g. `dev.nxnative.android.NxBridge`. It implements `core.Engine`, so it can reach package-private classes like nx's `final class Game` without making them public.
-
-```kotlin
-interface Engine {
-    val id: EngineId                       // WINDOWS, SWITCH2, PS4, MACOS
-    val pickKinds: Set<PickKind>           // FILE, FOLDER, plus extensions (.exe, .nup, .nsp, .pkg, .app, .dmg)
-    fun games(ctx: Context): List<GameRef>
-    suspend fun import(ctx: Context, pick: Pick, progress: (ImportStep) -> Unit): ImportResult
-    fun launch(activity: Activity, game: GameRef)
-    fun gameSettings(game: GameRef): List<SettingsSection>
-    fun globalSettings(): List<SettingsSection>
-    fun remove(ctx: Context, game: GameRef, deleteFiles: Boolean)
-}
-data class GameRef(val uid: String /* "<engine>:<engineKey>" */, val engine: EngineId,
-                   val title: String, val source: String, val lastPlayed: Long, val status: GameStatus)
-```
-
-### Configs: one place each, nothing shared between engines
-| Layer | Lives in | Examples |
-|---|---|---|
-| App config | `:app` DataStore | grid/carousel, theme, SteamGridDB key, auto-download art |
-| Engine global config | the engine's own (namespaced) store, as today | Winlator containers/components, nx drivers/users, mac drivers/NPU packs |
-| Per-game config | the engine's own per-game store, as today | Winlator shortcut `[Extra Data]` (`Shortcut.java:40-130`), nx per-game prefs, mac per-game settings under `GameEntry.id` |
-
-The new screens edit configs **through the bridge** and never invent a new format. Each game process (`:nx_game`, `:mac_game`, the X server) keeps reading exactly what it reads today.
-
-Engine keys used in `GameRef.uid`:
-- Windows: path of the shortcut's `.desktop` file
-- Switch 2: `Game.orderId()`
-- PS4: the game folder
-- macOS: `GameEntry.id`
+- **New:** everything a person sees outside a game: the agreement, the first setup, Home, adding a game, a game's page, settings,
+  artwork, licences. And one bridge for each engine, which does the engine's work without its screens.
+- **Kept, changed only where needed:** Wine / X server / Box64 / FEX, the nx host and packer, the Machlator runtime, the activities a game
+  runs in and their in-game overlays, and a few full-screen tools with no replacement yet (the on-screen controls editor), opened from an
+  Allulator settings row.
+- **Why the engines' packages keep their names:** native code binds to exact class names (`Java_com_winlator_cmod_core_GPUInformation_*`,
+  `FindClass("com/winlator/cmod/core/AppUtils")`, `dev.nxnative.android.Native`). Renaming them means rebuilding native code across about
+  180,000 lines, for something nobody sees.
 
 ---
 
-## 5. UI spec
+## 4. Architecture: engines as services
 
-**Home has exactly three things:** the games, a **+** button, a **⚙** button. Nothing else on that screen.
+```
+:app          the one window (MainActivity), the start-up of each process (AllulatorApp), the merged manifest, the licence texts
+:shell        every screen, in Compose, and the Model behind them. Knows engines only through :core.
+:core         GameEngine (what an engine must do), GameRef, settings as data, LibraryIndex, SharedDefaults
+:engine-wine  Winlator-Ludashi as a library   (com.winlator.cmod)      -> WineBridge
+:engine-nx    Elden Native as a library       (dev.nxnative.android)   -> NxBridge   Switch 2; PS4 behind -Pps4=true
+:engine-mac   Machlator as a library          (com.K1rAQu.Machlator)   -> MacBridge
+```
 
-- **Grid view:** adaptive columns of 2:3 covers (600x900, the SteamGridDB size Winlator uses), a small engine badge (WIN / NS2 / PS4 / MAC), press and focus states.
-- **Carousel view (Switch-like):**
-  - Horizontal row of covers. The focused card scales up and lifts with a spring.
-  - The focused game's banner fills the background, blurred, and crossfades as you move.
-  - The title and engine show under the focused card.
-  - Works with D-pad and controller: A = play, Y = game sheet. Light haptic on move. Remembers the last focused game.
-- **Switching views:** in Settings › Appearance (keeps Home to three things), with an animated transition that keeps the focused cover in place.
-- **+ dialog** (bottom sheet):
-  1. Pick a type: **Windows** (.exe), **Switch 2** (folder / .nup / .nsp), **PS4** (folder / .pkg), **macOS** (.app / .dmg).
-  2. Pick a **file or folder**. The Android picker result is resolved to a `/storage/...` path, because all three engines use POSIX paths with All-files access.
-  3. The engine's own step:
-     - Windows: choose the container (default preselected). Drive letter mapping and the `.desktop` file are written the way `FileManagerController.createShortcutDirectly` does it (`FileManagerController.java:704`).
-     - Switch 2: verify, then Prepare, with progress.
-     - PS4: setup check.
-     - macOS: bundle check, or the DMG install.
-  4. Artwork downloads automatically. The game appears on Home.
-- **Game sheet** (long-press or Y): Play · Change art · Game settings · Remove.
-- **⚙ Settings:**
-  - General: view, theme, artwork
-  - One section per engine: Windows (containers, components, drivers, input controls), Switch 2 (drivers, packs, saves, users), PS4, macOS (drivers, NPU packs, network hosts)
-  - About & licenses
+- Each engine has **one bridge** in its own package (so it reaches package-private classes) that implements `core.GameEngine`:
+  first setup, the list of its games, `find` (what is this file?), add, remove, the checks before a start, settings, GPU drivers.
+- The bridge is blocking, not `suspend` (engines/nx is Java). The app runs each engine on **one worker thread of its own**: their code is
+  not made for two callers.
+- A bridge never shows a screen. A start is an answer: start, ask this first, choose one of these, or cannot start because.
+- **Settings are data** (`Setting.Toggle`, `Choice`, `Range`, `Text`, `Task`, ...) under a topic: Picture, Performance, Controls, Sound,
+  Saves, Storage, System, Advanced. One screen draws them all. Rows of different engines on one subject sit on one page.
+- What holds for every game (side bars, the numbers over the game, the highest refresh rate) is one value in `SharedDefaults`. An engine
+  reads it when the game has no value of its own.
+- Engines never depend on each other, and nothing outside `:app` names all three.
 
-### Artwork: same method as Winlator-Ludashi
-This is ported from `ShortcutsFragment.java:349-490`:
-1. `GET https://www.steamgriddb.com/api/v2/search/autocomplete/{name}` and take the first result's id.
-2. `GET /grids/game/{id}?styles=alternate&dimensions=600x900&types=static` for the cover. The banner uses `920x430`, falling back to `460x215`.
-3. Download, write to a `.download` temp file, then rename it over the old one, so the old art stays visible until the new art is complete.
+### Configs: one place each
+| Layer | Lives in |
+|---|---|
+| App | `allulator` preferences (`AppPrefs`): view, theme, artwork key, the agreement's version |
+| Every game's defaults | `allulator_shared` preferences (`SharedDefaults`), read by the engines too |
+| One engine, one game | the engine's own store, as it was. The bridge writes where the game reads. No new formats. |
 
-Then:
-- Art is stored in the app's own folder, keyed by `GameRef.uid`. That avoids clashes between engines.
-- The Windows fallback is the exe icon (`ExeIconExtractor`). You can always pick your own image.
-- Winlator ships a **hardcoded SteamGridDB key** (`ShortcutsFragment.java:99`) and already supports a custom key (`:381`). See Q5.
+`GameRef.uid` is `<engine>:<key>`: the shortcut's `.desktop` path (Windows), the title and its folder (Switch 2; not the pack's path, which
+changes with each Prepare), `GameEntry.id` (Mac).
+
+---
+
+## 5. What the app does
+
+1. **The agreement** (before anything else; English, and Arabic on a phone in Arabic). Your own games only, no piracy, official and
+   trusted sources, your responsibility. The button works after the box is ticked; "I don't agree" closes the app. A new version of the
+   text asks everybody again. It can be read again in Settings › About. Nothing outside the app can start a game around it.
+2. **First setup.** One screen: "All files access", then every engine's files, with one progress bar.
+3. **Home has exactly three things:** the games, **+** and **⚙**. Grid, or a carousel with the game's banner behind it. No engine or
+   platform names on it. Controller: A plays, Y opens the game's page.
+4. **+** opens the phone's files. Pick a file (`.exe`, `.msi`, `.bat`, `.nup`, `.nsp`, `.dmg`) or open the game's folder and add that (a Mac
+   `.app` is a folder too). Every engine looks at it, and the one that knows it takes it. Nobody is asked what type of game it is. If a
+   folder holds several programs, Allulator asks which one is the game.
+5. **A game's page** (hold its cover): Play, Game settings, Choose a cover, Remove (with its files or without). Only here a small line says
+   what kind of game it is.
+6. **⚙** is sorted by what things do. Graphics drivers are one list: a driver is installed into every engine that takes it.
+7. **Artwork** from SteamGridDB with the person's own key, off until there is one. Only the game's name is sent. The method is Winlator's
+   (search, first result, a 600x900 cover, a 920x430 banner), with a memory of names that were not found. A picture of your own always
+   wins. Without art, a cover is the game's icon and name on a colour of its own.
+
+Allulator never says where to get games, and does not install a Steam emulator (Goldberg) that Winlator offers.
 
 ---
 
@@ -182,7 +161,7 @@ Rules for every patch:
 
 ### Phase A: foundation
 - **P00 Repo bootstrap.** New repo. The three source trees are vendored at the pinned commits above (Banana for reference only). GPL-3.0 LICENSE + NOTICE for every upstream. *Done when:* a script checks the vendored trees match the pinned commits.
-- **P01 Gradle skeleton + CI.** `:app` (empty Compose screen) and `:core`. Version catalog: AGP 8.13.2, Gradle 8.14.x, Kotlin 2.0.21, JDK 17. GitHub Actions on ubuntu-24.04 with SDK 36 and NDKs 29.0 / 28.2 / 26.3. *Done when:* CI produces a debug APK.
+- **P01 Gradle skeleton + CI.** `:app` (empty Compose screen) and `:core`. Version catalog: AGP 8.13.2, Gradle 8.14.3, Kotlin 2.3.10 (since P03), JDK 17. GitHub Actions on ubuntu-24.04 with SDK 36 and NDKs 29.0 (wine) / 28.2 (nx) / 26.3 (mac, app). *Done when:* CI produces a debug APK.
 - **P02 Collision audit** (`tools/audit.py`). Lists process names, provider authorities, `.so` names, SharedPreferences names, top-level data folders, resource names, and component class names across modules. It fails on new clashes; C4-C11 start on an allow-list that later patches empty. *Done when:* it reports exactly the conflicts in section 2.
 
 ### Phase B: each engine builds as a library (not in the APK yet)
@@ -307,82 +286,76 @@ Rules for every patch:
     - Renamed where two engines' copies differed and code used them: nx `nx_ic_settings`, `nx_ic_launcher_monochrome` (EldenHome's crest), `nx_ic_launcher_background` (a UI colour too). Machlator `mac_ui_accent`, `mac_ui_surface`.
     - The app's icon moved from `mipmap-anydpi` to `mipmap-anydpi-v26`, plus `ic_launcher_round` and a monochrome layer: the engines' `-anydpi-v26` icons would otherwise win on every phone. `aapt2 dump` of the APK shows Allulator's icon as the one `mipmap/ic_launcher`.
     - What the audit still lists is meant or unused: the app's `app_name` and launcher icons winning, wine's and mac's `ic_launcher_foreground` (only their replaced icons use it), and `xml/locales_config` (only the removed `localeConfig` names it). Its test pins that list.
-    - `resourcePrefix`: Allulator's resources start with `allulator_`. `:core` sets `resourcePrefix` when it gets resources (P17).
+    - `resourcePrefix`: Allulator's resources start with `allulator_`.
 - **P16 DEVICE CHECKPOINT #1.** A temporary debug list opens each engine's *original* home screen. On your phone, each engine has to run a game exactly as its standalone app does, under targetSdk 28:
   - Winlator: imagefs installs under the new app id, a game starts.
   - Switch 2: Prepare and Play.
   - macOS: a game boots.
   - Also check APK size.
 
-  Nothing in Phase D starts until this passes.
+  *Not passed.* The owner rejected the build itself (see the top), so the phone check moves to P42, on the real app. `docs/DEVICE_CHECK_1.md` is replaced by `docs/DEVICE_CHECK.md`.
 
   - Built (waiting for the phone):
     - The app's MainActivity is the temporary list: Windows → `com.winlator.cmod.MainActivity`, Switch 2 → `dev.nxnative.android.MainActivity`, macOS → `com.K1rAQu.Machlator.LibraryActivity`.
-    - The phone build is the release type, signed with the debug key until P42: 680 MB, libraries stripped (the app sets the engines' `ndkVersion`, without which AGP packed them unstripped, 787 MB).
-    - Winlator's Stores buttons are hidden (they opened removed screens). Machlator's Store tab stays until the stores patch; it does not crash.
+    - The phone build is the release type, signed with the debug key until P41: 680 MB, libraries stripped (the app sets the engines' `ndkVersion`, without which AGP packed them unstripped, 787 MB).
+    - Winlator's Stores buttons are hidden (they opened removed screens). Machlator's Store tab went with its library screen (P40).
     - Release lint read the manifest's `tools:node="remove"` entries as activities it cannot instantiate: they carry `tools:ignore="Instantiatable"`.
     - CI builds the release type too, fails on a native library name that is in the APK twice, and uploads `allulator-test-apk`.
-    - What to try and what to send back: `docs/DEVICE_CHECK_1.md`.
+    - What to try was in `docs/DEVICE_CHECK_1.md`, now replaced by `docs/DEVICE_CHECK.md`.
 
 - **P16b Side-bar frames.** The black bars / pattern / right + guide / right + stats modes of the owner's own standalone builds, in all three engines (`AspectFrameView` in each `engines/<engine>/allulator`).
   - nx's art and words are Elden Ring's, whatever the game. mac's take the game's name and icon.
   - Still to see on the phone: the look, the dock's buttons and the sensors.
 
-### Phase D: the unified core
-- **P17 `:core` API + `LibraryIndex`.** Merged list sorted by last played and cached, with unit tests.
-  - *Done (P17).* `core/`: `GameRef`, `GameEngine` (what each engine's bridge implements), `SettingsSection` (settings as data, drawn by one screen) and `LibraryIndex`, with 6 unit tests.
-  - The interface is blocking, not `suspend`: engines/nx is Java. The app calls it on a worker thread.
-  - P16 has not passed yet: no phone was connected. The owner asked for the rest of the plan to go on (2026-12-22), so Phase D starts before the device check. What it finds has to be fixed under the new screens.
-- **P18 Bridges, read-only.**
-  - Wine: `ContainerManager` → each container's `desktopDir` shortcuts.
-  - nx: `Game.load`.
-  - mac: `GameLibrary.load`.
-  - Unit tests on fixtures.
-- **P19 Bridges, launch.**
-  - Wine: `XServerDisplayActivity` with `container_id` + `shortcut_path` (`FileManagerController.java:694`).
-  - nx: `GameActivity` with `title_id/name/game/pack` (`MainActivity.java:2386`). VERIFY which checks nx's MainActivity runs before that, and run the same ones.
-  - mac: v1 opens Machlator's per-game screen with `EXTRA_GAME_ID`, because the launch builds its intent from many per-game settings in `MainActivity.kt:3034`. Direct launch comes in P32.
-  - Device checkpoint #2.
-- **P20 Bridges, import.**
-  - Wine: `createShortcutDirectly` logic.
-  - nx: Folders / Nup / Prepare.
-  - mac: `MacBundles.inspect` + `GameLibrary.add`, plus `DmgInstaller`.
-  - PS4: `Ps4Setup`.
-- **P21 Artwork service.** SteamGridDB port, a custom image picker, the exe-icon fallback, and a "not found" memory so it doesn't hammer the API.
+### Phase D: engines as services
+- **P17 `:core`.** `GameEngine`, `GameRef`, settings as data, `LibraryIndex` (one list, last played first, cached; an engine that fails keeps
+  its old games in it), `SharedDefaults`. *Done*, with unit tests.
+- **P18-P20 One bridge per engine:** `WineBridge`, `NxBridge`, `MacBridge` in `engines/<engine>/allulator`. Each one sets the engine up, lists,
+  recognises, adds, removes and starts its games. *Done when:* unit tests on made-up game folders pass for finding and naming, adding,
+  stable keys, removal safety, the checks before a start, and settings written and read back.
+  - Correction to v3: the start code is `ShortcutsFragment.runFromShortcut` (Windows), nx `MainActivity.launch` and Machlator's
+    `MainActivity` launch extras. Each bridge makes every check those made.
+  - A Windows game runs in the app's main process and ends it when it is left (as in Winlator), so Home starts again from its cached list.
+- **P21 Artwork.** *Done* (`shell/art`). Nothing is sent without the person's key, and the picture's server never sees the key.
 
-### Phase E: the new UI (Compose)
-- **P22 Design system.** Dark first, one accent, type scale, spacing, cover card, engine badge, motion tokens.
-- **P23 Home shell.** Games + **+** + **⚙**, and an empty state.
-- **P24 Grid view.**
-- **P25 Carousel view** (spec above).
-- **P26 View switch** in Settings with the animated transition.
-- **P27 + dialog** (spec above). Device checkpoint #3: add one game of each type from zero.
-- **P28 Game sheet.**
-- **P29 Settings hub.** General + one entry per engine. Entries first open the engine's existing screens with the shared theme, then get replaced below.
-- **P30-P33 Per-game settings rewritten in Compose, one engine per patch:**
-  - P30 Windows (`ShortcutEditorV2.kt` is already Compose, so it's restyled and wired in)
-  - P31 Switch 2 (`GameSettings.java`, 94 KB)
-  - P32 macOS (plus direct launch)
-  - P33 PS4
-- **P34-P39 Global settings rewritten, one screen per patch:** containers, components, GPU drivers (×3 engines), input controls, saves/users.
-- **P40 Remove the old home screens** from the APK. Gameplay activities and in-game overlays stay.
+### Phase E: the one app (Compose, in `:shell`)
+- **P22-P26 Design, Home, grid, carousel, view switch.** *Done.* The engine badges of v3 are gone.
+- **P27 Adding.** *Done:* `BrowseScreen` over real paths (all three engines need paths, not the system picker's documents), then `find`.
+- **P28 A game's page.** *Done.*
+- **P29-P39 Settings.** One renderer and one page per topic replace v3's eleven screens, one per engine and kind. *Done* for what the
+  bridges give; the list of what is not there yet is in section 7.
+- **P40 The engines' own screens are out.** The app's manifest removes their home, library, first-start, store, frontend and updater
+  components, and closes every way in from outside but the icon. `tools/check_apk.py` checks the built APK in CI: on the rejected
+  build it reports 14 problems.
+- **P43 The agreement** (new in v4). *Done:* `AgreementScreen`, before any engine is asked for anything. Tests: nothing runs before it.
+- **P44 First setup** (new in v4). *Done:* storage access, then the engines' files, in one screen.
 
 ### Phase F: release
-- **P41** Signing, versioning, and our own update check (or none).
-- **P42** Licenses and source-offer page, release checklist, and the final run of every device checkpoint.
+- **P41 Signing.** Ready for the owner's key: `docs/SIGNING.md`. The key is the owner's to make. Until it is in the repository's secrets each
+  build has a debug key of its own, so a new APK does not install over the last one.
+- **P42 Licences, release checklist, phone check.** Licences are in Settings › About (`app/legal.txt`; the texts are in the APK) with the
+  address of the source. The phone check is `docs/DEVICE_CHECK.md`.
+- **P45 The owner's own changes** (new in v4). The tweaks of the owner's five projects for their phone, moved in: side-bar frames (P16b),
+  highest refresh rate, Android's game state, two-motor rumble, display mode, GPU heat relief, memory trimming, fast cores, background
+  shaders, sensors, drivers and NPU packs. Each is listed in `engines/PATCHES.md`.
+  - Left out: package ids that imitate other games. Of two versions of the GPU heat relief, elden-native's (the newer) is used.
 
 ---
 
-## 7. What I can't check from here
-- **No phone and no Android SDK in this container.** Builds run in CI, and every device checkpoint (P06, P16, P19, P27, …) needs you to install and test. I'll give an exact checklist each time.
-- Winlator's imagefs content under a different app id. The Java side computes every path from `getFilesDir()`. Whether the image itself has paths baked in only shows at runtime (P16).
-- Switch 2 and macOS under targetSdk 28. Lowering the target only loosens restrictions, but UI and inset behaviour can change (P16).
-- APK size with every Switch 2 host + Winlator's imagefs + Proton. Measured in P06/P16.
-- A download URL for the exact Banana v0.3.54 APK that Elden's packer libs come from (P05).
+## 7. Not done, and what only a phone can show
+
+- **Nothing here has run on a phone.** Unit tests, drawn screens, lint-free builds and the APK's own checks pass. Whether a game starts, how
+  fast it runs and how it looks is for `docs/DEVICE_CHECK.md`. In question most: the Windows engine's files under a new app id, and the
+  Switch 2 and Mac engines under targetSdk 28 with extracted libraries.
+- **PS4** is only in builds made with `-Pps4=true`, by hand, and has no place in Allulator's screens yet. Those builds carry another
+  project's prebuilt, patched libraries (C14), so they are not published.
+- **Stores** (Steam, GOG, Epic, itch.io) are not in v1 (Q3). Valve's Steam client files that Winlator carries are left out of the APK.
+- The app's own texts are in English. The agreement is in English and Arabic.
+- No update check. A new version is a new APK.
 
 ---
 
-## 8. Decisions (all answered 2026-12-21)
+## 8. Decisions
 
 | # | Question | Decision |
 |---|---|---|
@@ -392,6 +365,25 @@ Rules for every patch:
 | Q4 | Android version | Android 13+ (minSdk 33) |
 | Q5 | SteamGridDB key | Your own key, pasted in Settings. No embedded key. |
 | Q6 | Name / package id | **Allulator** / `com.allulator.app` |
-| Q7 | Repo | New private GitHub repo. One branch + PR per patch, CI builds the APK. |
-| Q8 | Test phone | OnePlus 15. VERIFY its SoC and GPU at P16 from the readiness screen. |
+| Q7 | Repo | GitHub, `maar102398/Allulator`. It is **public** (v3 said private). GitHub builds only what reaches `main`, or a branch when asked by hand. |
+| Q8 | Test phone | OnePlus 15 |
 | Q9 | VR / Quest | VR entry and `XrActivity` removed from the app. Code stays unused. |
+| Q10 | One app or a launcher | **One app** (2026-12-22). Engines are services. |
+| Q11 | Agreement | Needed, before anything else (2026-12-22). |
+| Q12 | Platform names on covers | None. The kind of game is only on the game's own page. |
+
+---
+
+## 9. What was wrong or missing in v3
+
+Wrong: the repository was called private (Q7). Kotlin and NDK versions (P01). The API of section 4, DataStore, and the screens in `:app` were
+never built that way. The launch code's places (P19). Windows also takes `.msi` and `.bat`, a Mac `.app` is a folder, and the PS4 setup takes
+only Elden Ring folders, not `.pkg`. A Switch 2 game's id must not hold its pack's path. "No Android SDK here": the plan's checks run on
+the owner's PC too. P16 pointed at a "stores patch" that did not exist. The whole UI section asked for engine badges, a choice of type
+before adding, and a settings section per engine: the opposite of one app.
+
+Missing: the agreement and the first setup (P43, P44). A signing key before the first phone test (P41). What the dropped stores left behind
+(P40, section 7). What removing the home screens breaks: starts from outside, "back to the running game", settings that lived there.
+The things added on the way: `:shell` and its drawn-screen tests, publishing a finished build without building again, the PS4 build's C++
+runtime (P08), the side-bar frames (P16b) and the owner's own changes (P45).
+

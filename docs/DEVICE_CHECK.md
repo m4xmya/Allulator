@@ -1,35 +1,37 @@
-# Device check 1 (P16)
+# Phone check
 
-The build opens a temporary list with three rows. Each row opens one engine's **own** screens, the way its standalone
-app looks. Allulator's own Home comes after this check passes (Phase D).
+The first run of the real app on a phone. Everything here was only tested on a computer until now.
 
 ## Install
 
-- APK: `app-release.apk` (680 MB). It is a release build signed with the debug key, so it installs beside the original
-  apps: package `com.allulator.app`.
-- `adb install -r app-release.apk`, or copy it to the phone and open it. Android may warn that the app was made for an
-  older Android (targetSdk 28, which Winlator needs): continue.
-- On first start, give **All files access** when Winlator or the Switch 2 engine asks.
+- The APK is `app-release.apk`, about 680 MB, package `com.allulator.app`.
+- **It does not install over an older test build** as long as builds are signed with a debug key ([`SIGNING.md`](SIGNING.md)): uninstall
+  the old one first. That deletes its data, so copy saves you want to keep.
+- Android may warn that the app was made for an older Android (targetSdk 28, which the Windows engine needs): continue.
 
-## What to try, one engine at a time
+## What to try
 
-| Row | Do | Passes when |
+| # | Do | Passes when |
 |---|---|---|
-| Windows | Open it. Wait for the first-start install (several minutes). Make a container, then start a game or an .exe you use with Winlator Ludashi. | The install finishes and the game runs as in Winlator Ludashi. |
-| Switch 2 | Open it. Add Elden Ring or DK Bananza from your own files, **Prepare**, then **Play**. | Prepare finishes and the game reaches gameplay as in Elden Native. |
-| macOS | Open it. Add a game, then start it. | The game boots as in Machlator. |
-
-Also check:
-- The light/dark choice in the Switch 2 engine's settings changes only its own screens.
-- Winlator shows no Stores entry. Stores are out of v1. Machlator's **Store** tab is still there: please skip it, it gets
-  hidden in a later patch.
-- There is no Updates section in any engine's settings.
+| 1 | Look at the app's name and icon after installing. | "Allulator", in English and in Arabic. |
+| 2 | Open it. | The agreement comes first. The button works only after the box is ticked. |
+| 3 | Agree, allow "All files access", come back. | One progress bar (a few minutes, once), then an empty Home. |
+| 4 | **+**, then a Windows game's `.exe` or its folder. | Allulator names it by itself and it is on Home. |
+| 5 | **+**, then a Switch 2 game's file or folder. | Same. It says "Preparing" with a percentage, then it is ready. |
+| 6 | **+**, then a Mac game's `.app` folder or `.dmg`. | Same. |
+| 7 | Play each one. | It reaches gameplay as in the original app. |
+| 8 | In a game press the phone's Home button, then Allulator's icon. | Back in the same game. |
+| 9 | Leave each game. | Home, with the game first in the list. |
+| 10 | Hold a cover › Game settings: change the side bars and the resolution, play again. | The game uses them. |
+| 11 | Settings › Performance › Graphics drivers: install a driver `.zip`, choose it. | It is listed once, and games start with it. |
+| 12 | Settings › Look › Game art: paste your SteamGridDB key. | Covers appear by themselves. |
+| 13 | Remove a game without its files, and add it again. | Its files are still there. |
+| 14 | Use only a controller for 4, 7 and 10. | Everything can be reached. |
 
 ## If something fails
 
-Right after it fails, send:
-1. The row and the step.
-2. `adb logcat -d > logcat.txt`
-3. Engine logs, if there are any:
-   - Switch 2: `Android/data/com.allulator.app/files/nx/logs/`
-   - macOS: the `logs` folder beside the game's `.app`, or else `Android/data/com.allulator.app/files/mac/logs/`
+Send the number, what you saw, and right after it:
+1. `adb logcat -d > logcat.txt`
+2. The logs, if there are any:
+   - Switch 2 game: `Android/data/com.allulator.app/files/nx/logs/`
+   - Mac game: the `logs` folder beside the game's `.app`, or `Android/data/com.allulator.app/files/mac/logs/`

@@ -23,3 +23,7 @@ __pycache__/
 /engines/wine/app/src/main/assets/imagefs.tar.zst
 /engines/wine/app/src/main/assets/proton-*-arm64ec.tar.zst
 /engines/wine/app/src/main/assets/*.part
+
+# Signing keys
+*.keystore
+*.jks

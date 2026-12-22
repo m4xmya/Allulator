@@ -1,8 +1,9 @@
 name: Build
 
+# One build for each merge to main. A branch is built by hand (Run workflow): a build takes about an hour and a half.
 on:
   push:
-  pull_request:
+    branches: [main]
   workflow_dispatch:
     inputs:
       ps4:
@@ -90,7 +91,7 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
             "platforms;android-36" "build-tools;36.0.0" "cmake;3.22.1" \
-            "ndk;26.3.11579264" "ndk;28.2.13676358" > /dev/null
+            "ndk;26.3.11579264" "ndk;28.2.13676358" "ndk;29.0.14206865" > /dev/null
       - name: Python tools of the engines
         # engines/nx makes its button-icon font with fontTools (dm/tools/make_ext_font.py)
         run: pip install fonttools
@@ -109,39 +110,51 @@ jobs:
           key: deps-${{ hashFiles('engines/nx/build-standalone.py', 'engines/nx/allulator/make_stage.py', 'engines/mac/tools/zink_libs.py') }}
       - name: nx packer stage (P05)
         run: python3 engines/nx/allulator/make_stage.py
+      # P41: the owner's key, once it is in the repository's secrets (docs/SIGNING.md). Until then the debug key signs.
+      - name: Signing key
+        env:
+          KEYSTORE: ${{ secrets.ALLULATOR_KEYSTORE_BASE64 }}
+          PASSWORD: ${{ secrets.ALLULATOR_KEYSTORE_PASSWORD }}
+          ALIAS: ${{ secrets.ALLULATOR_KEY_ALIAS }}
+        run: |
+          [ -n "$KEYSTORE" ] || { echo "::notice::No signing key in the secrets: this APK is signed with a debug key of its own."; exit 0; }
+          umask 077
+          base64 -d <<< "$KEYSTORE" > "$RUNNER_TEMP/allulator.keystore"
+          {
+            echo "ALLULATOR_KEYSTORE=$RUNNER_TEMP/allulator.keystore"
+            echo "ALLULATOR_KEYSTORE_PASSWORD=$PASSWORD"
+            echo "ALLULATOR_KEY_ALIAS=${ALIAS:-allulator}"
+          } >> "$GITHUB_ENV"
       - name: Build with the PS4 engine (P08)
         if: inputs.ps4
         run: |
           python3 engines/nx/allulator/make_ps4_stage.py
           ./gradlew --no-daemon --stacktrace :app:assembleRelease :core:testDebugUnitTest :app:testDebugUnitTest -Pps4=true
           python3 engines/nx/allulator/check_ps4_apk.py app/build/outputs/apk/release/app-release.apk
+      # Only the release type: a debug APK would build every native library a second time.
       - name: Build
         if: ${{ !inputs.ps4 }}
-        run: ./gradlew --no-daemon --stacktrace assembleDebug :app:assembleRelease :core:testDebugUnitTest :app:testDebugUnitTest
-      - name: Engine libraries
+        run: ./gradlew --no-daemon --stacktrace :app:assembleRelease testDebugUnitTest
+      - name: The engines are in the APK
         if: ${{ !inputs.ps4 }}
         run: |
-          # P03: the five Machlator libraries and Zink are in the engine's AAR.
-          aar=engines/mac/allulator/build/outputs/aar/engine-mac-debug.aar
-          for so in libmachlator libmlr_vkhook libmlr_lsfg libmlr_fsr4lite libmlr_steamhost libEGL_mesa; do
-            unzip -l "$aar" | grep -q "jni/arm64-v8a/$so.so" || { echo "missing $so.so in $aar"; exit 1; }
+          unzip -Z1 app/build/outputs/apk/release/app-release.apk > files.txt
+          missing=0
+          has() { grep -qxF "$1" files.txt || { echo "missing: $1"; missing=1; }; }
+          # P03: Machlator's libraries and Zink. P04-P06: the Switch 2 hosts, the GPU driver loader and its hooks, the real packer.
+          # P07: Winlator's libraries.
+          for so in libmachlator libmlr_vkhook libmlr_lsfg libmlr_fsr4lite libEGL_mesa \
+              libnxhost_0400F5802371E000 libnxlaunch_0400F5802371E000 libnxhost_040074A01BF12000 \
+              libnxadreno libnxhook_impl libnxmain_hook libnxpack libpython3.14 libdmsh_xlate liber_dcx libVkLayer_malibridge_compat \
+              libwinlator libvulkan_renderer libludashix11 libhook_impl libmain_hook; do
+            has "lib/arm64-v8a/$so.so"
           done
-          # P04-P06: the Elden Ring and DK Bananza hosts, the GPU driver loader, its hooks and the real packer are in the nx AAR.
-          aar=engines/nx/runtime/android/app/build/outputs/aar/engine-nx-debug.aar
-          for so in libnxhost_0400F5802371E000 libnxlaunch_0400F5802371E000 libnxhost_040074A01BF12000 \
-              libnxadreno libnxhook_impl libnxmain_hook libnxpack libpython3.14 libdmsh_xlate liber_dcx \
-              libVkLayer_malibridge_compat; do
-            unzip -l "$aar" | grep -q "jni/arm64-v8a/$so.so" || { echo "missing $so.so in $aar"; exit 1; }
+          for f in pack/python.zip pack/tools.zip drivers/Turnip_Gen8_V39.zip \
+              imagefs.tar.zst proton-11.0-7-arm64ec.tar.zst graphics_driver/opengl_freedreno.zip; do
+            has "assets/$f"
           done
-          for f in assets/pack/python.zip assets/pack/tools.zip assets/drivers/Turnip_Gen8_V39.zip; do
-            unzip -l "$aar" | grep -q "$f" || { echo "missing $f in $aar"; exit 1; }
-          done
-          # P07: Winlator's libraries and the large assets it downloads at build time are in the wine AAR.
-          aar=engines/wine/app/build/outputs/aar/engine-wine-debug.aar
-          for f in jni/arm64-v8a/libwinlator.so jni/arm64-v8a/libvulkan_renderer.so jni/arm64-v8a/libludashix11.so \
-              assets/imagefs.tar.zst assets/proton-11.0-7-arm64ec.tar.zst assets/graphics_driver/opengl_freedreno.zip; do
-            unzip -l "$aar" | grep -q "$f" || { echo "missing $f in $aar"; exit 1; }
-          done
+          [ "$(grep -c '^lib/arm64-v8a/libnxhost_' files.txt)" = 13 ] || { echo "not 13 Switch 2 games"; missing=1; }
+          exit $missing
       - name: One file per native library name in the APK (P12)
         run: |
           apk=app/build/outputs/apk/release/app-release.apk
@@ -151,7 +164,13 @@ jobs:
         run: |
           labels=$("$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging app/build/outputs/apk/release/app-release.apk | grep '^application-label')
           [ -n "$labels" ] && ! grep -v ":'Allulator'$" <<< "$labels"
-      # The phone build: the release type with stripped libraries, signed with the debug key until P41.
+      - name: One app (P40)
+        if: ${{ !inputs.ps4 }}
+        run: |
+          # One launcher icon, none of the engines' own home screens, no way in from outside but the icon, and none of Valve's files.
+          apk=app/build/outputs/apk/release/app-release.apk
+          python3 tools/check_apk.py "$apk" "$ANDROID_HOME/build-tools/36.0.0/aapt2"
+      # The phone build: the release type with stripped libraries.
       # A PS4 build is not kept: it carries another project's prebuilt, patched libraries (C14).
       - uses: actions/upload-artifact@v4
         if: ${{ !inputs.ps4 }}

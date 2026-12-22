@@ -103,7 +103,7 @@ class AuditTest(unittest.TestCase):
             for f in sorted(folder.glob("values*/*.xml")):
                 for m in re.finditer(r'<(string|color|dimen|style|bool|integer)\s[^>]*?name="([^"]+)"', f.read_text(encoding="utf-8")):
                     yield f.parent.name, f"{m.group(1)}/{m.group(2)}"
-        ours = set(names(audit.ROOT / "app/src/main/res"))
+        ours = set(names(audit.ROOT / "app/src/main/res")) | set(names(audit.ROOT / "shell/src/main/res"))
         self.assertIn(("values", "string/app_name"), ours)
         app = {name for _, name in ours}
         wrong = []

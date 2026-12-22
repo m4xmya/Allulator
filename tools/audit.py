@@ -34,15 +34,15 @@ UNITS = {
         "package": "com.allulator.app",
         "gradle": ["app/build.gradle.kts"],
         "manifests": ["app/src/main/AndroidManifest.xml"],
-        "code": ["app/src/main/java", "core/src/main/java"],
-        "res": ["app/src/main/res"],
+        "code": ["app/src/main/java", "core/src/main/java", "shell/src/main/java"],
+        "res": ["app/src/main/res", "shell/src/main/res"],
         "cmake": [],
     },
     "wine": {
         "package": "com.winlator.cmod",
         "gradle": ["engines/wine/app/build.gradle"],
         "manifests": ["engines/wine/app/src/main/AndroidManifest.xml"],
-        "code": ["engines/wine/app/src/main/java"],
+        "code": ["engines/wine/app/src/main/java", "engines/wine/allulator/java"],
         "res": ["engines/wine/app/src/main/res"],
         "cmake": ["engines/wine/app/src/main/cpp"],
         "cmake_skip": ["OpenXR-SDK", "tests"],
@@ -53,7 +53,7 @@ UNITS = {
         "manifests": ["engines/nx/runtime/android/app/src/main/AndroidManifest.xml",
                       "engines/nx/runtime/android/app/src/ondevice/AndroidManifest.xml"],
         "code": ["engines/nx/runtime/android/app/src/main/java",
-                 "engines/nx/runtime/android/app/src/ondevice/java"],
+                 "engines/nx/runtime/android/app/src/ondevice/java", "engines/nx/allulator/java"],
         "res": ["engines/nx/runtime/android/app/src/main/res"],
         "cmake": ["engines/nx/runtime/android/app/src/main/cpp", "engines/nx/runtime/android/host"],
     },
@@ -70,7 +70,7 @@ UNITS = {
         "package": "com.K1rAQu.Machlator",
         "gradle": ["engines/mac/android-app/build.gradle.kts", "engines/mac/allulator/build.gradle.kts"],
         "manifests": ["engines/mac/android-app/src/main/AndroidManifest.xml"],
-        "code": ["engines/mac/android-app/src/main/kotlin"],
+        "code": ["engines/mac/android-app/src/main/kotlin", "engines/mac/allulator/kotlin"],
         "res": ["engines/mac/android-app/src/main/res"],
         "cmake": ["engines/mac/android-app/CMakeLists.txt", "engines/mac/allulator/CMakeLists.txt"],
     },
@@ -167,6 +167,7 @@ SHARED_ROOT_RE = {
     # Kotlin: a property read on a receiver (ctx.filesDir). A bare name is most often a local of the same name, so it is left to review.
     "mac": re.compile(r'\.(filesDir|cacheDir|noBackupFilesDir|externalCacheDir|dataDir)\b(?!\s*\()|\bgetExternalFilesDir\('),   # not GameLibrary.dataDir(…)
 }
+SHARED_ROOT_CLASSES = {"NxDirs.java", "MacDirs.kt"}   # the two classes that make those folders
 SHARED_ROOT_OK = "allulator:shared-root-ok"   # a line that means the app's root itself (a guard), not a folder in it
 # P14: each engine's SharedPreferences files start with its prefix (Winlator keeps its names)
 PREFS_PREFIX = {"nx": "nx_", "mac": "machlator_", "ps4": "nx_ps4_"}
@@ -209,7 +210,7 @@ def scan_code(unit, cfg, out, rules):
                 seg = m.group(3).strip("/").split("/")[0]
                 if seg:
                     out.add("data-folder", f"{dir_kind(m.group(1), unit)}/{seg}", unit, where)
-            if unit in SHARED_ROOT_RE and SHARED_ROOT_OK not in line and SHARED_ROOT_RE[unit].search(line):
+            if unit in SHARED_ROOT_RE and f.name not in SHARED_ROOT_CLASSES and SHARED_ROOT_OK not in line and SHARED_ROOT_RE[unit].search(line):
                 rules.append(("engine-shared-root", f"{unit}: {rel(f)}:{i}", where))
             if "process" in line.lower() or "Process" in line:
                 for m in PROC_LIT_RE.finditer(line):

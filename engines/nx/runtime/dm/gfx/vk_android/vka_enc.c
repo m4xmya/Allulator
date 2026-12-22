@@ -575,7 +575,18 @@ void vka_enc_start(VkCommandBuffer cb) {
     extern int vka_gp_active;
     if (!VKA_ENV("DM_VK_ENC", 1) || vka_gp_active || vka_nan_on() || vka_texstats_on() || !up()) { atomic_store(&g_ecb, VK_NULL_HANDLE); return; }
     { int bt = VKA_ENV("DM_VK_ENC_BATCH", 4096); g_batch = bt < 0 ? 0 : bt > (1 << 20) ? (1 << 20) : (uint32_t)bt; }   // live: from this submission
-    { int us = VKA_ENV("DM_VK_ENC_SPIN", 200); atomic_store_explicit(&g_spin_ns, (uint64_t)(us < 0 ? 0 : us > 100000 ? 100000 : us) * 1000, memory_order_relaxed); }   // live: from this submission
+    {
+        int us = VKA_ENV("DM_VK_ENC_SPIN", -1);   // -1: chosen here; 0 / another value: as given
+        if (us < 0) {
+            float hr = 0.0f;
+            int th = vka_thermal_cached(&hr);   // cached for a second (vka_perf.c)
+            float cap = vka_cpu_cap_ratio_cached(), die = vka_die_temp_cached();
+            // A phone at LIGHT, with headroom near 0.8, OEM CPU cap throttling, or silicon die >= 78 C is short of power, not latency: stop busy-spinning
+            int hot = th >= 1 || (hr == hr && hr >= 0.80f) || (cap > 0.0f && cap <= 0.85f) || die >= 78.0f;
+            us = hot ? 0 : 200;
+        }
+        atomic_store_explicit(&g_spin_ns, (uint64_t)(us < 0 ? 0 : us > 100000 ? 100000 : us) * 1000, memory_order_relaxed);
+    }   // live: from this submission
     { int tb = VKA_ENV("DM_VK_ENC_TAIL", 16384); atomic_store_explicit(&g_tail_every, tb <= 0 ? 0 : tb > (1 << 20) ? (1u << 20) : (uint32_t)tb, memory_order_relaxed); }   // live: from this submission
     g_er_batch = V.er_a740 ? VKA_ENV("DM_ER_ENC_BATCH", 0) : 0;
     atomic_store(&g_ecb, cb);

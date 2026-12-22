@@ -11,11 +11,14 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <sys/syscall.h>
+#include <unistd.h>
 #include "vka_fd_alias.h"
 #include "vka_remap_probe.h"
 #include "vka_tlsig.h"
 #include "vka_er_load.h"
 #include "vka_auto.h"
+#include "vka_qsched.h"   // (qs_gate_cpu_behind: the gates' CPU-wait rule)
 _Static_assert(VKA_DRV_QCOM == VK_DRIVER_ID_QUALCOMM_PROPRIETARY && VKA_DRV_TURNIP == VK_DRIVER_ID_MESA_TURNIP, "vka_auto.h driver IDs");
 
 // One "[auto] KEY=value because driver_id=N (name)" line for each automatic default by driver this device takes (vka_auto.h), once per run at device creation; a switch
@@ -625,7 +628,7 @@ int vka_queue_idle(void) {
     if (vka_hung()) return 0;
     uint64_t q = vka_fence_queued();
     VkSemaphoreWaitInfo wi = {VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO, .semaphoreCount = 1, .pSemaphores = &V.tl, .pValues = &q};
-    int cw = q ? vka_worker_cpu_wait(q) : 0;
+    int cw = q ? vka_worker_cpu_wait(q, vka_hang_ns(), __builtin_return_address(0)) : 0;
     VkResult r = q ? vk.vkWaitSemaphores(V.dev, &wi, vka_hang_ns()) : VK_SUCCESS;
     vka_worker_cpu_wait_end(cw);
     if (r) { VRED("queue idle: fence %llu not reached in %.1f s (%d): not waited for", (unsigned long long)q, vka_hang_ns() / 1e9, r); return 0; }
@@ -673,18 +676,27 @@ void vka_fence_cpu(uint64_t fence, void *ops, int n, void (*run)(void *, int)) {
     pthread_cond_broadcast(&g_fcv); pthread_mutex_unlock(&g_fmu);
 }
 uint64_t vka_done(void) { return __atomic_load_n(&g_done, __ATOMIC_ACQUIRE); }
-int vka_wait_done(uint64_t fence, uint64_t timeout_ns) {
-    if (vka_done() >= fence) return 1;
-    if (!timeout_ns) return 0;
-    int cw = vka_worker_cpu_wait(fence);   // a queue the replay parked at a GPU wait (vka_qsched.h), or a gate, holding this fence back goes on once the worker is stuck
+static int wait_done_for(uint64_t fence, uint64_t timeout_ns) {
     struct timespec dl; clock_gettime(CLOCK_REALTIME, &dl);
     uint64_t ns = (uint64_t)dl.tv_nsec + (timeout_ns > 3600000000000ull ? 3600000000000ull : timeout_ns);
     dl.tv_sec += (time_t)(ns / 1000000000ull); dl.tv_nsec = (long)(ns % 1000000000ull);
     pthread_mutex_lock(&g_fmu);
     while (g_done < fence) if (pthread_cond_timedwait(&g_fcv, &g_fmu, &dl)) break;
     int ok = g_done >= fence; pthread_mutex_unlock(&g_fmu);
+    return ok;
+}
+int vka_wait_done(uint64_t fence, uint64_t timeout_ns) {
+    if (vka_done() >= fence) return 1;
+    if (!timeout_ns) return 0;
+    int cw = vka_worker_cpu_wait(fence, timeout_ns, __builtin_return_address(0));   // a queue the replay parked at a GPU wait (vka_qsched.h), or a gate, holding this fence back goes on once the worker is stuck
+    int ok = wait_done_for(fence, timeout_ns);
     vka_worker_cpu_wait_end(cw);
     return ok;
+}
+// The same wait on a host thread that no game thread waits for (the give-back worker, vka_mem.c): not a CPU wait for the scheduler
+int vka_wait_done_host(uint64_t fence, uint64_t timeout_ns) {
+    if (vka_done() >= fence) return 1;
+    return timeout_ns ? wait_done_for(fence, timeout_ns) : 0;
 }
 void vka_after(uint64_t fence, void (*fn)(void *), void *arg) {
     pthread_mutex_lock(&g_fmu);
@@ -738,6 +750,7 @@ static void gate_open_locked(int why) {   // the oldest gate opens (why: 0 its w
     atomic_store(&g_gate_last_g, x->g); atomic_store(&g_gate_last_t, t); atomic_store(&g_gate_last_why, why);
     if (why == 0) g_gate_nw++; else if (why == 1) g_gate_nc++; else g_gate_nt++;
     if (why == 2) gate_ban_locked(x->w);   // (a CPU wait opens it for that frame only)
+    if (why == 1) { static int n; if (n++ < 6) vka_qtrace_ask_in(24); }   // the trace of the first few, with what the CPU and the queues did after it
     g_gate_out++;
     atomic_fetch_sub(&g_gate_pend, 1); pthread_cond_broadcast(&g_gidle);   // (after the signal: the driver has taken what the gate held back)
 }
@@ -748,9 +761,10 @@ static void gate_poll_locked(void) {
         // Its time runs only once the GPU has done the work before it: the CPU's signal may itself wait for that work (Ocarina of Time signals after its SyncWait
         // on the previous frame, which took 260-290 ms in heavy frames on Turnip v32: a clock from the gate's start banned its word there)
         if (!x->t_idle && vka_done() >= x->pre) x->t_idle = now_ns();
-        // A CPU thread blocks on a fence at or after the gated submission while the GPU has nothing before the gate: the GPU would wait for that thread (counted from
-        // when both hold, 2 ms, so a signal from another thread that is on its way still opens it first)
-        if (x->t_idle && vka_worker_cpu_blocked() >= x->fence) {
+        // A CPU thread blocks on a fence behind the gate (any above what was handed to the queue before it: qs_gate_cpu_behind, vka_qsched.h) while the GPU has
+        // nothing before the gate: the GPU would wait for that thread (counted from when both hold, 2 ms, so a signal from another thread that is on its way still
+        // opens it first)
+        if (x->t_idle && qs_gate_cpu_behind(vka_worker_cpu_blocked(), x->pre)) {
             if (!x->t_cpu) x->t_cpu = now_ns();
             else if (now_ns() - x->t_cpu >= 2000000) { gate_open_locked(1); continue; }
         } else x->t_cpu = 0;
@@ -760,7 +774,7 @@ static void gate_poll_locked(void) {
         if (x->park && x->t_idle && now_ns() - x->t_idle > x->park) {
             VRED("a GPU wait for the CPU (event %p: wants %s %u, holds %u; submission %llu) waited %.0f ms with the GPU idle (%.0f ms in all): opened, and its event parks the replay from now on",
                  (const void *)x->w, x->mode ? ">=" : "==", x->value, *x->w, (unsigned long long)x->fence, (now_ns() - x->t_idle) / 1e6, (now_ns() - x->t0) / 1e6);
-            gate_open_locked(2); continue;
+            gate_open_locked(2); vka_qtrace_ask(); continue;
         }
         break;
     }
@@ -841,7 +855,13 @@ out:
 }
 void vka_gate_poll(void) {
     if (g_gate_up <= 0) return;
-    pthread_mutex_lock(&g_gmu); if (g_gate_out < g_gate_in) { uint64_t f = vka_fp_host(NULL); gate_poll_locked(); vka_fp_back(f); } pthread_mutex_unlock(&g_gmu);
+    pthread_mutex_lock(&g_gmu);
+    if (g_gate_out < g_gate_in) {
+        uint64_t f = vka_fp_host(NULL), out0 = g_gate_out; uint32_t pend = (uint32_t)(g_gate_in - g_gate_out);
+        gate_poll_locked(); vka_fp_back(f);
+        if (vka_qtrace_on()) vka_qtrace(QT_CPU_SIGNAL, (uint64_t)syscall(SYS_gettid), 0, 0, pend, (uint32_t)(g_gate_out - out0), 0, 0, NULL);
+    }
+    pthread_mutex_unlock(&g_gmu);
 }
 void vka_gate_cpu_wait(uint64_t fence) {   // (the gate thread looks: gate_poll_locked)
     (void)fence; if (g_gate_up <= 0) return;
@@ -1037,12 +1057,12 @@ void vka_mem_grew(uint64_t bytes) {
 // Idle blocks (their value reached) larger than the standard 16 MiB, or beyond 64 MiB of idle blocks in all, are freed (under g_smu): at every miss and at every retire.
 // Kept, every block stayed for the process's life: Mario Kart World 1.8.0's boot uploads (levels of up to 144 MiB, each in a block of its size) left 1.4 GB of scratch
 // before its first frame, and the phone's low-memory killer stopped it
-static void sblk_trim(uint64_t done, uint64_t udone) {
+static void sblk_trim(uint64_t done, uint64_t udone, VkDeviceSize keep) {   // keep: the idle blocks of up to 16 MiB that stay, in bytes
     VkDeviceSize idle = 0;
     for (sblk **pp = &g_busy; *pp;) {
         sblk *b = *pp;
         int id = sblk_idle(b, done, udone);
-        if (id && (b->size > (16u << 20) || idle + b->size > (64u << 20))) {
+        if (id && (b->size > (16u << 20) || idle + b->size > keep)) {
             *pp = b->next; vk.vkUnmapMemory(V.dev, b->mem); vk.vkDestroyBuffer(V.dev, b->buf, NULL); vk.vkFreeMemory(V.dev, b->mem, NULL);
             atomic_fetch_sub(&g_scratch_bytes, b->size); atomic_fetch_sub(&g_scratch_n, 1); free(b);
         } else { if (id) idle += b->size; pp = &b->next; }
@@ -1059,7 +1079,7 @@ int vka_scratch(VkDeviceSize n, VkDeviceSize align, vka_span *out) {
         uint64_t done = vka_done(), udone = up_done(); sblk **best = NULL;
         for (sblk **pp = &g_busy; *pp; pp = &(*pp)->next) if ((*pp)->size >= n && sblk_idle(*pp, done, udone) && (!best || (*pp)->size < (*best)->size)) best = pp;
         b = NULL; if (best) { b = *best; *best = b->next; }
-        sblk_trim(done, udone);
+        sblk_trim(done, udone, 64u << 20);
         if (!b) b = sblk_new(n > (16u << 20) ? (n + 0xFFFF) & ~(VkDeviceSize)0xFFFF : 16u << 20);
         if (!b) { pthread_mutex_unlock(&g_smu); return 0; }
         b->used = 0; b->up = c; b->next = g_open[c]; g_open[c] = b; o = 0;
@@ -1072,7 +1092,7 @@ int vka_scratch(VkDeviceSize n, VkDeviceSize align, vka_span *out) {
 static void retire(int c, uint64_t value) {
     pthread_mutex_lock(&g_smu);
     while (g_open[c]) { sblk *b = g_open[c]; g_open[c] = b->next; b->fence = value; b->next = g_busy; g_busy = b; }
-    if (c) { g_ubytes = 0; sblk_trim(vka_done(), up_done()); }   // (the submission's blocks are trimmed at a miss only: a game that takes more than 16 MiB a frame would make and free them every frame)
+    if (c) { g_ubytes = 0; sblk_trim(vka_done(), up_done(), 64u << 20); }   // (the submission's blocks are trimmed at a miss only: a game that takes more than 16 MiB a frame would make and free them every frame)
     pthread_mutex_unlock(&g_smu);
 }
 void vka_scratch_retire(uint64_t fence) { retire(0, fence); }
@@ -1187,6 +1207,13 @@ void vka_up_throttle(void) {
     }
 }
 void vka_up_stats(uint64_t *batches, uint64_t *waits, double *wait_ms) { if (batches) *batches = g_n_ubatch; if (waits) *waits = g_n_uwait; if (wait_ms) *wait_ms = g_uwait_ns / 1e6; }
+// Android's onTrimMemory at RUNNING_LOW or worse (GameActivity): the staging blocks no pending work uses go back at once instead of at the next miss
+__attribute__((visibility("default"))) void nxhost_trim_memory(void) {
+    if (!vka_ok()) return;
+    pthread_mutex_lock(&g_smu);
+    sblk_trim(vka_done(), up_done(), 0);
+    pthread_mutex_unlock(&g_smu);
+}
 #endif
 
 #if defined(__ANDROID__)
@@ -1229,19 +1256,36 @@ void vka_floor_span(uint64_t frame, uint64_t ns) {           // the completion t
 }
 uint64_t vka_floor_span_of(uint64_t frame) { unsigned k = frame % FSPAN; return atomic_load(&g_fspan_f[k]) == frame ? atomic_load(&g_fspan[k]) : 0; }   // 0 = not in (vka_perf.c DM_VK_ADPF_SPAN)
 static int cmp_u64(const void *a, const void *b) { uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b; return x < y ? -1 : x > y; }
-static int floor_auto(int top, uint64_t f) {
+double mtl_gpu_ms(uint64_t f);   // vka_exec.c: the GPU time of a frame's submissions (0 or less while not in yet)
+static int floor_auto(int top, uint64_t f, double period_override_ms) {
     static int cur = -1; static uint64_t last_f, changed_f;
     if (cur < 0 || cur > top) cur = top;
     if (f == last_f) return cur;
     last_f = f;
     uint64_t v[30]; int n = 0;
-    for (uint64_t g = f > 3 ? f - 3 : 0; g > 0 && g + 34 > f && n < 30; g--) { unsigned k = g % FSPAN; if (atomic_load(&g_fspan_f[k]) == g && atomic_load(&g_fspan[k])) v[n++] = atomic_load(&g_fspan[k]); }
+    double gv[30]; int ng = 0;
+    for (uint64_t g = f > 3 ? f - 3 : 0; g > 0 && g + 34 > f && n < 30; g--) {
+        unsigned k = g % FSPAN;
+        if (atomic_load(&g_fspan_f[k]) == g && atomic_load(&g_fspan[k])) v[n++] = atomic_load(&g_fspan[k]);
+        if (ng < 30) { double gm = mtl_gpu_ms(g); if (gm > 0.0) gv[ng++] = gm; }
+    }
     if (n < 20) return cur;
     qsort(v, n, sizeof *v, cmp_u64);
-    double p90 = v[n * 9 / 10] / 1e6, per = vka_floor_period_ns() / 1e6;
+    double span_p90 = v[n * 9 / 10] / 1e6;
+    double per = period_override_ms > 0.0 ? period_override_ms : vka_floor_period_ns() / 1e6;
+    double hi = VKA_ENVF("DM_VK_GPU_FLOOR_HI", 2.0), lo = VKA_ENVF("DM_VK_GPU_FLOOR_LO", 5.0);   // ms below the period: raise above per - hi, lower below per - lo
+    // A span above per - hi is not the GPU's doing when the level's own GPU time is far below it: the span then waits on the game's submission or on the presenter,
+    // and raising the floor only heats the phone. Take the GPU time as the p90 the controller aims at when the two are that far apart
+    double p90 = span_p90;
+    if (ng >= 15) {
+        for (int i = 0; i < ng - 1; i++)
+            for (int j = i + 1; j < ng; j++)
+                if (gv[j] < gv[i]) { double t = gv[i]; gv[i] = gv[j]; gv[j] = t; }
+        double gpu_p90 = gv[ng * 9 / 10];
+        if (span_p90 > per - hi && gpu_p90 < per * 0.72 && (span_p90 - gpu_p90) > per * 0.45) p90 = gpu_p90;
+    }
     int was = cur;
     g_p90_sum += p90; g_p90_n++;
-    double hi = VKA_ENVF("DM_VK_GPU_FLOOR_HI", 2.0), lo = VKA_ENVF("DM_VK_GPU_FLOOR_LO", 5.0);   // ms below the period: raise above per - hi, lower below per - lo
     // A step down that has to be taken back within 60 frames is not tried again for a while (300 frames, doubling up to 4,800 each time it fails again): on the Adreno
     // 840 a floor of 75 instead of 100 added 5-15 ms to the level's span at once, and the controller went up and down every few frames
     static uint64_t hold_until, backoff = 300, lowered_f;
@@ -1250,7 +1294,7 @@ static int floor_auto(int top, uint64_t f) {
     else if (p90 < per - lo && f - changed_f >= 60 && f >= hold_until) { cur = cur - 25 < 0 ? 0 : cur - 25; lowered_f = f; }
     if (cur > was && lowered_f && f - lowered_f < 60) { hold_until = f + backoff; backoff = backoff * 2 > 4800 ? 4800 : backoff * 2; lowered_f = 0; }
     if (lowered_f && f - lowered_f > 600) { backoff = 300; lowered_f = 0; }   // a step down that held
-    if (cur != was) { changed_f = f; if (VKA_ENV("DM_VK_GPU_FLOOR_LOG", 0)) VLOG("GPU clock floor %d -> %d %%: frame %llu, span p90 %.1f ms of %.1f", was, cur, (unsigned long long)f, p90, per); }
+    if (cur != was) { changed_f = f; if (VKA_ENV("DM_VK_GPU_FLOOR_LOG", 0)) VLOG("GPU clock floor %d -> %d %%: frame %llu, span p90 %.1f ms (eff %.1f) of %.1f", was, cur, (unsigned long long)f, span_p90, p90, per); }
     g_floor_frames[cur / 25 < 5 ? cur / 25 : 4]++;
     return cur;
 }
@@ -1448,8 +1492,18 @@ static void floor_set_(int s, int tail, int again) {   // again: send it even if
 // every such submission handed over has completed. A submission is counted when its span op is posted (vka_floor_tail_add) and the count is given back by that op on
 // completion, so the two always pair: before 2026-11-03 every completed submission with draws took one off, also those committed before a live switch to mode 2 or whose
 // end failed, and the floor could drop with a counted submission still on the GPU
-static int floor_mode(void) { return V.perf_hint || g_kg_n ? VKA_ENV("DM_VK_GPU_FLOOR_AUTO", 0) : -1; }
-static int floor_top(void) { int s = VKA_ENV("DM_VK_GPU_FLOOR", 100); return s < 0 ? 0 : s > 100 ? 100 : s; }
+// nxhost_gpu_floor_set (the launcher): a mode and a top step that replace DM_VK_GPU_FLOOR_AUTO and DM_VK_GPU_FLOOR while set (-1: the switches decide)
+static _Atomic int g_floor_mode_ovr = -1, g_floor_top_ovr = -1;
+static int floor_mode(void) {
+    if (!V.perf_hint && !g_kg_n) return -1;
+    int ov = atomic_load_explicit(&g_floor_mode_ovr, memory_order_relaxed);
+    return ov >= 0 ? ov : VKA_ENV("DM_VK_GPU_FLOOR_AUTO", 0);
+}
+static int floor_top(void) {
+    int ov = atomic_load_explicit(&g_floor_top_ovr, memory_order_relaxed);
+    int s = ov >= 0 ? ov : VKA_ENV("DM_VK_GPU_FLOOR", 100);
+    return s < 0 ? 0 : s > 100 ? 100 : s;
+}
 // The floor without VK_QCOM_queue_perf_hint and without the KGSL constraint above (a driver that is not on KGSL, or DM_VK_GPU_FLOOR_KGSL=0): the ADPF session (vka_perf.c) reports each frame's span (recording start to the GPU end of
 // its last submission) with its GPU time against the shortest period, so the system raises the clocks the frame's work runs on when the frame takes longer than the period
 // the game could run at. Before 2026-11-05 there was no floor at all there: on Turnip DKB stayed at 20 fps with 33-36 ms of GPU time a frame, as the system driver did with
@@ -1490,15 +1544,74 @@ static int er_load_floor(int top, uint64_t f) {
     }
     return state.idle || state.hot || warm ? 0 : top;
 }
+// mtl_drain (the game paused or in the background): the floor goes back to the governor, so an idle game does not hold the GPU at its top clock. The next frame's
+// vka_gpu_floor sets it again
+void vka_gpu_floor_release(void) {
+    if ((V.perf_hint || g_kg_n) && vka_ok()) floor_set_(0, 0, 1);
+}
+__attribute__((visibility("default"))) void nxhost_gpu_floor_set(int mode, int floor_pct) {   // mode -1 / floor_pct -1: back to the switches
+    int m = mode < 0 ? -1 : mode > 2 ? 2 : mode;
+    int p = floor_pct < 0 ? -1 : floor_pct > 100 ? 100 : floor_pct;
+    atomic_store_explicit(&g_floor_mode_ovr, m, memory_order_relaxed);
+    atomic_store_explicit(&g_floor_top_ovr, p, memory_order_relaxed);
+    if ((!V.perf_hint && !g_kg_n) || !vka_ok()) return;
+    int cur_mode = floor_mode(), cur_top = floor_top();
+    if (cur_mode == 0) floor_set_(cur_top, 0, 1);
+    else if (cur_mode == 2) floor_set_(cur_top, 1, 1);
+}
 void vka_gpu_floor(void) {
     int mode = floor_mode(); if (mode < 0 || mode == 2) return;
-    int s = VKA_ENV("DM_VK_GPU_FLOOR", 100); if (s < 0) s = 0; if (s > 100) s = 100;
+    int s = floor_top();
     uint64_t vka_frame(void);
     uint64_t f = vka_frame();
-    if (mode == 1) s = floor_auto(s, f);
-    else if (mode == 0 && s && !V.perf_hint && g_kg_n && V.driver_id == VK_DRIVER_ID_MESA_TURNIP &&
-             !strcmp(DM_GAME_ID, "0400F5802371E000") && VKA_ENV("DM_ER_LOAD_FLOOR", V.er_a740))
-        s = er_load_floor(s, f);
+    float hr = 0.0f;
+    int th = vka_thermal_cached(&hr);   // cached for a second (vka_perf.c), so this per-frame call does not reach the thermal service
+    float cap = vka_cpu_cap_ratio_cached();   // OEM thermal CPU capping (e.g. OxygenOS clamping mid cores while reporting thermal=0)
+    float die = vka_die_temp_cached();        // peak CPU/GPU die temp in C (0.0 if unreadable)
+    static int was_trelief, was_hard;
+    // Proactive silicon thermal guard:
+    //  - die >= 88 C (off below 82 C) or severe CPU cap <= 0.55: release KGSL floor completely (0%) so GMU DCVS cools before hitting the 104 C emergency cliff.
+    //  - die >= 80 C (off below 74 C) or CPU cap <= 0.78 or Android thermal >= LIGHT: cap KGSL floor at 50% (die/severe) or 75% and aim floor_auto at the capped frame period (e.g. 33.3 ms at 30 FPS).
+    int hard_hot = VKA_ENV("DM_VK_GPU_FLOOR_THERMAL", 1) && s > 0 &&
+                   ((die > 0.0f && (was_hard ? die >= 82.0f : die >= 88.0f)) || (cap > 0.0f && (was_hard ? cap < 0.65f : cap <= 0.55f)));
+    int cpu_hot = cap > 0.0f && (was_trelief ? (cap < 0.86f) : (cap <= 0.78f));
+    int die_hot = die > 0.0f && (was_trelief ? (die >= 74.0f) : (die >= 80.0f));
+    int trelief = VKA_ENV("DM_VK_GPU_FLOOR_THERMAL", 1) && s > 0 &&
+                  (hard_hot || die_hot || cpu_hot ||
+                   (was_trelief ? (th >= 1 || (hr == hr && hr >= 0.72f))
+                                : (th >= 1 || (hr == hr && hr >= 0.80f))));
+    if (hard_hot) {
+        if (!was_hard) {
+            was_hard = 1; was_trelief = 1;
+            VLOG("GPU clock floor: die thermal release -> 0%% (die=%.1f C cpu_cap=%.2f thermal=%d headroom=%.2f)", (double)die, (double)cap, th, (double)hr);
+        }
+        s = 0;
+    } else if (trelief) {
+        if (was_hard) was_hard = 0;
+        double emp = VKA_ENVF("DM_VK_GPU_FLOOR_PERIOD", 0.0);
+        int64_t cur_ns = vka_period_cur_ns_get();
+        int64_t fper_ns = vka_floor_period_ns();
+        if (cur_ns < fper_ns) cur_ns = fper_ns;   // never aim shorter than the user's FPS cap (e.g. 33.3 ms at DM_FPS_LIMIT=30)
+        double cur_per_ms = (emp >= 4.0 && emp <= 200.0) ? emp
+                          : (cur_ns >= 4000000 && cur_ns <= 200000000) ? cur_ns / 1e6
+                          : fper_ns / 1e6;
+        int cap_lim = (die >= 80.0f || (cap > 0.0f && cap <= 0.65f)) ? 50 : 75;
+        int tcap = s > cap_lim ? cap_lim : s;
+        if (!was_trelief) {
+            was_trelief = 1;
+            VLOG("GPU clock floor: thermal relief on (die=%.1f C thermal=%d headroom=%.2f cpu_cap=%.2f cap=%d%% period=%.1f ms)", (double)die, th, (double)hr, (double)cap, tcap, cur_per_ms);
+        }
+        s = floor_auto(tcap, f, cur_per_ms);
+    } else {
+        if (was_trelief || was_hard) {
+            was_trelief = 0; was_hard = 0;
+            VLOG("GPU clock floor: thermal relief off (die=%.1f C thermal=%d headroom=%.2f cpu_cap=%.2f)", (double)die, th, (double)hr, (double)cap);
+        }
+        if (mode == 1) s = floor_auto(s, f, 0.0);
+        else if (mode == 0 && s && !V.perf_hint && g_kg_n && V.driver_id == VK_DRIVER_ID_MESA_TURNIP &&
+                 !strcmp(DM_GAME_ID, "0400F5802371E000") && VKA_ENV("DM_ER_LOAD_FLOOR", V.er_a740))
+            s = er_load_floor(s, f);
+    }
     static uint64_t sent_f;   // the KGSL rule again every 30 frames (it is lost when the GMU registers the context again)
     int again = !V.perf_hint && (f >= sent_f + 30 || f < sent_f);
     if (again) sent_f = f;

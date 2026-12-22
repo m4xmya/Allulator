@@ -119,11 +119,15 @@ void vka_perf_thread(int nice) {
 static int span_pct(void) { int vka_floor_on(void), vka_floor_adpf(void); return vkpace_span_pct(VKA_ENV("DM_VK_ADPF_SPAN", -1), VKA_ENV("DM_VK_ADPF_SPAN_ANY", 0), vka_floor_on(), vka_floor_adpf()); }
 static int64_t span_target(double period_s, int pct) { (void)period_s; int64_t vka_floor_period_ns(void); return vka_floor_period_ns() * pct / 100; }
 uint64_t vka_floor_span_of(uint64_t f); uint64_t vka_frame_start_ns(uint64_t f); uint64_t now_ns(void);
+static _Atomic int64_t g_period_cur_ns;   // the period the game presents at now: the thermal relief aims the GPU floor at it (vka_dev.c vka_gpu_floor)
+int64_t vka_period_cur_ns_get(void) { return atomic_load_explicit(&g_period_cur_ns, memory_order_relaxed); }
 static void pace_tick(double period_s);
 void vka_perf_frame(double period_s) {
     pace_tick(period_s);
     if (period_s > 0.004 && period_s < 0.2) {   // the shortest period the game asked for (vka_dev.c vka_floor_period_ns)
-        extern _Atomic int64_t vka_period_min_ns; int64_t p = (int64_t)(period_s * 1e9), m = atomic_load_explicit(&vka_period_min_ns, memory_order_relaxed);
+        int64_t p = (int64_t)(period_s * 1e9);
+        atomic_store_explicit(&g_period_cur_ns, p, memory_order_relaxed);
+        extern _Atomic int64_t vka_period_min_ns; int64_t m = atomic_load_explicit(&vka_period_min_ns, memory_order_relaxed);
         if (!m || p < m) atomic_store_explicit(&vka_period_min_ns, p, memory_order_relaxed);
     }
     if (!avail()) return;
@@ -146,22 +150,43 @@ void vka_perf_frame(double period_s) {
             break;
         }
     }
-    int64_t tgt = pct ? span_target(period_s, pct) : period_s > 0.004 && period_s < 0.2 ? (int64_t)(period_s * 1e9) : 16666667;
-    if (!pct) { int dm_fps_cap_get(void); int cap = dm_fps_cap_get(); if (cap > 0) { int64_t c = 1000000000ll / cap; if (tgt < c) tgt = c; } }
+    int64_t base_tgt = pct ? span_target(period_s, pct) : period_s > 0.004 && period_s < 0.2 ? (int64_t)(period_s * 1e9) : 16666667;
+    if (!pct) { int dm_fps_cap_get(void); int cap = dm_fps_cap_get(); if (cap > 0) { int64_t c = 1000000000ll / cap; if (base_tgt < c) base_tgt = c; } }
+    // With frame generation on, the graphics pipeline presents multiple buffers per game frame (out_period < game period). Clamp the ADPF target to the presented
+    // output period and scale the per-game-frame durations proportionally so the reported utilisation ratio stays unchanged
+    int64_t vka_present_fg_period_ns(void);
+    int64_t fg_ns = vka_present_fg_period_ns(), tgt = fg_ns >= 4000000 && fg_ns < base_tgt ? fg_ns : base_tgt;
+    double fg_scale = tgt < base_tgt && base_tgt > 0 ? (double)tgt / (double)base_tgt : 1.0;
+    static int fg_clamp_logged;
+    if (fg_scale < 1.0 && !fg_clamp_logged++) VLOG("ADPF target %.2f ms: frame generation presents at %.2f ms a frame, the game's period is %.2f ms", tgt / 1e6, fg_ns / 1e6, base_tgt / 1e6);
     pthread_mutex_lock(&g_mu);
     session_update();
     if (g_s && tgt != g_target) { g_target = tgt; H.target(g_s, tgt); VLOG("ADPF target %.2f ms", tgt / 1e6); }
     if (g_s && pct) {
         if (gpu > 0 && s_total > 0 && s_start > 0) {
+            int64_t rt = fg_scale < 1.0 ? (int64_t)(s_total * fg_scale) : s_total;
+            int64_t rc = work > 0 ? (fg_scale < 1.0 ? (int64_t)(work * fg_scale) : work) : 0;
+            int64_t rg = fg_scale < 1.0 ? (int64_t)(gpu * fg_scale) : gpu;
+            if (rt < 1) rt = 1;
+            if (rg < 1) rg = 1;
             static void *wd; if (!wd) wd = H.wd_create();
-            if (wd) { H.wd_start(wd, s_start); H.wd_total(wd, s_total); H.wd_cpu(wd, work > 0 ? work : 0); H.wd_gpu(wd, gpu);
-                      int r = H.report2(g_s, wd); static int nl; if (r && nl++ < 3) VRED("ADPF report of the frame's span: %d", r); else if (!r && !nl++) VLOG("ADPF: frames report their span (%.2f ms, GPU %.2f ms) against %.2f ms (DM_VK_ADPF_SPAN=%d)", s_total / 1e6, gpu / 1e6, tgt / 1e6, pct); }
+            if (wd) { H.wd_start(wd, s_start); H.wd_total(wd, rt); H.wd_cpu(wd, rc); H.wd_gpu(wd, rg);
+                      int r = H.report2(g_s, wd); static int nl; if (r && nl++ < 3) VRED("ADPF report of the frame's span: %d", r); else if (!r && !nl++) VLOG("ADPF: frames report their span (%.2f ms, GPU %.2f ms) against %.2f ms (DM_VK_ADPF_SPAN=%d)", rt / 1e6, rg / 1e6, tgt / 1e6, pct); }
         }
     } else if (g_s && gpu > 0 && w0 && w > w0) {
+        int64_t rt = fg_scale < 1.0 ? (int64_t)((w - w0) * fg_scale) : (w - w0);
+        int64_t rc = work > 0 ? (fg_scale < 1.0 ? (int64_t)(work * fg_scale) : work) : 0;
+        int64_t rg = fg_scale < 1.0 ? (int64_t)(gpu * fg_scale) : gpu;
+        if (rt < 1) rt = 1;
+        if (rg < 1) rg = 1;
+        int64_t rs = fg_scale < 1.0 ? w - rt : w0;
         static void *wd; if (!wd) wd = H.wd_create();
-        if (wd) { H.wd_start(wd, w0); H.wd_total(wd, w - w0); H.wd_cpu(wd, work > 0 ? work : 0); H.wd_gpu(wd, gpu);
-                  int r = H.report2(g_s, wd); static int nl; if (r && nl++ < 3) VRED("ADPF report with GPU time: %d", r); else if (!r && !nl++) VLOG("ADPF: frames report their GPU time (%.2f ms)", gpu / 1e6); }
-    } else if (g_s && work > 0) H.report(g_s, work);
+        if (wd) { H.wd_start(wd, rs); H.wd_total(wd, rt); H.wd_cpu(wd, rc); H.wd_gpu(wd, rg);
+                  int r = H.report2(g_s, wd); static int nl; if (r && nl++ < 3) VRED("ADPF report with GPU time: %d", r); else if (!r && !nl++) VLOG("ADPF: frames report their GPU time (%.2f ms)", rg / 1e6); }
+    } else if (g_s && work > 0) {
+        int64_t rc = fg_scale < 1.0 ? (int64_t)(work * fg_scale) : work;
+        if (rc > 0) H.report(g_s, rc);
+    }
     pthread_mutex_unlock(&g_mu);
 }
 // ---------- The pace line (vka_pace.h) ----------
@@ -197,6 +222,114 @@ int vka_thermal(float *headroom) {
     pthread_once(&once, thermal_init);
     if (headroom) *headroom = thermal_mgr && thermal_headroom ? thermal_headroom(thermal_mgr, 0) : __builtin_nanf("");
     return thermal_mgr && thermal_status ? thermal_status(thermal_mgr) : -1;
+}
+static float read_cpu_cap_ratio(void) {   // minimum scaling_max_freq / cpuinfo_max_freq across cpufreq policies (0.0 if unreadable); catches OEM thermal CPU capping when AThermal still reports 0
+    static unsigned long info_max[16];
+    static int info_init;
+    if (!info_init) {
+        for (int k = 0; k < 16; k++) {
+            char p[96]; FILE *f; unsigned long v = 0;
+            snprintf(p, sizeof p, "/sys/devices/system/cpu/cpufreq/policy%d/cpuinfo_max_freq", k);
+            if ((f = fopen(p, "re"))) { if (fscanf(f, "%lu", &v) == 1) info_max[k] = v; fclose(f); }
+        }
+        info_init = 1;
+    }
+    float best = 2.0f;
+    for (int k = 0; k < 16; k++) {
+        if (!info_max[k]) continue;
+        char p[96]; FILE *f; unsigned long cur_max = 0;
+        snprintf(p, sizeof p, "/sys/devices/system/cpu/cpufreq/policy%d/scaling_max_freq", k);
+        if (!(f = fopen(p, "re"))) continue;
+        int ok = fscanf(f, "%lu", &cur_max) == 1; fclose(f);
+        if (!ok || !cur_max) continue;
+        float r = (float)cur_max / (float)info_max[k];
+        if (r < best) best = r;
+    }
+    return best <= 1.5f ? best : 0.0f;
+}
+#include <dirent.h>
+static float read_die_temp_c(void) {   // peak CPU/GPU die temp in C from /sys/class/thermal (0.0 if unreadable); avoids hitting Qualcomm's 95-105 C hard thermal cliff when OEM AThermal reports 0
+    enum { MAX_TZ = 48 };
+    static int tz_ids[MAX_TZ], n_tz, tz_init;
+    if (!tz_init) {
+        DIR *d = opendir("/sys/class/thermal");
+        if (d) {
+            struct dirent *de;
+            while ((de = readdir(d)) && n_tz < MAX_TZ) {
+                if (strncmp(de->d_name, "thermal_zone", 12)) continue;
+                int id = atoi(de->d_name + 12);
+                char p[96], ty[64] = "";
+                snprintf(p, sizeof p, "/sys/class/thermal/thermal_zone%d/type", id);
+                FILE *f = fopen(p, "re"); if (!f) continue;
+                int ok = fscanf(f, "%63s", ty) == 1; fclose(f);
+                if (!ok) continue;
+                if (strstr(ty, "trip") || strstr(ty, "hyst") || strstr(ty, "step") || strstr(ty, "limits")) continue;
+                if (!strncmp(ty, "gpuss", 5) || !strncmp(ty, "gpu-", 4) || !strcmp(ty, "gpu") ||
+                    !strncmp(ty, "cpu-", 4) || !strncmp(ty, "cpuss", 5))
+                    tz_ids[n_tz++] = id;
+            }
+            closedir(d);
+        }
+        tz_init = 1;
+    }
+    float best = 0.0f;
+    for (int i = 0; i < n_tz; i++) {
+        char p[96]; long raw = 0;
+        snprintf(p, sizeof p, "/sys/class/thermal/thermal_zone%d/temp", tz_ids[i]);
+        FILE *f = fopen(p, "re"); if (!f) continue;
+        int ok = fscanf(f, "%ld", &raw) == 1; fclose(f);
+        if (!ok || raw <= 0) continue;
+        float c = raw > 200 ? (float)raw / 1000.0f : (float)raw;
+        if (c >= 5.0f && c <= 135.0f && c > best) best = c;
+    }
+    return best;
+}
+static _Atomic uint32_t g_cpu_cap_bits, g_die_temp_bits;   // float bits updated at 1 Hz in vka_thermal_cached
+float vka_cpu_cap_ratio_cached(void) {
+    uint32_t bits = atomic_load_explicit(&g_cpu_cap_bits, memory_order_relaxed);
+    float r = 0.0f; memcpy(&r, &bits, sizeof r);
+    return r;
+}
+float vka_die_temp_cached(void) {
+    uint32_t bits = atomic_load_explicit(&g_die_temp_bits, memory_order_relaxed);
+    float r = 0.0f; memcpy(&r, &bits, sizeof r);
+    return r;
+}
+int vka_thermal_cached(float *headroom_out) {   // the thermal status (-1: not available) and headroom (NaN if none), read at most once a second
+    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+    static _Atomic uint64_t last_ns;
+    static _Atomic int cached_st = -1;
+    static _Atomic uint32_t cached_hr_bits = 0x7fc00000u;   // NaN
+    uint64_t now = now_ns();
+    uint64_t prev = atomic_load_explicit(&last_ns, memory_order_acquire);
+    if (!prev || now - prev >= 1000000000ull) {
+        if (pthread_mutex_trylock(&mu) == 0) {
+            prev = atomic_load_explicit(&last_ns, memory_order_relaxed);
+            if (!prev || now - prev >= 1000000000ull) {
+                float hval = __builtin_nanf("");
+                int s = vka_thermal(&hval);
+                uint32_t bits = 0;
+                memcpy(&bits, &hval, sizeof bits);
+                float cap = read_cpu_cap_ratio();
+                uint32_t cbits = 0;
+                memcpy(&cbits, &cap, sizeof cbits);
+                float die = read_die_temp_c();
+                uint32_t dbits = 0;
+                memcpy(&dbits, &die, sizeof dbits);
+                atomic_store_explicit(&g_cpu_cap_bits, cbits, memory_order_relaxed);
+                atomic_store_explicit(&g_die_temp_bits, dbits, memory_order_relaxed);
+                atomic_store_explicit(&cached_st, s, memory_order_relaxed);
+                atomic_store_explicit(&cached_hr_bits, bits, memory_order_relaxed);
+                atomic_store_explicit(&last_ns, now ? now : 1ull, memory_order_release);
+            }
+            pthread_mutex_unlock(&mu);
+        }
+    }
+    if (headroom_out) {
+        uint32_t bits = atomic_load_explicit(&cached_hr_bits, memory_order_relaxed);
+        memcpy(headroom_out, &bits, sizeof bits);
+    }
+    return atomic_load_explicit(&cached_st, memory_order_relaxed);
 }
 static void pace_cpu(char *b, size_t n) {   // "now/cap" MHz of each cpufreq policy
     size_t o = 0; b[0] = 0;
@@ -298,6 +431,13 @@ void dm_perf_time_constraint(uint64_t period_ns, uint64_t comp_ns) {
     if (!avail()) return;
     int dm_fps_cap_get(void); int cap = dm_fps_cap_get();
     if (cap > 0) { uint64_t c = (uint64_t)(1000000000ll / cap); if (period_ns < c) period_ns = c; }
+    int64_t vka_present_fg_period_ns(void);
+    int64_t fg_ns = vka_present_fg_period_ns();
+    if (fg_ns >= 4000000 && (uint64_t)fg_ns < period_ns) {
+        static int logged;
+        if (!logged++) VLOG("ADPF target %.2f ms: the time constraint asks %.2f ms, frame generation presents at %.2f ms a frame", fg_ns / 1e6, period_ns / 1e6, fg_ns / 1e6);
+        period_ns = (uint64_t)fg_ns;
+    }
     pthread_mutex_lock(&g_mu);
     if (!(H.report2 && span_pct()) && period_ns >= 4000000 && period_ns <= 200000000 && (int64_t)period_ns != g_target) { g_target = (int64_t)period_ns; if (g_s) H.target(g_s, g_target); }   // (with DM_VK_ADPF_SPAN vka_perf_frame sets it)
     pthread_mutex_unlock(&g_mu);

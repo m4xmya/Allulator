@@ -38,3 +38,7 @@ __attribute__((visibility("default"))) int nxhost_overlay_state(void);
 // (DM_VK_DRIVER, read at the first call in the process: set it before). Its own instance, no device; callable before nxhost_main. 0 = facts written, 1 = an "error=" line
 // says why the facts stop there, -1 = no buffer
 __attribute__((visibility("default"))) int nxhost_vk_readiness(char *buf, int n);
+// Releases idle Vulkan scratch memory blocks immediately when Android signals memory pressure (onTrimMemory)
+__attribute__((visibility("default"))) void nxhost_trim_memory(void);
+// Adreno GPU clock floor profile (VK_QCOM_queue_perf_hint or KGSL, vka_dev.c): mode -1 = follow env, 0 = fixed floor_pct (0..100), 1 = adaptive p90, 2 = tail-only boost
+__attribute__((visibility("default"))) void nxhost_gpu_floor_set(int mode, int floor_pct);

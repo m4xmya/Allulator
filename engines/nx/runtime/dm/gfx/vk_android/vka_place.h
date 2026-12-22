@@ -42,4 +42,15 @@ static inline int vkp_join(const void *segs, size_t stride, int n, uint64_t a, u
 #undef VKP_LO
 #undef VKP_HI
 }
+// How the contiguous joins run at a submission (vka_mem.c vka_mem_join_due). maps, max: the process's memory maps at the last count and vm.max_map_count; pct: the share
+// the joins start at (DM_VK_COALESCE_PCT; <= 0 = always); budget_ms: DM_VK_COALESCE_MS (<= 0 = not paced). VKP_CO_NONE: no pressure, no joins. VKP_CO_PACED: at one
+// submission a frame, until budget_ms is spent. VKP_CO_ALL: up to 32 at each submission (the gate is off, there is no budget, or the share is VKP_CO_URGENT_PCT or
+// more, where the maps matter more than a long frame)
+enum { VKP_CO_NONE, VKP_CO_PACED, VKP_CO_ALL, VKP_CO_URGENT_PCT = 60 };
+static inline int vkp_coalesce_mode(int maps, int max, int pct, int budget_ms) {
+    if (pct <= 0) return VKP_CO_ALL;
+    if (maps <= 0 || max <= 0 || (int64_t)maps * 100 < (int64_t)max * pct) return VKP_CO_NONE;
+    if (budget_ms <= 0 || (int64_t)maps * 100 >= (int64_t)max * (pct > VKP_CO_URGENT_PCT ? pct : VKP_CO_URGENT_PCT)) return VKP_CO_ALL;
+    return VKP_CO_PACED;
+}
 #endif

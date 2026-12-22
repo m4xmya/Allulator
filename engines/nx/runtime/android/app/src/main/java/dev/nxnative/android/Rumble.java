@@ -1,6 +1,7 @@
 package dev.nxnative.android;
 
 import android.content.Context;
+import android.os.CombinedVibration;
 import android.os.VibrationAttributes;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
@@ -34,6 +35,7 @@ final class Rumble {
     /** Per vibrator (players can share the phone's): the value now, the peak since the last tick, the level sent (0..1, under this) */
     private static final class Env { float now, peak, out; int amp; }
     private final Map<Vibrator, Env> env = new IdentityHashMap<>();
+    private final Map<Vibrator, VibratorManager> multiMotor = new IdentityHashMap<>();   // under this: a controller with two motors or more, all of them driven
     private ScheduledExecutorService ticker;
     private volatile boolean muted;   // the in-game panel's Rumble off (mute): the game's changes are dropped until it is on again
 
@@ -59,7 +61,10 @@ final class Rumble {
         VibratorManager vm = d.getVibratorManager();
         int[] ids = vm.getVibratorIds();
         Vibrator v = ids.length > 0 ? vm.getDefaultVibrator() : phone;
-        if (set(p, v)) Native.note("rumble: player " + (p + 1) + " (" + d.getName() + ") on " + (v == null ? "no vibrator" : ids.length > 0 ? "the controller's vibrator" : "the phone's vibrator"));
+        synchronized (this) {
+            if (ids.length > 1 && v != null) multiMotor.put(v, vm);
+        }
+        if (set(p, v)) Native.note("rumble: player " + (p + 1) + " (" + d.getName() + ") on " + (v == null ? "no vibrator" : ids.length > 1 ? "the controller's " + ids.length + " vibrators" : ids.length > 0 ? "the controller's vibrator" : "the phone's vibrator"));
     }
 
     /** The host moved controllers to other players (GameActivity.padPlayers, Native.deviceFirst): every route is made again from the devices' players now */
@@ -111,11 +116,20 @@ final class Rumble {
             }
         }
         for (Map.Entry<Vibrator, Integer> m : send.entrySet()) {
-            if (m.getValue() == 0) m.getKey().cancel();
-            // One long step that repeats: held until the next change replaces it or cancel() stops it
-            else {
+            Vibrator v = m.getKey();
+            VibratorManager vm;
+            synchronized (this) { vm = multiMotor.get(v); }
+            if (m.getValue() == 0) {
+                if (vm != null) vm.cancel(); else v.cancel();
+            } else {
+                // One long step that repeats: held until the next change replaces it or cancel() stops it
                 VibrationEffect fx = VibrationEffect.createWaveform(new long[] {10_000}, new int[] {m.getValue()}, 0);
-                if (android.os.Build.VERSION.SDK_INT >= 33 && attrs != null) m.getKey().vibrate(fx, attrs); else m.getKey().vibrate(fx);   // Android 12: the vibrator's default usage
+                if (vm != null) {
+                    CombinedVibration cv = CombinedVibration.createParallel(fx);
+                    if (android.os.Build.VERSION.SDK_INT >= 33 && attrs != null) vm.vibrate(cv, attrs); else vm.vibrate(cv);
+                } else {
+                    if (android.os.Build.VERSION.SDK_INT >= 33 && attrs != null) v.vibrate(fx, attrs); else v.vibrate(fx);
+                }
             }
         }
     }
@@ -126,7 +140,13 @@ final class Rumble {
     /** The screen goes away or the game is suspended: every vibrator stops (the host sends the next change when the game rumbles again) */
     void stopAll() {
         Vibrator[] all;
-        synchronized (this) { all = byPlayer.values().toArray(new Vibrator[0]); for (Env e : env.values()) { e.now = e.peak = e.out = 0; e.amp = 0; } }
+        VibratorManager[] vms;
+        synchronized (this) {
+            all = byPlayer.values().toArray(new Vibrator[0]);
+            vms = multiMotor.values().toArray(new VibratorManager[0]);
+            for (Env e : env.values()) { e.now = e.peak = e.out = 0; e.amp = 0; }
+        }
+        for (VibratorManager vm : vms) if (vm != null) vm.cancel();
         for (Vibrator v : all) if (v != null) v.cancel();
     }
 }

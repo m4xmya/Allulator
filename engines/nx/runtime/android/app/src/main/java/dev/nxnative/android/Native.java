@@ -183,4 +183,8 @@ final class Native {
     static native int ndsrStatus();
     /** The skipped-work warning (vka_exec.c nxhost_skip_status): "<percent> <causes>" once the replay skipped a large share of the game's draws for causes of the GPU driver or for shaders missing from the pack, "" before or when it is off; SkipNotice reads it */
     static native String skipStatus();
+    /** Releases idle Vulkan scratch memory blocks immediately when Android signals memory pressure (onTrimMemory) */
+    static native void trimMemory();
+    /** Sets Adreno GPU clock floor profile live (mode: -1 env, 0 fixed, 1 adaptive p90, 2 tail-only; floorPct: 0..100) */
+    static native void gpuFloorSet(int mode, int floorPct);
 }

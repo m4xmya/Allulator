@@ -80,7 +80,7 @@ static uint64_t t_done(void *c) { (void)c; return g_done; }
 static uint64_t t_now(void *c) { (void)c; return g_now; }
 static void t_timeout(void *c, const qs_sub *s) { (void)c; (void)s; g_timeouts++; }
 static void reset(void) {
-    qs_ev_free(&sc); memset(&sc, 0, sizeof sc);
+    qs_ev_free(&sc); qs_sw_free(&sc); memset(&sc, 0, sizeof sc);
     sc.run = t_run; sc.done = t_done; sc.now = t_now; sc.timeout = t_timeout; sc.park_ns = 200000000;
     g_done = g_now = g_want = 0; g_norder = g_ncommit = g_neffects = g_npend = g_timeouts = g_ncur_eff = 0;
 }
@@ -332,6 +332,38 @@ static void test_gate(void) {
     qs_gate_ban(&sc, &cpu); CHECK(!qs_gw_cpu(&sc, &cpu), "a banned word is not a CPU event");
 }
 
+static void test_gate_cpu_behind(void) {
+    CHECK(qs_gate_cpu_behind(26313, 26310), "a wait on an earlier-numbered submission handed over behind the gate opens it");
+    CHECK(qs_gate_cpu_behind(26314, 26310) && qs_gate_cpu_behind(26320, 26310), "a wait on the gated submission or a later one opens it");
+    CHECK(!qs_gate_cpu_behind(26310, 26310) && !qs_gate_cpu_behind(26300, 26310), "a wait on work handed over before the gate does not");
+    CHECK(!qs_gate_cpu_behind(0, 26310) && !qs_gate_cpu_behind(0, 0), "no CPU wait opens nothing");
+}
+static void test_gate_gpu_word(void) {
+    reset(); g_fence = 0; sc.gate = t_gate; g_ngates = 0; g_gate_ok = 1;
+    volatile uint32_t a = 0, b = 0;
+    for (int frame = 0; frame < 4; frame++) {
+        uint32_t va = (uint32_t)frame * 2 + 1, vb = va + 1;
+        list_t m = {0}, k = {0};
+        ev(&m, T_SIGNAL, &a, 0, va); work(&m, 10); ev(&m, T_WAIT, &b, 0, vb); work(&m, 11); end(&m);
+        ev(&k, T_WAIT, &a, 0, va); work(&k, 50); ev(&k, T_SIGNAL, &b, 0, vb); end(&k);
+        g_norder = 0; int gates = g_ngates;
+        submit1(1, &m);
+        CHECK(qs_parked(&sc) && g_ngates == gates, "frame %d: queue 1 parks at the event queue 5 signals (gates %d)", frame, g_ngates - gates);
+        a = va; b = vb; g_done = g_fence + 1;
+        submit1(5, &k); qs_poll(&sc);
+        static const uint32_t want[] = {10, 50, 11};
+        CHECK(!qs_parked(&sc) && order_is(want, 3), "frame %d: queue 1's rest after queue 5's work", frame); if (!order_is(want, 3)) print_order();
+        CHECK(!qs_gw_cpu(&sc, &b) && !qs_gw_cpu(&sc, &a), "frame %d: a word the replay signals is not a CPU event", frame);
+    }
+    CHECK(!g_ngates && !sc.n_gate, "no gate at an event the replay signals (%d)", g_ngates);
+    CHECK(qs_sw_has(&sc, &a) && qs_sw_has(&sc, &b) && sc.nsw == 2, "both words are in the signalled set (%u)", sc.nsw);
+    static volatile uint32_t many[QS_NSW0 * 3];
+    for (int i = 0; i < QS_NSW0 * 3; i++) qs_sw_add(&sc, &many[i]);
+    int all = 1; for (int i = 0; i < QS_NSW0 * 3; i++) all &= qs_sw_has(&sc, &many[i]);
+    CHECK(all && qs_sw_has(&sc, &a) && sc.nsw == QS_NSW0 * 3 + 2 && sc.swcap >= sc.nsw * 2, "the set grown: %u words in %u slots", sc.nsw, sc.swcap);
+    volatile uint32_t other = 0; CHECK(!qs_sw_has(&sc, &other), "a word never signalled is not in it");
+}
+
 // Many words in flight (more than the 256 the table held before): every one is seen by a wait, none falls back to memory
 static void test_many_words(void) {
     reset(); g_fence = 0;
@@ -387,7 +419,7 @@ static void test_pass_sources(void) {
     reset();
 }
 int main(void) {
-    test_many_words(); test_pred(); test_wait_event(); test_whole(); test_queued_values(); test_backlog(); test_nested(); test_wait_sync(); test_valves(); test_pingpong(); test_gate(); test_pass_sources();
+    test_many_words(); test_pred(); test_wait_event(); test_whole(); test_queued_values(); test_backlog(); test_nested(); test_wait_sync(); test_valves(); test_pingpong(); test_gate(); test_gate_cpu_behind(); test_gate_gpu_word(); test_pass_sources();
     if (g_fail) { printf("t_android_qsched: %d FAILED\n", g_fail); return 1; }
     printf("PASS: GPU waits across NVN queues (vka_qsched.h): parks, producers, predicates, syncs, signals, valves, gates\n");
     return 0;

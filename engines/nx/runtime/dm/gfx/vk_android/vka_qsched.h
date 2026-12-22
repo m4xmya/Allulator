@@ -55,6 +55,7 @@ typedef struct qs_sub {
 typedef struct { uint64_t serial; qs_sub *head, *tail; int n; } qs_queue;   // head: parked at its wait; the rest wait behind it
 typedef struct { volatile uint32_t *word; uint32_t value; uint64_t fence, frame; } qs_ev;   // an event word as the replay leaves it, until fence completes (frame: the game's frame of the submission that replayed the signal)
 typedef struct { const volatile uint32_t *word; int cpu; } qs_gw;                     // an event word's releases by memory in a row (QS_GATE_LEARN: a CPU event)
+enum { QS_NSW0 = 256, QS_NSW_MAX = 65536 };                                           // the signalled words' set: its first size, and the size it stops growing at
 
 typedef struct qs {
     qs_queue q[QS_NQ]; int nq;
@@ -63,6 +64,7 @@ typedef struct qs {
     uint64_t def[QS_NDEF]; int ndef;          // fences of the commits no signal covers yet (one per commit)
     qs_ev *ev; uint32_t evcap, nev, evpeak;   // the words a replayed signal is in flight for: open addressing by word, no deletions (stale entries go at a rebuild); evpeak: the most in flight at a commit (qs_commit)
     qs_gw gw[QS_NGW]; int ngw, ngw_next;
+    const volatile uint32_t **sw; uint32_t swcap, nsw;   // the words the replay has signalled (never CPU events): open addressing by word, only grows (qs_sw_free)
     int force; uint64_t seq;
     qs_sub *cur;                              // the submission being replayed (qs_wait_* and qs_event_replayed refer to it)
     // The replay: run replays s from its start or its continuation, commits it with qs_commit's signal and returns 1 when it parked (qs_wait_* said no), 0 when done
@@ -158,7 +160,26 @@ static inline uint32_t qs_ev_live(qs *sc) {
     return n;
 }
 static inline void qs_ev_peak(qs *sc) { if (sc->nev > sc->evpeak) { uint32_t n = qs_ev_live(sc); if (n > sc->evpeak) sc->evpeak = n; } }
-// Gate learning: a release by memory counts for the word, a release by a queued signal of the replay sets it back (the producer is GPU work the replay orders)
+// The words the replay has signalled, kept for the run (an event's word is the game's memory: a word used again later for an event only the CPU sets parks instead of
+// gating, which is slower and in order). A set that cannot grow (no memory, QS_NSW_MAX words) takes no more words: those are learned as before
+static inline int qs_sw_has(const qs *sc, const volatile uint32_t *w) {
+    if (!sc->swcap) return 0;
+    for (uint32_t i = qs_ev_slot(w, sc->swcap);; i = (i + 1) & (sc->swcap - 1)) { if (sc->sw[i] == w) return 1; if (!sc->sw[i]) return 0; }
+}
+static inline void qs_sw_add(qs *sc, const volatile uint32_t *w) {
+    if (qs_sw_has(sc, w)) return;
+    if ((sc->nsw + 1) * 2 > sc->swcap) {
+        uint32_t cap = sc->swcap ? sc->swcap * 2 : QS_NSW0; if (cap > QS_NSW_MAX) return;
+        const volatile uint32_t **n = calloc(cap, sizeof *n); if (!n) return;
+        for (uint32_t i = 0; i < sc->swcap; i++) if (sc->sw[i]) { uint32_t k = qs_ev_slot(sc->sw[i], cap); while (n[k]) k = (k + 1) & (cap - 1); n[k] = sc->sw[i]; }
+        free((void *)sc->sw); sc->sw = n; sc->swcap = cap;
+    }
+    uint32_t k = qs_ev_slot(w, sc->swcap); while (sc->sw[k]) k = (k + 1) & (sc->swcap - 1);
+    sc->sw[k] = w; sc->nsw++;
+}
+static inline void qs_sw_free(qs *sc) { free((void *)sc->sw); sc->sw = NULL; sc->swcap = sc->nsw = 0; }
+// Gate learning: a release by memory counts for the word, a release by a queued signal of the replay sets it back (the producer is GPU work the replay orders), and a
+// word the replay has signalled is never counted (qs_sw_has: its producer was replayed, and had finished on the GPU when the park was looked at)
 static inline qs_gw *qs_gw_find(qs *sc, const volatile uint32_t *w, int add) {
     for (int i = 0; i < sc->ngw; i++) if (sc->gw[i].word == w) return &sc->gw[i];
     if (!add) return NULL;
@@ -166,13 +187,19 @@ static inline qs_gw *qs_gw_find(qs *sc, const volatile uint32_t *w, int add) {
     g->word = w; g->cpu = 0; return g;
 }
 static inline void qs_gw_note(qs *sc, const volatile uint32_t *w, int by_memory) {
+    if (by_memory && qs_sw_has(sc, w)) by_memory = 0;
     qs_gw *g = qs_gw_find(sc, w, by_memory); if (!g) return;
     g->cpu = by_memory ? g->cpu + 1 : 0;
 }
 static inline void qs_gate_ban(qs *sc, const volatile uint32_t *w) { qs_gw *g = qs_gw_find(sc, w, 0); if (g) g->cpu = -1000000; }   // back to parking for good
-static inline int qs_gw_cpu(qs *sc, const volatile uint32_t *w) { qs_gw *g = qs_gw_find(sc, w, 0); return g && g->cpu >= QS_GATE_LEARN; }
+// Whether a CPU thread's fence wait stands behind a gate (vka_dev.c gate_poll_locked's CPU-wait rule). blocked: the highest fence a CPU thread blocks on (0: none);
+// pre: the last fence handed to the host's queue before the gate. Every fence above pre is behind it: the gated submission's own and the later ones, and also an
+// earlier-numbered submission of the frame that was parked and handed over after the gate
+static inline int qs_gate_cpu_behind(uint64_t blocked, uint64_t pre) { return blocked > pre; }
+static inline int qs_gw_cpu(qs *sc, const volatile uint32_t *w) { qs_gw *g = qs_gw_find(sc, w, 0); return g && g->cpu >= QS_GATE_LEARN && !qs_sw_has(sc, w); }
 // A signal replayed (OP_SIGNAL_EVENT, mode 0 WRITE / 1 ADD): the value the word will hold once the current submission's effects land
 static inline void qs_event_replayed(qs *sc, volatile uint32_t *w, uint32_t mode, uint32_t v) {
+    qs_sw_add(sc, w);
     if (!sc->cur || !sc->cur->fence) return;
     uint32_t base = qs_ev_value(sc, w);
     qs_ev *e = qs_ev_find(sc, w);

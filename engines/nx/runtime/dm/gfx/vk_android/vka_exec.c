@@ -31,7 +31,7 @@ static int g_chunk_draws = -1, g_nx; static uint64_t g_chunk_d0;   // chunk(): d
 static VkCommandPool g_pool;
 static VkCommandBuffer g_cb;   // the submission being recorded (NULL without a device)
 VkCommandBuffer vka_rp_cb(void) { return g_cb; }
-typedef struct { int kind; uint32_t mode, v, type; uint64_t addr, q0, q1; } pop;   // kind 1 event, 2 counter report, 3 frame span, 4 report marker (DM_VK_RC_LOG), 5 counted samples-passed report, 6 occlusion queries given back unread (q0..q1: their sequence numbers), 7 completion time (the tick's measure, DM_VK_TSCAL; q0: the slot + 1)
+typedef struct { int kind; uint32_t mode, v, type; uint64_t addr, q0, q1; uint32_t tag; } pop;   // kind 1 event, 2 counter report, 3 frame span, 4 report marker (DM_VK_RC_LOG), 5 counted samples-passed report, 6 occlusion queries given back unread (q0..q1: their sequence numbers), 7 completion time (the tick's measure, DM_VK_TSCAL; q0: the slot + 1)
 static pop *g_post; static int g_npost, g_postcap;
 static uint64_t g_frame, g_stat_ops, g_stat_draws, g_stat_skipped;
 static int g_origin_ll = 1, g_queue_origin_ll = 1, g_depth_zero;
@@ -125,6 +125,8 @@ void mtl_set_frame(uint64_t f) {
     g_frame = f; vka_ctl_frame(f);
     { if (atomic_load_explicit(&vka_synclog_n, memory_order_relaxed) > 0) VLOG("sync frame %llu begins at %.2f ms", (unsigned long long)f, (now_ns() % 1000000000000ull) / 1e6); }
     skipwarn_frame(f);
+    { static int last; int v = VKA_ENV("DM_VK_QS_TRACE_DUMP", 0); if (v && v != last) vka_qtrace_dump(0); last = v; }   // diagnostic: the GPU-wait trace now, once per new value
+    if (vka_qtrace_asked()) vka_qtrace_dump(2);
     static uint64_t f0, d0, rp0, b0, ub0, s0, r0, o0, pc0, ch0;
     int on = VKA_ENV("DM_VK_STATS", 1) != 0;
     if (on && f - f0 >= 300) {
@@ -228,10 +230,20 @@ static uint64_t g_oq_head, g_oq_seg0;           // the next query's sequence num
 static _Atomic uint64_t g_oq_ready;             // queries below it are reset and may begin (the completion thread moves it on)
 static uint64_t g_oq_acc; static pthread_mutex_t g_oq_mu = PTHREAD_MUTEX_INITIALIZER;   // the running count (post_run; vka_fence_cpu may run a submission's effects on another thread)
 static uint64_t g_oqs_reset, g_oqs_rep, g_oqs_const, g_oqs_q, g_oqs_full, g_oqs_skip, g_oqs_fly; static _Atomic uint64_t g_oqs_unav, g_oqs_zero;   // statistics (oq_stats)
+static void oq_close(void);
+// DM_VK_OQ_LOG_UNTIL=<frame> (live): until that frame, one `oq report` line per samples-passed report from the replay thread and one `oq count` line from completion
+static struct { uint64_t vs, fs; uint32_t zt, zw, zc, n; } g_oql; static uint32_t g_oql_seq; static uint64_t g_oql_d0;
+void vka_oq_draw_note(uint64_t vs, uint64_t fs, uint32_t ztest, uint32_t zwrite, uint32_t zop) { g_oql.vs = vs; g_oql.fs = fs; g_oql.zt = ztest; g_oql.zw = zwrite; g_oql.zc = zop; g_oql.n++; }
+static int oq_mode(void) { return (int)VKA_ENV("DM_VK_OCCLUSION", 1); }   // 0=const 1, 1=GPU queries (default), 2=monotonic +1024
 static int oq_on(void) {
+    if (oq_mode() != 1) {
+        if (g_oq_open) oq_close();
+        if (g_oq_head > g_oq_seg0 && g_cb) post((pop){6, 0, 0, 0, 0, g_oq_seg0, g_oq_head});
+        g_oq_seg0 = g_oq_head; g_oq_count = 0; g_oq_fresh = 0; g_oq_lost = 0;
+        return 0;
+    }
     if (g_oq >= 0) return g_oq;
     g_oq = 0;
-    if (!VKA_ENV("DM_VK_OCCLUSION", 1)) { VLOG("occlusion queries: off (DM_VK_OCCLUSION=0): every samples-passed report writes 1"); return 0; }
     if (!vka_ok()) { VRED("occlusion queries: no device: every samples-passed report writes 1"); return 0; }
     VkPhysicalDeviceVulkan12Features f12 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
     VkPhysicalDeviceFeatures2 f2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &f12};
@@ -269,6 +281,7 @@ static void oq_reset(void) {   // OP_RESET_COUNTER(SAMPLES_PASSED)
     oq_close(); vka_draw_run_break();
     if (g_oq_head > g_oq_seg0 && g_cb) post((pop){6, 0, 0, 0, 0, g_oq_seg0, g_oq_head});   // the queries since the last report: no report reads them (after a hang they are not given back)
     g_oq_seg0 = g_oq_head; g_oq_count = 1; g_oq_fresh = 1; g_oq_lost = 0;
+    g_oql.n = 0; g_oql_d0 = g_stat_draws;
 }
 static int oq_report(uint64_t ad, uint32_t t) {   // OP_REPORT_COUNTER(SAMPLES_PASSED): 1 = counted (its segment goes to the completion thread), 0 = the constant 1
     g_oqs_rep++;
@@ -288,9 +301,24 @@ static int oq_report(uint64_t ad, uint32_t t) {   // OP_REPORT_COUNTER(SAMPLES_P
     // Store and reload the attachments through vka_rp_end. The reported count and its completion fence still use the regular query path.
     int split = g_oq_open && vka_rp_depth(NULL, NULL) &&
                 VKA_ENV("DM_VK_OQ_SPLIT_PASS", DM_GAME_OCCLUSION_SPLIT_PASS && V.driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY);
+    // Each split stores and reloads the pass's attachments, which a tiler pays for in full: Hyrule Field reports about 1,600 times a frame.
+    // The profile's occlusion_split_every (DM_VK_OQ_SPLIT_EVERY overrides, live) closes the pass at only every n-th report that would split;
+    // Ocarina of Time on an Adreno 830 keeps its geometry at 4 (README, cave geometry). The count runs across passes, as measured.
+    static uint32_t s_oq_since_split;
+    if (split) {
+        int every = VKA_ENV("DM_VK_OQ_SPLIT_EVERY", DM_GAME_OCCLUSION_SPLIT_EVERY);
+        if (every > 1 && ++s_oq_since_split < (uint32_t)every) split = 0; else s_oq_since_split = 0;
+    }
     oq_close(); vka_draw_run_break();   // (draws after it begin a new query; an instanced run is not extended across the report, even with no query open)
     er_pair_report(ad);
-    post((pop){5, (uint32_t)g_oq_fresh, g_oq_lost, t, ad, g_oq_seg0, g_oq_head});
+    uint32_t tag = 0;
+    if (g_frame < (uint64_t)VKA_ENV("DM_VK_OQ_LOG_UNTIL", 0)) {
+        tag = ++g_oql_seq ? g_oql_seq : ++g_oql_seq;
+        VLOG("oq report %u: frame %llu sub %llu at %#llx: %llu draw records since the reset (%u drawn), %llu queries, %u counted 1, fresh %d; last draw vs %016llx fs %016llx z test %u write %u op %u", tag,
+             (unsigned long long)g_frame, (unsigned long long)g_n_sub, (unsigned long long)ad, (unsigned long long)(g_stat_draws - g_oql_d0), g_oql.n, (unsigned long long)(g_oq_head - g_oq_seg0), g_oq_lost, g_oq_fresh,
+             (unsigned long long)g_oql.vs, (unsigned long long)g_oql.fs, g_oql.zt, g_oql.zw, g_oql.zc);
+    }
+    post((pop){5, (uint32_t)g_oq_fresh, g_oq_lost, t, ad, g_oq_seg0, g_oq_head, tag});
     g_oq_seg0 = g_oq_head; g_oq_fresh = 0; g_oq_lost = 0;
     if (split) vka_rp_end();
     return 1;
@@ -315,6 +343,7 @@ static void oq_done(const pop *o, uint64_t ticks) {   // post_run, after the fen
         g_oq_acc += sum;
         if (!g_oq_acc) atomic_fetch_add_explicit(&g_oqs_zero, 1, memory_order_relaxed);
         uint64_t rec[2] = {g_oq_acc, ticks}; memcpy((void *)(uintptr_t)o->addr, rec, sizeof rec);
+        if (o->tag) VLOG("oq count %u: %llu at %#llx", o->tag, (unsigned long long)g_oq_acc, (unsigned long long)o->addr);
     }
     if (o->q1 > o->q0) {   // given back, in order
         for (uint64_t q = o->q0; q < o->q1;) { uint32_t s = (uint32_t)(q % OQ_N), k = (uint32_t)(o->q1 - q < OQ_N - s ? o->q1 - q : OQ_N - s); OQ.hreset(V.dev, OQ.pool, s, k); q += k; }
@@ -410,9 +439,15 @@ static void post_run(void *ops_, int n) {   // the completion thread, in submiss
         if (ops[i].kind == 1) { volatile uint32_t *v = (volatile uint32_t *)(uintptr_t)ops[i].addr; if (ops[i].mode == NVN_EVENT_SIGNAL_MODE_ADD) *v += ops[i].v; else *v = ops[i].v;
                                 vka_qtrace(QT_LAND, 0, vka_done(), 0, ops[i].mode, ops[i].v, *v, 0, v); }
         else {
-            // A timestamp report's counter: the time, or 0 under render_cond (as on the GPU, nvn_mtl.m rc_value). Samples passed not counted (oq_report: DM_VK_OCCLUSION=0, no query
-            // pool, no reset before it, no GPU): 1, so occlusion culling keeps everything visible
-            uint64_t t = ops[i].type, rec[2] = {t == NVN_COUNTER_TYPE_TIMESTAMP || t == NVN_COUNTER_TYPE_TIMESTAMP_TOP ? (DM_GAME_RENDER_COND ? 0 : ticks) : t == NVN_COUNTER_TYPE_SAMPLES_PASSED ? 1 : 0, ticks};
+            // A timestamp report's counter: the time, or 0 under render_cond (as on the GPU, nvn_mtl.m rc_value).
+            // Samples passed not counted: mode 2 uses a monotonic +1024 counter so both single reports (>0) and
+            // cumulative differences (report_B - report_A = +1024 > 0) read visible without Qualcomm false-zeroes;
+            // mode 0 writes constant 1 as before.
+            static uint64_t g_oq_fake;
+            uint64_t t = ops[i].type, val = 0;
+            if (t == NVN_COUNTER_TYPE_TIMESTAMP || t == NVN_COUNTER_TYPE_TIMESTAMP_TOP) val = DM_GAME_RENDER_COND ? 0 : ticks;
+            else if (t == NVN_COUNTER_TYPE_SAMPLES_PASSED) val = oq_mode() == 2 ? (g_oq_fake += 1024) : 1;
+            uint64_t rec[2] = {val, ticks};
             memcpy((void *)(uintptr_t)ops[i].addr, rec, sizeof rec);
         }
     }
@@ -620,7 +655,7 @@ void vka_exec_hang_report(uint64_t fence) {
     unsigned k = (g_slot_i - 1) % NSLOT;
     if (g_slot_ts[k]) VRED("GPU hang: the submission being recorded (frame %llu) had handed %u parts to the queue, %u of them seen finished", (unsigned long long)g_slot_frame[k],
                            g_slot_parts[k] - 1, g_part_seen);
-    vka_qtrace_dump();   // the scheduler's and the submissions' last events (vka_worker.c, DM_VK_QS_TRACE)
+    vka_qtrace_dump(1);   // the scheduler's and the submissions' last events (vka_worker.c, DM_VK_QS_TRACE)
     void vka_crumbs_dump(void); vka_crumbs_dump();   // how far the GPU got (DM_VK_CRUMBS)
 }
 
@@ -935,6 +970,7 @@ static uint64_t sub_commit(uint64_t reserved, int has_sig, uint64_t signal) {
     if (!has_sig) signal = fence;
     if (g_rc_rec) { g_rc_subf[g_n_sub % 64].sub = g_n_sub; g_rc_subf[g_n_sub % 64].fence = fence; g_rc_rec = 0; }   // (rc_sub_done)
     vka_draw_peek_commit(fence);   // DM_VK_SB_PEEK: this submission's storage buffers, read again once it has completed
+    { void vka_memu_peek_commit(uint64_t fence); vka_memu_peek_commit(fence); }   // DM_VK_MEMU_PEEK
     int tail = 0;   // counted for the tail floor (DM_VK_GPU_FLOOR_AUTO=2): given back by the span op when it completes
     if (g_cb && g_stat_draws > g_sub_draws0) { int vka_floor_tail_add(void); tail = vka_floor_tail_add(); post((pop){3, 0, (uint32_t)tail, 0, g_job_frame_set ? g_job_frame : g_frame}); }   // the frame's span at the end of this submission with draws (post_run)
     if (g_cb) {   // when its completion is processed: for the tick's measure (tick_sample) and DM_VK_TSCAL
@@ -1018,7 +1054,7 @@ int mtl_wait_acq(uint64_t fence, uint64_t timeout_ns) { return vka_wait_done(fen
 void mtl_finish(void) { vka_wait_done(vka_fence_last(), UINT64_MAX); }
 void mtl_present_flush(void);
 void vka_pso_pause(int on);
-void mtl_drain(void) { vka_pso_pause(1); vka_pso_save(1); mtl_present_flush(); mtl_finish(); if (vka_ok()) vka_queue_idle(); }
+void mtl_drain(void) { vka_pso_pause(1); vka_pso_save(1); mtl_present_flush(); mtl_finish(); if (vka_ok()) { vka_queue_idle(); vka_gpu_floor_release(); } }
 
 // ---------- Buffers ----------
 static void buf_copy(uint64_t src, uint64_t dst, uint64_t n) {
@@ -1839,7 +1875,8 @@ static int memu_walk(const uint8_t *p, int phase) {
         if (!memu_allowed(h.op) || h.size < 8) { stop = memu_stop_kind(h.op); break; }
         if (h.op == OP_DRAW) { p_draw t; const p_draw *d = draw_rec(a, h.size, &t);
             if (d->prim == NVN_PRIM_MESH && !d->mdi_cnt) {
-                if (n == 128) { stop = MEMU_STOP_LIMIT; break; }
+                { int lim = (int)VKA_ENV("DM_VK_MESH_EMU_MAX", 128); if (lim < 1 || lim > 128) lim = 128;   // (diagnostic, live: fewer draws a look-ahead)
+                  if (n == lim) { stop = MEMU_STOP_LIMIT; break; } }
                 if (phase < 0) return 1;
                 if (!vka_memu_batch(phase, &g_memu_st, d, p, n, bars)) { stop = MEMU_STOP_HOIST; break; }
                 n++; } }
@@ -1853,6 +1890,7 @@ static void memu_scan(const uint8_t *p) {
     g_memu_cover = 1;
     vka_memu_batch(MEMU_BEGIN, NULL, NULL, NULL, 0, 0);   // (also with no mesh draw ahead: an entry of the last batch the replay passed over is not taken later)
     if (S.rc_skip || !memu_walk(p, -1)) return;   // (most passes have no mesh draw: no state copied for them)
+    vka_memu_targets(&S.rt, S.has_rt);   // (whether the pass these draws belong to is drawn every frame: it has not opened yet, vka_draw.c vka_rt_redrawn)
     if (!memu_walk(p, MEMU_ADD)) return;
     vka_memu_batch(MEMU_SETUP, NULL, NULL, NULL, 0, 0);
     memu_walk(p, MEMU_TASK);

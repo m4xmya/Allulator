@@ -59,6 +59,8 @@ int vka_worker_on(void) {
 #include <sched.h>
 #include <dirent.h>
 #include <errno.h>
+#include <sys/syscall.h>
+#include <unistd.h>
 static void aff_set(pid_t tid, unsigned mask) {
     cpu_set_t cs; CPU_ZERO(&cs); for (int c = 0; c < 32; c++) if (mask >> c & 1) CPU_SET(c, &cs);
     if (sched_setaffinity(tid, sizeof cs, &cs)) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 4) VRED("sched_setaffinity(%d, %#x): errno %d", (int)tid, mask, errno); }
@@ -115,7 +117,15 @@ void vka_qtrace(int kind, uint64_t q, uint64_t fence, uint64_t x, uint32_t a, ui
     pthread_mutex_unlock(&g_qtmu);
 }
 static const char *qt_op(uint32_t mode) { return mode ? ">=" : "=="; }
-void vka_qtrace_dump(void) {
+// A gate that ran out of its time (vka_dev.c gate_poll_locked) asks for the trace: printed at the next submission (vka_exec.c)
+static _Atomic int g_qt_ask;
+void vka_qtrace_ask(void) { atomic_store(&g_qt_ask, 1); }
+void vka_qtrace_ask_in(int submissions) { int z = 0; atomic_compare_exchange_strong(&g_qt_ask, &z, submissions > 0 ? submissions : 1); }   // (one already asked for stays)
+int vka_qtrace_asked(void) {   // (the replay thread, once a submission: counts down to the one that prints)
+    if (atomic_load_explicit(&g_qt_ask, memory_order_relaxed) <= 0) return 0;
+    return atomic_fetch_sub(&g_qt_ask, 1) == 1;
+}
+void vka_qtrace_dump(int hang) {   // hang: 1 from vka_exec_hang_report; 0: asked for (DM_VK_QS_TRACE_DUMP); 2: a gate ran out of its time
     if (!vka_qtrace_on()) return;
     pthread_mutex_lock(&g_qtmu);
     uint64_t n = g_qti < g_qtn ? g_qti : g_qtn, i0 = g_qti - n, now = wns();
@@ -123,7 +133,9 @@ void vka_qtrace_dump(void) {
     if (c) for (uint64_t i = 0; i < n; i++) c[i] = g_qt[(i0 + i) % g_qtn];
     pthread_mutex_unlock(&g_qtmu);
     if (!c) return;
-    VRED("GPU hang: the last %llu events of the GPU-wait trace (DM_VK_QS_TRACE), oldest first; times are before this line", (unsigned long long)n);
+    if (hang == 1) VRED("GPU hang: the last %llu events of the GPU-wait trace (DM_VK_QS_TRACE), oldest first; times are before this line", (unsigned long long)n);
+    else if (hang == 2) VLOG("GPU-wait trace after a GPU wait for the CPU was opened by its time or by a CPU wait: the last %llu events, oldest first; times are before this line", (unsigned long long)n);
+    else VLOG("GPU-wait trace on request (DM_VK_QS_TRACE_DUMP): the last %llu events, oldest first; times are before this line", (unsigned long long)n);
     static const char *const src[] = {"?", "a signal queued this frame", "a signal queued in an earlier frame", "memory"};
     for (uint64_t i = 0; i < n; i++) {
         const qt_t *e = &c[i]; double ms = now > e->t ? (now - e->t) / 1e6 : 0;
@@ -145,12 +157,23 @@ void vka_qtrace_dump(void) {
         case QT_PART: VLOG("qtrace -%.2f ms: submission %llu: part %u handed to the queue (a part split)", ms, f, e->a); break;
         case QT_LAND: VLOG("qtrace -%.2f ms: completion: event %p %s %u written, now %u (GPU done past %llu)", ms, (const void *)e->w, e->a ? "ADD" : "WRITE", e->b, e->c, f); break;
         case QT_PRESENT: VLOG("qtrace -%.2f ms: present %llu", ms, x); break;
-        case QT_CPU_WAIT: if (e->a) VLOG("qtrace -%.2f ms: a CPU thread blocks on fence %llu", ms, f); else VLOG("qtrace -%.2f ms: a CPU thread's fence wait ended", ms); break;
+        case QT_CPU_WAIT: {   // (the thread's name is read now: a thread that has ended since reads "?")
+            char tn[24] = "?"; if (e->q) { char pth[64]; snprintf(pth, sizeof pth, "/proc/self/task/%llu/comm", (unsigned long long)e->q); FILE *tf = fopen(pth, "r");
+                if (tf) { if (fgets(tn, sizeof tn, tf)) tn[strcspn(tn, "\n")] = 0; fclose(tf); } }
+            long off = e->w ? (long)((const char *)e->w - (const char *)(uintptr_t)vka_wait_done) : 0;
+            if (e->a && e->b == UINT32_MAX) VLOG("qtrace -%.2f ms: a CPU thread ('%s') blocks on fence %llu, with no time limit (called from vka_wait_done%+ld)", ms, tn, f, off);
+            else if (e->a) VLOG("qtrace -%.2f ms: a CPU thread ('%s') blocks on fence %llu, for %u ms at most (called from vka_wait_done%+ld)", ms, tn, f, e->b, off);
+            else VLOG("qtrace -%.2f ms: a CPU thread's ('%s') fence wait ended", ms, tn);
+            break; }
         case QT_SLOT: VLOG("qtrace -%.2f ms: pool table slot %u of binding %u now holds view %p instead of %p (written at %s)", ms, e->b, e->a, (const void *)e->w, (const void *)(uintptr_t)e->x,
                            e->q == 1 ? "a binding" : "a submission's start"); break;
         case QT_SUBMIT_ERR: VLOG("qtrace -%.2f ms: submission %llu: a submit returned %d", ms, f, (int)e->a); break;
         case QT_GATE_OPEN: VLOG("qtrace -%.2f ms: gate %llu (submission %llu) opened by %s after %.2f ms (the GPU idle before it %s%.2f ms; the driver's calls %.2f ms; its event holds %u)", ms, x, f,
                                 q == 0 ? "its event" : q == 1 ? "a CPU wait" : "its time", e->a / 1e3, e->b == UINT32_MAX ? "not yet" : "", e->b == UINT32_MAX ? 0.0 : e->b / 1e3, e->c / 1e3, e->d); break;
+        case QT_CPU_SIGNAL: {   // (nvnEventSignal with a gate pending: which thread signals, and whether that opened the oldest gate)
+            char tn[24] = "?"; if (e->q) { char pth[64]; snprintf(pth, sizeof pth, "/proc/self/task/%llu/comm", (unsigned long long)e->q); FILE *tf = fopen(pth, "r");
+                if (tf) { if (fgets(tn, sizeof tn, tf)) tn[strcspn(tn, "\n")] = 0; fclose(tf); } }
+            VLOG("qtrace -%.2f ms: a CPU thread ('%s') signals an event with %u gates pending: %u opened by it", ms, tn, e->a, e->b); break; }
         case QT_GATE_SUB: if (e->b) VLOG("qtrace -%.2f ms: submission %llu, which waits for gate %llu, handed to the queue (%d)", ms, f, x, (int)e->a);
                           else VLOG("qtrace -%.2f ms: a part that waits for gate %llu handed to the queue (%d)", ms, x, (int)e->a); break;
         default: break;
@@ -243,10 +266,10 @@ void vka_event_replayed(volatile uint32_t *w, uint32_t mode, uint32_t v) {
 // each other events within a frame while its game thread already waits for queue 1's fence, and those frames lost their lighting (issue #98)
 enum { QS_STUCK_NS = 2000000 };
 uint64_t vka_worker_cpu_blocked(void) { return atomic_load(&g_cpu_nwait) > 0 ? atomic_load(&g_cpu_want) : 0; }   // the fence CPU threads block on (0: none)
-int vka_worker_cpu_wait(uint64_t fence) {
+int vka_worker_cpu_wait(uint64_t fence, uint64_t timeout_ns, const void *from) {
     if (t_worker || g_qs_on <= 0) return 0;
     atomic_fetch_add(&g_cpu_nwait, 1);
-    vka_qtrace(QT_CPU_WAIT, 0, fence, 0, 1, 0, 0, 0, NULL);
+    vka_qtrace(QT_CPU_WAIT, (uint64_t)syscall(SYS_gettid), fence, 0, 1, timeout_ns / 1000000 >= UINT32_MAX ? UINT32_MAX : (uint32_t)(timeout_ns / 1000000), 0, 0, from);
     uint64_t w = atomic_load(&g_cpu_want); while (w < fence && !atomic_compare_exchange_weak(&g_cpu_want, &w, fence)) {}
     vka_gate_cpu_wait(fence);   // a gate before that fence opens if the GPU waits at it with nothing before it (vka_dev.c)
     pthread_mutex_lock(&g_mu); g_kick = 1; pthread_cond_broadcast(&g_cv); pthread_mutex_unlock(&g_mu);
@@ -254,7 +277,7 @@ int vka_worker_cpu_wait(uint64_t fence) {
 }
 void vka_worker_cpu_wait_end(int was) {
     if (!was) return;
-    vka_qtrace(QT_CPU_WAIT, 0, 0, 0, 0, 0, 0, 0, NULL);
+    vka_qtrace(QT_CPU_WAIT, (uint64_t)syscall(SYS_gettid), 0, 0, 0, 0, 0, 0, NULL);
     if (atomic_fetch_sub(&g_cpu_nwait, 1) == 1) atomic_store(&g_cpu_want, 0);   // (the last waiter: what it waited for is no longer waited for)
 }
 static void qs_step(int have) {   // the parked queues whose waits hold now; with nothing to replay, a CPU wait's release once stuck

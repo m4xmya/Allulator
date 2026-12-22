@@ -492,6 +492,7 @@ DM_VK_CB_RELEASE	developer	Diagnostics			text			both
 DM_VK_CHUNK	developer	Graphics			text			both							
 DM_VK_CHUNK_PASS	developer	Graphics			text			both							
 DM_VK_CLASSIC_RP	advanced	Performance	Classic render passes		toggle			game		Game settings > Classic render passes					
+DM_VK_COALESCE_MS	developer	Graphics			text			both							
 DM_VK_COALESCE_PCT	developer	Graphics			text			both							
 DM_VK_CRUMBS	developer	Diagnostics			text			both							
 DM_VK_CS_ASYNC	developer	Graphics			text			both							
@@ -546,7 +547,9 @@ DM_VK_FSR3_RESET	developer	Diagnostics			text			both
 DM_VK_FSR3_SHARP	developer	Graphics			text			both							
 DM_VK_FSR3_WAVE	developer	Diagnostics			text		1 (quad shuffles) with Turnip, 0 with other drivers	both							
 DM_VK_FSR_SHARP	developer	Graphics			text			both							
+DM_VK_FS_NAN_ZERO	developer	Graphics			text			both							
 DM_VK_GATE_EVENT	developer	Graphics			text			both							
+DM_VK_GIVEBACK_ASYNC	developer	Graphics			text			both							
 DM_VK_GMEM_REACH	developer	Diagnostics			text			both							
 DM_VK_GPL	developer	Graphics			text			both							
 DM_VK_GPL_GIVEUP	developer	Graphics			text			both							
@@ -562,6 +565,7 @@ DM_VK_GPU_FLOOR_KGSL	developer	Graphics			text			both
 DM_VK_GPU_FLOOR_LO	developer	Graphics			text			both							
 DM_VK_GPU_FLOOR_LOG	developer	Diagnostics			text			both							
 DM_VK_GPU_FLOOR_PERIOD	developer	Graphics			text			both							
+DM_VK_GPU_FLOOR_THERMAL	developer	Graphics			text			both							
 DM_VK_GSR2_BOXMOTW	developer	Diagnostics			text			both							
 DM_VK_GSR2_BSMOV	developer	Diagnostics			text			both							
 DM_VK_GSR2_CLARITY	developer	Graphics			text			both							
@@ -600,6 +604,7 @@ DM_VK_IND_PEEK	developer	Diagnostics			text			both
 DM_VK_IND_PEEK_LINES	developer	Diagnostics			text			both							
 DM_VK_INSTANCE	advanced	Performance	Instanced draws		toggle			game		Game settings > Instanced draws					
 DM_VK_INSTANCE_FAST	developer	Diagnostics			text			both							
+DM_VK_JOIN_MARK	developer	Diagnostics			text			both							
 DM_VK_KGSL_FILTER	developer	Graphics			text			both							
 DM_VK_LAYER	advanced	Graphics	Shaders while playing		toggle			game		Game settings > Shaders while playing					
 DM_VK_LAYER_DIR	internal	Graphics			text			both						set by the launcher	
@@ -620,10 +625,15 @@ DM_VK_MDI_GPU	developer	Graphics			text			both
 DM_VK_MEMLOG	developer	Diagnostics			text			both							
 DM_VK_MEMU_LIB	internal	Diagnostics			text			both						test harness	
 DM_VK_MEMU_OUT	internal	Diagnostics			text			both						test harness	
+DM_VK_MEMU_PEEK	developer	Diagnostics			text			both							
+DM_VK_MEMU_PEEK_LINES	developer	Diagnostics			text			both							
+DM_VK_MEMU_PEEK_NTH	developer	Diagnostics			text			both							
+DM_VK_MEMU_STAGE	developer	Graphics			text		1 with Qualcomm's driver, 0 with others	both							
 DM_VK_MEM_LOCK_WHOLE	developer	Diagnostics			text			both							
 DM_VK_MESH	developer	Graphics			text		On; off with Qualcomm's driver, where mesh draws go through compute	both							
 DM_VK_MESH_EMU	developer	Graphics			text			both							
 DM_VK_MESH_EMU_BAR	developer	Graphics			text			both							
+DM_VK_MESH_EMU_MAX	developer	Diagnostics			text			both							
 DM_VK_MESH_EMU_MB	developer	Graphics			text			both							
 DM_VK_MESH_IND	developer	Graphics			text			both							
 DM_VK_MESH_LOG	developer	Diagnostics			text			both							
@@ -647,6 +657,8 @@ DM_VK_OBJCOUNT	developer	Diagnostics			text			both
 DM_VK_OCCLUSION	developer	Graphics			text			both							
 DM_VK_ONE_LANE	developer	Graphics			text		The game profile's one-lane shaders with Qualcomm's driver, none with others	both							
 DM_VK_ONE_LANE_BASE	developer	Graphics			text			both							
+DM_VK_OQ_LOG_UNTIL	developer	Diagnostics			text			both							
+DM_VK_OQ_SPLIT_EVERY	developer	Diagnostics			text			both							
 DM_VK_OQ_SPLIT_PASS	developer	Diagnostics			text		1 with Qualcomm's driver when the game profile asks for it, 0 otherwise	both							
 DM_VK_OVERLAY	developer	Graphics			text			both							
 DM_VK_PACE_LOG	developer	Diagnostics			text			both							
@@ -657,8 +669,10 @@ DM_VK_PASS_CLEARS	developer	Graphics			text			both
 DM_VK_PASS_KEEP	developer	Graphics			text			both							
 DM_VK_PCACHE	developer	Diagnostics			text			both							
 DM_VK_PCACHE_KEEP	developer	Memory			text			both							
+DM_VK_PCACHE_SAVE_PREWARM	developer	Memory			text			both							
 DM_VK_PCACHE_SAVE_S	developer	Memory			text			both							
 DM_VK_PCACHE_SAVE_SLOW_S	developer	Memory			text			both							
+DM_VK_PCACHE_SKIP_UNCHANGED	developer	Memory			text			both							
 DM_VK_PFB_SPV_DIR	internal	Diagnostics			text			both						test harness	
 DM_VK_PICTURE_ASPECT	developer	Graphics			text			both							
 DM_VK_PICTURE_SIZE	developer	Graphics			text			both							
@@ -690,14 +704,19 @@ DM_VK_PREWARM_OVERLAP	developer	Graphics			text			both
 DM_VK_PREWARM_SEED	developer	Graphics			text			both							
 DM_VK_PREWARM_WHY	developer	Diagnostics			text			both							
 DM_VK_PROF	developer	Diagnostics			text			both							
+DM_VK_PROG_AHEAD	developer	Diagnostics			text			both							
+DM_VK_PROG_AHEAD_MAX	developer	Diagnostics			text			both							
 DM_VK_PRUNE_MS	developer	Graphics			text			both							
 DM_VK_PSO_ASYNC	advanced	Performance	Background pipelines		toggle			game		Game settings > Background pipelines					
 DM_VK_PSO_FAIR_MS	developer	Performance			text			both							
+DM_VK_PSO_NEW_TARGET	developer	Performance			text			both							
 DM_VK_PSO_ORDER	developer	Performance			text			both							
 DM_VK_PSO_SLOTS	developer	Performance			text		1 with Turnip, 4 with other drivers	both							
+DM_VK_PUSH_AFTER_SET	developer	Graphics			text		1 with Qualcomm's driver, 0 with others	both							
 DM_VK_PUSH_DEDUP	developer	Graphics			text			both							
-DM_VK_PUSH_DELTA	developer	Diagnostics			text			both							
+DM_VK_PUSH_DELTA	developer	Diagnostics			text		1 with Turnip and Qualcomm's driver, 0 with others	both							
 DM_VK_QS_TRACE	developer	Diagnostics			text			both							
+DM_VK_QS_TRACE_DUMP	developer	Diagnostics			text			both							
 DM_VK_QUAD_IND	developer	Graphics			text			both							
 DM_VK_RAM_SAVER	developer	Memory			text			both							
 DM_VK_RANGE_WATCH	developer	Diagnostics			text			both							
@@ -707,6 +726,7 @@ DM_VK_RANGE_WATCH_LINES	developer	Diagnostics			text			both
 DM_VK_RC_LOG	developer	Diagnostics			text			both							
 DM_VK_RC_LOG_FROM	developer	Diagnostics			text			both							
 DM_VK_RC_QUERY_MEM	developer	Diagnostics			text			both							
+DM_VK_RD_GWBOX	developer	Graphics			text			both							
 DM_VK_RD_SPLIT	developer	Graphics			text			both							
 DM_VK_RD_TOUCH	developer	Graphics			text			both							
 DM_VK_READTEXELS	developer	Graphics			text			both							

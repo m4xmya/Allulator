@@ -466,10 +466,39 @@ static void prep_words(const dmsh_vk_entry *e, uint64_t key, uint32_t **w, size_
     *nb = n * 4;
     VLOG("ER: applied %s correction for %016llx", haze ? "fog" : "foliage", (unsigned long long)e->key);
 }
+// Profile fs_nan_zero: pixel shaders whose float colour outputs are written as 0 where they are NaN or infinite (vka_spv_fout_finite), on every driver.
+// DM_VK_FS_NAN_ZERO (restart; read once): 0 = the profile's keys off; <key>[,<key>...] = those keys too
+#ifndef DM_GAME_NFS_NAN_ZERO
+#define DM_GAME_NFS_NAN_ZERO 0
+#define DM_GAME_FS_NAN_ZERO {0}
+#endif
+static uint64_t g_fnz_env[16]; static int g_fnz_nenv, g_fnz_off;
+static void fs_nan_zero_env(void) {
+    const char *q = getenv("DM_VK_FS_NAN_ZERO");
+    if (q && !strcmp(q, "0")) g_fnz_off = 1;
+    else for (; q && *q && g_fnz_nenv < 16;) { char *e; uint64_t v = strtoull(q, &e, 16); if (e == q) break; if (v) g_fnz_env[g_fnz_nenv++] = v; q = *e ? e + 1 : e; }
+    if (DM_GAME_NFS_NAN_ZERO || g_fnz_nenv) VLOG("profile fs_nan_zero (%d shader key%s): %s%s", DM_GAME_NFS_NAN_ZERO, DM_GAME_NFS_NAN_ZERO == 1 ? "" : "s",
+                                                 g_fnz_off ? "off (DM_VK_FS_NAN_ZERO=0)" : "on (DM_VK_FS_NAN_ZERO=0: off)", g_fnz_nenv ? ", plus DM_VK_FS_NAN_ZERO's keys" : "");
+}
+static int fs_nan_zero_key(uint64_t key) {
+    static const uint64_t prof[] = DM_GAME_FS_NAN_ZERO; static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, fs_nan_zero_env);
+    for (int i = 0; i < g_fnz_nenv; i++) if (g_fnz_env[i] == key) return 1;
+    if (!g_fnz_off) for (int i = 0; i < DM_GAME_NFS_NAN_ZERO; i++) if (prof[i] == key) return 1;
+    return 0;
+}
+static void fs_nan_zero(uint64_t key, uint32_t **w, size_t *nb) {
+    size_t on = 0; int sites = 0; char e[256] = ""; uint32_t *o = vka_spv_fout_finite(*w, *nb / 4, &on, &sites, e, sizeof e);
+    if (!o) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("pixel shader %016llx: its NaN / infinite colour outputs are not written as 0 (profile fs_nan_zero): %s", (unsigned long long)key, e[0] ? e : "no store into a float colour output"); return; }
+    static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VLOG("pixel shader %016llx: NaN / infinite colour outputs written as 0 at %d stores (profile fs_nan_zero / DM_VK_FS_NAN_ZERO)", (unsigned long long)key, sites);
+    free(*w); *w = o; *nb = on * 4;
+}
 // A library module's words. With the mesh draws drawn through compute (V.memu, vka_memu.c), a pixel shader of per-primitive inputs is only ever drawn behind the generated
-// vertex shader: every module of it is made from its words with those inputs flat (vka_memu_fs_flat), so the variants and retypes made from them are too
+// vertex shader: every module of it is made from its words with those inputs flat (vka_memu_fs_flat), so the variants and retypes made from them are too. A pixel shader the
+// profile names in fs_nan_zero has its colour outputs made finite here for the same reason (fs_nan_zero)
 static uint32_t *lib_words(const vka_shlib *L, const dmsh_vk_entry *e, const dmsh_vk_module *m, size_t *nb, char *err, size_t errn) {
     uint32_t *w = vka_shlib_spirv(L, m, nb, err, errn);
+    if (w && e && e->stage == DMSH_VK_STAGE_FS && fs_nan_zero_key(e->key)) fs_nan_zero(e->key, &w, nb);
     if (w && V.memu && e && e->stage == DMSH_VK_STAGE_FS && (e->flags & DMSH_VK_F_MESH_PRIM)) {
         size_t on = 0; char e2[160]; uint32_t *o = vka_memu_fs_flat(w, *nb / 4, &on, e2, sizeof e2);
         if (o) { free(w); w = o; *nb = on * 4; }
@@ -1019,7 +1048,34 @@ void mtl_prog_release(prog_t *p) {
     if (!p || !p->serial) return;
     pthread_mutex_lock(&g_mu); prent *e = pr_find(p->serial); if (e) { e->serial = ~0ull; memset(&e->ps, 0, sizeof e->ps); } pthread_mutex_unlock(&g_mu);   // a tombstone
 }
-void mtl_prog_prefetch(const prog_t *p) { (void)p; }   // modules are made at the program's first draw (vka_prog_shaders)
+// When each shader key first came in a program (nvnProgramSetShaders, the game's threads): the lead a compile started there would have had over the program's first
+// draw (vka_prog_seen_ms; the prewarm list's "not in the list" line prints it). Open addressing, never emptied: a key is 8 bytes of a hash, a run meets a few thousand
+#define SEEN_CAP 65536u
+static struct { uint64_t key, ns; } g_seen[SEEN_CAP]; static unsigned g_seen_n; static pthread_mutex_t g_seen_mu = PTHREAD_MUTEX_INITIALIZER;
+static unsigned seen_slot(uint64_t k) { return (unsigned)((k * 0x9E3779B97F4A7C15ull) >> 40) & (SEEN_CAP - 1); }
+void mtl_prog_prefetch(const prog_t *p) {   // modules are made at the program's first draw (vka_prog_shaders); here the time is noted and the program handed to vka_pso_prog_ahead
+    if (!p) return;
+    uint64_t t = now_ns(), keys[6]; unsigned nk = 0; int whole = p->nstage && p->nstage <= 6;
+    pthread_mutex_lock(&g_seen_mu);
+    for (unsigned i = 0; i < p->nstage && i < 6; i++) {
+        uint8_t md[8]; if (!prog_key(p, i, md)) { whole = 0; continue; }
+        uint64_t k = vka_shlib_key(md); if (!k) { whole = 0; continue; }
+        keys[nk++] = k;
+        unsigned j = seen_slot(k); while (g_seen[j].key && g_seen[j].key != k) j = (j + 1) & (SEEN_CAP - 1);
+        if (!g_seen[j].key && g_seen_n < SEEN_CAP / 2) { g_seen[j].key = k; g_seen[j].ns = t; g_seen_n++; }
+    }
+    pthread_mutex_unlock(&g_seen_mu);
+    if (whole) vka_pso_prog_ahead(keys, nk);   // (a program with a stage of no key is left to its first draw)
+}
+double vka_prog_seen_ms(uint64_t key) {
+    double ms = -1;
+    if (!key) return ms;
+    pthread_mutex_lock(&g_seen_mu);
+    unsigned j = seen_slot(key); while (g_seen[j].key && g_seen[j].key != key) j = (j + 1) & (SEEN_CAP - 1);
+    if (g_seen[j].key) ms = (now_ns() - g_seen[j].ns) / 1e6;
+    pthread_mutex_unlock(&g_seen_mu);
+    return ms;
+}
 
 static int mem_read(uint64_t addr, void *out, size_t n) {
     if (vka_addr(addr, n, NULL, NULL, NULL)) { memcpy(out, (const void *)(uintptr_t)addr, n); return 1; }

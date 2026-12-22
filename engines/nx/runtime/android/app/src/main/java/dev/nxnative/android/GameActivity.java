@@ -219,6 +219,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         setContentView(root);
         clean(Prefs.clean(this));   // the saved clean picture applies to the controls and the panel strip too, not only to the overlay/log settings
         immersive();
+        DisplayMode.requestMaxRefresh(this);
         TextInput.screen(this);
         CtrlScreen.screen(this);   // the controller applet's join screen shows on this screen (again, when the game was waiting on it as the screen was recreated)
         UserPicker.screen(this);   // the user selector shows on this screen, as the input box   // the keyboard applet's input box shows on this screen (again, when the game was waiting on it as the screen was recreated)
@@ -1361,6 +1362,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         for (int id : inputManager.getInputDeviceIds()) { InputDevice d = InputDevice.getDevice(id); if (gamepadLike(d)) now.add(pad(d)); }
         order.start(now);   // best first: an external controller is player 1 before a phone's own gamepad-like device (PadOrder)
         Native.motionRotation(getDisplay().getRotation());
+        if (resumedNow) DisplayMode.setGameState(this, !paused);
         if (resumedNow && !paused) { Native.motionStart(); padMotion.resume(); }   // the screen was resumed before the game started (onResume then did nothing): the sensors start here
         audio = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
@@ -1440,6 +1442,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         Native.motionStop();
         if (padMotion != null) padMotion.pause();
         if (rumble != null) rumble.stopAll();
+        DisplayMode.setGameState(this, false);
         pausedView.setVisibility(View.VISIBLE);
         if (aspectFrameView != null) aspectFrameView.refreshState();
     }
@@ -1453,6 +1456,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         paused = false;
         pausedView.setVisibility(View.GONE);
         Native.lifecycle(5);
+        DisplayMode.setGameState(this, true);
         if (aspectFrameView != null) aspectFrameView.refreshState();
         if (resumedNow) { Native.motionStart(); if (padMotion != null) padMotion.resume(); }
     }
@@ -1490,7 +1494,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
 
     @Override public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (hasFocus) immersive();   // the bars come back after a dialog, the keyboard or the notification shade
+        if (hasFocus) { immersive(); DisplayMode.requestMaxRefresh(this); }   // the bars come back after a dialog, the keyboard or the notification shade
         else combo.reset();   // a dialog or the background: the combination's keys may come up elsewhere
         // Gamepad sticks, triggers and a DualShock's d-pad (hat axes) come as joystick motion events, which Android batches by default and hands over at the window's next
         // frame (Choreographer): up to one display refresh late (16.7 ms at 60 Hz), later when the main thread is busy then. Unbuffered, each reaches onGenericMotionEvent
@@ -1518,22 +1522,29 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     }
     @Override protected void onResume() {
         super.onResume();
+        DisplayMode.requestMaxRefresh(this);
         GameReturn.homeInRecents(this, false);   // one card in Recents while the game shows: the game's (Home puts its own back when it shows)
         resumedNow = true;   // also before the start: start() can come after the first onResume (the readiness check), and hostSetup() then starts the sensors
         if (!started) return;
         Native.lifecycle(3);
         Native.motionRotation(getDisplay().getRotation());
+        DisplayMode.setGameState(this, !paused);
         if (!paused) { Native.motionStart(); if (padMotion != null) padMotion.resume(); }   // paused: the sensors stay off (they would wake the host at their rate for a frozen game); unpause starts them
     }
     private boolean resumedNow;
     @Override protected void onPause() {
         resumedNow = false;
-        if (started) { Native.motionStop(); if (padMotion != null) padMotion.pause(); Native.lifecycle(0); }
+        if (started) { DisplayMode.setGameState(this, false); Native.motionStop(); if (padMotion != null) padMotion.pause(); Native.lifecycle(0); }
         super.onPause();
     }
     @Override protected void onStop() {
         if (started) { stopped = true; if (!isChangingConfigurations()) hostInBackground = true; Native.lifecycle(1); }
         super.onStop();
+    }
+    /** Android is short of memory: the replay gives back the scratch memory it does not use now */
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (started && level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) Native.trimMemory();
     }
     @Override public void onConfigurationChanged(Configuration c) {
         super.onConfigurationChanged(c);

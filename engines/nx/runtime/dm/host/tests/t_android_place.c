@@ -133,6 +133,15 @@ int main(void) {
       CHECK(cov == want, "placed %llu MiB, the granules touched %llu MiB", (unsigned long long)(cov / MIB), (unsigned long long)(want / MIB));
       printf("t_android_place: model: %d asks, %d across parts, all joined; %d segments, %llu MiB placed\n", nask, nstraddle, g_n, (unsigned long long)(cov / MIB)); }
 
+    // The contiguous joins' pace (vka_mem.c contiguous_segs_due, vkp_coalesce_mode)
+    { CHECK(vkp_coalesce_mode(-1, 0, 40, 4) == VKP_CO_NONE && vkp_coalesce_mode(11953, 65530, 40, 4) == VKP_CO_NONE, "not counted yet, or under the share: no joins");
+      CHECK(vkp_coalesce_mode(26211, 65530, 40, 4) == VKP_CO_NONE && vkp_coalesce_mode(26212, 65530, 40, 4) == VKP_CO_PACED, "the share itself starts the joins");
+      CHECK(vkp_coalesce_mode(27594, 65530, 40, 4) == VKP_CO_PACED, "after a load: paced");
+      CHECK(vkp_coalesce_mode(27594, 65530, 40, 0) == VKP_CO_ALL, "no budget: every join that is due, as before");
+      CHECK(vkp_coalesce_mode(39317, 65530, 40, 4) == VKP_CO_PACED && vkp_coalesce_mode(39318, 65530, 40, 4) == VKP_CO_ALL, "the urgent share: not paced");
+      CHECK(vkp_coalesce_mode(45872, 65530, 70, 4) == VKP_CO_ALL && vkp_coalesce_mode(45870, 65530, 70, 4) == VKP_CO_NONE, "a share above the urgent one: not paced once it joins");
+      CHECK(vkp_coalesce_mode(100, 65530, 0, 4) == VKP_CO_ALL && vkp_coalesce_mode(-1, 0, 0, 4) == VKP_CO_ALL, "the gate off (a profile that joins always): not paced"); }
+
     if (fails) { printf("t_android_place: %d FAILED\n", fails); return 1; }
     printf("t_android_place: ok\n");
     return 0;

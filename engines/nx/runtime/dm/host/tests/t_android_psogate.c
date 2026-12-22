@@ -2,6 +2,21 @@
 // once, the frame's compiles before the speculative ones (prewarm, optimizer), a known long compile alone, and a simulated market backlog (Ocarina of Time,
 // Castle Town, Turnip on the Adreno 840) under the gate against the one-at-a-time mutex it replaced
 #include <stdio.h>
+#include <stdlib.h>
+#include <sys/stat.h>
+#ifdef _WIN32
+#include <direct.h>
+#define F_OK 0
+#define t_access _access
+#define t_unlink _unlink
+#define t_rmdir _rmdir
+#define t_mkdir(p) _mkdir(p)
+#else
+#define t_access access
+#define t_unlink unlink
+#define t_rmdir rmdir
+#define t_mkdir(p) mkdir((p), 0700)
+#endif
 #include "../../gfx/vk_android/vka_psogate.h"
 
 static int fails;
@@ -66,6 +81,43 @@ static int qrun(qjob *j, int n, int ordered, int fair, int *n_oldest) {
         if (credit > fair) credit = fair;
     }
     return t;
+}
+typedef struct { int arrive, cost, heavy, start, done, state; long pred; } ajob;
+static int arun(ajob *j, int n, int threads, int slots, int fair, int prepop, int *alone) {
+    vkpg_state g = {0}; long credit = 0; int t, left = n, held[8], reg[8], run[8], old[8], dues[8]; *alone = 1;
+    for (int i = 0; i < n; i++) { j[i].start = j[i].done = -1; j[i].state = 0; j[i].pred = j[i].heavy ? 1000000 + j[i].cost : j[i].cost; }
+    for (int k = 0; k < threads; k++) { held[k] = run[k] = -1; reg[k] = 0; }
+    for (t = 0; left && t < 1000000; t++) {
+        for (int k = 0; k < threads; k++) if (run[k] >= 0 && j[run[k]].done == t) { g.busy--; g.heavy_busy -= j[run[k]].heavy; run[k] = -1; }
+        for (int k = 0; k < threads; k++) {
+            if (run[k] >= 0) continue;
+            if (reg[k] == 1) g.frame_wait--; else if (reg[k] == 2) g.frame_heavy_wait--;
+            reg[k] = 0;
+            int pick = held[k], due = held[k] >= 0 ? dues[k] : 1;
+            if (pick < 0) {
+                int head = -1, best = -1;
+                for (int i = 0; i < n; i++) if (!j[i].state && j[i].arrive <= t) {
+                    if (head < 0 || j[i].arrive < j[head].arrive) head = i;
+                    if (best < 0 || j[i].pred < j[best].pred) best = i;
+                }
+                if (head < 0) continue;
+                pick = head;
+                if (!vkpg_take_oldest((uint64_t)(t - j[head].arrive), (uint64_t)fair, credit)) { pick = best; due = 0; }
+                old[k] = pick == head; dues[k] = due;
+                if (prepop) { held[k] = pick; j[pick].state = 1; }
+            }
+            int h = j[pick].heavy, act = prepop ? (vkpg_may_enter(&g, slots, 1, h) ? VKPG_AS_TAKE : h ? VKPG_AS_DRAIN : VKPG_AS_WAIT) : vkpg_as_pick(&g, slots, h, due);
+            if (act == VKPG_AS_TAKE) {
+                if (h && g.busy) *alone = 0;
+                if (!h && g.heavy_busy) *alone = 0;
+                g.busy++; g.heavy_busy += h; j[pick].state = 2; j[pick].start = t; j[pick].done = t + j[pick].cost; run[k] = pick; held[k] = -1; left--;
+                if (old[k]) credit -= j[pick].cost; else credit += j[pick].cost;
+                if (credit > fair) credit = fair;
+            } else { reg[k] = act == VKPG_AS_DRAIN ? 2 : 1; if (reg[k] == 1) g.frame_wait++; else g.frame_heavy_wait++; }
+        }
+    }
+    int last = 0; for (int i = 0; i < n; i++) if (j[i].done > last) last = j[i].done;
+    return last;
 }
 static int qnth(const qjob *j, int n, int pct) {   // the tick by which pct % of the jobs were done
     static int d[4096]; for (int i = 0; i < n; i++) d[i] = j[i].done;
@@ -159,6 +211,109 @@ int main(void) {
     // The mutex it replaced, modelled as one slot taken in arrival order whatever the kind: the frame's backlog waited for the prewarm list
     int fifo_last = (NS + NF) * 5;   // every job before the last frame one ran first, one at a time
     CHECK(one < fifo_last / 2, "frame first beats arrival order by more than half (%d against %d)", one, fifo_last);
+
+    // Pipeline cache save skip (size + vendor/device/UUID + whole-blob hash) and atomic write
+    vkpg_pcache_stamp st = {0};
+    const uint8_t uuid_a[16] = {1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16};
+    const uint8_t uuid_b[16] = {1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,99};
+    const uint32_t VEN = 0x5143, DEV = 0x44050001;
+    uint8_t blob[1024]; for (int i = 0; i < 1024; i++) blob[i] = (uint8_t)(i * 7);
+    uint64_t h1 = vkpg_hash64(blob, sizeof blob);
+    CHECK(!vkpg_pcache_unchanged(&st, 1024, VEN, DEV, uuid_a, h1), "invalid stamp never skips");
+    vkpg_pcache_mark(&st, 1024, VEN, DEV, uuid_a, h1);
+    CHECK(vkpg_pcache_unchanged(&st, 1024, VEN, DEV, uuid_a, h1), "same blob, size and device skips save");
+    blob[517] ^= 1; uint64_t h2 = vkpg_hash64(blob, sizeof blob);
+    CHECK(h2 != h1, "one changed byte changes the hash");
+    CHECK(!vkpg_pcache_unchanged(&st, 1024, VEN, DEV, uuid_a, h2), "equal size, changed content triggers save");
+    CHECK(!vkpg_pcache_unchanged(&st, 2048, VEN, DEV, uuid_a, h1), "changed size triggers save");
+    CHECK(!vkpg_pcache_unchanged(&st, 1024, VEN, DEV, uuid_b, h1), "changed UUID triggers save");
+    CHECK(!vkpg_pcache_unchanged(&st, 1024, VEN + 1, DEV, uuid_a, h1), "changed vendorID triggers save");
+    CHECK(!vkpg_pcache_unchanged(&st, 1024, VEN, DEV + 1, uuid_a, h1), "changed deviceID triggers save");
+    CHECK(!vkpg_pcache_unchanged(&st, 0, VEN, DEV, uuid_a, h1), "zero size never skips");
+    blob[517] ^= 1;
+
+    {
+        uint8_t seq[100]; for (int i = 0; i < 100; i++) seq[i] = (uint8_t)i;
+        CHECK(vkpg_hash64("", 0) == 0xef46db3751d8e999ull && vkpg_hash64("abc", 3) == 0x44bc2cf5ad770999ull, "XXH64 reference vectors (empty, abc)");
+        CHECK(vkpg_hash64(seq, 100) == 0x6ac1e58032166597ull && vkpg_hash64(seq, 7) == 0x14cc643f630c72d2ull && vkpg_hash64(seq, 36) == 0xdde0ef85e3aef05cull,
+              "XXH64 reference vectors (0..99 at lengths 100, 7, 36)");
+        uint8_t hdr[48] = {0}; uint32_t hl = 32, ver = 1;
+        memcpy(hdr, &hl, 4); memcpy(hdr + 4, &ver, 4); memcpy(hdr + 8, &VEN, 4); memcpy(hdr + 12, &DEV, 4); memcpy(hdr + 16, uuid_a, 16);
+        CHECK(vkpg_pcache_header_ok(hdr, sizeof hdr, VEN, DEV, uuid_a), "header of this device");
+        CHECK(!vkpg_pcache_header_ok(hdr, sizeof hdr, VEN + 1, DEV, uuid_a), "header of another vendor");
+        CHECK(!vkpg_pcache_header_ok(hdr, sizeof hdr, VEN, DEV + 1, uuid_a), "header of another device");
+        CHECK(!vkpg_pcache_header_ok(hdr, sizeof hdr, VEN, DEV, uuid_b), "header of another UUID");
+        CHECK(!vkpg_pcache_header_ok(hdr, 31, VEN, DEV, uuid_a), "short header");
+    }
+
+    char dir[256];
+#ifdef _WIN32
+    const char *td = getenv("TEMP"); if (!td) td = ".";
+    snprintf(dir, sizeof dir, "%s\\t_pcache_test", td);
+    t_mkdir(dir);
+#else
+    snprintf(dir, sizeof dir, "/tmp/t_pcache_XXXXXX");
+    CHECK(mkdtemp(dir) != NULL, "mkdtemp");
+#endif
+    char path[320], tmp[320];
+    snprintf(path, sizeof path, "%s/cache.bin", dir);
+    snprintf(tmp, sizeof tmp, "%s/cache.bin.tmp", dir);
+    const char *v1 = "hello-v1";
+    CHECK(vkpg_write_atomic(path, tmp, v1, strlen(v1)), "atomic write v1 succeeds");
+    CHECK(t_access(tmp, F_OK) != 0, "tmp removed after rename");
+    FILE *rf = fopen(path, "rb");
+    char rbuf[32] = {0};
+    CHECK(rf && fread(rbuf, 1, sizeof rbuf, rf) == strlen(v1) && strcmp(rbuf, v1) == 0, "v1 contents match");
+    if (rf) fclose(rf);
+    CHECK(!vkpg_write_atomic(path, tmp, NULL, 10), "atomic write with NULL data fails");
+    CHECK(t_access(tmp, F_OK) != 0, "tmp absent after failed write");
+    {
+        char lp[320], lt[320]; snprintf(lp, sizeof lp, "%s/cache.bin.lib", dir); snprintf(lt, sizeof lt, "%s/cache.bin.lib.tmp", dir);
+        vkpg_lib_stamp ls = {0};
+        vkpg_lib_known(&ls, NULL, 0);
+        const char *t1 = "00000000000000aa\nkeep 1 dead 0 shaders 1\n0000000000000001 0000000000000011\n";
+        CHECK(vkpg_lib_sync(&ls, lp, lt, t1, strlen(t1)) == 1, "missing stamp written");
+        CHECK(vkpg_lib_sync(&ls, lp, lt, t1, strlen(t1)) == 0, "same stamp not rewritten");
+        const char *t2 = "00000000000000aa\nkeep 1 dead 0 shaders 2\n0000000000000001 0000000000000011\n0000000000000002 0000000000000022\n";
+        CHECK(vkpg_lib_sync(&ls, lp, lt, t2, strlen(t2)) == 1, "updated stamp rewritten");
+        CHECK(vkpg_lib_sync(&ls, lp, lt, NULL, 0) == -1 && t_access(lp, F_OK) != 0 && !ls.valid, "NULL removes stamp");
+        t_unlink(lp);
+    }
+    t_unlink(path); t_rmdir(dir);
+
+    // vkpg_target_redrawn, vkpg_as_pick, vkpg_target_class, vkpg_nt, vkpg_with_late, vkpg_new_target_skips, vkpg_wait_futile, vkpg_lack_read, vkpg_kept, vkpg_memu_waits
+    CHECK(vkpg_target_redrawn(1, 0, 100, 99, 100) && vkpg_target_redrawn(1, 0, 100, 98, 100), "drawn every frame or every other");
+    CHECK(!vkpg_target_redrawn(1, 0, 100, 97, 100) && !vkpg_target_redrawn(1, 0, 100, 0, 100), "old or never drawn");
+    CHECK(!vkpg_target_redrawn(0, 0, 99, 98, 100) && !vkpg_target_redrawn(1, 1, 99, 98, 100), "no image or shadow: wait");
+    {
+        vkpg_state idle = {0}, one = {.busy = 1}, full = {.busy = 4}, hb = {.busy = 1, .heavy_busy = 1}, dr = {.busy = 1, .frame_heavy_wait = 1}, fw = {.busy = 1, .frame_wait = 3};
+        CHECK(vkpg_as_pick(&idle, 4, 0, 0) == VKPG_AS_TAKE && vkpg_as_pick(&one, 4, 0, 1) == VKPG_AS_TAKE && vkpg_as_pick(&fw, 4, 0, 0) == VKPG_AS_TAKE, "slot free: taken");
+        CHECK(vkpg_as_pick(&full, 4, 0, 0) == VKPG_AS_WAIT && vkpg_as_pick(&one, 1, 0, 1) == VKPG_AS_WAIT, "no slot: stays queued");
+        CHECK(vkpg_as_pick(&hb, 4, 0, 0) == VKPG_AS_WAIT && vkpg_as_pick(&dr, 4, 0, 0) == VKPG_AS_WAIT, "heavy busy or draining: stays queued");
+        CHECK(vkpg_as_pick(&idle, 4, 1, 0) == VKPG_AS_TAKE && vkpg_as_pick(&one, 4, 1, 0) == VKPG_AS_WAIT && vkpg_as_pick(&one, 4, 1, 1) == VKPG_AS_DRAIN, "heavy pick rules");
+    }
+    {
+        enum { N = 15 }; ajob J[N], K[N]; int alone, alone0;
+        J[0] = (ajob){0, 40, 0}; J[1] = (ajob){0, 40, 0}; J[2] = (ajob){1, 100, 1};
+        for (int i = 3; i < N; i++) J[i] = (ajob){2 + (i - 3) * 3, 5, 0};
+        memcpy(K, J, sizeof J);
+        arun(J, N, 4, 4, 2000, 0, &alone); arun(K, N, 4, 4, 2000, 1, &alone0);
+        int late = 0, late0 = 0;
+        for (int i = 3; i < N; i++) { if (J[i].start > J[i].arrive) late++; if (K[i].start > K[i].arrive) late0++; }
+        CHECK(alone && alone0 && !late && late0 == N - 3, "stay-queued avoids heavy stalling cheap burst");
+    }
+    {
+        vkpg_state g = {0}, o = vkpg_with_late(&g, 1);
+        CHECK(!vkpg_may_enter(&o, 1, 1, 0) && vkpg_may_enter(&o, 2, 1, 0) && !vkpg_may_enter(&o, 4, 1, 1), "vkpg_with_late holds a slot");
+    }
+    CHECK(vkpg_new_target_skips(1, VKPG_T_NEW, 1, 1) && !vkpg_new_target_skips(0, VKPG_T_NEW, 1, 1) && !vkpg_new_target_skips(1, VKPG_T_NEW, 6, 1) && !vkpg_new_target_skips(1, VKPG_T_NEW, 1, 32), "vkpg_new_target_skips");
+    CHECK(vkpg_wait_futile(1, 200, 1000) && !vkpg_wait_futile(0, 200, 1000) && !vkpg_wait_futile(1, 1000, 1000) && !vkpg_wait_futile(1, 200, 0), "vkpg_wait_futile");
+    CHECK(!vkpg_lack_read(0, 100, 105) && !vkpg_lack_read(100, 100, 101) && vkpg_lack_read(100, 100, 102) && !vkpg_lack_read(100, 103, 105), "vkpg_lack_read");
+    {
+        vkpg_kept k = {0};
+        CHECK(vkpg_kept_add(&k, 960, 540, 0x3f) == 1 && vkpg_kept_has(&k, 960, 540, 0x3f) && vkpg_kept_add(&k, 960, 540, 0x3f) == 0, "vkpg_kept");
+    }
+    CHECK(vkpg_memu_waits(0, 1, 0, 0, 0) == 1 && vkpg_memu_waits(0, 0, 0, 0, 0) == 0 && vkpg_memu_waits(0, 1, 1, 0, 0) == 0 && vkpg_memu_waits(1, 0, 1, 1, 0) == 0, "vkpg_memu_waits");
 
     if (fails) { printf("t_android_psogate: %d failed\n", fails); return 1; }
     printf("t_android_psogate: ok\n");

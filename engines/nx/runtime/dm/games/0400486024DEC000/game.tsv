@@ -122,6 +122,18 @@ render_cond	on
 # Qualcomm Vulkan: keep consecutive counted depth queries in separate render passes. Off by default since 2026-11-13: on an Adreno 840
 # (Qualcomm 0x8034a02c) it cost 88 ms instead of 36-38 ms of GPU time a frame (5 fps instead of 25); opt in with DM_VK_OQ_SPLIT_PASS=1 (README, cave geometry).
 occlusion_split_pass	off
+# With the split on (Keep cave walls), close the pass only at every 3rd such report. Measured 2026-11-23 and 2026-11-24 on an AYN Odin 3
+# (Adreno 830, Qualcomm 0x80320048): every 4th cut the field's render passes from about 1,565 to 573 a frame (12.5 -> 18.2 fps; 20.1 with no
+# split) but still dropped single distant objects for a frame (a tree stump in Hyrule Field in 11 of 48 screenshots, canopy pieces in Kokiri
+# Forest in 15 of 80); every 3rd showed neither (0 of 32, 0 of 30) for about 1 fps more in the field (16.2 against 17.2 fps, 763 against 610
+# passes). 8th: mild flicker, 16th: strong. README, cave geometry.
+occlusion_split_every	3
+# The ground mist's pixel shaders (the one with the clustered lights, and its variant without): their ray march divides the summed position by the summed
+# optical depth, which is 0 where the mist's density constant is 0 (the Kokiri Forest exit), and writes a NaN colour with alpha 0. Adreno keeps the NaN in
+# the scene colour and the later passes spread it into a white cloud (Qualcomm's driver and Turnip). Their NaN / infinite colour outputs are written as 0
+# (vka_spv_fout_finite). The only 2 of the library's 42,848 entries with that ray march. README, Found on this game.
+fs_nan_zero	5ad65c0eefd09c7f
+fs_nan_zero	04574e4e5bcc2948
 pool_skip_retired	on
 tex_release	2
 gpu_timestamps	segment
@@ -129,6 +141,11 @@ draw_barriers	game
 # As Tears of the Kingdom: the terrain's height, blend and hole maps are written by the CPU into textures after they are created. Without these keys they stay zero: holes in the ground and the wrong materials
 tex_flush_upload	on
 tex_dirty_upload	on
+# Finalized pools are given back on a worker thread: the game's job threads (BaseProc, EffectRe) finalize small pools while the frame's first submission waits at
+# its gate for the event the main thread signals, and a give-back on the job thread waited there for the last fence handed over, the gated one. That wait counted as
+# the game's and opened the gate before the signal: a frame drawn with its light sums cleared (white grass, characters and walls for one frame). README, Found on
+# this game
+pool_giveback	async
 # Foliage (Android, Qualcomm's driver): the depth-only prepass mesh draws come out as white spikes (a driver fault, cause open: README.md "Open"; docs/reference/rendering.md
 # "Depth-only mesh prepass drawn as spikes on Qualcomm's driver"). They are not drawn; the colour pass draws their depth first with its own mesh module and the prepass's pixel
 # shader (alpha cut-out), whose inputs move to where that module writes the same values. <prepass mesh> <colour mesh> <prepass location>:<colour location>,...
@@ -207,4 +224,4 @@ mesh_vegetation_cut	839241636fce850a	4c7d6be5a7717c8d
 option	DM_OOT_MAX_RESOLUTION	Max resolution	Keeps the 3D scene at full size: sharper, more GPU work. Best with Resolution › Quality	restart	implies=DM_OOT_TEXTURE_POOL_X2	needs=OOT_PATCHES
 option	DM_OOT_TEXTURE_POOL_X2	Texture pool ×2	Twice the game's starting graphics memory. Max resolution needs it	restart	needs=OOT_PATCHES
 option	DM_OOT_FPS_UNLOCK	Unlocked frame rate	Game logic follows real time, so speed holds when fps changes. Does not raise fps	restart	needs=OOT_PATCHES
-option	DM_VK_OQ_SPLIT_PASS	Keep cave walls (Qualcomm)	Fixes walls and rocks that vanish on Death Mountain Trail with Qualcomm's driver. Cheap in the cave, but about 7 fps slower in the castle: switch it on in the in-game panel there and off elsewhere. No effect on Turnip	live
+option	DM_VK_OQ_SPLIT_PASS	Keep cave walls (Qualcomm)	Fixes walls, rocks and trees that vanish (Death Mountain Trail, the Deku Tree, Hyrule Field) with Qualcomm's driver. Costs about 2 fps in the field and the village. No effect on Turnip	live

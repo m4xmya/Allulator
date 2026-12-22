@@ -750,6 +750,7 @@ static void window_take(void) {   // g_pmu held
     swap_destroy(1);
     if (g_win) ANativeWindow_release(g_win);
     g_win = w; g_fps_set = 0; g_dev_want_w = g_dev_want_h = 0; g_win_ew = g_win_eh = 0; atomic_store(&g_dev_on, 0);
+    if (!w) { extern void vka_present_fg_period_clear(void); vka_present_fg_period_clear(); }
     if (w && V.has_android_surface) {
         VkAndroidSurfaceCreateInfoKHR si = {VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR, .window = w};
 #ifdef NX_LINUX
@@ -823,6 +824,9 @@ static void frame_rate(double period) {
 }
 void vka_present_rates(int *fps, double *hz) { if (fps) *fps = g_fps_set; if (hz) *hz = g_refresh_ns ? 1e9 / (double)g_refresh_ns : 0; }   // the pace line (vka_perf.c)
 static int g_fg_on;   // frame generation on (present thread): its generated frames follow the panel's refresh (vka_framegen.c), so the refresh is read on while it runs
+static _Atomic int64_t g_fg_out_ns;   // presented frame period while frame generation is on (0 = off); read by vka_perf.c for the ADPF target
+void vka_present_fg_period_clear(void) { atomic_store_explicit(&g_fg_out_ns, 0, memory_order_relaxed); }
+int64_t vka_present_fg_period_ns(void) { return atomic_load_explicit(&g_fg_out_ns, memory_order_relaxed); }   // ADPF target while frame generation is on (vka_perf.c)
 static void refresh_poll(void) {
     if (!V.display_timing || !vk.vkGetRefreshCycleDurationGOOGLE) return;
     // After a window frame rate change every 30 presents until 300; with frame generation on also every 240 after that (the panel may change on its own: LTPO, thermal)
@@ -1124,6 +1128,7 @@ static void *present_main(void *arg) {
         int ng = g_surf ? vka_fg_frame(it.t.serial, it.has_crop ? it.crop : NULL, it.period, it.fence, (int)it.t.d.format, gen, &hold, &out_period) : 0;
         double game_period = it.period;
         g_fg_on = out_period > 0;
+        atomic_store_explicit(&g_fg_out_ns, out_period > 0.004 && out_period < 0.2 ? (int64_t)(out_period * 1e9 + 0.5) : 0, memory_order_relaxed);
         if (out_period > 0) it.period = out_period;
         for (int g = 0; g < ng; g++) { pq_item gi = it; gi.src = gen[g]; gi.fit_w = it.has_crop && it.crop[2] > 0 && it.crop[3] > 0 ? it.crop[2] : (int)it.t.d.width; gi.fit_h = it.has_crop && it.crop[2] > 0 && it.crop[3] > 0 ? it.crop[3] : (int)it.t.d.height; gi.has_crop = 0; gi.ticket = 0; gi.fence = 0; gi.hold = hold; gi.planned = zero_deadline(g); vka_fps_note(present_one(&gi), 1); }
         it.hold = ng ? hold : game_period;

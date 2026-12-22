@@ -188,7 +188,11 @@ class NxLibraryTest : NxTest() {
         val d = dump("One", one)
         control(d, "x")
         pack(ownPack(one), d, one, shaders = true)
-        val icon = add(d).icon
+        add(d)
+        // a list waits only a moment for a new picture (NxIcons): on a slow computer it is there on a later look
+        val end = System.nanoTime() + 30_000_000_000
+        while (games().single().icon == null && System.nanoTime() < end) Thread.sleep(50)
+        val icon = games().single().icon
         assertNotNull(icon)
         assertTrue(icon!!.length() > 0)
         assertEquals(icon, games().single().icon)

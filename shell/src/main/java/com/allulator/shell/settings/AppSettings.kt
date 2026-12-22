@@ -29,7 +29,6 @@ private fun Model.rootRows(app: Application): List<SettingsSection> = listOf(
         topicRow(app, Topic.PICTURE, "Side bars, overlay, refresh rate"),
         topicRow(app, Topic.PERFORMANCE, "Graphics drivers, frame generation, speed"),
         topicRow(app, Topic.CONTROLS, "Controllers, touch controls, rumble"),
-        topicRow(app, Topic.SOUND, "Output and delay"),
         topicRow(app, Topic.SAVES, "Back up and restore"),
         topicRow(app, Topic.STORAGE, "What takes space, and cleaning it"),
         topicRow(app, Topic.SYSTEM, "Compatibility files and checks"),

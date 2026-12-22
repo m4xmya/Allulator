@@ -1,6 +1,6 @@
 # Allulator plan: one app that plays Windows, Switch 2 and Mac games
 
-Status: **v4 (2026-12-22).** App **Allulator**, package `com.allulator.app`, Android 13+. Test phone: OnePlus 15.
+Status: **v4 (2026-12-22), changed 2026-12-23** (section 8 has the decisions, section 6 phase G the work). App **Allulator**, package `com.allulator.app`, Android 13+. Test phone: OnePlus 15.
 
 **What v4 changes, and why.** v3 joined four apps in one package and kept their screens for a while behind a list with a row for each
 one. The owner installed that build and rejected it: *take their open-source code as services, and make one application that has all
@@ -100,9 +100,10 @@ The current list, each conflict with the patch that removes it, is `tools/audit_
 ```
 :app          the one window (MainActivity), the start-up of each process (AllulatorApp), the merged manifest, the licence texts
 :shell        every screen, in Compose, and the Model behind them. Knows engines only through :core.
-:core         GameEngine (what an engine must do), GameRef, settings as data, LibraryIndex, SharedDefaults
+:ui           what every window is drawn with: theme, colours, sounds, setting rows, and the one menu over every game
+:core         GameEngine (what an engine must do), GameRef, settings as data, LibraryIndex, SharedDefaults, Pads (controllers), GameMenuSource
 :engine-wine  Winlator-Ludashi as a library   (com.winlator.cmod)      -> WineBridge
-:engine-nx    Elden Native as a library       (dev.nxnative.android)   -> NxBridge   Switch 2; PS4 behind -Pps4=true
+:engine-nx    Elden Native as a library       (dev.nxnative.android)   -> NxBridge   Switch 2
 :engine-mac   Machlator as a library          (com.K1rAQu.Machlator)   -> MacBridge
 ```
 
@@ -115,6 +116,8 @@ The current list, each conflict with the patch that removes it, is `tools/audit_
   Saves, Storage, System, Advanced. One screen draws them all. Rows of different engines on one subject sit on one page.
 - What holds for every game (side bars, the numbers over the game, the highest refresh rate) is one value in `SharedDefaults`. An engine
   reads it when the game has no value of its own.
+- **One menu over every game** (`GameMenu` in `:ui`). An engine gives its rows (`GameMenuSource`); it has no menu of its own.
+- **One set of controller settings** (`Pads` in `:core`) that each engine's game window asks before the game gets a button or a stick.
 - Engines never depend on each other, and nothing outside `:app` names all three.
 
 ### Configs: one place each
@@ -148,9 +151,11 @@ changes with each Prepare), `GameEntry.id` (Mac).
    (search, first result, a 600x900 cover, a 920x430 banner), with a memory of names that were not found. A picture of your own always
    wins. Without art, a cover is the game's icon and name on a colour of its own.
 
-Allulator never says where to get games, and offers nothing that stands in for a store or lets a changed copy in. Three things the engines
-had are therefore not in its screens: Winlator's Steam emulator (Goldberg), Machlator's "Play without Steam", and Machlator's switch for disk
-images whose files were changed after the maker signed them. The price: a Mac game that asks for Steam at its start may not run.
+Allulator never says where to get games. Three things the engines had were left out of its screens in the first v4 and are **back since
+23 December, as they were in the engines** (Q13): "Start without Steam" for a Windows game (Goldberg), "Play without Steam" for a Mac game,
+and the switch for disk images whose files were changed after the maker signed them. Each is off until the person turns it on, for one
+game. In Winlator the first one existed only for games of its Steam login, which Allulator does not have (Q3): here it is a row of the game.
+**Nothing the original apps can do is taken out without asking the owner first.**
 
 ---
 
@@ -213,7 +218,8 @@ Rules for every patch:
   - Found for P09/P12: the engines bring clashing Java libraries. Bouncy Castle comes as `bcprov-jdk15on` 1.68 (wine) and `bcprov-jdk18on` 1.83 (mac). OkHttp comes as `okhttp` 4.9.3 (wine) and `okhttp-jvm` 5.3.2 (mac). zstd-jni and xz come in two versions each. Different module names mean Gradle keeps both, so the app build will report duplicate classes.
   - Also for P12: wine ships `libc++_shared.so`, `libz.so`, `libbz2.so`, `liblzma.so` and `libiconv.so`. P12's APK-level duplicate check covers them.
   - Left out for now: upstream's release CI bundles Khronos' Vulkan validation layer (about 20 MB) into jniLibs. Allulator does not.
-- **P08 PS4 (optional, per Q2).** Port `prepare_ps4.py` behind `-Pps4=true`, default off.
+- **P08 PS4.** *Withdrawn on 23 December: PS4 is not supported (Q2).* The build switch in our own parts, its two scripts and its checks are
+  gone. Elden Native's code for it stays in the vendored tree, off. What it was: Port `prepare_ps4.py` behind `-Pps4=true`, default off.
   - *Built (P08).* `engines/nx/allulator/make_ps4_stage.py` runs `prepare_ps4.py` unchanged and fits its stage to Allulator: `nx_ps4_*` preferences, drivers and files under nx's folders.
   - `check_ps4_apk.py` compares every PS4 library in the APK with the pinned release and checks the one `libc++_shared.so` (the PS4 one, which is newer) has every symbol any library needs.
   - CI builds it only when the workflow is started by hand with `ps4`, and does not keep that APK (C14).
@@ -337,8 +343,8 @@ Rules for every patch:
 - **P44 First setup** (new in v4). *Done:* storage access, then the engines' files, in one screen.
 
 ### Phase F: release
-- **P41 Signing.** Ready for the owner's key: `docs/SIGNING.md`. The key is the owner's to make. Until it is in the repository's secrets each
-  build has a debug key of its own, so a new APK does not install over the last one.
+- **P41 Signing.** *Done:* the key was made at the owner's word and is in the repository's secrets (`docs/SIGNING.md`). The first build with it
+  does not install over the older test builds; every later one does.
 - **P42 Licences, release checklist, phone check.** Licences are in Settings › About (`app/legal.txt`; the texts are in the APK) with the
   address of the source. The phone check is `docs/DEVICE_CHECK.md`.
 - **P45 The owner's own changes** (new in v4). The tweaks of the owner's five projects for their phone, moved in: side-bar frames (P16b),
@@ -350,6 +356,23 @@ Rules for every patch:
     for in Download, where every app may put files.
   - Left out: package ids that imitate other games, and compiler flags for the OnePlus 15 alone (other phones would crash). Of two versions of the GPU heat relief, elden-native's (the newer) is used.
 
+### Phase G: after the owner's first list (2026-12-23)
+- **P46 Windows.** A game that never starts says why, with what is missing beside it. The game runs in a process of its own, so leaving it
+  does not restart the app. "Keep the phone cooler". Search for saves on this phone, back up, restore. Ready-made shaders from a file.
+- **P47 Switch 2.** The Xbox layout as one clear choice, in the settings and in the menu of a running game. Saves, shaders, players' profiles.
+  Games can be renamed. A preparation that was cut off goes on by itself, and after an update the shaders are made again (a switch, on by
+  default; never on a hot phone or a low battery). A game that ended by itself says why.
+- **P48 Mac.** The picture goes to the screen's edge. Layout editor and graphics presets outside a game. A `.dmg` goes on installing while
+  the app is closed. Saves, shaders, recordings.
+- **P49 The app.** Android games in the library. Updates from inside (`shell/update`). Renaming. Shortcuts on the home screen. The whole screen
+  to the edge, beside the camera too.
+- **P50 One menu over every game** (`:ui`), in all three engines, by touch or with a controller.
+- **P51 One page for controllers** (`Pads`): buttons, sticks, dead zone, vibration, what opens the menu, and a live test.
+- **P52 Icon, colours and sounds.** The owner's design. `Accent` (:ui) has every colour, `UiSounds` the sounds, `LauncherIcon` (:app) switches the
+  icon when the app is left.
+
+*Done* means: written, and its unit tests pass on a computer. None of phase G has run on a phone.
+
 ---
 
 ## 7. Not done, and what only a phone can show
@@ -357,23 +380,21 @@ Rules for every patch:
 - **Nothing here has run on a phone.** Unit tests, drawn screens, lint-free builds and the APK's own checks pass. Whether a game starts, how
   fast it runs and how it looks is for `docs/DEVICE_CHECK.md`. In question most: the Windows engine's files under a new app id, and the
   Switch 2 and Mac engines under targetSdk 28 with extracted libraries.
-- **PS4** is only in builds made with `-Pps4=true`, by hand, and has no place in Allulator's screens yet. Those builds carry another
-  project's prebuilt, patched libraries (C14), so they are not published.
 - **Look first at**, on the phone:
   - Mac games that flicker or have broken effects: the barrier changes of P45 (`MACHLATOR_HOST_PROLOGUE=1` puts the first one back).
   - Ocarina of Time's walls and trees: with "Keep cave walls" on, every 3rd split may not be enough on an Adreno 840
     (`DM_VK_OQ_SPLIT_EVERY=1` is every one).
   - Switch 2 hosts: `-O3` with ThinLTO is new here.
 - **Smaller gaps.**
-  - Switch 2: after an update of the app a game's shaders are not made again by themselves ("Prepare again" does it). A preparation that was
-    cut off waits for "Go on". The message after a crash is not shown; the log can be shared. Renaming a game, nx's user profiles and
-    home-screen shortcuts are out.
-  - Mac: the layout editor, graphics presets and the recorder are in the running game's own menu only. A long `.dmg` installation needs the
-    app to stay open.
-  - Windows: leaving a game restarts the app, so other work that runs in it stops.
+  - Switch 2: a new choice of controller buttons works at once, but the pictures of the buttons in the game change at its next start.
+  - Mac: a layout is saved to a file, or added from one, on the settings page and not in the running game's menu. The words on the start
+    screen of a game still follow the phone's language where that is Russian or Ukrainian.
+  - Windows: without the permission for notifications a game runs without its foreground service. Repairing the Windows files deletes Proton
+    versions that were downloaded.
 - **Stores** (Steam, GOG, Epic, itch.io) are not in v1 (Q3). Valve's Steam client files that Winlator carries are left out of the APK.
-- The app's own texts are in English. The agreement is in English and Arabic.
-- No update check. A new version is a new APK.
+- The app's own texts are in English, by decision (Q14). The agreement is in English and Arabic.
+- Typing text (a name, a key) needs the phone's keyboard: there is none for a controller.
+- What a Kishi V3 Pro's four extra buttons send to Android is not documented. The controller test takes whatever they send.
 
 ---
 
@@ -382,8 +403,8 @@ Rules for every patch:
 | # | Question | Decision |
 |---|---|---|
 | Q1 | BananaNative | Built from Elden's tree (one Switch 2 engine) |
-| Q2 | PS4 | Ported behind `-Pps4=true`, off by default |
-| Q3 | Stores | Dropped from v1 |
+| Q2 | PS4 | **Not supported** (2026-12-23) |
+| Q3 | Stores | None, and no logins (confirmed 2026-12-23) |
 | Q4 | Android version | Android 13+ (minSdk 33) |
 | Q5 | SteamGridDB key | Your own key, pasted in Settings. No embedded key. |
 | Q6 | Name / package id | **Allulator** / `com.allulator.app` |
@@ -393,7 +414,12 @@ Rules for every patch:
 | Q10 | One app or a launcher | **One app** (2026-12-22). Engines are services. |
 | Q11 | Agreement | Needed, before anything else (2026-12-22). |
 | Q12 | Platform names on covers | None. The kind of game is only on the game's own page. |
-| Q13 | Steam stand-ins, changed disk images | Not offered (section 5). The code stays in the engines. |
+| Q13 | Steam stand-ins, changed disk images | Offered as the engines offered them, off by default (2026-12-23; the first v4 had left them out). |
+| Q14 | Language | English. No Arabic UI (2026-12-23). |
+| Q15 | Publishing | Not yet: the owner says when (2026-12-23). |
+| Q16 | Updates | From inside the app, from this repository's releases, asked for or once a day. |
+| Q17 | One look | Home, settings, the menu over a game and the controller settings are the same for every kind of game, and all of it works with a controller alone (2026-12-23). |
+| Q18 | Icon, colours, sounds | The owner's design (six colours, three sets). A new install starts with Bone and Wood until the owner chooses otherwise. |
 
 ---
 

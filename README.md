@@ -1,47 +1,122 @@
+<div align="center">
+
+<img src="docs/pictures/icon.png" width="132" alt="Allulator's icon: an A that is a handheld console">
+
 # Allulator
 
-One Android app that plays your Windows, Switch 2 and Mac games. One library, one way to add a game, one set of settings.
+**Your Windows, Switch 2 and Mac games, on your Android phone. One app, one library.**
 
-- **Your games, together.** A grid or a carousel, by touch or with a controller.
-- **Add a game** by picking its file or folder. Allulator finds out what it is.
-- **Settings by what they do:** picture, performance, controls, saves, storage. For every game, or for one.
+[![Downloads](https://img.shields.io/github/downloads/maar102398/Allulator/total?style=for-the-badge&label=Downloads&color=FF6A22&labelColor=1A1A1E)](https://github.com/maar102398/Allulator/releases)
+[![Build](https://img.shields.io/github/actions/workflow/status/maar102398/Allulator/build.yml?branch=main&style=for-the-badge&label=Build&labelColor=1A1A1E)](https://github.com/maar102398/Allulator/actions/workflows/build.yml)
+[![Android 13+](https://img.shields.io/badge/Android-13%2B-A8D020?style=for-the-badge&labelColor=1A1A1E)](#what-you-need)
+[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-2F8FE0?style=for-the-badge&labelColor=1A1A1E)](LICENSE)
+[![Stars](https://img.shields.io/github/stars/maar102398/Allulator?style=for-the-badge&label=Stars&color=F0306E&labelColor=1A1A1E)](https://github.com/maar102398/Allulator/stargazers)
 
-**You bring your own games.** Allulator contains no games, keys or firmware, does not help to find any, and does not support piracy or
-games from unofficial, untrusted sources. The app asks you to agree to this before it opens.
+[What it does](#what-it-does) · [Disclaimer](#disclaimer) · [What you need](#what-you-need) · [What it is made of](#what-it-is-made-of) · [Build it](#build-it) · [Terms of use](docs/TERMS.md)
 
-> **Status: in development, for testing.** What is done and what is not: [`docs/ALLULATOR_PLAN.md`](docs/ALLULATOR_PLAN.md).
-> What to try on a phone: [`docs/DEVICE_CHECK.md`](docs/DEVICE_CHECK.md).
+<img src="docs/pictures/home.png" width="860" alt="Home: the games in one row, the chosen one large in the middle">
 
-## How it works
+</div>
 
-Allulator's own code is the app you see. The work of running a game is done by open-source projects, built in as libraries behind one
-interface (`core/.../GameEngine.kt`):
+> [!WARNING]
+> **Allulator is an experimental tool for emulation and compatibility research.** Some games run, some run badly, many do not run at all.
+> There is no finished release yet: what is under Releases today is an old test build. What is done and what is not is in
+> [the plan](docs/ALLULATOR_PLAN.md).
 
-| Games | Engine | From |
+> [!IMPORTANT]
+> **Only for games you own.** Allulator comes with no games, keys, firmware or system files, does not help to find any, and its
+> [terms](docs/TERMS.md) do not allow piracy. Please read the [disclaimer](#disclaimer).
+
+## What it does
+
+- 🎮 **One library.** Windows, Switch 2, Mac and Android games side by side, as a grid or a carousel. Pick a game's file or folder and Allulator finds out what it is.
+- 🕹️ **Made for a controller.** Every screen works without touching the phone. One page sets up an Xbox controller, a Razer Kishi or any other, for all games at once, with a live test of every button.
+- 📋 **One menu in every game.** Swipe in from the left, or press the controller's middle button: pause, picture, speed, controls and saves, always in the same place.
+- 🖼️ **Settings by what they do.** Picture, performance, controls, saves, storage. For every game, or for one.
+- 🌡️ **Runs cooler if you want.** "Keep the phone cooler" for Windows games, frame limits, upscaling (FSR, Snapdragon GSR) and added frames with your own copy of Lossless Scaling.
+- 💾 **Your saves are yours.** Search this phone for the saves of your games, back them up, put them back.
+- 🎨 **Six colours, three sets of sounds.** The icon on your home screen, the app and the menu over the game change together.
+
+<div align="center">
+<table><tr>
+<td><img src="docs/pictures/grid.png" alt="Home as a grid of covers"></td>
+<td><img src="docs/pictures/colours.png" alt="Choosing the icon and the colour of the app"></td>
+</tr></table>
+
+<img src="docs/pictures/icon-bone.svg" width="64" alt="Bone"> <img src="docs/pictures/icon-orange.svg" width="64" alt="Orange"> <img src="docs/pictures/icon-lime.svg" width="64" alt="Lime"> <img src="docs/pictures/icon-sunset.svg" width="64" alt="Sunset"> <img src="docs/pictures/icon-ice.svg" width="64" alt="Ice"> <img src="docs/pictures/icon-red.svg" width="64" alt="Red">
+
+<sub>The pictures are the app's own screens with invented games, drawn on a computer.</sub>
+</div>
+
+## Disclaimer
+
+**Allulator is an experimental, non-commercial, open-source tool.** It lets software you already have run on hardware it was not made for.
+
+- **It does not hack anything.** It does not break into, unlock, jailbreak or change any console, computer, phone, account, store or online
+  service, and it gives no way to do that.
+- **It contains nothing that belongs to a console or system maker.** No games, no BIOS or firmware, no encryption keys, no system software.
+  It does not say where to get them.
+- **Piracy is not allowed.** The [terms of use](docs/TERMS.md) forbid using Allulator with games you did not buy, with cracked copies, or to get around
+  copy protection. The app asks you to agree to this before it opens for the first time.
+- **We take no responsibility for piracy or any other unlawful use.** That includes unlawful use, copying or modification of devices, software
+  or services of Sony, Nintendo, Apple, Microsoft, Valve or anyone else. What you run, and whether the law where you live
+  allows it, is your responsibility alone.
+- **There is no warranty.** The software comes as it is. To the extent the law allows, the authors and contributors are not liable for damage of any
+  kind: lost saves or data, a phone that overheats, an account that is banned, or anything else.
+- **No connection to any company.** Allulator is not made, approved or supported by Sony, Nintendo, Apple, Microsoft, Valve, Razer or any
+  publisher. All names and trademarks belong to their owners and are used only to say what the software works with.
+
+If you hold rights to something and think it should not be here, please [open an issue](https://github.com/maar102398/Allulator/issues).
+
+## What you need
+
+| | |
+|---|---|
+| **Phone** | 64-bit ARM, Android 13 or newer. The engines are developed on Snapdragon phones with an Adreno graphics chip; others may not work |
+| **Memory and space** | A lot of both: large games need all the memory a phone has. The app takes several GB once it is set up, then each game its own size |
+| **Games** | Your own, original copies |
+| **Controller** | Optional. Xbox, Razer Kishi, and most others that Android knows |
+
+## What it is made of
+
+The app you see is Allulator's own: Kotlin, Jetpack Compose, one design for every screen. Running a game is the work of open-source projects
+that are built in as services behind one interface. **Thank you to everyone who made them.**
+
+| Games | How they run | Built on |
 |---|---|---|
-| Windows | Wine with Box64 / FEX | [Winlator-Ludashi](https://github.com/StevenMXZ/Winlator-Ludashi), Winlator |
-| Switch 2 | native ARM64 host, graphics on Vulkan | [Elden Native](https://github.com/0xm3trix/elden-native), Banana Native, [nxnative](https://github.com/seedds/nxnative) |
-| Mac (Apple silicon) | native Mach-O loader, Metal on Vulkan | [Machlator](https://github.com/K1rAQu/Machlator) |
-| PS4 (experimental, not in normal builds) | native ARM64 runtime | Elden Native (Daedalus) |
+| **Windows** | Wine, with Box64 or FEX for the processor and DXVK for the graphics | [Winlator-Ludashi](https://github.com/StevenMXZ/Winlator-Ludashi), Winlator by brunodev85 |
+| **Switch 2** | Natively on the phone's ARM processor, graphics on Vulkan | [Elden Native](https://github.com/0xm3trix/elden-native), [Banana Native](https://github.com/Raphix91/BananaNative), [nxnative](https://github.com/seedds/nxnative) |
+| **Mac** (Apple silicon) | A native Mach-O loader, Metal translated to Vulkan | [Machlator](https://github.com/K1rAQu/Machlator) |
+| **Android** | They are already at home: Allulator starts them and gets out of the way | |
+
+Also in it: Ryujinx's shader translator, SPIRV-Cross, AMD FidelityFX Super Resolution, Snapdragon Game Super Resolution, libadrenotools, dav1d, libvpx and more. Covers come from
+[SteamGridDB](https://www.steamgriddb.com), with your own key. Every project, its address and its licence: [`NOTICE.md`](NOTICE.md), and in the app under Settings, About.
 
 ```
 app/            the window, the start-up, the merged manifest, the licence texts
 shell/          every screen (Compose) and the model behind them
-core/           the interface an engine implements, settings as data, the library's index
-engines/wine/   Winlator-Ludashi   (vendored, see NOTICE.md; our bridge is in allulator/)
+ui/             the theme, the colours and sounds, the rows of settings, the one menu that is over every game
+core/           the interface an engine implements, settings as data, the library's index, controllers
+engines/wine/   Winlator-Ludashi   (vendored; our bridge is in allulator/)
 engines/nx/     Elden Native       (vendored)
 engines/mac/    Machlator          (vendored)
-tools/          checks that run in CI (vendor verification, collision audit, "is this APK one app")
-docs/           the plan, signing, the phone check
+tools/          checks that run in CI: the vendored code, collisions between the engines, "is this APK one app"
+docs/           the plan, the terms of use, signing, the phone check
 ```
 
-`engines/PATCHES.md` lists every change to a vendored file.
+[`engines/PATCHES.md`](engines/PATCHES.md) lists every change to a vendored file.
 
-## Requirements
+## Build it
 
-Android 13 or newer on a 64-bit ARM phone. The engines are developed on Snapdragon (Adreno) phones. Not affiliated with Microsoft, Nintendo,
-Apple, Sony, Valve or any game publisher.
+GitHub builds every push to `main`; the APK is under [Actions](https://github.com/maar102398/Allulator/actions/workflows/build.yml), for people who are signed in. By hand: JDK 17 and the Android SDK with the NDK that
+[`build.yml`](.github/workflows/build.yml) names, then
+
+```
+./gradlew :app:assembleRelease
+```
+
+Without a signing key of your own the APK is signed with a debug key ([`docs/SIGNING.md`](docs/SIGNING.md)). What to try on a phone: [`docs/DEVICE_CHECK.md`](docs/DEVICE_CHECK.md).
 
 ## License
 
-GPL-3.0. See [`LICENSE`](LICENSE), and [`NOTICE.md`](NOTICE.md) for every upstream project and its license.
+GPL-3.0, see [`LICENSE`](LICENSE). Each project in `engines/` keeps its own licence, see [`NOTICE.md`](NOTICE.md).

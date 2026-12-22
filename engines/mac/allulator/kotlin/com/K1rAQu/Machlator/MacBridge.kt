@@ -11,6 +11,7 @@ import com.allulator.core.GameRef
 import com.allulator.core.GameStatus
 import com.allulator.core.GpuDrivers
 import com.allulator.core.Launch
+import com.allulator.core.LosslessFile
 import com.allulator.core.Progress
 import com.allulator.core.SettingsSection
 import java.io.File
@@ -19,6 +20,7 @@ import java.io.File
 object MacBridge : GameEngine {
     override val id = EngineId.MACOS
     override val drivers: GpuDrivers get() = MacDrivers
+    override val lossless: LosslessFile get() = MacLossless
 
     private val lock = Any()
 

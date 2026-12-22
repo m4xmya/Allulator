@@ -10,6 +10,7 @@ import com.allulator.core.GameStatus
 import com.allulator.core.GpuDriver
 import com.allulator.core.GpuDrivers
 import com.allulator.core.Launch
+import com.allulator.core.LosslessFile
 import com.allulator.core.Option
 import com.allulator.core.Progress
 import com.allulator.core.Setting
@@ -29,6 +30,7 @@ class FakeEngine(override val id: EngineId, private val ending: String, vararg t
     var speed = 60
     var launch: (GameRef) -> Launch = { g -> Launch.Start { log += "start ${g.title}" } }
     override val drivers = FakeDrivers()
+    override val lossless = FakeLossless()
 
     override fun needsSetup(ctx: Context) = !ready
     override fun setUp(ctx: Context, progress: Progress): String? {
@@ -73,8 +75,16 @@ class FakeEngine(override val id: EngineId, private val ending: String, vararg t
     )
     override fun settings(ctx: Context) = listOf(
         SettingsSection(Topic.STORAGE, "Logs", listOf(Setting.Info("logs", "Logs", "12 MB"))),
-        SettingsSection(Topic.PERFORMANCE, "Frame generation", listOf(Setting.Info("fg", "Lossless.dll", "Not added"))),
+        SettingsSection(Topic.PERFORMANCE, "Speed", listOf(Setting.Info("cores", "Fast cores", "On"))),
     )
+}
+
+class FakeLossless : LosslessFile {
+    var file: File? = null
+    var refuses: String? = null
+    override fun added(ctx: Context) = file != null
+    override fun install(ctx: Context, dll: File): String? = refuses.also { if (it == null) file = dll }
+    override fun delete(ctx: Context): String? { file = null; return null }
 }
 
 class FakeDrivers : GpuDrivers {

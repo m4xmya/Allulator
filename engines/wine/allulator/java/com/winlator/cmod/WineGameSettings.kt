@@ -25,7 +25,6 @@ import com.winlator.cmod.core.OpenGLDriverDefaults
 import com.winlator.cmod.core.StringUtils
 import com.winlator.cmod.fexcore.FEXCorePresetManager
 import com.winlator.cmod.inputcontrols.InputControlsManager
-import com.winlator.cmod.lsfg.LosslessScaling
 import com.winlator.cmod.midi.MidiManager
 import com.winlator.cmod.ui.library.GameStatsLoader
 import com.winlator.cmod.ui.settings.DxvkAsyncMode
@@ -202,13 +201,13 @@ internal class WineGameSettings private constructor(private val ctx: Context, pr
     private fun frames(): List<Setting> {
         if (output != "Vulkan") return emptyList()
         val own = s.getExtra("frameGenEngine", "lsfg") == "wfg"
-        val ready = own || LosslessScaling.getStatus(ctx, true) == LosslessScaling.STATUS_OK
+        val ready = own || WineLossless.added(ctx)
         val on = s.getExtra("frameGen", "0") == "1"
         val target = s.getExtra("frameGenTargetRate", "-1")
         val flow = s.getExtra("frameGenFlowScale", "70").toIntOrNull() ?: 70
         val accuracy = listOf(Option("40", "Lowest", "Fastest"), Option("50", "Low"), Option("70", "Medium"), Option("100", "High", "Slowest"))
         return listOfNotNull(
-            Setting.Toggle("frameGen", "Frames added between the game's", if (ready) "Smoother, with a little more delay" else "Needs the file Lossless.dll: add it below.", on && ready) { v ->
+            Setting.Toggle("frameGen", "Frames added between the game's", if (ready) "Smoother, with a little more delay" else "Needs the file Lossless.dll: add it in Settings, under Performance.", on && ready) { v ->
                 check(!v || ready) { "Add the file Lossless.dll first, or choose the built-in way." }
                 edit { putExtra("frameGen", if (v) "1" else "0") }
             },
@@ -216,7 +215,6 @@ internal class WineGameSettings private constructor(private val ctx: Context, pr
                 Option("lsfg", "Lossless Scaling", "Needs the file from your own copy"), Option("wfg", "The built-in way")), if (own) "wfg" else "lsfg") { v ->
                 edit { putExtra("frameGenEngine", v) }
             },
-            if (ready) null else losslessTask(),
             if (on && ready) choice("frameGenTargetRate", "How many", "", listOf(
                 Option("-1", "As the screen needs"), Option("0", "A fixed number")) + listOf(60, 90, 120, 144, 165).map { Option("$it", "Up to $it a second") }, "-1") else null,
             if (on && ready && target == "0") choice("frameGenMultiplier", "Multiply by", "", listOf("2", "3", "4").map { Option(it, "×$it") }, "2") else null,
@@ -224,8 +222,6 @@ internal class WineGameSettings private constructor(private val ctx: Context, pr
                 accuracy.minBy { kotlin.math.abs(it.value.toInt() - flow) }.value) { v -> edit { putExtra("frameGenFlowScale", v) } } else null,
         )
     }
-
-    private fun losslessTask() = WineSettings.losslessTask()
 
     // ---- performance ----
 

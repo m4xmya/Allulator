@@ -67,6 +67,9 @@ interface GameEngine {
 
     /** The engine's GPU drivers, or null when it has none of its own. */
     val drivers: GpuDrivers? get() = null
+
+    /** The engine's copy of Lossless.dll, or null when it adds no frames with it. */
+    val lossless: LosslessFile? get() = null
 }
 
 /** Told about the steps of long work, on that work's own thread. */
@@ -135,6 +138,17 @@ interface GpuDrivers {
     fun delete(ctx: Context, id: String): String?
 
     companion object { const val SYSTEM = "system" }
+}
+
+/** Lossless.dll, from the person's own copy of the program Lossless Scaling. The app asks for it once and gives it to every engine. Blocking. */
+interface LosslessFile {
+    fun added(ctx: Context): Boolean
+
+    /** @return why the engine does not take it, or null */
+    fun install(ctx: Context, dll: File): String?
+
+    /** @return why it did not work, or null */
+    fun delete(ctx: Context): String?
 }
 
 /** @param bundled comes with the app and cannot be deleted */

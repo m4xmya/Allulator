@@ -17,7 +17,6 @@ internal object MacAppSettings {
     private val PACKS = listOf(".aar", ".zip", ".tar", ".tzst", ".zst", ".gz", ".xz")
 
     fun sections(ctx: Context): List<SettingsSection> = listOf(
-        SettingsSection(Topic.PICTURE, "Frame generation", listOf(lossless(ctx))),
         SettingsSection(Topic.PICTURE, "AI processor", npu(ctx)),
         SettingsSection(Topic.PERFORMANCE, "GPU drivers", listOf(Setting.Task("driver_folder", "Add drivers from a folder",
             "$FOR Every driver (.zip) in it, and Qualcomm's package (.aar) for the AI processor.", pick = FilePick("Pick the folder", true)) { c, input, progress ->
@@ -27,37 +26,6 @@ internal object MacAppSettings {
         SettingsSection(Topic.STORAGE, "Clean up", cleanUp(ctx)),
         SettingsSection(Topic.SYSTEM, "Language", listOf(language(ctx))),
     ).filter { it.items.isNotEmpty() }
-
-    // ---- Lossless.dll ----
-
-    private fun lossless(ctx: Context): Setting {
-        val dll = Components.lsfgDll(ctx)
-        return if (dll.isFile) Setting.Task("lsfg_delete", "Delete Lossless.dll", "$FOR Added frames by Lossless Scaling stop working until you add it again.", sizeText(dll.length()),
-            danger = true, confirm = "Delete Lossless.dll?") { c, _, _ ->
-            Components.deleteLsfg(c)
-            if (dll.exists()) TaskResult.failed("The file could not be deleted.") else TaskResult.done("Deleted")
-        } else Setting.Task("lsfg_import", "Add Lossless.dll", "$FOR Your own file from the program Lossless Scaling. It makes added frames in every game.",
-            pick = FilePick("Pick Lossless.dll", false, listOf(".dll"))) { c, input, _ -> input.path?.let { addLossless(c, File(it)) } ?: TaskResult.failed("Pick a file.") }
-    }
-
-    fun addLossless(ctx: Context, from: File): TaskResult {
-        val target = Components.lsfgDll(ctx)
-        val dir = target.parentFile ?: return TaskResult.failed("The file could not be saved.")
-        val tmp = File(dir, target.name + ".tmp")
-        return try {
-            val head = ByteArray(2)
-            from.inputStream().use { it.read(head) }
-            if (from.length() < 64 * 1024 || head[0] != 'M'.code.toByte() || head[1] != 'Z'.code.toByte()) return TaskResult.failed("This is not Lossless.dll.")
-            dir.mkdirs()
-            from.copyTo(tmp, overwrite = true)
-            target.delete()
-            File(dir, "shaders.cache").delete()  // made from the file before
-            if (tmp.renameTo(target)) TaskResult.done("Added") else throw IOException("rename")
-        } catch (e: IOException) {
-            tmp.delete()
-            TaskResult.failed("The file could not be saved. Is there free space?")
-        }
-    }
 
     // ---- the NPU's files ----
 

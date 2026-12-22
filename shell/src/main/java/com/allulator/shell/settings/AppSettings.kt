@@ -4,6 +4,7 @@ import android.app.Application
 import com.allulator.core.GpuDriver
 import com.allulator.core.GpuDrivers
 import com.allulator.core.FilePick
+import com.allulator.core.LosslessFile
 import com.allulator.core.Option
 import com.allulator.core.Setting
 import com.allulator.core.SettingsSection
@@ -63,10 +64,34 @@ private fun Model.sharedRows(app: Application, topic: Topic): List<SettingsSecti
             Setting.Toggle(SharedDefaults.OVERLAY, "Numbers over the game", "Frames per second and more", SharedDefaults.overlay(app)) { shared.edit().putBoolean(SharedDefaults.OVERLAY, it).commit() },
             Setting.Toggle(SharedDefaults.MAX_REFRESH, "Highest refresh rate", "Runs the screen at its fastest during a game", SharedDefaults.maxRefresh(app)) { shared.edit().putBoolean(SharedDefaults.MAX_REFRESH, it).commit() },
         ), "A game's own settings win over these."))
-        Topic.PERFORMANCE -> if (running.any { it.drivers != null }) listOf(SettingsSection(topic, "Graphics", listOf(
-            Setting.Action("drivers", "Graphics drivers", "A newer driver can make games faster or fix their picture") { open(driversPage(app)) },
-        ))) else emptyList()
+        Topic.PERFORMANCE -> listOf(SettingsSection(topic, "Graphics", listOfNotNull(
+            if (running.any { it.drivers != null }) Setting.Action("drivers", "Graphics drivers", "A newer driver can make games faster or fix their picture") { open(driversPage(app)) } else null,
+            losslessRow(app, running.mapNotNull { it.lossless }),
+        ))).filter { it.items.isNotEmpty() }
         else -> emptyList()
+    }
+}
+
+// ---- Lossless.dll: picked once, although every engine keeps its own copy ----
+
+private const val DLL = "Lossless.dll"
+
+internal fun losslessRow(app: Application, stores: List<LosslessFile>): Setting? = when {
+    stores.isEmpty() -> null
+    stores.all { it.added(app) } -> Setting.Task("lossless_delete", "Delete $DLL", "Every game can add frames with it", "Added", danger = true, confirm = "Games can't add frames with Lossless Scaling afterwards.") { ctx, _, _ ->
+        val problem = stores.mapNotNull { it.delete(ctx) }.firstOrNull()
+        if (problem == null) TaskResult.done("$DLL was deleted.") else TaskResult.failed(problem)
+    }
+    else -> Setting.Task("lossless", "Add $DLL", "From your own copy of the program Lossless Scaling. Games can then add frames between their own", pick = FilePick("Pick $DLL", false, listOf(".dll"))) { ctx, input, progress ->
+        val file = File(input.path!!)
+        progress.step(file.name, -1)
+        val answers = if (file.name.equals(DLL, ignoreCase = true)) stores.map { it.install(ctx, file) } else listOf("Pick the file named $DLL.")
+        val problem = answers.firstNotNullOfOrNull { it }
+        when {
+            problem == null -> TaskResult.done("Every game can use $DLL now.")
+            answers.any { it == null } -> TaskResult.done("Some games can use $DLL now, others can't: $problem")
+            else -> TaskResult.failed(problem)
+        }
     }
 }
 

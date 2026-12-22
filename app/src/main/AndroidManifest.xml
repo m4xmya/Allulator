@@ -28,7 +28,7 @@
          allowNativeHeapPointerTagging=false (nx), hasFragileUserData (nx), allowAudioPlaybackCapture (wine):
          kept, because the engine needs them and they do not change how the others run. -->
     <application
-        android:name=".AllulatorApp"
+        android:name="com.allulator.app.AllulatorApp"
         android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -49,7 +49,7 @@
         tools:replace="android:name,android:label,android:icon,android:roundIcon,android:theme,android:extractNativeLibs">
 
         <activity
-            android:name=".MainActivity"
+            android:name="com.allulator.app.MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
             android:windowSoftInputMode="adjustResize"

@@ -12,6 +12,7 @@ import com.allulator.core.GameEngine
 import com.allulator.core.GameRef
 import com.allulator.core.GpuDrivers
 import com.allulator.core.Launch
+import com.allulator.core.LosslessFile
 import com.allulator.core.Progress
 import com.allulator.core.SettingsSection
 import java.io.File
@@ -47,4 +48,5 @@ object WineBridge : GameEngine {
     override fun gameSettings(ctx: Context, game: GameRef): List<SettingsSection> = WineGameSettings.read(ctx, game)
     override fun settings(ctx: Context): List<SettingsSection> = WineSettings.read(ctx)
     override val drivers: GpuDrivers get() = WineDrivers
+    override val lossless: LosslessFile get() = WineLossless
 }

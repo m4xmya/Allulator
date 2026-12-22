@@ -2,15 +2,11 @@ package dev.nxnative.android
 
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
-import com.allulator.core.FilePick
 import com.allulator.core.Option
 import com.allulator.core.Setting
 import com.allulator.core.SettingsSection
 import com.allulator.core.SharedDefaults
-import com.allulator.core.TaskResult
 import com.allulator.core.Topic
-import java.io.File
 import java.io.IOException
 
 /** What holds for every Switch 2 game: nx's Settings page, sorted into Allulator's. */
@@ -87,15 +83,7 @@ internal object NxAppSettings {
         main += Setting.Choice(
             "nx.fg.engine", "Made by", "", listOf(Option("lsfg", "Lossless Scaling", "Needs your own Lossless.dll"), Option("zero", "ZeroFG", "Needs no other file")), if (zero) "zero" else "lsfg",
         ) { p.edit().putBoolean("zerofg", it == "zero").commit() }
-        if (!zero) main += Setting.Task(
-            "nx.fg.dll", if (dll) "Replace Lossless.dll" else "Add Lossless.dll", "Your own file from the program Lossless Scaling", if (dll) "Added" else "Missing", pick = FilePick("Pick Lossless.dll", false, listOf(".dll")),
-        ) { c, input, _ ->
-            val from = input.path?.let(::File) ?: return@Task TaskResult.failed("Pick a file.")
-            if (!NxLibrary.mayRead(c, from)) return@Task TaskResult.failed(NxLibrary.NO_ACCESS)
-            if (!from.name.equals("Lossless.dll", true)) return@Task TaskResult.failed("Pick the file named Lossless.dll.")   // a wrong pick would replace a good copy
-            val why = Lsfg.install(c, Uri.fromFile(from))
-            if (why == null) TaskResult.done("Lossless.dll is added.") else TaskResult.failed("This file cannot be used: $why")
-        }
+        if (!zero && !dll) main += Setting.Info("nx.fg.dll", "Lossless.dll", "Missing. Add it in Settings, under Performance")
         val out = mutableListOf(SettingsSection(Topic.PERFORMANCE, "Frame generation", main, "The same for every Switch 2 game. It can also be changed in the menu of a running game."))
         if (!on || !zero && !dll) return out
 

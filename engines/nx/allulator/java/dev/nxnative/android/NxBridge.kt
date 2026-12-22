@@ -15,6 +15,7 @@ import com.allulator.core.GameEngine
 import com.allulator.core.GameRef
 import com.allulator.core.GpuDrivers
 import com.allulator.core.Launch
+import com.allulator.core.LosslessFile
 import com.allulator.core.Progress
 import com.allulator.core.SettingsSection
 import java.io.File
@@ -23,6 +24,7 @@ import java.io.File
 object NxBridge : GameEngine {
     override val id get() = EngineId.SWITCH2
     override val drivers: GpuDrivers get() = NxDrivers
+    override val lossless: LosslessFile? get() = if (BuildConfig.NX_LSFG) NxLossless else null
 
     override fun unavailable(ctx: Context): String? =
         if ("arm64-v8a" in Build.SUPPORTED_ABIS) null else "Switch 2 games need a phone with a 64-bit ARM processor."

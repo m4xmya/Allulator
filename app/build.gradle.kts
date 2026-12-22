@@ -70,6 +70,14 @@ android {
         buildConfig = true
     }
 
+    // -Pscreens=true: the whole app with its three real engines, drawn on the computer (WholeAppTest). Off in CI: it makes a second,
+    // debug set of every engine's assets. The tests' manifest is the app's own, which decides between the engines' (hence the full
+    // class names in it).
+    if (providers.gradleProperty("screens").orNull == "true") {
+        testOptions { unitTests.isIncludeAndroidResources = true }
+        sourceSets.getByName("test").manifest.srcFile("src/main/AndroidManifest.xml")
+    }
+
     lint {
         // targetSdk 28 is deliberate (see above).
         disable += "ExpiredTargetSdkVersion"
@@ -148,4 +156,7 @@ dependencies {
     debugImplementation(libs.compose.ui.tooling)
 
     testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.compose.ui.test.junit4)
 }

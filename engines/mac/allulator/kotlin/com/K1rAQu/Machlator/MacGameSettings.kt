@@ -99,7 +99,7 @@ internal class MacGameSettings(private val ctx: Context, private val e: GameEntr
         val lsfg = LiveSettings.effectiveFgEngine(s.fgEngine, ran) == LiveSettings.FG_ENGINE_LSFG
         val missing = lsfg && !Components.lsfgDll(ctx).isFile
         return listOfNotNull(
-            rows.choice("frame_gen", "Frames added between the game's", if (missing) "Needs the file Lossless.dll: add it in Settings, under Picture."
+            rows.choice("frame_gen", "Frames added between the game's", if (missing) "Needs the file Lossless.dll: add it in Settings, under Performance."
                 else "Smoother, with a little more delay.", if (lsfg) listOf(Option("0", "Off"), Option("2", "×2"), Option("3", "×3"))
                 else listOf(Option("0", "Off"), Option("2", "On")), if (!lsfg && s.frameGen != 0) 2 else s.frameGen) {
                 frameGen = it

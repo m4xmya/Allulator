@@ -16,8 +16,12 @@ import androidx.compose.ui.test.hasScrollAction
 import com.allulator.core.EngineId
 import com.allulator.core.GameStatus
 import com.allulator.core.Launch
+import com.allulator.core.Progress
+import com.allulator.core.Setting
 import com.allulator.core.SharedDefaults
+import com.allulator.core.TaskInput
 import com.allulator.shell.art.Http
+import com.allulator.shell.settings.losslessRow
 import com.allulator.shell.start.AGREEMENT_VERSION
 import com.allulator.shell.start.SetupState
 import java.io.File
@@ -203,13 +207,30 @@ class AppTest : ScreenTest() {
         compose.runOnUiThread { model.back() }
         compose.waitForIdle()
         tap("Performance")
-        assertEquals(2, compose.onAllNodesWithText("Lossless.dll").fetchSemanticsNodes().size)   // both engines' rows on one page
+        assertEquals(2, compose.onAllNodesWithText("Fast cores").fetchSemanticsNodes().size)   // both engines' rows on one page
+        assertEquals(1, compose.onAllNodesWithText("Add Lossless.dll").fetchSemanticsNodes().size)   // one file for every engine
         tap("Graphics drivers")
         tap("Driver for games")
         picture("settings_drivers")
         compose.onNodeWithText("26.1").performClick()
         compose.waitForIdle()
         assertEquals(listOf("t1", "t1"), listOf(win.drivers.current, mac.drivers.current))   // one choice, every engine
+    }
+
+    @Test fun losslessIsPickedOnceForEveryEngine() {
+        fun row() = losslessRow(app, listOf(win.lossless, mac.lossless)) as Setting.Task
+        fun run(path: String = "") = row().run.run(app, TaskInput("", path), Progress.None)
+        assertNull(losslessRow(app, emptyList()))
+        assertFalse(run("/sdcard/other.dll").ok)
+        assertNull(win.lossless.file)
+        mac.lossless.refuses = "Too old."
+        assertTrue(run("/sdcard/Lossless.dll").let { it.ok && it.message.endsWith("Too old.") })
+        assertEquals("lossless", row().key)   // one engine still lacks it
+        mac.lossless.refuses = null
+        assertTrue(run("/sdcard/lossless.dll").ok)
+        assertEquals("lossless_delete", row().key)
+        assertTrue(run().ok)
+        assertEquals(listOf(null, null), listOf(win.lossless.file, mac.lossless.file))
     }
 
     @Test fun whatCannotStartSaysWhy() {

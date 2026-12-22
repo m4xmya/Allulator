@@ -17,7 +17,6 @@ import com.winlator.cmod.core.GameSaveManager
 import com.winlator.cmod.inputcontrols.ControlsProfile
 import com.winlator.cmod.inputcontrols.ExternalController
 import com.winlator.cmod.inputcontrols.InputControlsManager
-import com.winlator.cmod.lsfg.LosslessScaling
 import com.winlator.cmod.ui.library.formatBinarySize
 import com.winlator.cmod.ui.settings.normalizeResolution
 import com.winlator.cmod.widget.InputControlsView
@@ -43,7 +42,6 @@ internal object WineSettings {
     fun read(ctx: Context): List<SettingsSection> {
         val app = ctx.applicationContext
         return listOf(
-            SettingsSection(Topic.PICTURE, "Added frames", lossless(app)),
             SettingsSection(Topic.PERFORMANCE, "More graphics drivers", listOf(WineComponents.driversPage())),
             SettingsSection(Topic.CONTROLS, "Buttons on the screen", controls(app), FOR),
             SettingsSection(Topic.CONTROLS, "Mouse and controller", mouse(app), FOR),
@@ -63,28 +61,6 @@ internal object WineSettings {
 
     private fun percent(ctx: Context, key: String, title: String, note: String, min: Int, max: Int, default: Float) =
         Setting.Range("win_$key", title, note, min, max, 5, (prefs(ctx).getFloat(key, default) * 100).roundToInt().coerceIn(min, max), " %") { prefs(ctx).edit().putFloat(key, it / 100f).apply() }
-
-    // ---- picture ----
-
-    private fun lossless(ctx: Context): List<Setting> =
-        if (LosslessScaling.getStatus(ctx, true) != LosslessScaling.STATUS_OK) listOf(losslessTask())
-        else listOf(Setting.Task("win_lossless_delete", "Delete Lossless.dll", "$FOR. It is ready to be used.", danger = true, confirm = "Games can't use Lossless Scaling's added frames afterwards.", run = { c, _, _ ->
-            LosslessScaling.clear(c)
-            TaskResult.done("Deleted.")
-        }))
-
-    fun losslessTask() = Setting.Task(
-        "win_lossless", "Add Lossless.dll", "$FOR. From your own copy of Lossless Scaling: it makes added frames possible.",
-        pick = FilePick("Pick Lossless.dll", false, listOf(".dll")), run = { c, picked, progress ->
-            progress.step("Reading the file", -1)
-            when (picked.path?.let { LosslessScaling.installFrom(c, File(it)) }) {
-                LosslessScaling.STATUS_OK -> TaskResult.done("Lossless.dll is ready.")
-                null, LosslessScaling.STATUS_UNREADABLE_FILE, LosslessScaling.STATUS_NOT_INSTALLED -> TaskResult.failed("This file can't be read.")
-                LosslessScaling.STATUS_CACHE_UNUSABLE -> TaskResult.failed("The file could not be saved. Check that the phone has free space.")
-                else -> TaskResult.failed("This is not the Lossless.dll of Lossless Scaling, or it is a version that can't be used here.")
-            }
-        },
-    )
 
     // ---- controls ----
 

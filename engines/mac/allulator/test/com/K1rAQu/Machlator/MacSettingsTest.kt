@@ -287,13 +287,14 @@ class MacSettingsTest : MacTest() {
     // ---- for all Mac games ----
 
     @Test fun losslessIsCheckedAddedAndDeleted() {
-        fun row(key: String) = all(MacBridge.settings(ctx)).firstOrNull { it.key == key }
-        assertFalse(run(row("lsfg_import"), path = File(tmp.root, "a.dll").apply { writeText("MZ") }.path).ok)
+        val store = MacBridge.lossless
+        assertNotNull(store.install(ctx, File(tmp.root, "a.dll").apply { writeText("MZ") }))
+        assertFalse(store.added(ctx))
         val dll = File(tmp.root, "Lossless.dll").apply { writeBytes(ByteArray(70_000).also { it[0] = 'M'.code.toByte(); it[1] = 'Z'.code.toByte() }) }
-        assertTrue(run(row("lsfg_import"), path = dll.path).ok)
-        assertTrue(Components.lsfgDll(ctx).isFile)
-        assertTrue(run(row("lsfg_delete")).ok)
-        assertNotNull(row("lsfg_import"))
+        assertNull(store.install(ctx, dll))
+        assertTrue(Components.lsfgDll(ctx).isFile && store.added(ctx))
+        assertNull(store.delete(ctx))
+        assertFalse(store.added(ctx))
         assertTrue(dll.isFile)
     }
 

@@ -34,8 +34,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.allulator.shell.R
-import com.allulator.shell.ui.Radius
-import com.allulator.shell.ui.Space
+import com.allulator.shell.ui.layer
+import com.allulator.shell.ui.readable
+import com.allulator.ui.Radius
+import com.allulator.ui.Space
 
 /** Raise it when the agreement's meaning changes: everybody is asked again. */
 const val AGREEMENT_VERSION = 1
@@ -48,10 +50,11 @@ const val AGREEMENT_VERSION = 1
 fun AgreementScreen(agree: () -> Unit, refuse: () -> Unit) = InItsDirection {
     var read by rememberSaveable { mutableStateOf(false) }
     val scheme = MaterialTheme.colorScheme
-    Box(Modifier.fillMaxSize().background(scheme.background).safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
+    val scroll = rememberScrollState()
+    Box(Modifier.fillMaxSize().background(scheme.background).safeDrawingPadding().layer(front = true), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 640.dp).fillMaxSize()) {
             Column(
-                Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = Space.xl).padding(top = Space.xl, bottom = Space.l),
+                Modifier.weight(1f).readable(scroll).verticalScroll(scroll).padding(horizontal = Space.xl).padding(top = Space.xl, bottom = Space.l),
                 verticalArrangement = Arrangement.spacedBy(Space.l),
             ) {
                 Text(stringResource(R.string.agreement_title), style = MaterialTheme.typography.headlineMedium, color = scheme.onBackground)

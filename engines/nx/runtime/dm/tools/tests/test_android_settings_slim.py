@@ -60,8 +60,9 @@ class PerGameInput(unittest.TestCase):
         for key in ('"rumble"', '"rotation_auto"', '"panel_pad"', '"xbox_buttons"'): self.assertIn(key, p)
 
     def test_game_start_reads_game_value(self):
+        # Allulator: panel_pad is not read any more; which buttons open the shared menu is set once for every game
         a = (SRC / 'GameActivity.java').read_text(encoding='utf-8')
-        for c in ('Prefs.panelPad(this, id)', 'TouchControls.mode(this, id)', 'Prefs.rotationAuto(this, titleId())', 'Prefs.rumble(', 'Prefs.xboxButtons(this, id)', 'Prefs.padMap(this, id)'):
+        for c in ('TouchControls.mode(this, id)', 'Prefs.rotationAuto(this, titleId())', 'Prefs.rumble(', 'Prefs.xboxButtons(this, id)', 'Prefs.padMap(this, id)'):
             if c.startswith('Prefs.rumble'): continue
             self.assertIn(c, a)
 

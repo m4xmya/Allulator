@@ -11,13 +11,16 @@ import android.util.Log
 import com.allulator.core.AddResult
 import com.allulator.core.EngineId
 import com.allulator.core.Found
+import com.allulator.core.GameEnd
 import com.allulator.core.GameEngine
 import com.allulator.core.GameRef
 import com.allulator.core.GpuDrivers
 import com.allulator.core.Launch
 import com.allulator.core.LosslessFile
+import com.allulator.core.Pads
 import com.allulator.core.Progress
 import com.allulator.core.SettingsSection
+import com.allulator.core.SharedDefaults
 import java.io.File
 
 /** Switch 2 games for Allulator. Each part has its own file: NxLibrary, NxFind, NxAdd, NxPrepare, NxLaunch, Nx…Settings. */
@@ -30,6 +33,7 @@ object NxBridge : GameEngine {
         if ("arm64-v8a" in Build.SUPPORTED_ABIS) null else "Switch 2 games need a phone with a 64-bit ARM processor."
 
     override fun started(ctx: Context) {
+        quietly("vibration") { vibration(ctx) }
         quietly("GPU") { GpuGl.probe(ctx.applicationContext, null) }
         quietly("list") { Game.collapse(ctx) }
         quietly("preparing") { NxPrepare.pump(ctx) }
@@ -50,6 +54,13 @@ object NxBridge : GameEngine {
 
     override fun removableFiles(ctx: Context, game: GameRef): String? = NxLibrary.of(ctx, game.key)?.let { NxLibrary.removable(ctx, it) }
 
+    override fun rename(ctx: Context, game: GameRef, name: String): String? {
+        NxLibrary.rename(ctx, NxLibrary.of(ctx, game.key) ?: return NxPrepareRows.GONE, name)
+        return null
+    }
+
+    override fun ended(ctx: Context): GameEnd? = NxEnd.take(ctx)
+
     override fun play(ctx: Context, game: GameRef): Launch = NxLaunch.play(ctx, game)
 
     /** A game that still runs comes back with the app's icon, and Allulator's card is the one Recents shows once no game is left */
@@ -69,6 +80,15 @@ object NxBridge : GameEngine {
         } catch (e: ActivityNotFoundException) {
             a.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
         }
+    }
+
+    /** Vibration was on or off for Switch 2 games alone. Now it is one setting for every game: an old "off" is taken over once, unless something is chosen there */
+    private fun vibration(ctx: Context) {
+        val p = Prefs.of(ctx)
+        if (!p.contains("rumble")) return
+        val shared = SharedDefaults.prefs(ctx)
+        if (!p.getBoolean("rumble", true) && !shared.contains(Pads.RUMBLE)) shared.edit().putInt(Pads.RUMBLE, 0).commit()
+        p.edit().remove("rumble").commit()
     }
 
     private fun quietly(what: String, work: () -> Unit) {

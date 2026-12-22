@@ -42,21 +42,19 @@ class AuditTest(unittest.TestCase):
         self.assertEqual({"mac"}, set(self.out.d["process"][":mac_game"]))
         self.assertNotIn(":game", self.out.d["process-literal"])
 
-    def test_ps4_build(self):
-        # P08: what -Pps4=true adds has processes, preferences and hook libraries of its own
-        self.assertEqual({"ps4"}, set(self.out.d["process"][":ps4"]))
-        self.assertEqual({"ps4"}, set(self.out.d["process"][":ps4restart"]))
-        self.assertEqual({"ps4"}, set(self.out.d["shared-prefs"]["nx_ps4_launcher"]))
+    def test_ps4_stays_off(self):
+        # Q2: PS4 is not supported. Elden Native's code for it is vendored, and nothing of ours may switch it on
         gradle = (audit.ROOT / "engines/nx/runtime/android/app/build.gradle").read_text(encoding="utf-8")
         self.assertIn("gradleProperty('ps4').getOrElse('false')", gradle)
-        self.assertNotIn("ps4=true", (audit.ROOT / "gradle.properties").read_text(encoding="utf-8"))
+        for f in ("gradle.properties", ".github/workflows/build.yml", "app/build.gradle.kts"):
+            self.assertNotIn("ps4", (audit.ROOT / f).read_text(encoding="utf-8").lower(), f)
 
     def test_authorities_resolved(self):
-        # C7, fixed in P13: every engine provider is <applicationId>.<engine>.<name>
+        # C7, fixed in P13: every engine provider is <applicationId>.<engine>.<name>. The app's own need no second name.
         self.assertFalse([k for k in self.found if k.startswith("hardcoded-authority")])
         for auth, units in self.out.d["authority"].items():
             for unit in units:
-                self.assertTrue(auth.startswith(f"<applicationId>.{unit}."), f"{unit}: {auth}")
+                self.assertTrue(auth.startswith("<applicationId>." if unit == "app" else f"<applicationId>.{unit}."), f"{unit}: {auth}")
 
     def test_updaters_off(self):
         # P13b: a file the updater rule skips (the marker) belongs to an engine whose updater has a gate set to false

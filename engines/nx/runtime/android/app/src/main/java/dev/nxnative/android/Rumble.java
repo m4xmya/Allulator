@@ -37,13 +37,18 @@ final class Rumble {
     private final Map<Vibrator, Env> env = new IdentityHashMap<>();
     private final Map<Vibrator, VibratorManager> multiMotor = new IdentityHashMap<>();   // under this: a controller with two motors or more, all of them driven
     private ScheduledExecutorService ticker;
+    private volatile float strength;   // Allulator: how strong, of what the game asks for (Pads.rumble)
     private volatile boolean muted;   // the in-game panel's Rumble off (mute): the game's changes are dropped until it is on again
 
     Rumble(Context c) {
         VibratorManager vm = c.getSystemService(VibratorManager.class);
         Vibrator v = vm != null ? vm.getDefaultVibrator() : null;
         phone = v != null && v.hasVibrator() ? v : null;
+        strength(c);
     }
+
+    /** Allulator: the strength for every game. Off there and still used: this game's own switch is on */
+    void strength(Context c) { int p = com.allulator.core.Pads.rumble(c); strength = p > 0 ? p / 100f : 1; }
 
     /** Right after Native.start (the host reads DM_RUMBLE then, and its lines reach the log): installs the listener and gives player 1 the phone (until a controller takes it) */
     boolean start() {
@@ -110,7 +115,7 @@ final class Rumble {
                 float target = Math.max(e.peak, e.now); e.peak = 0;
                 e.out = Math.max(target, e.out * DECAY);
                 if (e.out < 0.02f) e.out = 0;
-                int amp = e.out <= 0 ? 0 : Math.max(1, Math.min(255, Math.round(255 * (float)Math.sqrt(e.out))));
+                int amp = e.out <= 0 ? 0 : Math.max(1, Math.min(255, Math.round(255 * strength * (float)Math.sqrt(e.out))));
                 if (amp == e.amp || (amp != 0 && e.amp != 0 && Math.abs(amp - e.amp) < STEP)) continue;
                 e.amp = amp; send.put(m.getKey(), amp);
             }

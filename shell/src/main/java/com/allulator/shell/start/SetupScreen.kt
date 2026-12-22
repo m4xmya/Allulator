@@ -21,7 +21,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.allulator.shell.ui.Space
+import com.allulator.shell.ui.layer
+import com.allulator.ui.Space
 
 sealed interface SetupState {
     /** The app has just started: nothing to say yet. */
@@ -39,7 +40,7 @@ sealed interface SetupState {
 fun SetupScreen(state: SetupState, allow: () -> Unit, retry: () -> Unit, skip: () -> Unit) {
     if (state is SetupState.Working) KeepScreenOn()
     val scheme = MaterialTheme.colorScheme
-    Box(Modifier.fillMaxSize().background(scheme.background).safeDrawingPadding().padding(Space.xl), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxSize().background(scheme.background).safeDrawingPadding().padding(Space.xl).layer(front = true), contentAlignment = Alignment.Center) {
         Column(Modifier.widthIn(max = 420.dp), Arrangement.spacedBy(Space.l), Alignment.CenterHorizontally) {
             when (state) {
                 SetupState.NeedsAccess -> {

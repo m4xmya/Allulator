@@ -67,6 +67,7 @@ static void publish_fingers(void) {   // under g_mu
     dm_touch_set(t, n);
 }
 static nxin_map g_map; static int g_map_on = -1;   // DM_PAD_MAP (the launcher's Button mapping), read once
+static int g_lab_live = -1;   // Allulator: DM_PAD_LABELLED as changed while the game runs (nxhost_input_env), -1: as the game started
 static const nxin_map *pad_map(void) {   // under g_mu
     if (g_map_on < 0) {
         const char *e = getenv("DM_PAD_MAP"); char bad[64];
@@ -130,13 +131,31 @@ static int take(int device, const char *name, int labelled) {   // under g_mu
     if (p < 0) { if (!had) LOG("[RED] input: device %d (%s): every player is taken", device, name ? name : "?"); return -1; }
     if (!had) {
         const char *e = getenv("DM_PAD_LABELLED");
-        g_labelled[p] = e ? atoi(e) : labelled; memset(&g_pad[p], 0, sizeof g_pad[p]); g_pad[p].map = pad_map();   // 1: all four face buttons by label; 2: A and B by label, X and Y by position
+        g_labelled[p] = g_lab_live >= 0 ? g_lab_live : e ? atoi(e) : labelled; memset(&g_pad[p], 0, sizeof g_pad[p]); g_pad[p].map = pad_map();   // 1: all four face buttons by label; 2: A and B by label, X and Y by position
         g_since[p] = now_ns();
         dm_pad_players(pad_slot_mask(&g_slots));
         LOG("input: device %d (%s) is player %d%s", device, name && *name ? name : "unnamed", p + 1, g_labelled[p] == 1 ? ", face buttons by label" : g_labelled[p] == 2 ? ", A and B by label, X and Y by position" : "");
         static int registered; if (!registered) { registered = 1; dm_pad_usable_callback(on_usable); dm_pad_assign_callback(on_assign); }
     }
     return p;
+}
+// Allulator: the controller settings of the menu in the game. A button that is down is let go first: its release would go to the button it is now. The start's environment stays as it
+// is, so the button font is drawn as at the start, also when the game opens it later (hle_fs.c labels_on)
+int nxhost_input_env(const char *key, const char *val) {
+    if (!strcmp(key, "DM_PAD_DEADZONE")) { nxhost_input_deadzone(*val ? (float)atof(val) : 0.1f); LOG("input: %s=%s from now on", key, *val ? val : "0.1"); return 1; }   // the dead zone for every game; empty: the default
+    int lab = !strcmp(key, "DM_PAD_LABELLED");
+    if (!lab && strcmp(key, "DM_PAD_MAP")) return 0;
+    pthread_mutex_lock(&g_mu);
+    if (lab) g_lab_live = atoi(val) == 1 ? 1 : atoi(val) == 2 ? 2 : 0;
+    else g_map_on = nxin_map_parse(&g_map, val, NULL, 0) > 0;
+    for (int p = 0; p < DM_PLAYERS; p++) {
+        if (!g_slots.owner[p]) continue;
+        if (lab) g_labelled[p] = g_lab_live;
+        g_pad[p].keys = 0; g_pad[p].map = pad_map(); publish_pad(p);
+    }
+    pthread_mutex_unlock(&g_mu);
+    LOG("input: %s=%s from now on", key, val);
+    return 1;
 }
 int nxhost_input_device_added(int device, const char *name, int labelled) {
     pthread_mutex_lock(&g_mu); int p = take(device, name, labelled); pthread_mutex_unlock(&g_mu); return p;

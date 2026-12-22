@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -27,7 +28,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.dp
 import com.allulator.shell.ui.CoverCard
 import com.allulator.shell.ui.HomeGame
-import com.allulator.shell.ui.Space
+import com.allulator.ui.Space
 
 /** P24: 2:3 covers in as many columns as fit. */
 @Composable
@@ -35,6 +36,7 @@ fun GridHome(games: List<HomeGame>, focusedUid: String, actions: HomeActions, sh
     val start = remember { games.indexOfFirst { it.ref.uid == focusedUid }.coerceAtLeast(0) }
     val state = rememberLazyGridState(initialFirstVisibleItemIndex = if (start < 6) 0 else start)
     val insets = WindowInsets.safeDrawing.asPaddingValues()
+    val sides = WindowInsets.systemBars.asPaddingValues()   // covers may run beside the camera, buttons and text elsewhere do not
     val dir = LocalLayoutDirection.current
     val inputMode = LocalInputModeManager.current
     val first = remember { FocusRequester() }
@@ -45,7 +47,7 @@ fun GridHome(games: List<HomeGame>, focusedUid: String, actions: HomeActions, sh
         Modifier.fillMaxSize(),
         state,
         contentPadding = PaddingValues(
-            start = insets.calculateStartPadding(dir) + Space.l, end = insets.calculateEndPadding(dir) + Space.l,
+            start = sides.calculateStartPadding(dir) + Space.l, end = sides.calculateEndPadding(dir) + Space.l,
             top = insets.calculateTopPadding() + Space.l, bottom = insets.calculateBottomPadding() + 96.dp,   // clear of + and ⚙
         ),
         horizontalArrangement = Arrangement.spacedBy(Space.m),

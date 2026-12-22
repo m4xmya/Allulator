@@ -1,15 +1,11 @@
 name: Build
 
-# One build for each merge to main. A branch is built by hand (Run workflow): a build takes about an hour and a half.
+# One build for each merge to main. A branch is built by hand (Run workflow): a build takes 15 to 30 minutes.
 on:
   push:
     branches: [main]
   workflow_dispatch:
     inputs:
-      ps4:
-        description: Build with the PS4 engine (-Pps4=true). The APK is checked and not kept.
-        type: boolean
-        default: false
       release_run:
         description: Id of a finished run whose APK to publish as a test release (nothing is built)
         type: string
@@ -20,7 +16,7 @@ on:
         default: ''
 
 concurrency:
-  group: build-${{ github.ref }}${{ inputs.ps4 && '-ps4' || '' }}${{ inputs.release_run && '-release' || '' }}
+  group: build-${{ github.ref }}${{ inputs.release_run && '-release' || '' }}
   cancel-in-progress: true
 
 jobs:
@@ -73,7 +69,7 @@ jobs:
         run: |
           python3 tools/test_audit.py
           python3 tools/audit.py
-      # The tests come before the long build and need none of its native code, so a failing one costs minutes and not an hour and a half.
+      # The tests come before the long build and need none of its native code, so a failing one is known in a few minutes.
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -90,8 +86,8 @@ jobs:
         # The engines' large files (Wine, Proton, the Switch 2 packer, a library from the NDK) are not in it: no test reads them.
         run: >
           ./gradlew --no-daemon --stacktrace --continue -PnxPackEngine=fake
-          :app:testDebugUnitTest :core:testDebugUnitTest :shell:testDebugUnitTest
-          :engine-wine:testDebugUnitTest --tests 'com.winlator.cmod.Wine*'
+          :app:testDebugUnitTest :core:testDebugUnitTest :ui:testDebugUnitTest :shell:testDebugUnitTest
+          :engine-wine:testDebugUnitTest --tests 'com.winlator.cmod.Wine*' --tests 'com.winlator.cmod.GameWatch*'
           :engine-nx:testDebugUnitTest --tests 'dev.nxnative.android.Nx*'
           :engine-mac:testDebugUnitTest --tests 'com.K1rAQu.Machlator.Mac*'
           -x :engine-wine:downloadImageFS -x :engine-wine:downloadProton -x :engine-wine:downloadComponentTools -x :engine-wine:downloadBundledFreedreno
@@ -138,7 +134,7 @@ jobs:
           key: deps-${{ hashFiles('engines/nx/build-standalone.py', 'engines/nx/allulator/make_stage.py', 'engines/mac/tools/zink_libs.py') }}
       - name: nx packer stage (P05)
         run: python3 engines/nx/allulator/make_stage.py
-      # P41: the owner's key, once it is in the repository's secrets (docs/SIGNING.md). Until then the debug key signs.
+      # P41: the owner's key, from the repository's secrets (docs/SIGNING.md). A fork without them signs with a debug key.
       - name: Signing key
         env:
           KEYSTORE: ${{ secrets.ALLULATOR_KEYSTORE_BASE64 }}
@@ -153,18 +149,10 @@ jobs:
             echo "ALLULATOR_KEYSTORE_PASSWORD=$PASSWORD"
             echo "ALLULATOR_KEY_ALIAS=${ALIAS:-allulator}"
           } >> "$GITHUB_ENV"
-      - name: Build with the PS4 engine (P08)
-        if: inputs.ps4
-        run: |
-          python3 engines/nx/allulator/make_ps4_stage.py
-          ./gradlew --no-daemon --stacktrace :app:assembleRelease :core:testDebugUnitTest :app:testDebugUnitTest -Pps4=true
-          python3 engines/nx/allulator/check_ps4_apk.py app/build/outputs/apk/release/app-release.apk
       # Only the release type: a debug APK would build every native library a second time.
       - name: Build
-        if: ${{ !inputs.ps4 }}
         run: ./gradlew --no-daemon --stacktrace :app:assembleRelease
       - name: The engines are in the APK
-        if: ${{ !inputs.ps4 }}
         run: |
           unzip -Z1 app/build/outputs/apk/release/app-release.apk > files.txt
           missing=0
@@ -193,15 +181,12 @@ jobs:
           labels=$("$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging app/build/outputs/apk/release/app-release.apk | grep '^application-label')
           [ -n "$labels" ] && ! grep -v ":'Allulator'$" <<< "$labels"
       - name: One app (P40)
-        if: ${{ !inputs.ps4 }}
         run: |
           # One launcher icon, none of the engines' own home screens, no way in from outside but the icon, and none of Valve's files.
           apk=app/build/outputs/apk/release/app-release.apk
           python3 tools/check_apk.py "$apk" "$ANDROID_HOME/build-tools/36.0.0/aapt2"
       # The phone build: the release type with stripped libraries.
-      # A PS4 build is not kept: it carries another project's prebuilt, patched libraries (C14).
       - uses: actions/upload-artifact@v4
-        if: ${{ !inputs.ps4 }}
         with:
           name: allulator-test-apk
           path: app/build/outputs/apk/release/*.apk

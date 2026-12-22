@@ -221,6 +221,7 @@ void hid_keys_init(void) {
 // "screenshot [path]" and "stats" (dm_gfx_ctl, vka_ctl.c). A file that shrank (rewritten) is read again from its start
 #if defined(__ANDROID__)
 void dm_gfx_ctl_env(const char *key, const char *val); int dm_gfx_ctl(const char *line);
+int nxhost_input_env(const char *key, const char *val);   // Allulator: android/input_android.c
 #endif
 // "P<n> key[+key][~hold]" (n 2..8): the same press on player n's controller, for two-player menus driven from a shell (Orbitals' Play Local starts once player 2 has joined,
 // as upstream nxnative scripts it). Player n counts as connected from its first such line on (g_ctl_players, ORed into the front end's controllers by dm_pad_players)
@@ -258,7 +259,7 @@ static void *ctl_main(void *arg) {
                 if (!strncmp(line, "fps ", 4)) { void dm_fps_target_set(int t, const char *src); dm_fps_target_set(atoi(line + 4), "DM_CTL fps"); LOG("DM_CTL: fps %d", atoi(line + 4)); continue; }
                 if (!strncmp(line, "cvarf ", 6)) { void dm_ctl_cvar_f32(uint64_t off, float v); char *e2; uint64_t off = strtoull(line + 6, &e2, 16); dm_ctl_cvar_f32(off, strtof(e2, NULL)); continue; }
 #if defined(__ANDROID__)
-                if (!strncmp(line, "env ", 4)) { char *eq = strchr(line + 4, '='); if (eq) { *eq = 0; dm_gfx_ctl_env(line + 4, eq + 1); } continue; }
+                if (!strncmp(line, "env ", 4)) { char *eq = strchr(line + 4, '='); if (eq) { *eq = 0; if (!nxhost_input_env(line + 4, eq + 1)) dm_gfx_ctl_env(line + 4, eq + 1); } continue; }   // Allulator: the pad's own first
                 if (dm_gfx_ctl(line)) continue;
 #endif
                 if (!strncmp(line, "env ", 4)) { char *eq = strchr(line + 4, '='); if (eq) { *eq = 0; setenv(line + 4, eq + 1, 1); LOG("DM_CTL: env %s=%s", line + 4, eq + 1); } continue; }

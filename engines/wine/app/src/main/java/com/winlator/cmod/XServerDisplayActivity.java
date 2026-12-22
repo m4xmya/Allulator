@@ -149,7 +149,7 @@ import cn.sherlock.com.sun.media.sound.SF2Soundbank;
 
 public class XServerDisplayActivity extends AppCompatActivity {
 
-    private static final boolean DISABLE_TOUCHSCREEN_AUTO_HIDE = true;
+    private static final boolean DISABLE_TOUCHSCREEN_AUTO_HIDE = false;   // Allulator: the switch for it (off by default) does something again
     private static final HashMap<String, Boolean> WINE_XRANDR_SUPPORT_CACHE = new HashMap<>();
     private final AtomicBoolean exiting = new AtomicBoolean(false);
     private final Object startupLock = new Object();
@@ -188,7 +188,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
     private OnExtractFileListener onExtractFileListener;
     private WinHandler winHandler;
     private TaskManagerSidebar taskManagerSidebar;
-    private com.winlator.cmod.ui.ModernSidebarController modernSidebar;
+    private WineMenu modernSidebar;   // Allulator: the menu that every game has
     private WineRequestHandler wineRequestHandler;
     private float globalCursorSpeed = 1.0f;
     private float refreshRate = 60.0f;
@@ -224,7 +224,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
     PreloaderDialog preloaderDialog = null;
     private Runnable configChangedCallback = null;
     private android.os.LocaleList sidebarLocales;
-    private boolean isPaused = false;
+    boolean isPaused = false;
     private boolean isRelativeMouseMovement = false;
     private boolean isMouseDisabled = false;
     private boolean isCursorHidden = false;
@@ -379,13 +379,11 @@ public class XServerDisplayActivity extends AppCompatActivity {
             @Override
             public void onDrawerOpened(View drawerView) {
                 releasePointerForSidebar();
-                if (modernSidebar != null) modernSidebar.onOpened(isPaused);
-                else openSidebarPanel(activeSidebarItemId, activeSidebarPanelId);
+                openSidebarPanel(activeSidebarItemId, activeSidebarPanelId);
             }
 
             @Override
             public void onDrawerClosed(View drawerView) {
-                if (modernSidebar != null) modernSidebar.onClosed();
                 hideAllSidebarPanels();
                 restorePointerAfterSidebar();
             }
@@ -396,7 +394,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
         boolean enableWinlatorLogs = preferences.getBoolean("enable_winlator_logs", false);
 
         wireSidebarListeners(enableLogs);
-        modernSidebar = com.winlator.cmod.ui.ModernSidebarHost.attach(this);
+        modernSidebar = WineMenu.attach(this);   // Allulator
 
         imageFs = ImageFs.find(this);
 
@@ -462,6 +460,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
             finish(); return;
         }
         ownsPrefixLease = true;
+        com.winlator.cmod.core.GameProcess.started(this);   // Allulator
         com.winlator.cmod.stores.StoreSessions.pauseForGame();
         containerManager.activateContainer(container);
 
@@ -485,6 +484,8 @@ public class XServerDisplayActivity extends AppCompatActivity {
             taskAffinityMask = (short) ProcessHelper.getAffinityMask(affinityCpuList);
             taskAffinityMaskWoW64 = taskAffinityMask;
         }
+
+        refreshRate = WineCool.screen(this, shortcut, refreshRate);   // Allulator
 
         boolean syncCpuTopology = shortcut != null
                 ? shortcut.getExtra("syncCpuTopology", container.isSyncCpuTopology() ? "1" : "").equals("1")
@@ -867,6 +868,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
     public void onResume() {
         super.onResume();
 
+        com.winlator.cmod.core.GameProcess.fresh(this);   // Allulator: its settings may have changed while the game was in the background
         if (com.allulator.core.SharedDefaults.maxRefresh(this)) DisplayMode.requestMaxRefresh(this);
         DisplayMode.setGameState(this, !isPaused, gameLoading);
 
@@ -1040,20 +1042,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
     }
 
     private void finishGameActivity() {
-        Uri referrer = getReferrer();
-        boolean externalLaunch = referrer != null
-                && "android-app".equals(referrer.getScheme())
-                && referrer.getHost() != null
-                && !getPackageName().equals(referrer.getHost());
-        if (isTaskRoot()) {
-            finishAndRemoveTask();
-        } else if (externalLaunch) {
-            // A singleTask launch can reuse a Ludashi task with MainActivity below it.
-            moveTaskToBack(true);
-            finish();
-        } else {
-            AppUtils.restartApplication(getApplicationContext());
-        }
+        com.winlator.cmod.core.GameProcess.close(this);   // Allulator: only this process ends. It restarted the whole app
     }
 
     @Override
@@ -1082,6 +1071,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
             com.winlator.cmod.steam.SteamSession.endGame(getApplicationContext());
         }
         super.onDestroy();
+        com.winlator.cmod.core.GameProcess.destroyed(this);   // Allulator
     }
 
     @Override
@@ -1093,12 +1083,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
 
     @Override
     public void onBackPressed() {
-        if (environment != null) {
-            if (!drawerLayout.isDrawerOpen(GravityCompat.START)) {
-                drawerLayout.openDrawer(GravityCompat.START);
-            } else
-                drawerLayout.closeDrawers();
-        }
+        if (environment != null && modernSidebar != null) modernSidebar.back();   // Allulator
     }
 
     private boolean ownsPrefixLease;
@@ -1126,11 +1111,10 @@ public class XServerDisplayActivity extends AppCompatActivity {
     }
 
     private boolean isSidebarOpen() {
-        return drawerLayout != null
-                && (drawerLayout.isDrawerOpen(GravityCompat.START) || drawerLayout.isDrawerVisible(GravityCompat.START));
+        return modernSidebar != null && modernSidebar.isOpen();   // Allulator
     }
 
-    private void releasePointerForSidebar() {
+    void releasePointerForSidebar() {
         PointerIcon defaultIcon = PointerIcon.getSystemIcon(this, PointerIcon.TYPE_ARROW);
         if (touchpadView != null) {
             touchpadView.releasePointerCapture();
@@ -1142,7 +1126,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
         }
     }
 
-    private void restorePointerAfterSidebar() {
+    void restorePointerAfterSidebar() {
         PointerIcon hiddenIcon = PointerIcon.load(getResources(), R.drawable.hidden_pointer_arrow);
         if (touchpadView != null) {
             touchpadView.setPointerIcon(hiddenIcon);
@@ -1396,6 +1380,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
 
         if (exiting.get()) return;
         environment.startEnvironmentComponents();
+        GameWatch.start(this, shortcut, this::exit);   // Allulator
 
         winHandler.start();
 
@@ -1589,7 +1574,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
 
         aspectFrameView.setActions(new AspectFrameView.Actions() {
             @Override public void openMenu() {
-                if (drawerLayout != null) drawerLayout.openDrawer(GravityCompat.START);
+                if (modernSidebar != null) modernSidebar.open();
             }
             @Override public void togglePause() {
                 View btPause = findViewById(R.id.BTItemPause);
@@ -1607,7 +1592,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
                         if (list != null && !list.isEmpty()) cur = list.get(0);
                     }
                     if (cur != null) showInputControls(cur);
-                    else if (drawerLayout != null) drawerLayout.openDrawer(GravityCompat.START);
+                    else if (modernSidebar != null) modernSidebar.open();
                 }
                 if (aspectFrameView != null) aspectFrameView.refreshState();
             }
@@ -1636,8 +1621,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
         touchpadView.setSensitivity(globalCursorSpeed);
         touchpadView.setMouseEnabled(!isMouseDisabled);
         touchpadView.setFourFingersTapCallback(() -> {
-            if (!drawerLayout.isDrawerOpen(GravityCompat.START))
-                drawerLayout.openDrawer(GravityCompat.START);
+            if (modernSidebar != null) modernSidebar.open();   // Allulator
         });
 
         touchpadView.setOnCapturedPointerListener(cursorLock ? new View.OnCapturedPointerListener() {
@@ -1737,6 +1721,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
 
         setupSidebarHudControls();
         setupSidebarGraphicsControls();
+        if (modernSidebar != null) modernSidebar.ready();   // Allulator
     }
 
     private ActivityResultLauncher<Intent> controlsEditorActivityResultLauncher = registerForActivityResult(
@@ -3555,7 +3540,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
 
     @Override
     public boolean dispatchTouchEvent(MotionEvent event) {
-        if (isPaused && (drawerLayout == null || !drawerLayout.isDrawerOpen(GravityCompat.START))
+        if (isPaused && !isSidebarOpen()
                 && !com.winlator.cmod.ui.ThemedAlertHost.isShowing()
                 && (debugDialog == null || !debugDialog.isShowing())) return true;
         return super.dispatchTouchEvent(event);
@@ -3563,6 +3548,8 @@ public class XServerDisplayActivity extends AppCompatActivity {
 
     @Override
     public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if (modernSidebar != null && modernSidebar.motion(event)) return true;   // Allulator
+        event = com.allulator.core.Pads.motion(this, event);   // Allulator: the sticks as they are set for every game
         if (isSidebarOpen()) {
             return super.dispatchGenericMotionEvent(event);
         }
@@ -3610,7 +3597,10 @@ public class XServerDisplayActivity extends AppCompatActivity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        if (isSidebarKey(event)) {
+        if (modernSidebar != null && modernSidebar.key(event)) return true;   // Allulator
+        event = com.allulator.core.Pads.event(this, event);   // Allulator: the buttons as they are set for every game
+        if (com.allulator.core.Pads.isNothing(event)) return true;   // Allulator
+        if (isSidebarKey(event) && (modernSidebar == null || event.getKeyCode() != KeyEvent.KEYCODE_BUTTON_MODE)) {   // Allulator: that button is the game's when it does not open the menu
             if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0)
                 onBackPressed();
             return true;

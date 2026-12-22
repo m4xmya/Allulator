@@ -5,10 +5,11 @@ import android.graphics.Bitmap
 import androidx.compose.runtime.Composable
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import com.allulator.shell.ui.AllulatorTheme
+import com.allulator.ui.AllulatorTheme
 import com.allulator.shell.ui.HomeGame
 import com.allulator.shell.ui.Pictures
-import com.allulator.shell.ui.ThemeChoice
+import com.allulator.ui.Accent
+import com.allulator.ui.ThemeChoice
 import com.allulator.core.EngineId
 import com.allulator.core.GameRef
 import com.allulator.core.GameStatus
@@ -33,8 +34,8 @@ abstract class ScreenTest {
 
     @Before fun readPicturesAtOnce() { Pictures.reader = Dispatchers.Unconfined }
 
-    protected fun show(theme: ThemeChoice = ThemeChoice.DARK, content: @Composable () -> Unit) =
-        compose.setContent { AllulatorTheme(theme, content) }
+    protected fun show(theme: ThemeChoice = ThemeChoice.DARK, accent: Accent = Accent.DEFAULT, content: @Composable () -> Unit) =
+        compose.setContent { AllulatorTheme(theme, accent, content) }
 
     /** The window as it is now. Compose's own captureToImage waits for a redraw that never comes on the build machine. */
     protected fun picture(name: String) {
@@ -86,7 +87,7 @@ object Samples {
         game(EngineId.SWITCH2, "Donkey Kong Bananza", 0xFFF2B705 to 0xFF7A2E0E, GameStatus.NEEDS_SETUP),
         game(EngineId.WINDOWS, "The Long Quiet Road Home", null),
         game(EngineId.WINDOWS, "Orbital", 0xFF5B5F97 to 0xFF14142B, GameStatus.MISSING),
-        game(EngineId.PS4, "Night Ferry", 0xFF1B998B to 0xFF06231F),
+        game(EngineId.ANDROID, "Night Ferry", 0xFF1B998B to 0xFF06231F),
         game(EngineId.SWITCH2, "Pokopia", 0xFF9BC53D to 0xFF1F3A0D, GameStatus.BUSY),
         game(EngineId.MACOS, "Glass Garden", null),
     )

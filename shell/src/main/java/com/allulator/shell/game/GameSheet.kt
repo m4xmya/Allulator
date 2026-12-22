@@ -9,7 +9,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AddToHomeScreen
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Tune
@@ -32,19 +34,22 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import com.allulator.ui.Cue
+import com.allulator.ui.LocalSounds
 import com.allulator.shell.ui.HomeGame
-import com.allulator.shell.ui.Radius
+import com.allulator.ui.Radius
 import com.allulator.shell.ui.Sheet
 import com.allulator.shell.ui.SheetText
 import com.allulator.shell.ui.SheetTitle
 import com.allulator.shell.ui.SmallCover
-import com.allulator.shell.ui.Space
+import com.allulator.ui.Space
 import com.allulator.shell.ui.statusLabel
 
 /** P28: one game: play it, set it up, change its picture, take it away. */
 @Composable
 fun GameSheet(
     game: HomeGame, ownArt: Boolean, close: () -> Unit, play: () -> Unit, settings: () -> Unit, pickArt: () -> Unit, clearArt: () -> Unit, remove: () -> Unit,
+    rename: () -> Unit, pin: () -> Unit,
 ) {
     Sheet(game.ref.title, close) {
         Row(horizontalArrangement = Arrangement.spacedBy(Space.l), verticalAlignment = Alignment.CenterVertically) {
@@ -62,8 +67,10 @@ fun GameSheet(
         }
         Column {
             Line(Icons.Rounded.Tune, "Game settings", settings)
+            Line(Icons.Rounded.Edit, "Rename", rename)
             Line(Icons.Rounded.Image, "Choose a cover", pickArt)
             if (ownArt) Line(Icons.Rounded.Undo, "Go back to the original cover", clearArt)
+            Line(Icons.Rounded.AddToHomeScreen, "Put on the home screen", pin)
             Line(Icons.Rounded.Delete, "Remove from library", remove, danger = true)
         }
     }
@@ -85,12 +92,13 @@ private fun Line(icon: ImageVector, text: String, click: () -> Unit, danger: Boo
 @Composable
 fun RemoveSheet(game: HomeGame, files: String?, close: () -> Unit, remove: (Boolean) -> Unit) {
     var also by remember { mutableStateOf(false) }
+    val sounds = LocalSounds.current
     Sheet("Remove ${game.ref.title}", close) {
         SheetTitle("Remove ${game.ref.title}?")
         SheetText(if (files == null) "It leaves the library. Its files stay on your phone." else "It leaves the library. Its files stay on your phone, unless you also delete them.")
         if (files != null) {
             Row(
-                Modifier.fillMaxWidth().clip(Radius.cover).toggleable(also, role = Role.Checkbox) { also = it }.padding(vertical = Space.s),
+                Modifier.fillMaxWidth().clip(Radius.cover).toggleable(also, role = Role.Checkbox) { also = it; sounds.play(if (it) Cue.ON else Cue.OFF) }.padding(vertical = Space.s),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Checkbox(also, null, Modifier.padding(horizontal = Space.m))

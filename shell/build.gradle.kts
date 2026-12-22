@@ -29,6 +29,7 @@ kotlin {
 
 dependencies {
     api(project(":core"))
+    api(project(":ui"))
     implementation(platform(libs.compose.bom))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)

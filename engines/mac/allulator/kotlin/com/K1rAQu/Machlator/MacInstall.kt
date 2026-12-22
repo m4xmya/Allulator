@@ -2,16 +2,64 @@ package com.K1rAQu.Machlator
 
 import android.content.Context
 import com.allulator.core.AddResult
+import com.allulator.core.EngineId
+import com.allulator.core.GameRef
+import com.allulator.core.GameStatus
 import com.allulator.core.Progress
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
-/** Installs a game from a disk image, run to its end inside "add". The image is always kept: using it up cannot be taken back. */
+/**
+ * Installs a game from a disk image. The image is always kept: using it up cannot be taken back.
+ *
+ * [DmgInstallJob] unpacks on a thread of its own and [InstallService] keeps the process alive for it. "add" waits for a short while, enough for
+ * a small game, and then answers with a game that is still being installed. From there on the job is alone: the library shows how far it is,
+ * and what goes wrong is told by a notification and by [MacBridge.ended].
+ */
 internal object MacInstall {
     const val INTEL_ONLY = "This version is only for older Macs with Intel processors. A version for Apple silicon is needed."
     /** Left free beside the game, for its saves and shaders. */
     private const val SPARE = 256L shl 20
+    const val INSTALLING = "Installing"
+    /** Before the title, in the key of a game that is being installed. */
+    private const val KEY = "installing:"
+    /** How long "add" waits for the whole installation. */
+    @Volatile internal var waitMs = 3_000L
+
+    /** @param alone nobody waits for its result */
+    class Job(val plan: DmgInstaller.Plan, val made: Boolean, var alone: Boolean) {
+        val title = plan.dest.name.removeSuffix(".app")
+        val key = KEY + title
+        @Volatile var stopping = false
+        val done = CountDownLatch(1)
+        var result: AddResult? = null
+
+        /** What it does now, and how far it is (-1: not known). */
+        fun state(): Pair<String, Int> = when {
+            stopping -> "Stopping" to -1
+            !plan.keepImage && DmgInstallJob.phase == DmgInstaller.PHASE_VERIFY -> "Checking the disk image" to percent()
+            else -> INSTALLING to percent()
+        }
+
+        private fun percent(): Int = DmgInstallJob.total.let { if (it > 0) (DmgInstallJob.done * 100 / it).toInt().coerceIn(0, 100) else -1 }
+    }
+
+    /** The one installation at work. */
+    @Volatile var job: Job? = null
+        private set
+    /** The key the last one had while it was at work, and the game's own: a screen may still show the first. */
+    @Volatile private var last: Pair<String, String>? = null
+
+    fun at(key: String): Job? = job?.takeIf { it.key == key }
+    fun keyOf(shown: String): String = last?.takeIf { it.first == shown }?.second ?: shown
+
+    /** The game as the library shows it meanwhile. */
+    fun ref(job: Job): GameRef {
+        val (what, percent) = job.state()
+        return GameRef(EngineId.MACOS, job.key, job.title, job.plan.dest.parent ?: "", 0L, GameStatus.BUSY, null, if (percent < 0) what else "$what $percent%")
+    }
 
     /** What an image holds, or why it cannot be read. */
     class Read(val apps: List<DmgInstaller.Found>, val error: String?)
@@ -54,7 +102,7 @@ internal object MacInstall {
 
     /** [inside]: the app's path in the image, or null for the only one. */
     fun install(ctx: Context, dmg: File, inside: String?, progress: Progress): AddResult {
-        if (DmgInstallJob.running) return AddResult.failed("Another game is being installed. Wait until it is done, then try again.")
+        if (job != null || DmgInstallJob.running) return AddResult.failed("Another game is being installed. Wait until it is done, then try again.")
         progress.step("Reading the disk image", -1)
         var read: Read? = null
         while (read == null) {
@@ -85,56 +133,94 @@ internal object MacInstall {
         installer.abandon()  // one that was cut off on a drive that is gone; everything else was tidied up at the start of the app
         val made = !home.exists()
         home.mkdirs()
-        var added = false
-        try {
-            val plan = try {
-                installer.plan(dmg, app.volumePath, home, keepImage = true)
-            } catch (e: Exception) {
-                DmgLog.failed(ctx, "planning", e, dmg)
-                return AddResult.failed(words(DmgTrouble.of(e), e.message ?: ""))
-            }
-            val stopped = run(ctx, plan, title, progress)
-            val error = DmgInstallJob.error
-            val done = DmgInstallJob.finished == plan.dest
-            DmgInstallJob.error = null
-            DmgInstallJob.finished = null
-            DmgInstallJob.notice = null
-            if (!done) {
-                installer.abandon()
-                return if (stopped && error == null) AddResult.cancelled()
-                    else AddResult.failed((error ?: "").substringAfter("\n\n", error ?: "").let { words(DmgTrouble.of(it), it) })
-            }
-            val e = GameLibrary.load(ctx).firstOrNull { File(it.appDir).absolutePath == plan.dest.absolutePath }
-            if (e == null) {
-                GameRemoval.deleteTree(plan.dest)
-                return AddResult.failed("The game was unpacked, but it can't be read. The disk image may be damaged.")
-            }
-            added = true
-            MacPrefs.migrate(ctx, e)
-            return AddResult.added(MacBridge.ref(ctx, e))
-        } finally {
-            if (!added && made) home.delete()  // goes only when it is empty
+        fun undo() { if (made) home.delete() }
+        val plan = try {
+            installer.plan(dmg, app.volumePath, home, keepImage = true)
+        } catch (e: Exception) {
+            DmgLog.failed(ctx, "planning", e, dmg)
+            undo()
+            return AddResult.failed(words(DmgTrouble.of(e), e.message ?: ""))
         }
+        if (progress.cancelled()) { undo(); return AddResult.cancelled() }
+        return follow(begin(ctx, Job(plan, made, alone = false)), progress)
     }
 
-    /** Runs the job to its end. True when the person stopped it. */
-    private fun run(ctx: Context, plan: DmgInstaller.Plan, title: String, progress: Progress): Boolean {
-        var stopped = false
-        DmgInstallJob.start(ctx, plan)
-        while (DmgInstallJob.running) {
-            if (!stopped && progress.cancelled()) {
-                stopped = true
-                DmgInstallJob.requestPause()
-                progress.step("Stopping", -1)
+    private fun begin(ctx: Context, job: Job): Job {
+        val app = ctx.applicationContext
+        this.job = job
+        DmgInstallJob.start(app, job.plan)
+        InstallService.start(app)
+        thread(name = "mac-install") {
+            while (DmgInstallJob.running) {
+                // Asked again: a stop that comes before the work has begun would be forgotten.
+                if (job.stopping) DmgInstallJob.requestPause()
+                Thread.sleep(100)
             }
-            if (!stopped) {
-                val total = DmgInstallJob.total
-                progress.step(if (DmgInstallJob.phase == DmgInstaller.PHASE_VERIFY) "Checking the disk image" else "Unpacking $title",
-                    if (total > 0) (DmgInstallJob.done * 100 / total).toInt().coerceIn(0, 100) else -1)
+            val result = try {
+                settle(app, job)
+            } catch (e: Exception) {
+                StoreLog.i("MLR_STORE", "end of the installation of ${job.title}: $e")
+                AddResult.failed("The game could not be installed.")
             }
-            Thread.sleep(200)
+            if (synchronized(job) { job.result = result; job.alone }) tell(app, job.title, result)
+            this.job = null
+            job.done.countDown()
         }
-        return stopped
+        return job
+    }
+
+    /** Shows [job] until it ends or has taken [waitMs]. */
+    private fun follow(job: Job, progress: Progress): AddResult {
+        val until = System.currentTimeMillis() + waitMs
+        do {
+            if (!job.stopping && progress.cancelled()) stop(job)
+            val (what, percent) = job.state()
+            progress.step(if (what == INSTALLING) "$what ${job.title}" else what, percent)
+            // From here on nobody waits for the answer: the thread that ends it tells the person.
+            if (!job.stopping && System.currentTimeMillis() >= until && synchronized(job) { (job.result == null).also { if (it) job.alone = true } })
+                return AddResult.added(ref(job))
+        } while (!job.done.await(100, TimeUnit.MILLISECONDS))
+        return job.result!!
+    }
+
+    fun stop(job: Job) {
+        job.stopping = true
+        DmgInstallJob.requestPause()
+    }
+
+    /** After the work: the game is in the library, or nothing of it is left. */
+    private fun settle(ctx: Context, job: Job): AddResult {
+        val dest = job.plan.dest
+        val error = DmgInstallJob.error
+        val done = DmgInstallJob.finished == dest
+        DmgInstallJob.error = null
+        DmgInstallJob.finished = null
+        DmgInstallJob.notice = null
+        fun tidy() { if (job.made) dest.parentFile?.delete() }  // goes only when it is empty
+        if (!done) {
+            DmgInstallJob.installer(ctx).abandon()
+            tidy()
+            return if (job.stopping && error == null) AddResult.cancelled()
+                else AddResult.failed((error ?: "").substringAfter("\n\n", error ?: "").let { words(DmgTrouble.of(it), it) })
+        }
+        val e = GameLibrary.load(ctx).firstOrNull { File(it.appDir).absolutePath == dest.absolutePath }
+        if (e == null || job.stopping) {  // stopped in its last moment: the person does not want it
+            e?.let { GameLibrary.remove(ctx, it.id, deleteData = false) }
+            GameRemoval.deleteTree(dest)
+            tidy()
+            return if (job.stopping) AddResult.cancelled() else AddResult.failed("The game was unpacked, but it can't be read. The disk image may be damaged.")
+        }
+        last = job.key to e.id
+        MacPrefs.migrate(ctx, e)
+        return AddResult.added(MacBridge.ref(ctx, e))
+    }
+
+    private fun tell(ctx: Context, title: String, result: AddResult) {
+        val error = result.error
+        if (error != null) {
+            MacPrefs.setInstallFailure(ctx, title, error)
+            InstallService.say(ctx, "$title could not be installed", error)
+        } else if (result.game != null) InstallService.say(ctx, "$title is installed", "It is in your library.")
     }
 
     /** A folder of its own for the game: removing the game deletes all of it. Null when this very app lies there already. */
@@ -148,23 +234,30 @@ internal object MacInstall {
         return null
     }
 
-    /** An installation the end of the app cut off: what it unpacked goes, unless only its last step was missing. */
+    /** An installation that the end of the app cut off goes on where it was. One that had not unpacked anything yet is taken back. */
     fun afterRestart(ctx: Context) {
+        if (job != null || DmgInstallJob.running) return
         val installer = DmgInstallJob.installer(ctx)
         val p = installer.pending() ?: return
         if (StoragePaths.missingVolume(p.dest.path) != null) return
         val s = installer.readState()
-        if (s.finished || s.cutStarted && !p.keepImage) {
-            DmgInstallJob.start(ctx, p)
-        } else {
-            installer.abandon()
-            p.dest.parentFile?.delete()
+        val begun = s.finished || s.cutStarted && !p.keepImage || s.watermark != Long.MAX_VALUE
+        when {
+            begun && (s.finished || p.image.isFile) -> begin(ctx, Job(p, made = true, alone = true))
+            begun && StoragePaths.missingVolume(p.image.path) != null -> Unit  // the drive with the image is only not connected: the next start looks again
+            else -> {
+                installer.abandon()
+                p.dest.parentFile?.delete()
+                MacPrefs.setInstallFailure(ctx, p.dest.name.removeSuffix(".app"),
+                    if (p.image.isFile) "The installation was cut off at its start. Add the disk image again." else words(DmgTrouble.GONE, ""))
+            }
         }
     }
 
     fun words(t: DmgTrouble, message: String): String = when {
         "hashes their publisher signed" in message && "no checksum of its own" !in message ->
-            "Some files were changed after the game's maker signed them: this is not the original. Get the disk image again from where you bought the game."
+            "Some files are not the ones the game's maker signed: the disk image was changed, or it is damaged. Get it again from where you bought the game. If you trust it as it is, " +
+                "turn on \"Install even if files differ from the signature\" in Settings, under Storage."
         t == DmgTrouble.DRIVE -> "The drive could not be read or written. Check its cable, and check the drive on a computer if it happens again."
         t == DmgTrouble.GONE -> "The disk image is not there any more. Was its drive disconnected?"
         t == DmgTrouble.REFUSED -> "Allulator may not read or write there. The drive may be connected for reading only."

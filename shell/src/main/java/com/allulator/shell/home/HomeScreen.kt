@@ -39,8 +39,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.allulator.shell.HomeView
 import com.allulator.shell.ui.HomeGame
-import com.allulator.shell.ui.Motion
-import com.allulator.shell.ui.Space
+import com.allulator.ui.Motion
+import com.allulator.ui.Space
 import kotlinx.coroutines.delay
 
 /** What the person can do on Home. */

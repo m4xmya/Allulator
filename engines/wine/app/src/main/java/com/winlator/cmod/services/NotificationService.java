@@ -72,8 +72,8 @@ public class NotificationService extends Service {
             return START_NOT_STICKY;
         }
 
-        // Allulator: the app's own launcher activity: brings the task back as it is, with the game on top
-        Intent launchIntent = getPackageManager().getLaunchIntentForPackage(getPackageName());
+        // Allulator: the app's own window: brings the task back as it is, with the game on top
+        Intent launchIntent = com.allulator.core.AppWindow.intent(this);
         PendingIntent contentIntent = launchIntent == null ? null : PendingIntent.getActivity(
                 this, 0, launchIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
@@ -111,6 +111,14 @@ public class NotificationService extends Service {
 
         com.winlator.cmod.steam.SteamService.shutdown(this);
         androidx.core.app.NotificationManagerCompat.from(this).cancel(com.winlator.cmod.XServerDisplayActivity.NOTIFICATION_ID);
+        // Allulator: the same end as from the game's own menu (saves are copied, Home stays). What follows is for a game that hangs.
+        if (com.winlator.cmod.core.GameProcess.current() instanceof com.winlator.cmod.XServerDisplayActivity) {
+            ((com.winlator.cmod.XServerDisplayActivity) com.winlator.cmod.core.GameProcess.current()).exitSteamLaunchFailure();
+            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(this::endProcess, 15000);
+        } else endProcess();
+    }
+
+    private void endProcess() {
         // Do not block the service main thread while terminating Wine processes.
         new Thread(() -> {
             try {
@@ -137,6 +145,7 @@ public class NotificationService extends Service {
                         task.finishAndRemoveTask();
                     }
                 }
+                com.winlator.cmod.core.GameProcess.left();   // Allulator
                 android.os.Process.killProcess(android.os.Process.myPid());
             }
         }, "WinlatorNotificationExit").start();
@@ -150,6 +159,7 @@ public class NotificationService extends Service {
         stopSelf();
         isRunning = false;
         if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
+        com.winlator.cmod.core.GameProcess.left();   // Allulator
         android.os.Process.killProcess(android.os.Process.myPid());
     }
 

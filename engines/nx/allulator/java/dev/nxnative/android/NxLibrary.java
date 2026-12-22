@@ -43,7 +43,40 @@ final class NxLibrary {
 
     static Game put(Context c, Game g, List<String> replace) {
         forget(g);
-        return Game.put(c, g, replace);
+        return Game.put(c, unnamed(c, g, replace), replace);
+    }
+
+    // ---- The name the person gave it ----
+
+    /** The name the list shows: the person's own word for word, else the game's with its edition */
+    static String title(Context c, Game g) { return edition(c, g) && !Game.renamed(c, g) ? Edition.name(g) : g.name; }
+
+    static void rename(Context c, Game g, String wanted) {
+        String own = GameNames.original(Prefs.gameNames(c), g.orderId(), g.name), w = GameNames.clean(wanted);
+        boolean shown = edition(c, g) && w.equals(Edition.name(new Game(g.titleId, own, g.gameDir, g.packDir)));   // the name it had anyway, sent back unchanged
+        Game.rename(c, g, shown ? "" : w);
+        forget(g);
+    }
+
+    /**
+     * An entry with its own name, for {@link Game#put}, which writes the person's name over it again. Game keeps that name by title and pack folder: it moves along
+     * when the entry this one takes the place of had another pack folder
+     */
+    private static Game unnamed(Context c, Game g, List<String> replace) {
+        synchronized (Game.class) {
+            for (Game x : Game.load(c)) {
+                boolean same = x.titleId.equalsIgnoreCase(g.titleId) && (GameList.samePath(x.gameDir, g.gameDir) || replace != null && replace.contains(x.gameDir));
+                if (!same || !Game.renamed(c, x)) continue;
+                String own = g.name.equals(x.name) ? GameNames.original(Prefs.gameNames(c), x.orderId(), x.name) : g.name;
+                moveName(c, x, g, own);
+                return new Game(g.titleId, own, g.gameDir, g.packDir, g.used);
+            }
+        }
+        return g;
+    }
+
+    private static void moveName(Context c, Game from, Game to, String own) {
+        Prefs.gameNames(c, GameNames.put(GameNames.remove(Prefs.gameNames(c), from.orderId()), to.orderId(), own, from.name));
     }
 
     /** The entry of this dump uses this pack from now on */
@@ -80,15 +113,15 @@ final class NxLibrary {
         List<GameRef> out = new ArrayList<>();
         for (Game g : list) {
             Status s = status(c, g);
-            out.add(ref(g, s, icons.get(key(g)), edition(c, g)));
+            out.add(ref(g, s, icons.get(key(g)), title(c, g)));
         }
         return out;
     }
 
-    static GameRef ref(Context c, Game g) { return ref(g, status(c, g), NxIcons.of(c, List.of(g)).get(key(g)), edition(c, g)); }
+    static GameRef ref(Context c, Game g) { return ref(g, status(c, g), NxIcons.of(c, List.of(g)).get(key(g)), title(c, g)); }
 
-    private static GameRef ref(Game g, Status s, File icon, boolean edition) {
-        return new GameRef(EngineId.SWITCH2, key(g), edition ? Edition.name(g) : g.name, place(g.gameDir), g.used, s.status, icon, s.detail);
+    private static GameRef ref(Game g, Status s, File icon, String title) {
+        return new GameRef(EngineId.SWITCH2, key(g), title, place(g.gameDir), g.used, s.status, icon, s.detail);
     }
 
     private static boolean edition(Context c, Game g) {
@@ -132,8 +165,11 @@ final class NxLibrary {
                 if (!j.redoesCode() && plays(c, g)) return new Status(GameStatus.READY, text.replace("Preparing", "Building shaders"));   // only its shaders are made again
                 return new Status(GameStatus.BUSY, text);
             }
-            if (NxPrepare.waits(c, dump)) {
+            NxPrepare.Wish w = NxPrepare.wish(c, dump);
+            if (w != null) {
                 if (plays(c, g)) return new Status(GameStatus.READY, "Its shaders are built later");
+                String hold = w.own ? NxAuto.hold(c) : null;
+                if (hold != null) return needs(hold);
                 if (!NxPrepare.held(c)) return new Status(GameStatus.BUSY, "Waiting to be prepared");
                 return new Status(GameStatus.NEEDS_SETUP, "Waits for another game's preparation");
             }
@@ -196,6 +232,7 @@ final class NxLibrary {
     /** A pack folder that is gone is looked for again, and an older shader library that only needs a new header gets it: once in each start of the app */
     static Game mend(Context c, Game g) {
         Game n = Folders.repack(c, g);
+        if (!n.packDir.equals(g.packDir) && Game.renamed(c, g)) moveName(c, g, n, GameNames.original(Prefs.gameNames(c), g.orderId(), g.name));
         if (mended.add(n.packDir) && pack(new File(n.packDir)) != null && Pack.libraryProblem(new File(n.packDir), n.titleId) != null) Pack.restamp(new File(n.packDir), n.titleId);
         return n;
     }

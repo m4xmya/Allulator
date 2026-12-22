@@ -46,6 +46,9 @@ interface GameEngine {
     /** What [remove] with deleteFiles would delete, for the question, or null when only the entry can go. */
     fun removableFiles(ctx: Context, game: GameRef): String? = null
 
+    /** Another name for the game; "" gives it its own one back. @return why it did not work, or null */
+    fun rename(ctx: Context, game: GameRef, name: String): String? = "This game can't be renamed."
+
     /** Every check before a start. Nothing is started here: the answer says what the app should do. */
     fun play(ctx: Context, game: GameRef): Launch
 
@@ -56,6 +59,9 @@ interface GameEngine {
      * @return true when one of the engine's games still runs and its screen was put in front again
      */
     fun homeShown(home: Activity, opened: Intent?): Boolean = false
+
+    /** The game that stopped by itself since this was last asked, or null. Each end is told once. Asked when Allulator comes to the front. */
+    fun ended(ctx: Context): GameEnd? = null
 
     // ---- settings ----
 
@@ -105,6 +111,14 @@ class AddResult private constructor(val game: GameRef?, val error: String?, val 
         @JvmStatic fun cancelled() = AddResult(null, null, true)
     }
 }
+
+/**
+ * A game that stopped without the person asking for it.
+ *
+ * @param text what is known about it, and what helps, in sentences
+ * @param share hands the game's log to another app, or null when there is none
+ */
+class GameEnd @JvmOverloads constructor(val title: String, val text: String, val share: ActivityAction? = null)
 
 /** What the checks before a start say. [Start.run], and the ones inside the others, run on the main thread. */
 sealed class Launch {

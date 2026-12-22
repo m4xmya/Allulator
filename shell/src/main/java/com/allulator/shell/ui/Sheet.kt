@@ -51,6 +51,10 @@ import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.allulator.ui.Motion
+import com.allulator.ui.Radius
+import com.allulator.ui.Space
+import com.allulator.ui.take
 import com.allulator.shell.start.KeepScreenOn
 
 /**
@@ -66,7 +70,7 @@ fun Sheet(title: String, close: (() -> Unit)?, content: @Composable ColumnScope.
     val input = LocalInputModeManager.current
     BackHandler { close?.invoke() }
     // With a controller the first thing in the sheet has the focus at once.
-    LaunchedEffect(input.inputMode) { if (input.inputMode == InputMode.Keyboard) runCatching { focus.requestFocus() } }
+    LaunchedEffect(input.inputMode) { if (input.inputMode == InputMode.Keyboard) focus.take() }
     Box(Modifier.fillMaxSize().semantics { paneTitle = title }, contentAlignment = Alignment.BottomCenter) {
         AnimatedVisibility(shown, enter = fadeIn(Motion.fade()), exit = fadeOut(Motion.fade())) {
             Box(
@@ -82,8 +86,9 @@ fun Sheet(title: String, close: (() -> Unit)?, content: @Composable ColumnScope.
                         .focusProperties { onExit = { cancelFocusChange() } }.focusGroup(),
                     shape = Radius.sheet, color = MaterialTheme.colorScheme.surfaceContainer,
                 ) {
+                    val scroll = rememberScrollState()
                     Column(
-                        Modifier.verticalScroll(rememberScrollState())
+                        Modifier.scrollsAtItsEnds(scroll).verticalScroll(scroll)
                             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)).imePadding()
                             .padding(horizontal = Space.xl, vertical = Space.xl),
                         verticalArrangement = Arrangement.spacedBy(Space.m), content = content,
@@ -109,7 +114,7 @@ fun AskSheet(title: String, text: String, yes: String, danger: Boolean = false, 
         Row(Modifier.fillMaxWidth().padding(top = Space.s), Arrangement.spacedBy(Space.s, Alignment.End)) {
             TextButton(close) { Text(no) }
             Button(
-                { close(); agree() },
+                agree,
                 colors = if (danger) ButtonDefaults.buttonColors(MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.onError) else ButtonDefaults.buttonColors(),
             ) { Text(yes) }
         }

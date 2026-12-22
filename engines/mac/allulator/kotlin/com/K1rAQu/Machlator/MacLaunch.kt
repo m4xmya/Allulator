@@ -1,6 +1,7 @@
 package com.K1rAQu.Machlator
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -15,6 +16,7 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.concurrent.thread
 
 /**
  * A start of a game without the old launcher screens: the checks and the intent of MainActivity.launchGame / startGameNow. The app,
@@ -27,8 +29,11 @@ internal object MacLaunch {
     /** What a program that a game asked for gets from the game that asked ([Relaunch]). */
     class Asked(val exe: File, val args: Array<String>, val data: File?, val logDir: File?)
 
-    /** [warmup]: only compile the shaders the game is known to need. Blocking; the game is selected by the caller ([MacBridge.withGame]). */
-    fun play(ctx: Context, e: GameEntry, warmup: Boolean = false, asked: Asked? = null): Launch {
+    /**
+     * [warmup]: only compile the shaders the game is known to need. [anyway]: a game on a PC is wanted without Wi-Fi too. Blocking; the game
+     * is selected by the caller ([MacBridge.withGame]).
+     */
+    fun play(ctx: Context, e: GameEntry, warmup: Boolean = false, asked: Asked? = null, anyway: Boolean = false): Launch {
         if (!gone(ctx)) {
             // The same game again: back to it, as its notification does.
             if (!warmup && asked == null && MacPrefs.started(ctx) == e.id) return Launch.Start { a ->
@@ -39,6 +44,10 @@ internal object MacLaunch {
         MacPrefs.migrate(ctx, e)
         fileAccess(ctx)?.let { return it }
         problem(ctx, e)?.let { return Launch.Blocked(it) }
+        if (e.isNet) MacPc.check(ctx, e, anyway)?.let { (reason, mayTry) ->
+            return if (!mayTry) Launch.Blocked(reason)
+                else Launch.Ask(reason, "Try anyway") { a -> later(a, e.id) { play(a.applicationContext, it, warmup, asked, anyway = true) } }
+        }
         val main = File(e.exePath)
         val saved = MacPrefs.game(ctx, e.id).getString(MacPrefs.LAUNCH_TARGET, null)
         val targets = if (asked != null) emptyList()
@@ -52,6 +61,26 @@ internal object MacLaunch {
         val run = exe ?: main
         unreadable(run)?.let { return Launch.Blocked(it) }
         return Launch.Start(Ready(ctx, e, warmup, asked).with(run))
+    }
+
+    /** [play] asked for by a row or an answer, where no one waits for what it says: done off the main thread, then carried out on [a]. */
+    fun later(a: Activity, id: String, play: (GameEntry) -> Launch) {
+        val app = a.applicationContext
+        thread(name = "mac-start") {
+            val launch = MacBridge.withGame(app, id, play)
+            a.runOnUiThread {
+                if (a.isFinishing || a.isDestroyed) return@runOnUiThread
+                when (launch) {
+                    is Launch.Start -> launch.run.run(a)
+                    is Launch.Blocked -> Toast.makeText(a, launch.reason, Toast.LENGTH_LONG).show()
+                    is Launch.Ask -> AlertDialog.Builder(a).setMessage(launch.question).setPositiveButton(launch.yes) { _, _ -> launch.run.run(a) }
+                        .setNegativeButton("Cancel", null).show()
+                    is Launch.Choose -> AlertDialog.Builder(a).setTitle(launch.title)
+                        .setItems(launch.options.map { it.label }.toTypedArray()) { _, i -> launch.options[i].run.run(a) }.show()
+                    null -> Unit
+                }
+            }
+        }
     }
 
     fun label(t: MacBundles.LaunchTarget): String = t.name + (if (t.main) " (the game)" else "") + (if (t.helper) " (a tool)" else "")
@@ -170,7 +199,7 @@ internal object MacLaunch {
             putExtra(GameActivity.EXTRA_LSFG_DLL, Components.lsfgDll(ctx).takeIf { it.exists() }?.absolutePath ?: "")
             putExtra(GameActivity.EXTRA_GAME_RAM_MB, MacPrefs.gameRamMb(live))
             putExtra(GameActivity.EXTRA_DISCORD_STUB, p.getBoolean(LogStorage.KEY_DISCORD_STUB, true))
-            putExtra(GameActivity.EXTRA_STEAM_DRM_FREE, false)  // nothing here stands in for a store
+            putExtra(GameActivity.EXTRA_STEAM_DRM_FREE, p.getBoolean(LogStorage.KEY_STEAM_DRM_FREE, false))
             putExtra(GameActivity.EXTRA_MAC_ADDRESS, if (MacPrefs.isAppStoreGame(e, p)) MacPrefs.macAddress(ctx, p) else "")
             if (args != null && !warmup) putExtra(GameActivity.EXTRA_GAME_ARGS, args)
         }

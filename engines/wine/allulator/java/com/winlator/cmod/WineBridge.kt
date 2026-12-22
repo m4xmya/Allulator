@@ -8,6 +8,7 @@ import android.util.Log
 import com.allulator.core.AddResult
 import com.allulator.core.EngineId
 import com.allulator.core.Found
+import com.allulator.core.GameEnd
 import com.allulator.core.GameEngine
 import com.allulator.core.GameRef
 import com.allulator.core.GpuDrivers
@@ -40,10 +41,17 @@ object WineBridge : GameEngine {
     override fun remove(ctx: Context, game: GameRef, deleteFiles: Boolean): String? = WineRemoval.remove(ctx, game, deleteFiles)
     override fun removableFiles(ctx: Context, game: GameRef): String? = WineRemoval.removableFiles(ctx, game)
 
+    override fun rename(ctx: Context, game: GameRef, name: String): String? = try {
+        WineLibrary.rename(ctx, game.key, name)
+        null
+    } catch (e: IllegalStateException) { e.message }
+
     override fun play(ctx: Context, game: GameRef): Launch = WineLaunch.play(ctx, game)
 
     /** The app's icon and the game's notification lead back to a running game. */
     override fun homeShown(home: Activity, opened: Intent?): Boolean = opened != null && WineLaunch.showRunning(home)
+
+    override fun ended(ctx: Context): GameEnd? = WineEnded.take(ctx)
 
     override fun gameSettings(ctx: Context, game: GameRef): List<SettingsSection> = WineGameSettings.read(ctx, game)
     override fun settings(ctx: Context): List<SettingsSection> = WineSettings.read(ctx)

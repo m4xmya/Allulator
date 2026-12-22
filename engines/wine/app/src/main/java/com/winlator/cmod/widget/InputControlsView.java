@@ -50,7 +50,7 @@ import java.util.TimerTask;
 public class InputControlsView extends View {
     public static final float DEFAULT_OVERLAY_OPACITY = 0.85f;
     private static final byte MOUSE_WHEEL_DELTA = 120;
-    private static final boolean AUTO_HIDE_CONTROLS = false;
+    private static final boolean AUTO_HIDE_CONTROLS = true;   // Allulator: the switch for it (off by default) does something again
     private boolean editMode = false;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Path path = new Path();

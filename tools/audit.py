@@ -57,15 +57,6 @@ UNITS = {
         "res": ["engines/nx/runtime/android/app/src/main/res"],
         "cmake": ["engines/nx/runtime/android/app/src/main/cpp", "engines/nx/runtime/android/host"],
     },
-    # The PS4 build's own code (-Pps4=true, P08). Its Daedalus sources are fetched at build time: make_ps4_stage.py checks those.
-    "ps4": {
-        "package": "dev.unchartedg2.game",
-        "manifests": [],
-        "fragments": ["engines/nx/runtime/android/app/src/dual/activities.xml"],
-        "code": ["engines/nx/runtime/android/app/src/dual/java"],
-        "res": [],
-        "cmake": [],
-    },
     "mac": {
         "package": "com.K1rAQu.Machlator",
         "gradle": ["engines/mac/android-app/build.gradle.kts", "engines/mac/allulator/build.gradle.kts"],
@@ -112,14 +103,11 @@ OVERLAY_NODES = {"merge", "merge-only-attributes", "remove", "removeAll"}
 
 
 def scan_manifests(unit, cfg, out, rules):
-    for m in cfg["manifests"] + cfg.get("fragments", []):
+    for m in cfg["manifests"]:
         path = ROOT / m
         if not path.is_file():
             continue
-        if m in cfg.get("fragments", []):   # activities with no root element
-            app = ET.fromstring(f'<application xmlns:android="{ANDROID[1:-1]}">{path.read_text(encoding="utf-8")}</application>')
-        else:
-            app = ET.parse(path).getroot().find("application")
+        app = ET.parse(path).getroot().find("application")
         if app is None:
             continue
         if app.get(ANDROID + "name"):
@@ -170,7 +158,7 @@ SHARED_ROOT_RE = {
 SHARED_ROOT_CLASSES = {"NxDirs.java", "MacDirs.kt"}   # the two classes that make those folders
 SHARED_ROOT_OK = "allulator:shared-root-ok"   # a line that means the app's root itself (a guard), not a folder in it
 # P14: each engine's SharedPreferences files start with its prefix (Winlator keeps its names)
-PREFS_PREFIX = {"nx": "nx_", "mac": "machlator_", "ps4": "nx_ps4_"}
+PREFS_PREFIX = {"nx": "nx_", "mac": "machlator_"}
 PROC_LIT_RE = re.compile(r'"(:[A-Za-z0-9_]+)"')
 UPDATER_RE = re.compile(r'getPackageInstaller\(|\.packageInstaller\b|ACTION_INSTALL_PACKAGE|application/vnd\.android\.package-archive|"[^"]*\.apk"')
 # A file whose updater P13b switched off carries this marker; the rule then skips it.

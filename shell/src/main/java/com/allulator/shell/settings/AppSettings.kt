@@ -6,6 +6,7 @@ import com.allulator.core.GpuDrivers
 import com.allulator.core.FilePick
 import com.allulator.core.LosslessFile
 import com.allulator.core.Option
+import com.allulator.core.Pads
 import com.allulator.core.Setting
 import com.allulator.core.SettingsSection
 import com.allulator.core.SharedDefaults
@@ -13,17 +14,24 @@ import com.allulator.core.TaskResult
 import com.allulator.core.Topic
 import com.allulator.shell.HomeView
 import com.allulator.shell.Model
+import com.allulator.shell.Over
 import com.allulator.shell.Screen
-import com.allulator.shell.ui.ThemeChoice
+import com.allulator.ui.SoundSet
+import com.allulator.ui.ThemeChoice
 import java.io.File
+
+/** The key of the row that picks the sounds: it is answered in the new ones, not in the old. */
+internal const val SOUNDS = "sounds"
 
 /** Allulator's settings: one page per subject. The engines' rows sit under the subject they belong to, whatever engine they are from. */
 fun Model.openSettings(app: Application) = open(SettingsPage("Settings", listOf(null to { rootRows(app) })))
 
 private fun Model.rootRows(app: Application): List<SettingsSection> = listOf(
-    SettingsSection(Topic.SYSTEM, "Look", listOf(
+    SettingsSection(Topic.SYSTEM, "Look and sound", listOf(
         Setting.Choice("home_view", "Home", options = HomeView.entries.map { Option(it.name, it.label) }, value = prefs.homeView.name) { prefs.homeView = HomeView.valueOf(it) },
         Setting.Choice("theme", "Theme", options = ThemeChoice.entries.map { Option(it.name, it.label) }, value = prefs.theme.name) { prefs.theme = ThemeChoice.valueOf(it) },
+        Setting.Action("accent", "Icon and colour", prefs.accent.label) { show(Over.Colours) },
+        Setting.Choice(SOUNDS, "Sounds", "For moving, choosing and starting a game", SoundSet.entries.map { Option(it.name, it.label) }, prefs.sounds.name) { prefs.sounds = SoundSet.valueOf(it) },
         Setting.Action("art", "Game art", "Covers and banners", if (prefs.steamGridDbKey.isEmpty()) "Off" else "On") { open(artPage()) },
     )),
     SettingsSection(Topic.SYSTEM, "Games", listOf(
@@ -36,9 +44,10 @@ private fun Model.rootRows(app: Application): List<SettingsSection> = listOf(
         topicRow(app, Topic.ADVANCED, "For experts"),
     ), "Each game also has settings of its own: hold its cover on Home."),
     SettingsSection(Topic.SYSTEM, "About", listOf(
-        Setting.Action("agreement", "What you agreed to", "Your own, original games only") { screens += Screen.Agreement },
+        Setting.Action("agreement", "What you agreed to", "Your own, original games only") { go(Screen.Agreement) },
         Setting.Action("licences", "Open-source licences", "The projects Allulator is built on") { open(licencesPage(app)) },
-        Setting.Info("version", "Version", about.version),
+        Setting.Action("update", "Look for a new version", "You have ${about.version}") { lookForUpdate(asked = true) },
+        Setting.Toggle("updates", "Look by itself", "Once a day, on GitHub", prefs.updates) { prefs.updates = it },
     )),
 )
 
@@ -68,9 +77,19 @@ private fun Model.sharedRows(app: Application, topic: Topic): List<SettingsSecti
             if (running.any { it.drivers != null }) Setting.Action("drivers", "Graphics drivers", "A newer driver can make games faster or fix their picture") { open(driversPage(app)) } else null,
             losslessRow(app, running.mapNotNull { it.lossless }),
         ))).filter { it.items.isNotEmpty() }
+        Topic.CONTROLS -> {
+            val names = Pads.connected().map { it.name.orEmpty().ifEmpty { "Controller" } }
+
+            listOf(SettingsSection(topic, "Controllers", listOf<Setting>(
+                Setting.Action("pad_test", "Try your controller", names.joinToString(", ").ifEmpty { "None is connected" }) { go(Screen.Pad(PadTest(app) { back() })) },
+            ) + Pads.settings(app), "The same for an Xbox controller, a Razer Kishi and any other, in every Windows, Switch 2 and Mac game. Android games have their own."))
+        }
         else -> emptyList()
     }
 }
+
+/** What each button of a controller does. */
+fun Model.openButtons(app: Application) = open(SettingsPage("Buttons", listOf(null to { listOf(Pads.buttons(app)) })))
 
 // ---- Lossless.dll: picked once, although every engine keeps its own copy ----
 
@@ -153,7 +172,7 @@ private fun Model.artPage() = SettingsPage("Game art", listOf(null to {
 private fun Model.licencesPage(app: Application) = SettingsPage("Open-source licences", listOf(null to {
     listOf(SettingsSection(Topic.SYSTEM, "", about.licences.map { l ->
         Setting.Action("licence ${l.asset}", l.title, l.about) {
-            screens += Screen.Reading(l.title, app.assets.open(l.asset).use { it.readBytes().toString(Charsets.UTF_8) })
+            go(Screen.Reading(l.title, app.assets.open(l.asset).use { it.readBytes().toString(Charsets.UTF_8) }))
         }
     }, "Allulator is free software under the GPL, version 3. Its source code: ${about.source}"))
 }))

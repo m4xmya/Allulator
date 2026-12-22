@@ -21,6 +21,8 @@ NXHOST_API bool nxhost_input_key(int device, int keycode, bool down);
 NXHOST_API bool nxhost_input_axis(int device, int axis, float value);
 NXHOST_API bool nxhost_input_axes(int device, const int *axes, const float *values, int n);
 NXHOST_API void nxhost_input_deadzone(float dz);   // radial stick dead zone, 0..0.9 (default 0.1, or DM_PAD_DEADZONE)
+// Allulator: DM_PAD_LABELLED, DM_PAD_MAP or DM_PAD_DEADZONE while the game runs (an "env" line of the control file: hle_hid.c), for every controller at once; 0: another switch
+int nxhost_input_env(const char *key, const char *val);
 // A gamepad's own motion sensors (the launcher reads them with InputDevice.getSensorManager, PadMotion.java): one sample of the device's accelerometer (m/s², Android's specific force)
 // and gyroscope (rad/s) in the controller's frame, as player n's six-axis sensor (dm_motion_set), a rest offset taken off the gyro (pad_motion.h). DM_MOTION_AXES maps the controller's
 // axes to the Switch's, DM_MOTION_LOG=1 logs the result. False when controller motion is off (DM_MOTION=0 or DM_PAD_MOTION=0): the launcher then stops reading the sensors.

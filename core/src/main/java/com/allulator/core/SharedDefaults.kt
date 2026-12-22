@@ -17,6 +17,19 @@ object SharedDefaults {
     /** Ask for the screen's highest refresh rate during a game. */
     const val MAX_REFRESH = "max_refresh"
 
+    /** The colour of the icon and the app: the name of an Accent (:ui). The menu over a game has it too. */
+    const val ACCENT = "accent"
+
+    /** What opens the menu in a game besides Back: [MENU_BOTH], [MENU_HOME] or [MENU_HELD]. */
+    const val MENU_BUTTON = "menu_button"
+    const val MENU_BOTH = 0
+    /** The button with the logo in the middle of a controller. */
+    const val MENU_HOME = 1
+    /** The two small buttons in the middle (View and Menu, minus and plus), held together. */
+    const val MENU_HELD = 2
+
+    @JvmStatic fun accent(ctx: Context): String? = prefs(ctx).getString(ACCENT, null)
+    @JvmStatic fun menuButton(ctx: Context): Int = prefs(ctx).getInt(MENU_BUTTON, MENU_BOTH)
     @JvmStatic fun sideBars(ctx: Context): Int = prefs(ctx).getInt(SIDE_BARS, 0)
     @JvmStatic fun overlay(ctx: Context): Boolean = prefs(ctx).getBoolean(OVERLAY, true)
     @JvmStatic fun maxRefresh(ctx: Context): Boolean = prefs(ctx).getBoolean(MAX_REFRESH, true)

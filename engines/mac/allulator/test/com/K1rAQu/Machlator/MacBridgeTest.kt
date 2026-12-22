@@ -1,12 +1,16 @@
 package com.K1rAQu.Machlator
 
 import android.app.Activity
+import android.app.ActivityManager
+import android.app.ApplicationExitInfo
 import android.content.Context
 import android.content.Intent
 import android.os.Environment
+import android.view.WindowManager
 import com.allulator.core.GameRef
 import com.allulator.core.GameStatus
 import com.allulator.core.Launch
+import com.allulator.core.Setting
 import java.io.File
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -17,6 +21,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowActivityManager
 
 class MacBridgeTest : MacTest() {
     private fun game(name: String = "Moon", dir: File = File(tmp.root, name)): GameRef =
@@ -88,6 +93,140 @@ class MacBridgeTest : MacTest() {
         assertNull(DmgInstallJob.installer(ctx).pending())
         assertFalse(File(tmp.root, "Games/Moon 2").exists())
         assertTrue(image.isFile)
+    }
+
+    @Test fun aNameOfTheirOwnStaysUntilItIsTakenBack() {
+        val g = game()
+        assertNull(MacBridge.rename(ctx, g, "  My \n Moon "))
+        assertEquals("My Moon", again(g).title)
+        // The game changed on disk: the library reads it again.
+        app(File(tmp.root, "Moon"), "Moon", title = "Moon II")
+        File(entry(g).appDir, "Contents/Info.plist").setLastModified(System.currentTimeMillis() + 60_000)
+        assertEquals("My Moon", again(g).title)
+        assertEquals("Moon II", entry(g).name)
+        assertNull(MacBridge.rename(ctx, g, " "))
+        assertEquals("Moon II", again(g).title)
+        MacBridge.rename(ctx, g, "Mine")
+        MacBridge.remove(ctx, g, false)
+        assertNotNull(MacBridge.rename(ctx, g, "Mine"))
+        assertEquals("Moon", game().title)
+    }
+
+    // ---- how a game ended ----
+
+    /** As Android notes it, [after] ms after the last start. */
+    private fun ends(g: GameRef, reason: Int, status: Int = 0, after: Long = 60_000, front: Boolean = true, process: String = GameActivity.PROCESS) {
+        shadowOf(ctx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).addApplicationExitInfo(ShadowActivityManager.ApplicationExitInfoBuilder.newBuilder()
+            .setProcessName(ctx.packageName + process).setReason(reason).setStatus(status).setTimestamp(MacPrefs.lastPlayed(ctx, g.key) + after)
+            .setImportance(if (front) ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND else ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE).build())
+    }
+
+    private var hour = 0
+
+    /** Each start an hour after the one before, so that its end is not taken for the next one's. */
+    private fun play(g: GameRef, log: String = "[x] hello"): File =
+        File(started(MacBridge.play(ctx, g)).getStringExtra(GameActivity.EXTRA_LOG_PATH)!!).apply {
+            writeText(log)
+            ctx.getSharedPreferences("machlator_bridge", Context.MODE_PRIVATE).edit().putLong("played." + g.key, System.currentTimeMillis() + 3_600_000L * hour++).commit()
+        }
+
+    @Test fun anEndIsToldOnceAndTheLogGoesAlong() {
+        val g = game()
+        assertNull(MacBridge.ended(ctx))
+        val log = play(g)
+        assertNull(MacBridge.ended(ctx))  // Android has not noted anything yet
+        ends(g, ApplicationExitInfo.REASON_CRASH_NATIVE, 11)
+        gameRuns(true)
+        assertNull(MacBridge.ended(ctx))
+        gameRuns(false)
+        MacBridge.rename(ctx, g, "My Moon")
+        val end = MacBridge.ended(ctx)!!
+        assertEquals("My Moon closed by itself", end.title)
+        assertTrue(end.text.contains("GPU driver"))
+        assertNull(MacBridge.ended(ctx))
+        val a = Robolectric.buildActivity(Activity::class.java).create().get()
+        end.share!!.run(a)
+        @Suppress("DEPRECATION") val send = shadowOf(a).nextStartedActivity.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)!!
+        assertEquals(LogFileProvider.uriForLogFile(ctx, log), send.getParcelableExtra(Intent.EXTRA_STREAM, android.net.Uri::class.java))
+        // The next one, without a log.
+        play(g).delete()
+        ends(g, ApplicationExitInfo.REASON_LOW_MEMORY)
+        MacBridge.ended(ctx)!!.let { assertTrue(it.text.contains("memory")); assertNull(it.share) }
+    }
+
+    @Test fun anEndThatWasWantedIsNotTold() {
+        val g = game()
+        play(g)
+        Thread.sleep(5)
+        GameClosing.mark(ctx)
+        ends(g, ApplicationExitInfo.REASON_CRASH_NATIVE, 11)
+        assertNull(MacBridge.ended(ctx))
+        play(g, "[x] Game main() returned 0 (trampoline stubs: 3)")
+        ends(g, ApplicationExitInfo.REASON_SIGNALED, 9)
+        assertNull(MacBridge.ended(ctx))
+        play(g)
+        ends(g, ApplicationExitInfo.REASON_USER_REQUESTED)
+        assertNull(MacBridge.ended(ctx))
+        // Another process of the app is not the game.
+        play(g)
+        ends(g, ApplicationExitInfo.REASON_CRASH, process = ":other")
+        assertNull(MacBridge.ended(ctx))
+    }
+
+    @Test fun whyAGameEnded() {
+        val kill = ApplicationExitInfo.REASON_SIGNALED
+        val self = ApplicationExitInfo.REASON_EXIT_SELF
+        fun why(reason: Int, status: Int, log: String = "", background: Boolean = false, lived: Long = 60_000) = MacEnd.why(reason, status, background, lived, log)
+        assertTrue(why(kill, 9)!!.contains("memory"))
+        assertTrue(why(kill, 9, background = true)!!.contains("another app"))
+        assertTrue(why(self, 75)!!.contains("graphics chip"))
+        assertTrue(why(kill, 9, "GPU device lost: ending the run now")!!.contains("graphics chip"))
+        assertNull(why(self, 0))
+        assertTrue(why(self, 0, lived = 3_000)!!.contains("right after its start"))
+        assertTrue(why(kill, 9, "Guest called exit(3) from 0x1")!!.contains("number 3"))
+        assertNull(why(kill, 9, "Game ended: the launcher starts the app it asked for (/x)", lived = 3_000))
+        assertNull(why(self, 142))
+        assertTrue(why(ApplicationExitInfo.REASON_ANR, 0)!!.contains("did not answer"))
+    }
+
+    @Test fun theRuntimeStillWritesWhatIsLookedFor() {
+        val runtime = File("../runtime")
+        fun has(file: String, vararg texts: String) = File(runtime, file).readText().let { t -> texts.forEach { assertTrue("$file: $it", it in t) } }
+        has("game/game_runner.cpp", MacEnd.RETURNED + "%d", MacEnd.HANDED_OVER, MacEnd.TEST_TIMER)
+        has("darwin/darwin_crt.cpp", MacEnd.CALLED_EXIT + "%d)")
+        has("graphics/metal/metal_runtime_submit_commit.inl", MacEnd.GPU_LOST, "_exit(75)")
+    }
+
+    // ---- the buttons without the game ----
+
+    @Test fun theLayoutEditorWritesTheGamesOwnFile() {
+        val moon = game("Moon")
+        val sun = game("Sun")
+        val row = MacBridge.gameSettings(ctx, moon).flatMap { it.items }.first { it.key == "layout_edit" } as Setting.Action
+        val a = Robolectric.buildActivity(Activity::class.java).create().get()
+        row.run.run(a)
+        val i = shadowOf(a).nextStartedActivity
+        assertEquals(LayoutActivity::class.java.name, i.component!!.className)
+        assertFalse(ctx.packageManager.getActivityInfo(i.component!!, 0).exported)
+        val editor = Robolectric.buildActivity(LayoutActivity::class.java, i).setup()
+        // The game's window goes under the camera: this one too, or a button would land elsewhere.
+        val source = File("../android-app/src/main/kotlin/com/K1rAQu/Machlator/GameActivity.kt").readText()
+        assertTrue("LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS" in source)
+        assertEquals(WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS, editor.get().window.attributes.layoutInDisplayCutoutMode)
+        fun first(g: GameRef) = MacBridge.withGame(ctx, g.key) { ControlStore.load(ctx).selected.elements.first { it.kind == ControlElement.Kind.BUTTON } }!!
+        val before = first(moon).dx
+        editor.get().layouts.selected.elements.first { it.kind == ControlElement.Kind.BUTTON }.dx = before + 7f
+        MacBridge.withGame(ctx, sun.key) { }  // the page behind it looks at another game
+        @Suppress("DEPRECATION") editor.get().onBackPressed()
+        assertTrue(editor.get().isFinishing)
+        editor.pause().stop().destroy()
+        assertEquals(before + 7f, first(moon).dx, 0.001f)
+        assertEquals(before, first(sun).dx, 0.001f)
+        // Its own menu is the place while it runs.
+        started(MacBridge.play(ctx, moon))
+        gameRuns(true)
+        row.run.run(a)
+        assertNull(shadowOf(a).nextStartedActivity)
     }
 
     // ---- start ----

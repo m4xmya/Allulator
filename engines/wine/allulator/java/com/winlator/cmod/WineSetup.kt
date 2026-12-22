@@ -141,6 +141,7 @@ internal object WineSetup {
     /** What the engine's own home screen did at every start and games still count on. */
     fun started(ctx: Context) {
         val app = ctx.applicationContext
+        WineLaunch.restore(app)
         val prefs = PreferenceManager.getDefaultSharedPreferences(app)
         if (!prefs.contains("dark_mode")) prefs.edit().putBoolean("dark_mode", true).apply()
         UiStrings.install(app)

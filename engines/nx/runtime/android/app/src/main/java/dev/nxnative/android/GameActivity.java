@@ -34,6 +34,8 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.allulator.core.Pads;
+
 import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
@@ -69,16 +71,12 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     private static Boolean overlayEnv;   // DM_OVERLAY in env.txt: overrides the setting for this run (static: a screen created again keeps it)
     private TouchControls controls;
     private AspectFrameView aspectFrameView;
-    private SidePanel panel;
+    private NxMenu menu;   // Allulator: the menu every game has, was the in-game panel (SidePanel)
     private View handle;   // the panel's strip along the right edge (clean mode hides it too; Back still opens the menu, and the panel from it)
     private final HashSet<Integer> pads = new HashSet<>();   // the gamepads with a player: the on-screen controls hide while there is one
     private PadOrder order;   // which gamepad gets a player, and which is player 1 (hostSetup)
-    // The in-game panel with a controller (PadPanel): the open / close combination; the pad keys the host holds down (released when the panel opens: releaseGameInput),
-    // and the keys the panel took a press of (their release is the panel's too, also after it closed)
-    private PadPanel.Combo combo = new PadPanel.Combo(PadPanel.OPEN_BOTH);
+    // The pad keys the host holds down (released when the menu opens: releaseGameInput)
     private final HashMap<Integer, HashSet<Integer>> gameKeys = new HashMap<>();
-    private final HashSet<Integer> panelKeys = new HashSet<>();
-    private final Runnable comboHeld = () -> { if (panel != null && combo.fire(android.os.SystemClock.uptimeMillis())) panel.padToggle(); };
     private File log;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private PadMotion padMotion;   // a gamepad's own gyroscope and accelerometer as its player's six-axis sensor (PadMotion), the phone's own sensors stay the host's
@@ -154,14 +152,9 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         hudOpacity(Overlay.opacity(Prefs.of(this)));
         hud = new HudLayout(root, Prefs.of(this), fps, tag, fpsBlock);
         stats = new Overlay(this);
-        panel = new SidePanel(this, new SidePanel.Rows() {
-            @Override public void controls(LinearLayout box) { controls.controlRows(GameActivity.this, box); }
-            @Override public void position(LinearLayout box) { controls.positionRows(GameActivity.this, box); }
-        });
-        root.addView(panel, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-        controls.openSettings = panel::open;
+        controls.openSettings = () -> menu.open();
         aspectFrameView.setActions(new AspectFrameView.Actions() {
-            @Override public void openSettings() { if (panel != null) panel.open(); }
+            @Override public void openSettings() { if (menu != null) menu.open(); }
             @Override public void togglePause() { if (paused) unpause(); else pause(); }
             @Override public void toggleClean() { clean(!clean); }
             @Override public void cycleMode() { aspectFrame((Prefs.aspectFrame(GameActivity.this, titleId()) + 1) % AspectFrameView.MODE_COUNT); }
@@ -176,12 +169,9 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         int initFrame = Prefs.aspectFrame(this, id);
         aspectFrameView.setMode(initFrame);
         controls.setAspectFrame(initFrame);
-        combo = new PadPanel.Combo(Prefs.panelPad(this, id));   // Settings › Controller: in-game panel
-        panel.padButtons(PadPanel.confirmBack(Prefs.padMap(this, id), Prefs.xboxButtons(this, id) == 2 ? 2 : 0));   // the game's own A and B, as the host maps them from this start
-        panel.onOpen = this::releaseGameInput;
         // The layout editor needs the whole screen: the panel closes, and Paused (over the controls: its first tap would continue the game) hides while it is open;
         // the game stays paused
-        controls.onEditStart = () -> { panel.close(); pausedView.setVisibility(View.GONE); };
+        controls.onEditStart = () -> { menu.close(); pausedView.setVisibility(View.GONE); };
         controls.onEditEnd = () -> { if (paused) pausedView.setVisibility(View.VISIBLE); };
         // The panel's handle: an invisible strip along the right edge, from a sixth to a half of the way down (over the HUD rather than the controls), that opens the panel
         // on a swipe in from the edge (a tap goes nowhere: a stray touch near the edge does not open it). Under gesture navigation the system's own Back swipe from that
@@ -192,13 +182,13 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         handle.setOnTouchListener((v, e) -> {
             int a = e.getActionMasked();
             if (a == MotionEvent.ACTION_DOWN) downX[0] = e.getRawX();
-            else if (a == MotionEvent.ACTION_MOVE && downX[0] >= 0 && downX[0] - e.getRawX() > 24 * dp) { downX[0] = -1; panel.open(); }
+            else if (a == MotionEvent.ACTION_MOVE && downX[0] >= 0 && downX[0] - e.getRawX() > 24 * dp) { downX[0] = -1; menu.open(); }
             else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) downX[0] = -1;
             return true;
         });
         handle.setContentDescription(Tx.s(R.string.game_open_the_in_game_panel));
-        handle.setOnClickListener(v -> panel.open());   // TalkBack's double tap
-        root.addView(handle, root.indexOfChild(panel), new FrameLayout.LayoutParams(Math.round(20 * dp), Math.round(140 * dp), Gravity.END | Gravity.TOP));
+        handle.setOnClickListener(v -> menu.open());   // TalkBack's double tap
+        root.addView(handle, new FrameLayout.LayoutParams(Math.round(20 * dp), Math.round(140 * dp), Gravity.END | Gravity.TOP));
         // Auto with a gamepad connected, or Off: the handle goes with the controls (Back or a gamepad's Home button opens the menu, and the panel from it)
         controls.onSwitch = v -> updateHandle(v);
         controls.setMode(TouchControls.mode(this, id));
@@ -217,6 +207,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         panelHint(root);
         root.setOnApplyWindowInsetsListener((v, in) -> { insetOverlay(in); return in; });   // again whenever the insets change (a turn, a fold)
         setContentView(root);
+        menu = new NxMenu(this, controls, hud);   // Allulator: over everything
         clean(Prefs.clean(this));   // the saved clean picture applies to the controls and the panel strip too, not only to the overlay/log settings
         immersive();
         DisplayMode.requestMaxRefresh(this);
@@ -396,7 +387,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             h.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_NONE);
             FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
             lp.topMargin = 0;   // the very top; it takes no touch (a TextView), the hide-the-controls button under it still works
-            rootView.addView(h, panel != null ? rootView.indexOfChild(panel) : rootView.getChildCount(), lp);
+            rootView.addView(h, lp);
             layerView = h;
         }
         layerView.setText(text);
@@ -420,7 +411,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         h.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         lp.bottomMargin = Math.round(24 * dp);
-        rootView.addView(h, panel != null ? rootView.indexOfChild(panel) : rootView.getChildCount(), lp);
+        rootView.addView(h, lp);
         Runnable gone = () -> h.animate().alpha(0).setDuration(600).withEndAction(() -> rootView.removeView(h)).start();
         h.setOnClickListener(v -> gone.run());
         h.postDelayed(gone, 20000);
@@ -620,9 +611,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         String gpuNote = GpuDriver.env(this, id, env);   // the game's GPU driver, else the main screen's (DM_VK_DRIVER)
         String ts = Prefs.gpuTs(this, id);   // Game settings › GPU timing; unset: the profile's gpu_timestamps (a DM_NVN_GPU_TS line of env.txt or the game's own lines comes later and wins)
         if (ts != null) env.add("DM_NVN_GPU_TS=" + ts);
-        int xb = Prefs.xboxButtons(this, id);   // Xbox button label swap (Game settings, Settings)
-        if (xb > 0) env.add("DM_XBOX_LABELS=1");
-        if (xb == 2) env.add("DM_PAD_LABELLED=2");
+        env.addAll(PadButtons.env(this, id));   // Allulator: Controller buttons and the dead zone (PadButtons), was the Xbox button label swap
         if (Prefs.instancedDraws(this, id)) env.add("DM_VK_INSTANCE=1");   // Game settings › Instanced draws
         if (Prefs.classicPasses(this, id)) env.add("DM_VK_CLASSIC_RP=1");   // Game settings › Classic render passes
         if (Prefs.keepGpuUp(this, id)) env.add("DM_VK_ADPF_SPAN_ANY=1");   // Game settings › Keep GPU clock up (off: the ADPF reports keep the span only for the ADPF floor)
@@ -975,6 +964,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
                 if (kv.startsWith("DM_TEST_CRASH=")) testCrash = kv.substring(14).trim();
             }
             runCtl = ctl == null || ctl.isEmpty() ? null : ctl;
+            runButtons = Prefs.xboxButtons(this, id);
             int fm = Prefs.aspectFrame(this, id);
             if (fm != AspectFrameView.MODE_BLACK && stretch) stretch = false;
             controls.setAspect(picAspect);
@@ -1042,6 +1032,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     private static int runPictureSize = PictureFit.SIZE_MAX;
     /** The run's live control file (DM_CTL), null when an env line turned it off: the in-game panel's changes then apply at the next start */
     private static String runCtl;
+    /** Allulator: the Controller buttons this run started with: its button pictures are drawn for them until it ends (PadButtons.redrawn) */
+    private static int runButtons;
     /** A numeric switch's value as the host reads it: a number other than 0 is on */
     static boolean envOn(String v) { return envNum(v) != 0; }
     static double envNum(String v) { try { return Double.parseDouble(v.trim()); } catch (NumberFormatException e) { return 0; } }
@@ -1080,6 +1072,15 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         controls.setPicture(stretch, sz);
     }
 
+    /** Allulator: lines for the running game's control file, from the menu (NxMenu). Nothing is sent where it takes none: the setting is kept for the next start */
+    void send(String lines) {
+        if (!live()) return;
+        try (java.io.FileWriter w = new java.io.FileWriter(runCtl, true)) {
+            w.write(lines);
+        } catch (IOException e) { Native.note("[RED] menu: the setting could not be sent to the game (" + e.getMessage() + "); it applies at the next start"); }
+    }
+    static int runButtons() { return runButtons; }
+
     /** Side-bar frame mode (AspectFrameView): 0 Black bars, 1 Elden pattern, 2 Right + Guide, 3 Right + Stats. Applied live without restart. */
     void aspectFrame(int mode) {
         int m = AspectFrameView.clampMode(mode);
@@ -1099,12 +1100,17 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
      */
     void rumble(boolean on) {
         Prefs.rumble(this, titleId(), on);
+        rumbleNow();
+    }
+    /** Allulator: the same after a change that is kept already, the game's own or the one for every game (Pads.rumble) */
+    void rumbleNow() {
+        boolean on = Prefs.rumble(this, titleId());
         if (!started) return;
         if (rumble == null && on) {
             Rumble r = new Rumble(this);
             if (r.start()) { rumble = r; for (int p : pads) r.route(p); }
         }
-        if (rumble != null) { rumble.mute(!on); Native.note("rumble: " + (on ? "on" : "off") + " (the in-game panel)"); }
+        if (rumble != null) { rumble.strength(this); rumble.mute(!on); Native.note("rumble: " + (on ? "on" : "off") + " (the in-game panel)"); }
     }
 
     /** The in-game panel's Player 1 choice: the gamepads connected, the one on player 1 (null: none) */
@@ -1401,11 +1407,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     private void panelHint(FrameLayout root) {
         if (Prefs.panelHinted(this)) return;
         Prefs.panelHinted(this, true);
-        int how = Prefs.panelPad(this, titleId());
-        String pad = how == PadPanel.OPEN_OFF ? "" : how == PadPanel.OPEN_HOME ? "\n" + Tx.s(R.string.game_controller_press_home) : how == PadPanel.OPEN_MINUS_PLUS ? "\n" + Tx.s(R.string.game_controller_hold_minus_plus)
-                : "\n" + Tx.s(R.string.game_controller_press_home_or_hold);
         TextView h = new TextView(this);
-        h.setText(Tx.s(R.string.game_menu_hint) + pad);
+        h.setText(NxMenu.hint(this));   // Allulator
         h.setTextColor(Color.WHITE);
         h.setTextSize(14);
         float dp = getResources().getDisplayMetrics().density;
@@ -1418,7 +1421,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         h.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.END | Gravity.CENTER_VERTICAL);
         lp.rightMargin = Math.round(28 * dp);
-        root.addView(h, root.indexOfChild(panel), lp);
+        root.addView(h, lp);
         h.postDelayed(() -> h.animate().alpha(0).setDuration(600).withEndAction(() -> root.removeView(h)).start(), 8000);
     }
 
@@ -1426,7 +1429,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
      * The panel opens over the running game: every pad button the host holds is released and every stick and trigger centred, so the game sees no press stuck
      * while the panel takes the controller (their releases go to the panel)
      */
-    private void releaseGameInput() {
+    void releaseGameInput() {
         if (!input) return;
         for (Map.Entry<Integer, HashSet<Integer>> d : gameKeys.entrySet()) for (int k : d.getValue()) Native.key(d.getKey(), k, false);
         gameKeys.clear();
@@ -1495,7 +1498,6 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     @Override public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) { immersive(); DisplayMode.requestMaxRefresh(this); }   // the bars come back after a dialog, the keyboard or the notification shade
-        else combo.reset();   // a dialog or the background: the combination's keys may come up elsewhere
         // Gamepad sticks, triggers and a DualShock's d-pad (hat axes) come as joystick motion events, which Android batches by default and hands over at the window's next
         // frame (Choreographer): up to one display refresh late (16.7 ms at 60 Hz), later when the main thread is busy then. Unbuffered, each reaches onGenericMotionEvent
         // and the host (Native.axes) as it arrives; the game reads it at its next input read. Button presses (key events) were never batched. Asked of the window's root
@@ -1524,6 +1526,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         super.onResume();
         DisplayMode.requestMaxRefresh(this);
         GameReturn.homeInRecents(this, false);   // one card in Recents while the game shows: the game's (Home puts its own back when it shows)
+        if (menu != null) menu.shared();   // Allulator: the controller settings may have changed in Allulator meanwhile
         resumedNow = true;   // also before the start: start() can come after the first onResume (the readiness check), and hostSetup() then starts the sensors
         if (!started) return;
         Native.lifecycle(3);
@@ -1614,26 +1617,14 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     @Override public void onInputDeviceChanged(int id) { deviceAxes.remove(id); }
 
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
-        if (panel == null) return super.dispatchKeyEvent(e);   // no host for this game (onCreate): only the message is shown
-        // A controller opens the in-game menu and closes it or the panel (PadPanel.Combo: Home, or − and + held; Settings › Controller: in-game panel); while it is open the pad moves
-        // through it and the game gets no pad keys. A key the panel took a press of stays the panel's until it comes up
+        if (menu == null) return super.dispatchKeyEvent(e);   // no host for this game (onCreate): only the message is shown
+        // Allulator: the shared menu opens by a controller's middle buttons and takes every key while it is open. Then the buttons as they are set for every game (Pads); this game's
+        // own button map comes after that, in the host
+        if (menu.key(e)) return true;
+        e = Pads.event(this, e);
+        if (Pads.isNothing(e)) return true;
         int k = e.getKeyCode();
-        boolean down = e.getAction() == KeyEvent.ACTION_DOWN, up = e.getAction() == KeyEvent.ACTION_UP;
-        if (gamepad(e.getSource()) || k == KeyEvent.KEYCODE_BUTTON_MODE) {
-            int c = combo.key(k, down, e.getRepeatCount(), e.getEventTime());
-            if (c == PadPanel.TOGGLE) { panel.padToggle(); return true; }
-            if (c == PadPanel.EAT) { if (up) panelKeys.remove(k); return true; }   // the pair's release after it fired (the panel may have taken its press)
-            long due = combo.due();
-            ui.removeCallbacks(comboHeld);
-            if (due >= 0) ui.postAtTime(comboHeld, due);   // the event's time is uptimeMillis
-        }
-        if (panel.isOpen() && gamepad(e.getSource())) {
-            boolean took = panel.padKey(e);
-            if (took && down) panelKeys.add(k);
-            if (up) panelKeys.remove(k);
-            return took || super.dispatchKeyEvent(e);
-        }
-        if (gamepad(e.getSource()) && panelKeys.contains(k)) { if (up) panelKeys.remove(k); return true; }
+        boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
         if (paused && gamepad(e.getSource())) {   // paused: A or Start continues; no pad key reaches the game
             if (e.getAction() == KeyEvent.ACTION_UP && (e.getKeyCode() == KeyEvent.KEYCODE_BUTTON_A || e.getKeyCode() == KeyEvent.KEYCODE_BUTTON_START)) unpause();
             return true;
@@ -1649,6 +1640,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             padConnected(e.getDeviceId());
             return true;
         }
+        if (Pads.isMapped(e)) return true;   // Allulator: Android would make Back of a B that is another button now and that the game did not take
         return super.dispatchKeyEvent(e);
     }
 
@@ -1669,9 +1661,11 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         return have;
     }
 
+    @Override public boolean dispatchGenericMotionEvent(MotionEvent e) { return menu != null && menu.motion(e) || super.dispatchGenericMotionEvent(e); }   // Allulator: the shared menu first
+
     @Override public boolean onGenericMotionEvent(MotionEvent e) {
-        if (panel != null && panel.isOpen() && (e.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK) return panel.padMotion(e);   // the panel's, never the game's
-        if (!input || panel.isOpen() || paused || (e.getSource() & InputDevice.SOURCE_JOYSTICK) != InputDevice.SOURCE_JOYSTICK || e.getAction() != MotionEvent.ACTION_MOVE || e.getDevice() == null)
+        e = Pads.motion(this, e);   // Allulator: the sticks as they are set for every game
+        if (!input || menu.isOpen() || paused || (e.getSource() & InputDevice.SOURCE_JOYSTICK) != InputDevice.SOURCE_JOYSTICK || e.getAction() != MotionEvent.ACTION_MOVE || e.getDevice() == null)
             return super.onGenericMotionEvent(e);
         int[] have = axesOf(e.getDevice(), e.getSource());
         for (int i = 0; i < have.length; i++) axisValues[i] = e.getAxisValue(have[i]);
@@ -1687,10 +1681,10 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
      * while the controller applet's join screen shows, it cancels that
      */
     @SuppressWarnings("deprecation")
-    @Override public void onBackPressed() { if (panel != null && !panel.isOpen() && CtrlScreen.back()) return; if (panel != null) panel.back(); else end(); }
+    @Override public void onBackPressed() { if (menu != null && !menu.isOpen() && CtrlScreen.back()) return; if (menu != null) menu.back(); else end(); }
 
     // For CtrlScreen: the view tree it goes into (under the in-game panel), and whether a gamepad is connected (then the on-screen controls are hidden and cannot join)
     FrameLayout rootView() { return rootView; }
-    View panelView() { return panel; }
+    View panelView() { return null; }   // Allulator: the menu is over the whole window
     boolean gamepadConnected() { return !pads.isEmpty(); }
 }

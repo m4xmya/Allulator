@@ -47,6 +47,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.allulator.core.GameRef
 import com.allulator.core.GameStatus
+import com.allulator.ui.Motion
+import com.allulator.ui.Radius
+import com.allulator.ui.Space
 import java.io.File
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers

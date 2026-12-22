@@ -359,6 +359,12 @@ public class WinHandler {
     if (!isValidSlot(slot) || !vibrationEnabledSlots[slot])
         return;
 
+    // Allulator: the strength set for every game. At none the motors are told to stop
+    int strength = com.allulator.core.Pads.rumble(activity);
+    strong = strong * strength / 100;
+    weak = weak * strength / 100;
+    if (strength == 0) durationMs = 0;
+
     boolean shouldCancel = (durationMs == 0 && strong == 0 && weak == 0);
 
     Vibrator vibrator = null;

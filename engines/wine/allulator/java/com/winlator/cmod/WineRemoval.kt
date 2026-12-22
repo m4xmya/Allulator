@@ -39,6 +39,7 @@ internal object WineRemoval {
         val shortcut = WineLibrary.open(ctx, game.key) ?: return null   // gone already
         if (WineLaunch.isRunning(game.key)) return "Close the game first, then remove it."
         return WineLibrary.editing(shortcut.container.id) {
+            if (!deleteFiles) runCatching { WineSteam.giveBack(ctx, shortcut) }
             if (deleteFiles) {
                 val folder = folder(ctx, shortcut)
                 val asked = named.remove(game.key)

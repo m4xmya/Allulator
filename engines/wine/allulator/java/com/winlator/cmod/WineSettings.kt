@@ -2,7 +2,6 @@ package com.winlator.cmod
 
 import android.content.Context
 import android.content.Intent
-import androidx.preference.PreferenceManager
 import com.allulator.core.FilePick
 import com.allulator.core.Found
 import com.allulator.core.Option
@@ -13,6 +12,7 @@ import com.allulator.core.TaskResult
 import com.allulator.core.Topic
 import com.winlator.cmod.container.Container
 import com.winlator.cmod.core.ContainerSessionGate
+import com.winlator.cmod.core.GameProcess
 import com.winlator.cmod.core.GameSaveManager
 import com.winlator.cmod.inputcontrols.ControlsProfile
 import com.winlator.cmod.inputcontrols.ExternalController
@@ -38,10 +38,13 @@ import kotlin.math.roundToInt
 internal object WineSettings {
     private const val FOR = "For Windows games"
     private const val LAYOUT = ".icp"
+    const val HIDE_TITLE = "Hide the buttons when they are not used"
+    const val HIDE_NOTE = "After 5 seconds. A touch brings them back."
 
     fun read(ctx: Context): List<SettingsSection> {
         val app = ctx.applicationContext
         return listOf(
+            SettingsSection(Topic.PERFORMANCE, "Heat", listOf(cool(app)), FOR),
             SettingsSection(Topic.PERFORMANCE, "More graphics drivers", listOf(WineComponents.driversPage())),
             SettingsSection(Topic.CONTROLS, "Buttons on the screen", controls(app), FOR),
             SettingsSection(Topic.CONTROLS, "Mouse and controller", mouse(app), FOR),
@@ -54,7 +57,7 @@ internal object WineSettings {
 
     // ---- switches in the engine's preferences ----
 
-    private fun prefs(ctx: Context) = PreferenceManager.getDefaultSharedPreferences(ctx)
+    private fun prefs(ctx: Context) = GameProcess.fresh(ctx)
 
     private fun toggle(ctx: Context, key: String, title: String, note: String, default: Boolean) =
         Setting.Toggle("win_$key", title, note, prefs(ctx).getBoolean(key, default)) { prefs(ctx).edit().putBoolean(key, it).apply() }
@@ -62,12 +65,20 @@ internal object WineSettings {
     private fun percent(ctx: Context, key: String, title: String, note: String, min: Int, max: Int, default: Float) =
         Setting.Range("win_$key", title, note, min, max, 5, (prefs(ctx).getFloat(key, default) * 100).roundToInt().coerceIn(min, max), " %") { prefs(ctx).edit().putFloat(key, it / 100f).apply() }
 
+    private fun cool(ctx: Context) = Setting.Toggle("win_cool", "Keep the phone cooler",
+        "At most 30 frames a second, a smaller picture that is enlarged again, simpler textures and a calmer screen. A game can have its own choice.", WineCool.forAll(ctx)) { on ->
+        check(!ContainerSessionGate.anyBusy()) { WineLibrary.BUSY }
+        prefs(ctx).edit().putBoolean(WineCool.ALL, on).commit()
+        for (container in WineLibrary.containers(ctx)) for (game in WineLibrary.shortcuts(ctx, container)) if (WineCool.settle(ctx, game)) game.saveData()
+    }
+
     // ---- controls ----
 
     private fun controls(ctx: Context): List<Setting> = listOf(
         Setting.Page("win_layouts", "Button layouts", "Make, change and share them. A game chooses its layout in its own settings.") { layoutPages(it) },
         percent(ctx, "overlay_opacity", "How visible the buttons are", "", 10, 100, InputControlsView.DEFAULT_OVERLAY_OPACITY),
         toggle(ctx, "touchscreen_haptics_enabled", "Vibrate when a button is touched", "", true),
+        toggle(ctx, "touchscreen_timeout_enabled", HIDE_TITLE, HIDE_NOTE, false),
     )
 
     private fun mouse(ctx: Context): List<Setting> = listOf(

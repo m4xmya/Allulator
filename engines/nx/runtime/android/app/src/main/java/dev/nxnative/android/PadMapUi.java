@@ -21,7 +21,7 @@ final class PadMapUi {
 
     /** Settings › Button mapping: the default of every game */
     static void forDefault(Activity a, Runnable done) {
-        edit(a, Tx.s(R.string.common_button_mapping), Tx.s(R.string.game_for_every_game_without_its), Prefs.padMap(a), Prefs.xboxButtons(a) == 2 ? 2 : 0,
+        edit(a, Tx.s(R.string.common_button_mapping), Tx.s(R.string.game_for_every_game_without_its), Prefs.padMap(a), PadButtons.labelled(Prefs.xboxButtons(a)),   // Allulator: PadButtons
                 spec -> { Prefs.padMapDefault(a, spec); done.run(); }, Tx.s(R.string.game_reset_to_default), () -> { Prefs.padMapDefault(a, ""); done.run(); });
     }
 
@@ -29,7 +29,7 @@ final class PadMapUi {
     static void forGame(Activity a, Game g, Runnable done) {
         String id = g.titleId;
         edit(a, Tx.s(R.string.game_title_for, Tx.s(R.string.common_button_mapping), g.name), Tx.s(R.string.game_mapping_for_game_only, g.name), Prefs.padMap(a, id),
-                Prefs.xboxButtons(a, id) == 2 ? 2 : 0, spec -> { Prefs.padMap(a, id, spec); done.run(); }, Tx.s(R.string.game_reset_to_default), () -> { Prefs.padMap(a, id, null); done.run(); });
+                PadButtons.labelled(Prefs.xboxButtons(a, id)), spec -> { Prefs.padMap(a, id, spec); done.run(); }, Tx.s(R.string.game_reset_to_default), () -> { Prefs.padMap(a, id, null); done.run(); });
     }
 
     /** The value a settings row shows */

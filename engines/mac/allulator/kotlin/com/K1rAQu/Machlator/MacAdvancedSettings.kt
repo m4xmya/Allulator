@@ -10,8 +10,7 @@ import com.allulator.core.Topic
 import java.io.File
 
 /** One game's long tail: details of the picture work, and everything that only helps to find an error. */
-internal class MacAdvancedSettings(private val ctx: Context, private val e: GameEntry, private val p: SharedPreferences, private val s: LiveSettings,
-    private val dataDir: File) {
+internal class MacAdvancedSettings(private val ctx: Context, private val e: GameEntry, private val p: SharedPreferences, private val dataDir: File, private val live: MacRows) {
     private val rows = SettingRows(ctx, e.id)
     private val debug = p.getBoolean(LogStorage.KEY_DEBUG_MODE, false)
     private fun env() = p.getString(LogStorage.KEY_ENV_VARS, "") ?: ""
@@ -19,10 +18,9 @@ internal class MacAdvancedSettings(private val ctx: Context, private val e: Game
     fun rows(): List<Setting> {
         val ini = File(dataDir, "config_overrides/user.ini")
         return listOfNotNull(
-            rows.toggle("unlock_refresh", "Don't wait for the screen", "More added frames with AMD FSR 3.1, but the picture may tear.", s.unlockRefresh) { unlockRefresh = it },
-            Setting.Page("fsr_details", "AMD FSR 3.1 details", "", "", page { fsr() }),
-            rows.toggle("overlay_pause", "Pause while the menu is open", "The game is told that you left it. Many games then pause.", s.overlay.pauseOnOpen) { overlay.pauseOnOpen = it },
-            rows.toggle("overlay_left", "Menu on the left side", "", s.overlay.leftSide) { overlay.leftSide = it },
+            live.unlockRefresh(),
+            live.fsr(),
+            live.pauseWithMenu(),
             if (ini.isFile) Setting.Task("old_ini", "Delete old picture settings", "A file from an older version still changes this game at every start.") { _, _, _ ->
                 if (ini.delete()) TaskResult.done("Deleted") else TaskResult.failed("The file could not be deleted.")
             } else null,
@@ -33,20 +31,12 @@ internal class MacAdvancedSettings(private val ctx: Context, private val e: Game
     private fun page(read: MacAdvancedSettings.() -> List<SettingsSection>) = com.allulator.core.Sections { c ->
         MacBridge.withGame(c, e.id) {
             val app = c.applicationContext
-            MacAdvancedSettings(app, it, MacPrefs.game(app, it.id), LiveSettings.load(app), GameLibrary.dataDir(app, it.id)).read()
+            MacAdvancedSettings(app, it, MacPrefs.game(app, it.id), GameLibrary.dataDir(app, it.id), MacGameSettings(app, it).live).read()
         } ?: emptyList()
     }
 
     private fun section(title: String, items: List<Setting>, note: String = "") = SettingsSection(Topic.ADVANCED, title, items, note)
 
-    private fun fsr() = listOf(
-        section("Upscaler", listOf(rows.toggle("fsr_device_filter", "Use the GPU's own filter", "Faster. Turn it off if the picture shimmers.", s.fsrDeviceFilter) { fsrDeviceFilter = it })),
-        section("Added frames", listOf(
-            rows.toggle("fsr_half_flow", "Look for movement in half size", "Faster, a little less exact.", s.fsrHalfFlow) { fsrHalfFlow = it },
-            rows.toggle("fsr_hudless", "Leave texts and menus out", "Added frames are made from the picture without them, so they don't wobble.", s.fsrUiHudless) { fsrUiHudless = it },
-            rows.toggle("fsr_hud_mask", "Keep texts and menus still", "For games where they can't be left out.", s.fsrHudMask) { fsrHudMask = it },
-        )),
-    )
 
     // ---- testing ----
 
@@ -69,10 +59,10 @@ internal class MacAdvancedSettings(private val ctx: Context, private val e: Game
                 flag("breadcrumbs", "Mark every step of the GPU", "Shows in the log where it stopped. Slower.", LogStorage.KEY_GPU_BREADCRUMBS),
                 rows.pref("alarm_sec", "Close the game by itself", "", listOf(Option("0", "Never"), Option("15", "After 15 seconds"), Option("30", "After 30 seconds")),
                     "${p.getInt(LogStorage.KEY_ALARM_SEC, 0)}") { putInt(LogStorage.KEY_ALARM_SEC, it.toInt()) },
-                rows.toggle("hud_pipelines", "Shaders in the numbers over the game", "When everything is shown there.", s.hudPipelines) { hudPipelines = it },
+                live.hudPipelines(),
             )),
             section("Tests", listOf(
-                rows.toggle("wait_for_shaders", "Wait for every shader", "The picture stands still until a shader is ready.", s.waitForShaders) { waitForShaders = it },
+                live.waitForShaders(),
                 rows.pref("split_draws", "Split very large models", "", listOf(Option("0", "Automatic"), Option("1", "Never"), Option("2", "Always")), "${MacLaunch.splitDraws(p)}") {
                     putInt(LogStorage.KEY_SPLIT_DRAWS, it.toInt())
                 },

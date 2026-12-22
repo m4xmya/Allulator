@@ -12,6 +12,7 @@ import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import com.allulator.ui.take
 
 /**
  * One of the things that lie over each other: Home, a screen, a sheet. Only the one in front can be reached, with a controller or a
@@ -21,7 +22,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 fun Modifier.layer(front: Boolean): Modifier {
     val focus = remember { FocusRequester() }
     val mode = LocalInputModeManager.current.inputMode
-    LaunchedEffect(front, mode) { if (front && mode == InputMode.Keyboard) runCatching { focus.requestFocus() } }
+    LaunchedEffect(front, mode) { if (front && mode == InputMode.Keyboard) focus.take() }
     return focusRequester(focus).focusRestorer()
         .focusProperties { onEnter = { if (!front) cancelFocusChange() } }
         .focusGroup()

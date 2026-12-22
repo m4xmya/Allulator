@@ -14,6 +14,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.hasScrollAction
 import com.allulator.core.EngineId
+import com.allulator.core.GameEnd
 import com.allulator.core.GameStatus
 import com.allulator.core.Launch
 import com.allulator.core.Progress
@@ -264,6 +265,79 @@ class AppTest : ScreenTest() {
         model.prepare()
         assertEquals(listOf("Hollow Harbor"), model.games!!.map { it.ref.title })
         assertEquals("Some games could not be read: bad file", model.message)
+    }
+
+    @Test fun anotherName() {
+        val model = start()
+        val game = model.games!!.first { it.ref.title == "Hollow Harbor" }
+        model.rename(game)
+        (model.over as Over.Type).then("Harbour ")
+        assertEquals(setOf("Glass Garden", "Harbour"), model.games!!.map { it.ref.title }.toSet())
+        model.rename(game)
+        (model.over as Over.Type).then("bad")
+        assertEquals("That name does not work.", (model.over as Over.Note).text)
+        model.rename(game)
+        (model.over as Over.Type).then("")
+        assertTrue(model.games!!.any { it.ref.title == "Hollow Harbor" })
+    }
+
+    @Test fun aGameThatStoppedIsToldOnce() {
+        val model = start()
+        var sent = 0
+        mac.end = GameEnd("Glass Garden", "The phone ran out of memory.") { sent++ }
+        model.prepare()
+        val note = model.over as Over.Note
+        assertEquals("Glass Garden stopped" to "The phone ran out of memory.", note.title to note.text)
+        note.then!!()
+        assertEquals(1, sent)
+        model.over = null
+        model.prepare()
+        assertNull(model.over)
+    }
+
+    @Test fun aShortcutStartsItsGame() {
+        AppPrefs(app).agreement = AGREEMENT_VERSION
+        val model = Model(app, listOf(win), About("1", "", emptyList()), Workers(now) { now }) { true }
+        model.activity = compose.activity
+        model.playFromOutside("win:Hollow Harbor")   // the app was closed: there is no library yet
+        assertFalse(win.log.any { it.startsWith("start ") })
+        model.prepare()
+        assertEquals("start Hollow Harbor", win.log.last())
+        model.playFromOutside("win:gone")
+        assertEquals("That game is not in the library any more.", model.message)
+    }
+
+    private fun updating(answer: String): Model {
+        AppPrefs(app).agreement = AGREEMENT_VERSION
+        val http = Http { url, _ -> asked += url; answer.toByteArray() }
+        return Model(app, listOf(win), About("0.2.0", "https://github.com/someone/Allulator", emptyList()), Workers(now) { now }, http) { true }
+    }
+
+    @Test fun aNewVersionIsToldOnceAndOnlyADay() {
+        val answer = """{"tag_name":"v0.3.0","body":"Faster.","assets":[{"name":"a.apk","size":5242880,"browser_download_url":"https://github.com/someone/Allulator/releases/download/v0.3.0/a.apk"}]}"""
+        val model = updating(answer)
+        model.prepare()
+        assertEquals(listOf("https://api.github.com/repos/someone/Allulator/releases/latest"), asked)
+        val ask = model.over as Over.Ask
+        assertTrue(ask.text, "You have 0.2.0" in ask.text && "5 MB" in ask.text && "Faster." in ask.text)
+        model.over = null
+        model.prepare()
+        assertEquals(1, asked.size)
+        model.prefs.updateDay = 0
+        model.prepare()
+        assertEquals(2, asked.size)
+        assertNull(model.over)          // the person knows of this one
+        model.lookForUpdate(asked = true)
+        assertTrue(model.over is Over.Ask)
+    }
+
+    @Test fun noNewVersion() {
+        val model = updating("""{"tag_name":"v0.2.0","assets":[]}""")
+        model.prefs.updates = false
+        model.prepare()
+        assertEquals(emptyList<String>(), asked)
+        model.lookForUpdate(asked = true)
+        assertEquals("You have the newest version.", model.message)
     }
 
     @Test fun nothingIsSentWithoutAKey() {

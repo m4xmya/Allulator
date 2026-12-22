@@ -311,7 +311,11 @@ public final class GameSaveManager {
     public static RestoreResult restoreLatest(Shortcut shortcut) {
         File archive = getLatestBackup(shortcut);
         if (archive == null) return new RestoreResult(false, 0, "No backup found");
+        return restore(shortcut, archive);
+    }
 
+    /** Allulator: any copy, not only the latest one. */
+    public static RestoreResult restore(Shortcut shortcut, File archive) {
         try {
             File profile = profileDir(shortcut);
             if (!profile.exists() && !profile.mkdirs()) {

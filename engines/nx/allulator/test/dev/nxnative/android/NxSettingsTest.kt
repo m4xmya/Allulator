@@ -1,9 +1,11 @@
 package dev.nxnative.android
 
+import com.allulator.core.GameRef
 import com.allulator.core.GpuDrivers
 import com.allulator.core.Setting
 import com.allulator.core.SettingsSection
 import com.allulator.core.SharedDefaults
+import com.allulator.core.Topic
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -15,61 +17,6 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 class NxSettingsTest : NxTest() {
-    private val names = Regex("winlator|ludashi|machlator|elden native|banananative|nxnative|\\bdump\\b|\\bpack\\b|romfs", RegexOption.IGNORE_CASE)
-
-    /** Every row with every page opened, as path → row */
-    private fun all(sections: List<SettingsSection>, at: String = ""): Map<String, Setting> {
-        val out = LinkedHashMap<String, Setting>()
-        for (s in sections) for (r in s.items) {
-            assertNull("two rows $at/${r.key}", out.put("$at/${r.key}", r))
-            if (r is Setting.Page) out += all(r.sections.read(ctx), "$at/${r.key}")
-        }
-        return out
-    }
-
-    private fun texts(sections: List<SettingsSection>): List<String> = sections.flatMap { s ->
-        listOf(s.title, s.note) + s.items.flatMap { r ->
-            listOf(r.title, r.note) + when (r) {
-                is Setting.Choice -> r.options.flatMap { listOf(it.label, it.note) }
-                is Setting.Task -> listOf(r.confirm.orEmpty(), r.value)
-                is Setting.Page -> texts(r.sections.read(ctx))
-                else -> emptyList()
-            }
-        }
-    }
-
-    /** Each value of each row is written, and the page read again shows it */
-    private fun roundTrips(read: () -> List<SettingsSection>) {
-        val start = all(read())
-        for ((path, row) in start) when (row) {
-            is Setting.Toggle -> for (v in listOf(!row.value, row.value)) {
-                row.set.set(v)
-                val again = all(read())[path] ?: continue   // a switch may take its row away
-                assertEquals(path, v, (again as Setting.Toggle).value)
-            }
-            is Setting.Choice -> {
-                assertTrue("$path has no entry for ${row.value}", row.options.any { it.value == row.value })
-                assertEquals("$path has an entry twice", row.options.size, row.options.map { it.value }.toSet().size)
-                for (o in row.options.map { it.value } + row.value) {
-                    row.set.set(o)
-                    val again = all(read())[path] ?: continue
-                    assertEquals(path, o, (again as Setting.Choice).value)
-                }
-            }
-            is Setting.Range -> for (v in listOf(row.min, row.max, row.value)) {
-                row.set.set(v)
-                assertEquals(path, v, (all(read())[path] as Setting.Range).value)
-            }
-            is Setting.Text -> {
-                row.set.set("A_B=1")
-                assertEquals(path, "A_B=1", (all(read())[path] as Setting.Text).value)
-                row.set.set(row.value)
-                assertEquals(path, row.value, (all(read())[path] as Setting.Text).value)
-            }
-            else -> Unit
-        }
-    }
-
     @Test fun everyGamesRowsKeepWhatIsSet() {
         for (p in Profile.all()) {
             val d = dump("game ${p.titleId}", p.titleId)
@@ -183,6 +130,238 @@ class NxSettingsTest : NxTest() {
         } finally {
             NxLibrary.give(one)
         }
+    }
+
+    private fun save(id: String = one, uid: String = Users.FIRST, text: String = "now") =
+        File(Users.saveDir(AppStorage.save(ctx, id), uid), "slot0").apply { parentFile!!.mkdirs(); writeText(text) }
+
+    private fun saves(g: GameRef): List<Setting> {
+        NxSearch.forget()
+        return rows(page(NxBridge.gameSettings(ctx, g), "nx.save.search"))
+    }
+    private fun found(rows: List<Setting>) = rows.filter { it.key.startsWith("nx.save.found.") }
+
+    @Test fun copiesOfAGamesSaveAreFoundAndUsed() {
+        val g = ready()
+        val slot = save()
+        val name = title(one)
+        fun copy(path: String, text: String = path) = File(storage, "$path/slot0").apply { parentFile!!.mkdirs(); writeText(text) }.parentFile!!
+        val right = listOf(copy("Switch/user/save/0000000000000000/$one"), copy("JKSV/$name/Before the end"), copy("Switch/Checkpoint/saves/0x$one $name/20260101"))
+        // the same title elsewhere, the next part of the game, another game, a change to the game, a photo album
+        copy("Documents/$name")
+        copy("JKSV/$name 2/x")
+        copy("JKSV/Something Else/x")
+        copy("Mods/switch save fix/$one/romfs")
+        copy("Pictures/$one")
+        val zipped = zip(File(storage, "Download/$one.zip"), File(storage, "Switch/user/save"), "save/")
+        zip(File(storage, "Download/holiday.zip"), File(storage, "Pictures"))
+        File(storage, "Download/$one save.zip").writeText("not a zip")
+        val rows = saves(g)
+        assertEquals((right + zipped).map { "nx.save.found." + it.path }.toSet(), found(rows).map { it.key }.toSet())
+        assertTrue(rows.none { it.key == "nx.save.search.none" })
+        assertTrue(row<Setting.Info>(page(NxBridge.gameSettings(ctx, g), "nx.save.search"), "nx.save.now").note.contains("1 file"))
+
+        val task = found(rows).first { it.key.endsWith("Before the end") } as Setting.Task
+        assertTrue(task.danger && task.confirm!!.contains("backed up first"))
+        assertTrue(slot.delete())
+        File(slot.parentFile, "slot1").writeText("now")
+        val r = task.go()
+        assertTrue(r.message, r.ok)
+        assertEquals("JKSV/$name/Before the end", slot.readText())
+        val kept = NxSaves.backups(ctx, NxLibrary.of(ctx, g.key)!!)
+        assertEquals("now", kept.single().dir.walk().single { it.name == "slot1" }.readText())
+        assertTrue(slot.delete())
+        assertTrue((found(saves(g)).first { it.key.endsWith(".zip") } as Setting.Task).go().ok)
+        assertTrue(slot.isFile)
+    }
+
+    @Test fun aSaveIsNotReplacedWhenItCannotBeBackedUp() {
+        val g = ready()
+        val slot = save()
+        File(storage, "JKSV/${title(one)}/x/slot0").apply { parentFile!!.mkdirs(); writeText("other") }
+        val task = found(saves(g)).single() as Setting.Task
+        val backups = SaveUi.appBackups(ctx, NxLibrary.of(ctx, g.key)!!)
+        for (d in listOf(backups, SaveUi.backups(NxLibrary.of(ctx, g.key)!!))) { d.deleteRecursively(); d.parentFile!!.mkdirs(); d.writeText("in the way") }
+        assertFalse(task.go().ok)
+        assertEquals("now", slot.readText())
+    }
+
+    @Test fun noOtherSaveIsSaidPlainly() {
+        val g = ready()
+        assertTrue(saves(g).any { it.key == "nx.save.search.none" })
+        ShadowFiles.allowed = false
+        assertEquals("The phone was not searched", saves(g).single { it.key == "nx.save.search.none" }.title)
+    }
+
+    // ---- Players ----
+
+    private fun player(name: String) = row<Setting.Task>(page(NxBridge.settings(ctx), "nx.players"), "nx.players.add").go(name)
+
+    @Test fun playersAreAddedRenamedChosenAndDeleted() {
+        val g = ready()
+        val mine = save(text = "mine")
+        val players = { page(NxBridge.settings(ctx), "nx.players") }
+        assertTrue(rows(players()).none { it.key == "nx.players.start" })
+        assertFalse(player("  ").ok)
+        assertTrue(player("Sam").ok)
+        assertFalse("a second player with the same name", player("sam").ok)
+        val sam = Users.list(ctx).single { it.name == "Sam" }.uid
+        assertEquals("Save", row<Setting.Info>(NxBridge.gameSettings(ctx, g), "nx.save.where").title.substringBefore(" of"))
+        row<Setting.Choice>(players(), "nx.players.start").set.set(sam)
+        assertTrue(row<Setting.Info>(NxBridge.gameSettings(ctx, g), "nx.save.where").title.endsWith("Sam"))
+
+        // everything about saves is about the chosen player's
+        val theirs = save(uid = sam, text = "theirs")
+        assertTrue(row<Setting.Task>(NxBridge.gameSettings(ctx, g), "nx.save.backup").go().ok)
+        assertTrue(theirs.delete())
+        val restore = all(NxBridge.gameSettings(ctx, g)).values.filterIsInstance<Setting.Task>().first { it.key.startsWith("nx.save.restore") }
+        assertTrue(restore.note, restore.note.startsWith("Save of Sam."))
+        assertTrue(restore.go().ok)
+        assertEquals("theirs", theirs.readText())
+        assertEquals("mine", mine.readText())
+
+        val one = { page(players(), "nx.player.$sam") }
+        assertTrue(row<Setting.Task>(one(), "nx.player.rename").go("Alex").ok)
+        assertEquals("Alex", row<Setting.Page>(NxBridge.settings(ctx), "nx.players").value)
+        playing(true)
+        assertTrue(rows(players()).none { it is Setting.Task || it is Setting.Choice })
+        assertTrue(rows(one()).none { it is Setting.Task })
+        playing(false)
+        val delete = row<Setting.Task>(one(), "nx.player.delete")
+        assertTrue(delete.confirm!!, delete.confirm!!.contains("saves stay on the phone"))
+        playing(true)
+        assertFalse(delete.go().ok)
+        playing(false)
+        assertTrue(delete.go().ok)
+        assertEquals(listOf(Users.FIRST), Users.list(ctx).map { it.uid })
+        assertTrue(theirs.isFile)
+        assertTrue(rows(page(players(), "nx.player.${Users.FIRST}")).none { it.key == "nx.player.delete" })
+    }
+
+    // ---- Shaders ----
+
+    private fun shaders(g: GameRef): List<Setting> {
+        NxSearch.forget()
+        NxLibrary.forgetAll()
+        return rows(page(NxBridge.gameSettings(ctx, g), "nx.shaders.ready"))
+    }
+    private fun hits(g: GameRef) = shaders(g).filter { it.key.startsWith("nx.shaders.found.") }.associateBy { it.title }
+
+    @Test fun shaderFilesThatFitAreOfferedAndTheOthersExplained() {
+        val g = ready(shaders = false)
+        assertEquals("Made while playing", row<Setting.Page>(NxBridge.gameSettings(ctx, g), "nx.shaders.ready").value)
+        val d = File(storage, "Download")
+        library(File(d, "right.lib"), one)
+        library(File(d, "older.lib"), one, chain = OLD, abi = BuildConfig.NX_DMSH_VK_ABI_COMPAT.substringBefore(' '))
+        library(File(d, "too old.lib"), one, chain = OLD, abi = "ffffffffffff")
+        library(File(d, "tables.lib"), one, inputs = "abcabcabcabc")
+        library(File(d, "empty.lib"), one, entries = 0)
+        library(File(d, "cut.lib"), one, entries = 9000)
+        library(File(d, "other game.lib"), two)
+        File(d, "windows.lib").writeBytes(ByteArray(500))
+        val h = hits(g)
+        assertEquals(setOf("right.lib", "older.lib", "too old.lib", "tables.lib", "empty.lib", "cut.lib"), h.keys)
+        assertEquals(setOf("right.lib", "older.lib"), h.filterValues { it is Setting.Task }.keys)
+        for (n in listOf("too old.lib", "tables.lib")) assertTrue(h[n]!!.note, h[n]!!.note.contains("another version of Allulator"))
+        for (n in listOf("empty.lib", "cut.lib")) assertTrue(h[n]!!.note, h[n]!!.note.contains("damaged"))
+        assertTrue(shaders(g).single { it.key == "nx.shaders.others" }.note.startsWith("1 file"))
+        val r = (h["right.lib"] as Setting.Task).go()
+        assertTrue(r.message, r.ok)
+        assertEquals("All ready", row<Setting.Page>(NxBridge.gameSettings(ctx, g).also { NxLibrary.forgetAll() }, "nx.shaders.ready").value)
+        assertTrue(hits(g).values.none { it is Setting.Task })
+        assertTrue(shaders(g).none { it.title == "Make all shaders now" })
+    }
+
+    @Test fun preparedDataThatFitsIsFoundAndUsed() {
+        val d = dump("One", one)
+        NxLibrary.put(ctx, Game(one, title(one), d.path, ownPack(one).path), null)
+        val g = games().single()
+        assertEquals("None", row<Setting.Page>(NxBridge.gameSettings(ctx, g), "nx.shaders.ready").value)
+        fun data(name: String, dump: File, id: String) = pack(File(storage, "Data/$name"), dump, id).also { library(File(it, "shaders/v-${BuildConfig.NX_DMSH_VK_CHAIN}/dmsh_vk.lib"), id) }
+        val right = data("right", d, one)
+        zip(File(storage, "Download/right.zip"), right, "$one/")
+        zip(File(storage, "Download/top.zip"), right)
+        data("version", dump("Changed", one, known = false, at = File(storage, "Elsewhere")), one)
+        data("half", d, one).run { File(this, "main.android.key").delete() }
+        pack(File(storage, "Data/no shaders"), d, one)
+        data("other game", dump("Two", two), two)
+        File(storage, "Download/broken.zip").writeText("PK")
+        val h = hits(g)
+        assertEquals(setOf("right", "right.zip", "top.zip", "version", "half", "no shaders"), h.keys)
+        assertEquals(setOf("right", "right.zip", "top.zip"), h.filterValues { it is Setting.Task }.keys)
+        assertTrue(h["version"]!!.note, h["version"]!!.note.endsWith("another version of the game."))
+        assertTrue(h["half"]!!.note, h["half"]!!.note.endsWith("not complete."))
+        val r = (h["right.zip"] as Setting.Task).go()
+        assertTrue(r.message, r.ok)
+        assertTrue(File(ownPack(one), "shaders/v-${BuildConfig.NX_DMSH_VK_CHAIN}/dmsh_vk.lib").isFile)
+        assertTrue(File(right, "pack.tsv").isFile)
+        assertFalse(File(ctx.cacheDir, "look").exists())
+    }
+
+    // ---- Controller buttons ----
+
+    @Test fun everyChoiceTellsTheEngineWhatItsTextSays() {
+        // what nx's own three did, they still do
+        assertEquals(emptyList<String>(), PadButtons.env(0))
+        assertEquals(listOf("DM_XBOX_LABELS=1"), PadButtons.env(1))
+        assertEquals(listOf("DM_XBOX_LABELS=1", "DM_PAD_LABELLED=2"), PadButtons.env(2))
+        assertEquals(listOf("DM_PAD_LABELLED=1"), PadButtons.env(PadButtons.LETTERS))
+        assertEquals(listOf(0, 0, 2, 1), (0..3).map { PadButtons.labelled(it) })
+        assertEquals("env DM_PAD_LABELLED=1\nenv DM_PAD_MAP=\n", PadButtons.live(PadButtons.LETTERS, ""))
+        assertEquals("env DM_PAD_LABELLED=0\nenv DM_PAD_MAP=BUTTON_A=X\n", PadButtons.live(PadButtons.PLACES, "BUTTON_A=X"))
+
+        // Android's names are an Xbox pad's letters: by letter each presses its own, by place the right one (B) is A
+        val pressed = { v: Int -> PadMap.defaults(PadButtons.labelled(v)).target.take(4).joinToString("") { PadMap.SWITCH[it] } }
+        assertEquals("ABXY", pressed(PadButtons.LETTERS))
+        assertEquals("BAYX", pressed(PadButtons.PLACES))
+        assertEquals("BAYX", pressed(PadButtons.PLACES_REDRAWN))
+        assertEquals("ABYX", pressed(PadButtons.LETTERS_AB))
+        assertEquals((0 until PadButtons.ORDER.size).toList(), PadButtons.ORDER.sorted())
+        assertEquals(PadButtons.ORDER.size, Prefs.XBOX_NAMES.size)
+        for (v in PadButtons.ORDER) assertTrue(Prefs.xboxLabel(v).isNotEmpty())
+    }
+
+    @Test fun controllerButtonsComeFirstAndAnOldChoiceStays() {
+        val g = ready()
+        val controls = { s: List<SettingsSection> -> s.first { it.topic == Topic.CONTROLS }.items.first() as Setting.Choice }
+        Prefs.of(ctx).edit().putInt("xbox_buttons", 2).commit()
+        val all = controls(NxBridge.settings(ctx))
+        val own = controls(NxBridge.gameSettings(ctx, g))
+        assertEquals(listOf("Controller buttons", "Controller buttons"), listOf(all.title, own.title))
+        assertEquals(listOf("Nintendo places", "Xbox letters"), all.options.take(2).map { it.label })
+        assertEquals("Xbox letters for A and B only", all.label)
+        assertEquals("Same as Allulator's setting (Xbox letters for A and B only)", own.label)
+        assertEquals(2, Prefs.xboxButtons(ctx, one))
+        own.set.set(PadButtons.LETTERS.toString())
+        assertEquals(PadButtons.LETTERS, Prefs.xboxButtons(ctx, one))
+        assertEquals(2, Prefs.xboxButtons(ctx))
+        controls(NxBridge.gameSettings(ctx, g)).set.set("")
+        assertFalse(Prefs.ownXboxButtons(ctx, one))
+    }
+
+    @Test fun aButtonMapIsNamedAndCleared() {
+        val g = ready()
+        val game = { NxBridge.gameSettings(ctx, g) }
+        assertTrue(rows(game() + NxBridge.settings(ctx)).none { it.key.startsWith("nx.padmap.clear") })
+        Prefs.padMapDefault(ctx, "BUTTON_A=X")
+        assertTrue(row<Setting.Choice>(game(), "nx.xbox").note.contains("Your own button map is in use"))
+        assertTrue(row<Setting.Choice>(NxBridge.settings(ctx), "nx.xbox.all").note.contains("Your own button map is in use"))
+        assertTrue(row<Setting.Task>(game(), "nx.padmap.clear").go().ok)
+        assertEquals("", Prefs.padMap(ctx, one))
+        assertEquals("BUTTON_A=X", Prefs.padMap(ctx))
+        assertTrue(row<Setting.Task>(NxBridge.settings(ctx), "nx.padmap.clear.all").go().ok)
+        Prefs.padMap(ctx, one, "BUTTON_A=Y")
+        assertTrue(row<Setting.Task>(game(), "nx.padmap.clear").go().ok)
+        assertFalse(Prefs.ownPadMap(ctx, one))
+        assertFalse(row<Setting.Choice>(game(), "nx.xbox").note.contains("button map"))
+    }
+
+    @Test fun anXboxControllerIsKnownByItsMakerOrName() {
+        assertTrue(PadButtons.xbox(0x045e, "Wireless Controller"))
+        assertTrue(PadButtons.xbox(0, "Generic X-Box pad"))
+        assertTrue(PadButtons.xbox(0x1234, "Xbox Wireless Controller"))
+        assertFalse(PadButtons.xbox(0x057e, "Pro Controller"))
+        assertFalse(PadButtons.xbox(0x054c, null))
     }
 
     // ---- Drivers ----

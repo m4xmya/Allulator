@@ -8,6 +8,8 @@ import com.allulator.shell.About
 import com.allulator.shell.LegalText
 import com.allulator.shell.Model
 import com.allulator.shell.Workers
+import com.allulator.ui.UiSounds
+import com.allulator.shell.android.AndroidGames
 import com.winlator.cmod.WineBridge
 import com.winlator.cmod.WinlatorApplication
 import dev.nxnative.android.NxApp
@@ -21,11 +23,14 @@ import java.util.concurrent.Executors
 class AllulatorApp : Application() {
     private var engines: Set<Engine> = emptySet()
 
+    /** The sounds of the app's screens. */
+    val sounds by lazy { UiSounds(this) }
+
     /** What the app shows and does. Only the main process asks for it. */
     val model: Model by lazy {
         Model(
-            this, listOf(WineBridge, NxBridge, MacBridge), About(BuildConfig.VERSION_NAME, SOURCE, Legal.texts(assets)),
-            Workers(mainExecutor) { name -> Executors.newSingleThreadExecutor { Thread(it, "allulator-$name") } },
+            this, listOf(WineBridge, NxBridge, MacBridge, AndroidGames), About(BuildConfig.VERSION_NAME, SOURCE, Legal.texts(assets)),
+            Workers(mainExecutor) { name -> Executors.newSingleThreadExecutor { Thread(it, "allulator-$name") } }, sounds = sounds,
         )
     }
 
@@ -65,19 +70,18 @@ enum class Engine { WINE, NX }
 object Processes {
     /**
      * Process name suffix (after "<package>:") to the engines that run in it. "" is the main process: Allulator's own
-     * screens, Winlator's screens and its game (XServerDisplayActivity), and nx's launcher. Every android:process an
+     * screens and the few of the engines' that are left (Winlator's button editor). Every android:process an
      * engine's manifest declares must be here (ProcessesTest).
      */
     val table: Map<String, Set<Engine>> = mapOf(
         "" to setOf(Engine.WINE, Engine.NX),
+        "win_game" to setOf(Engine.WINE),        // wine XServerDisplayActivity, NotificationService. Never "wine" or "exe" in this name: Winlator ends what has them
         "labs_gpu_test" to setOf(Engine.WINE),   // wine GpuTestWorkerService
         "nx_game" to setOf(Engine.NX),           // nx GameActivity
         "mac_game" to emptySet(),                // Machlator GameActivity, GameKeepAliveService: Machlator has no Application
         "pack" to setOf(Engine.NX),              // nx PackService, LayerService
         "selftest" to setOf(Engine.NX),
         "readiness" to setOf(Engine.NX),
-        "ps4" to setOf(Engine.NX),               // -Pps4=true only: the PS4 launcher and game, drawn with nx's Ui
-        "ps4restart" to setOf(Engine.NX),        // -Pps4=true only: starts the PS4 process again
     )
 
     /** An unknown process gets every engine's start-up, as each engine's own app gave every process its Application. */

@@ -1,0 +1,341 @@
+package com.winlator.cmod
+
+import android.os.Handler
+import android.os.Looper
+import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup
+import android.widget.CompoundButton
+import android.widget.Spinner
+import androidx.preference.PreferenceManager
+import com.allulator.core.Setting
+import com.allulator.core.SharedDefaults
+import com.allulator.core.TaskInput
+import com.allulator.core.Progress
+import com.winlator.cmod.container.Shortcut
+import com.winlator.cmod.core.KeyValueSet
+import com.winlator.cmod.inputcontrols.InputControlsManager
+import com.winlator.cmod.renderer.GPUImage
+import com.winlator.cmod.widget.InputControlsView
+import com.winlator.cmod.widget.TouchpadView
+import com.winlator.cmod.widget.VulkanRendererControls
+import com.winlator.cmod.widget.WinlatorHUD
+import com.winlator.cmod.widget.XServerRendererView
+import com.winlator.cmod.winhandler.WinHandler
+import com.winlator.cmod.xserver.Drawable
+import com.winlator.cmod.xserver.ScreenInfo
+import com.winlator.cmod.xserver.Window
+import com.winlator.cmod.xserver.XServer
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.robolectric.Robolectric
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.util.ReflectionHelpers
+import org.robolectric.util.ReflectionHelpers.ClassParameter.from
+import java.io.File
+import java.nio.ByteBuffer
+import java.util.concurrent.TimeUnit
+
+/** Pictures of the X server, without their memory. */
+@Implements(value = Drawable::class, isInAndroidSdk = false)
+class ShadowDrawable {
+    @Implementation fun allocate(width: Int, height: Int, format: Int): Long = 1
+    @Implementation fun lockBuffer(ahb: Long): ByteBuffer = ByteBuffer.allocateDirect(4 shl 20)
+    companion object {
+        @Implementation @JvmStatic fun __staticInitializer__() = Unit
+        @Implementation @JvmStatic fun fillRect(x: Short, y: Short, width: Short, height: Short, color: Int, stride: Short, ahb: Long) = Unit
+    }
+}
+
+/** The menu over a running Windows game: every switch of the engine's own side menu has its row, and the row works it. */
+@Config(shadows = [ShadowDrawable::class])
+class WineMenuTest : WineTest() {
+    /** What draws the game, as far as its settings go. */
+    private class Picture(activity: XServerDisplayActivity, server: XServer) : XServerRendererView(activity, server), VulkanRendererControls {
+        val now = HashMap<String, Any>()
+        private var full = false
+        private var stretch = 0
+        private var maker = "lsfg"
+        private var added = false
+        private var changed: Runnable? = null
+        override fun onPause() = Unit
+        override fun onResume() = Unit
+        override fun onDestroy() = Unit
+        override fun toggleFullscreen() { full = !full }
+        override fun isFullscreen() = full
+        override fun isIntegerScaling() = stretch == 2
+        override fun setCursorVisible(visible: Boolean) { now["cursor"] = visible }
+        override fun setScreenOffsetYRelativeToCursor(relative: Boolean) = Unit
+        override fun setMagnifierZoom(zoom: Float) = Unit
+        override fun getMagnifierZoom() = 1f
+        override fun setUnviewableWMClasses(vararg classes: String?) = Unit
+        override fun addDirectContent(windowId: Int, drawable: Drawable?, gpuImage: GPUImage?) = Unit
+        override fun nativeRemoveDirectContent(windowId: Int, pixmapId: Int) = Unit
+        override fun nativeSetCompositeRedirected(windowId: Int, redirected: Boolean) = Unit
+        override fun nativeCompositeRedirect(srcDrawableId: Int, dstDrawableId: Int, dstX: Short, dstY: Short) = Unit
+        override fun onUpdateWindowContentDirect(window: Window?, drawable: Drawable?) = Unit
+        override fun onUpdateWindowContentDirect(window: Window?, drawable: Drawable?, xOff: Short, yOff: Short) = Unit
+        override fun onPointerMove(x: Short, y: Short) = Unit
+        override fun requestRender() = Unit
+        override fun queueEvent(action: Runnable?) = Unit
+        override fun onSurfaceChanged(width: Int, height: Int) = Unit
+        override fun forceCleanup() = Unit
+        override fun setFpsWindowId(windowId: Int) = Unit
+        override fun setPipMode(pipMode: Boolean) = Unit
+        override fun setFrameRating(frameRating: Any?) = Unit
+        override fun setFpsLimit(fps: Int) { now["limit"] = fps }
+        override fun getFpsLimit() = now["limit"] as? Int ?: 0
+        override fun setFilterMode(mode: Int) { now["filter"] = mode }
+        override fun setPostFXMode(mode: Int) { now["effect"] = mode }
+        override fun setStretchMode(mode: Int) { stretch = mode }
+        override fun setSharpness(sharpness: Float) { now["sharpness"] = sharpness }
+        override fun setFrameGenerationEngine(engine: String) { maker = engine }
+        override fun getFrameGenerationEngine() = maker
+        override fun setFrameGenerationConfig(enabled: Boolean, cachePath: String?, multiplier: Int, targetRate: Int, flowScalePercent: Int, refreshRate: Float) = Unit
+        override fun setFrameGenerationEnabled(enabled: Boolean): Boolean { added = enabled; changed?.run(); return true }
+        override fun setFrameGenerationSettings(multiplier: Int, targetRate: Int, flowScalePercent: Int) { now["frames"] = listOf(multiplier, targetRate, flowScalePercent) }
+        override fun getFrameGenerationMultiplier() = (now["frames"] as? List<*>)?.get(0) as? Int ?: 2
+        override fun getFrameGenerationTargetRate() = (now["frames"] as? List<*>)?.get(1) as? Int ?: 0
+        override fun getFrameGenerationFlowScale() = (now["frames"] as? List<*>)?.get(2) as? Int ?: 70
+        override fun isFrameGenerationEnabled() = added
+        override fun isFrameGenerationRequested() = added
+        override fun getGeneratedFrameCount() = 0L
+        override fun setOnFrameGenerationStateChangedListener(listener: Runnable?) { changed = listener }
+    }
+
+    private lateinit var game: XServerDisplayActivity
+    private lateinit var picture: Picture
+    private lateinit var menu: WineMenu
+    private lateinit var shortcut: Shortcut
+    private lateinit var key: String
+
+    private fun idle(ms: Long = 1000) = shadowOf(Looper.getMainLooper()).idleFor(ms, TimeUnit.MILLISECONDS)
+
+    /** The window of a running game, without the game: made the way onCreate and setupUI do it. */
+    @Before fun window() {
+        val ref = add(exe(File(storage, "Games/Hollow/hollow.exe")), "Hollow").also { key = it.key }
+        shortcut = WineLibrary.open(ctx, ref.key)!!
+        game = Robolectric.buildActivity(XServerDisplayActivity::class.java).get()
+        game.setTheme(R.style.AppThemeFullscreen)
+        fun put(name: String, value: Any?) = ReflectionHelpers.setField(game, name, value)
+        fun call(name: String, vararg p: ReflectionHelpers.ClassParameter<*>) = ReflectionHelpers.callInstanceMethod<Any?>(game, name, *p)
+        val prefs = PreferenceManager.getDefaultSharedPreferences(ctx)
+        put("preferences", prefs)
+        put("container", shortcut.container)
+        put("shortcut", shortcut)
+        game.setContentView(R.layout.xserver_display_activity)
+        put("drawerLayout", game.findViewById(R.id.DrawerLayout))
+        val server = XServer(ScreenInfo("1280x720"), "egl", KeyValueSet())
+        put("xServer", server)
+        put("winHandler", WinHandler(game))
+        picture = Picture(game, server)
+        server.xServerView = picture
+        put("xServerView", picture)
+        val layouts = InputControlsManager(ctx).also { it.getProfiles(true) }
+        put("inputControlsManager", layouts)
+        val wait = Handler(Looper.getMainLooper())
+        put("touchpadView", TouchpadView(game, server, wait, Runnable {}))
+        put("inputControlsView", InputControlsView(game, wait, Runnable {}).also { it.setXServer(server) })
+        layouts.createProfile("Mine")
+        put("displayxConfig", KeyValueSet())
+        put("graphicsDriverConfig", hashMapOf("version" to "", "presentMode" to "mailbox"))
+        call("wireSidebarListeners", from(Boolean::class.javaPrimitiveType, true))
+        menu = WineMenu.attach(game)
+        put("modernSidebar", menu)
+        call("setupSidebarHudControls")
+        call("setupSidebarGraphicsControls")
+        call("setupSidebarInputControls")
+        menu.ready()
+        game.windowManager.addView(game.window.decorView, game.window.attributes)   // some of the old menu's parts wait for the window
+        idle()
+    }
+
+    private fun rows(from: List<Setting> = menu.sections().flatMap { it.items }): Map<String, Setting> = from.associateBy { it.key }
+    private fun page(key: String) = rows((rows()[key] as Setting.Page).sections.read(game).flatMap { it.items })
+    private fun choose(key: String, value: String) { (rows()[key] as Setting.Choice).set.set(value); idle() }
+    private fun turn(key: String, on: Boolean) { (rows()[key] as Setting.Toggle).set.set(on); idle() }
+    private fun slide(key: String, value: Int) { (rows()[key] as Setting.Range).set.set(value); idle() }
+    private fun value(key: String) = (rows()[key] as Setting.Choice).value
+
+    /** The row for each control of the old side menu. A control that is not here fails the test below. */
+    private val rowOf = mapOf(
+        R.id.SPFrameGenEngine to "frameGenEngine", R.id.SWEnableFrameGen to "frameGen", R.id.SPFrameGenMode to "frameGenTargetRate",
+        R.id.SPFrameGenMultiplier to "frameGenMultiplier", R.id.SPFrameGenQuality to "frameGenFlowScale",
+        R.id.SWEnableFSR to "rendererFilterMode", R.id.SPUpscalerMode to "rendererFilterMode", R.id.SBSharpness to "graphicsSharpness",
+        R.id.SPPostFXMode to "graphicsPostFXMode", R.id.SPReshadeEffect to "reshade", R.id.SBReshadeStrength to "reshadeStrength",
+        R.id.BTItemPipMode to "pip", R.id.BTItemToggleFullscreen to "fullscreenStretched", R.id.BTItemMagnifier to "magnifier", R.id.BTItemSoftStretch to "fullscreenStretched",
+        R.id.SPInputControlsProfile to "controlsProfile", R.id.BTInputControlsSettings to "controlsEdit", R.id.SBControlsOpacity to "win_overlay_opacity",
+        R.id.SWShowTouchscreenControls to "touchShown", R.id.SWEnableTouchscreenTimeout to "win_touchscreen_timeout_enabled", R.id.SWEnableTouchscreenHaptics to "win_touchscreen_haptics_enabled",
+        R.id.SWRelativeMouse to "enableRelativeMouse", R.id.SWHideCursor to "hideCursor", R.id.SWDisableMouse to "disableMouse",
+        R.id.BTSubKeyboard to "keyboard", R.id.BTSubVibration to "vibration", R.id.SWHudMaster to "hudMode", R.id.SPHudStyle to "hudMode",
+        R.id.SBHudScale to "hudScale", R.id.SBHudAlpha to "hudAlpha", R.id.BTResetHud to "hudReset", R.id.BTItemLogs to "log", R.id.BTTaskNewTask to "programNew",
+        R.id.SPNativeFPS to "nativeFpsLimit",
+    )
+    /** One row, or one page, for all of them; or never shown by the engine either. */
+    private val elsewhere = setOf(R.id.CBHudFps, R.id.CBHudGpu, R.id.CBHudCpuRam, R.id.CBHudRam, R.id.CBHudBattTemp, R.id.CBHudRenderer, R.id.SPColorMode, R.id.BTSaveGraphicsPreset)
+
+    @Test fun everyOldControlHasItsRow() {
+        ShadowLossless.status = com.winlator.cmod.lsfg.LosslessScaling.STATUS_OK
+        choose("hudMode", "2")
+        turn("frameGen", true)
+        choose("frameGenTargetRate", "1")
+        choose("rendererFilterMode", "3")
+        choose("reshade", "2")
+        choose("controlsProfile", "1")
+        val rows = rows()
+        val missing = ArrayList<String>()
+        fun look(view: View) {
+            val control = view is CompoundButton || view is Spinner || view is com.winlator.cmod.widget.SeekBar || view is android.widget.SeekBar || view.hasOnClickListeners()
+            if (control && view.id != View.NO_ID && view.id !in elsewhere) {
+                val row = rowOf[view.id]
+                if (row == null || row !in rows) missing += game.resources.getResourceEntryName(view.id)
+            } else if (view is ViewGroup) for (i in 0 until view.childCount) look(view.getChildAt(i))
+        }
+        for (panel in listOf(R.id.LLSubGraphics, R.id.LLSubScreen, R.id.LLSubInput, R.id.LLSubFPS, R.id.LLSubTaskManager)) look(game.findViewById(panel))
+        assertEquals(emptyList<String>(), missing)
+        for (key in listOf("nativeFpsLimit", "nativeFpsLimitOwn", "aspectFrameMode", "programs", "run")) assertTrue(key, key in rows)
+        assertEquals(11, page("hudShow").size)
+    }
+
+    @Test fun rowsComeAndGoLikeTheSwitches() {
+        assertFalse("frameGenFlowScale" in rows())
+        assertFalse("graphicsSharpness" in rows())
+        choose("hudMode", "0")
+        assertFalse("hudShow" in rows())
+        assertFalse("controlsEdit" in rows())
+        choose("rendererFilterMode", "2")
+        assertTrue("graphicsSharpness" in rows())
+    }
+
+    @Test fun pictureRowsApplyAndAreKept() {
+        choose("rendererFilterMode", "3")
+        assertEquals(3, picture.now["filter"])
+        assertEquals("3", value("rendererFilterMode"))
+        assertEquals("3", shortcut.getExtra("graphicsFilterMode"))
+        slide("graphicsSharpness", 80)
+        assertEquals(.8f, picture.now["sharpness"])
+        choose("rendererFilterMode", "0")
+        assertEquals("0", shortcut.getExtra("graphicsFilterMode"))
+        choose("graphicsPostFXMode", "2")
+        assertEquals(2, picture.now["effect"])
+        choose("nativeFpsLimit", "45")
+        assertEquals(45, picture.now["limit"])
+        assertEquals("45", Shortcut(shortcut.container, shortcut.file).getExtra("nativeFpsLimit"))
+        assertFalse((rows()["nativeFpsLimitOwn"] as Setting.Task).run.run(ctx, TaskInput("fast", null), Progress.None).ok)
+        assertTrue((rows()["nativeFpsLimitOwn"] as Setting.Task).run.run(ctx, TaskInput(" 37 ", null), Progress.None).ok)
+        idle()
+        assertEquals(37, picture.now["limit"])
+        assertEquals("37", value("nativeFpsLimit"))
+    }
+
+    @Test fun theShapeIsKeptForTheNextStart() {
+        choose("fullscreenStretched", "3")
+        assertTrue(picture.isIntegerScaling)
+        assertEquals("3", WineBridge.gameSettings(ctx, game(key)).flatMap { it.items }.filterIsInstance<Setting.Choice>().first { it.key == "fullscreenStretched" }.value)
+        choose("fullscreenStretched", "1")
+        assertTrue(picture.isFullscreen)
+        assertEquals("1", shortcut.getExtra("fullscreenStretched"))
+        choose("aspectFrameMode", "1")   // side bars need room at the sides
+        assertFalse(picture.isFullscreen)
+        assertEquals("0", shortcut.getExtra("fullscreenStretched"))
+        assertEquals("1", shortcut.getExtra("aspectFrameMode"))
+        shortcut.putExtra(WineMenu.SHAPE, "3")
+        menu.ready()
+        assertEquals("3", value("fullscreenStretched"))
+    }
+
+    @Test fun addedFramesNeedTheirFile() {
+        val refused = runCatching { turn("frameGen", true) }.exceptionOrNull()
+        assertTrue(refused is IllegalArgumentException)
+        assertFalse(picture.isFrameGenerationEnabled)
+        choose("frameGenEngine", "1")   // the built-in way
+        assertEquals("wfg", picture.frameGenerationEngine)
+        turn("frameGen", true)
+        assertTrue(picture.isFrameGenerationEnabled)
+        assertEquals("1", shortcut.getExtra("frameGen"))
+        choose("frameGenFlowScale", "3")
+        assertEquals("100", shortcut.getExtra("frameGenFlowScale"))
+    }
+
+    @Test fun numbersOverTheGame() {
+        choose("hudMode", "1")
+        assertEquals("1", shortcut.getExtra("hudMode"))
+        assertFalse("hudShow" in rows())
+        choose("hudMode", "2")
+        assertEquals("2", shortcut.getExtra("hudMode"))
+        val ram = "hud_${WinlatorHUD.SHOW_RAM}"
+        val was = (page("hudShow")[ram] as Setting.Toggle).value
+        (page("hudShow")[ram] as Setting.Toggle).set.set(!was)
+        assertEquals(!was, WinlatorHUD.isOptionEnabled(ctx, WinlatorHUD.SHOW_RAM))
+        slide("hudScale", 150)
+        assertEquals(150, (rows()["hudScale"] as Setting.Range).value)
+    }
+
+    @Test fun mouseAndButtonsAreKept() {
+        turn("enableRelativeMouse", true)
+        assertEquals("1", shortcut.getExtra("enableRelativeMouse"))
+        turn("enableRelativeMouse", false)
+        assertEquals("", shortcut.getExtra("enableRelativeMouse"))
+        choose("controlsProfile", "1")
+        assertTrue(shortcut.getExtra("controlsProfile").isNotEmpty())
+        assertTrue("controlsEdit" in rows())
+        choose("controlsProfile", "0")
+        assertEquals("", shortcut.getExtra("controlsProfile"))
+        (page("vibration")["vibration0"] as Setting.Toggle).set.set(false)
+        assertFalse(game.winHandler.isVibrationEnabledForSlot(0))
+    }
+
+    @Test fun aHeldButtonIsLetGoOfWhenTheMenuOpens() {
+        val e = KeyEvent(1, 1, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_W, 0)
+        game.dispatchKeyEvent(e)
+        assertTrue(pressed().isNotEmpty())
+        menu.open()
+        assertTrue(menu.isOpen)
+        assertTrue(pressed().isEmpty())
+        game.dispatchKeyEvent(e)   // the menu's now
+        assertTrue(pressed().isEmpty())
+        menu.back()
+        assertFalse(menu.isOpen)
+        game.dispatchKeyEvent(e)
+        assertTrue(pressed().isNotEmpty())
+    }
+
+    private fun pressed(): Set<*> = ReflectionHelpers.getField(game.xServer.keyboard, "pressedKeys")
+
+    @Test fun theLogoButtonOpensItOnlyWhenItMay() {
+        fun logo() { for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) game.dispatchKeyEvent(KeyEvent(1, 1, action, KeyEvent.KEYCODE_BUTTON_MODE, 0)) }
+        logo()
+        assertTrue(menu.isOpen)
+        logo()
+        assertFalse(menu.isOpen)
+        SharedDefaults.prefs(ctx).edit().putInt(SharedDefaults.MENU_BUTTON, SharedDefaults.MENU_HELD).commit()
+        logo()
+        assertFalse(menu.isOpen)
+    }
+
+    @Test fun whatRunsInWindows() {
+        menu.open()
+        assertNotNull(rows()["programs"])
+        var page = (rows()["programs"] as Setting.Page).sections.read(game)
+        assertEquals("Windows is being asked.", page.last().note)
+        val listener = ReflectionHelpers.getField<com.winlator.cmod.winhandler.OnGetProcessInfoListener>(game.winHandler, "onGetProcessInfoListener")
+        val program = com.winlator.cmod.winhandler.ProcessInfo(52, "hollow.exe", 800L shl 20, 0xff, false)
+        listener.onGetProcessInfo(0, 2, com.winlator.cmod.winhandler.ProcessInfo(8, "explorer.exe", 20L shl 20, 0xff, false))
+        listener.onGetProcessInfo(1, 2, program)
+        idle(10)
+        page = (rows()["programs"] as Setting.Page).sections.read(game)
+        assertEquals(listOf("explorer.exe", "hollow.exe"), page.last().items.map { it.title })
+        val rows = rows((page.last().items[1] as Setting.Page).sections.read(game).flatMap { it.items })
+        assertEquals(setOf("programFront", "programCores", "programEnd"), rows.keys)
+        menu.back()
+        assertNull(ReflectionHelpers.getField<Any?>(game.winHandler, "onGetProcessInfoListener"))
+    }
+}

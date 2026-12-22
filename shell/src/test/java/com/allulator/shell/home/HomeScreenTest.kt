@@ -21,7 +21,7 @@ import com.allulator.shell.PHONE_WIDE
 import com.allulator.shell.Samples
 import com.allulator.shell.ScreenTest
 import com.allulator.shell.ui.Pictures
-import com.allulator.shell.ui.ThemeChoice
+import com.allulator.ui.ThemeChoice
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.robolectric.annotation.Config

@@ -81,7 +81,7 @@ internal object NxLaunch {
         val dir = File(g.packDir)
         val id = g.titleId
         val isDump = Pack.isDump(dump)
-        val run = start(g, question != null)
+        val run = start(g, NxLibrary.title(ctx, card), question != null)
         if (Pack.libraryProblem(dir, id) == null) return ask(question, "Play anyway", run)
         if (Pack.shadersOnDemand(dir, id, Prefs.layerEnv(ctx, id))) {
             if (Prefs.layerExplained(ctx, id)) return ask(question, "Play anyway", run)
@@ -142,14 +142,14 @@ internal object NxLaunch {
     }
 
     /** MainActivity.start */
-    private fun start(g: Game, agree: Boolean) = ActivityAction { a ->
+    private fun start(g: Game, title: String, agree: Boolean) = ActivityAction { a ->
         if (agree) agreed += g.gameDir
         Ondevice.playTakesLead(a)
         Game.touch(a, g)
-        GameReturn.remember(a, g.titleId, g.name, g.gameDir, g.packDir)
+        GameReturn.remember(a, g.titleId, title, g.gameDir, g.packDir)
         a.startActivity(
             Intent(a, GameActivity::class.java)
-                .putExtra("title_id", g.titleId).putExtra("name", g.name).putExtra("game", g.gameDir).putExtra("pack", g.packDir),
+                .putExtra("title_id", g.titleId).putExtra("name", title).putExtra("game", g.gameDir).putExtra("pack", g.packDir),
         )
     }
 

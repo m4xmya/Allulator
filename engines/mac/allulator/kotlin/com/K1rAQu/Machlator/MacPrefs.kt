@@ -10,6 +10,10 @@ internal object MacPrefs {
     private const val BRIDGE = "machlator_bridge"
     private const val PLAYED = "played."
     private const val RUNNING = "running_game"
+    private const val NAME = "name."
+    private const val END_SEEN = "end_seen"
+    private const val FAILED_TITLE = "install_failed_title"
+    private const val FAILED_TEXT = "install_failed_text"
     private const val DEFAULT_DRIVER = "default_driver"
     private const val INBOX = "inbox_seen"
 
@@ -25,7 +29,25 @@ internal object MacPrefs {
         bridge(ctx).edit().putLong(PLAYED + id, System.currentTimeMillis()).putString(RUNNING, id).apply()
     /** The game the last start was for: the running one, while one runs. */
     fun started(ctx: Context): String? = bridge(ctx).getString(RUNNING, null)
-    fun forget(ctx: Context, id: String) = bridge(ctx).edit().remove(PLAYED + id).apply()
+    fun forget(ctx: Context, id: String) = bridge(ctx).edit().remove(PLAYED + id).remove(NAME + id).apply()
+
+    /** The name the person gave the game; the library's own list takes the bundle's name again whenever the game changed on disk. */
+    fun name(ctx: Context, e: GameEntry): String = bridge(ctx).getString(NAME + e.id, null) ?: e.name
+    fun setName(ctx: Context, id: String, name: String?) = bridge(ctx).edit().apply { if (name == null) remove(NAME + id) else putString(NAME + id, name) }.apply()
+
+    /** The start whose end [MacEnd] has dealt with. */
+    fun endSeen(ctx: Context): Long = bridge(ctx).getLong(END_SEEN, 0L)
+    fun setEndSeen(ctx: Context, start: Long) = bridge(ctx).edit().putLong(END_SEEN, start).apply()
+
+    /** Why a game could not be installed while nobody was looking, until it is told. */
+    fun setInstallFailure(ctx: Context, title: String, text: String) = bridge(ctx).edit().putString(FAILED_TITLE, title).putString(FAILED_TEXT, text).apply()
+    fun takeInstallFailure(ctx: Context): Pair<String, String>? {
+        val p = bridge(ctx)
+        val text = p.getString(FAILED_TEXT, null) ?: return null
+        val title = p.getString(FAILED_TITLE, null) ?: "The game"
+        p.edit().remove(FAILED_TITLE).remove(FAILED_TEXT).apply()
+        return title to text
+    }
 
     /** The files [MacInbox] has dealt with. */
     fun seenFiles(ctx: Context): Set<String> = bridge(ctx).getStringSet(INBOX, null).orEmpty()

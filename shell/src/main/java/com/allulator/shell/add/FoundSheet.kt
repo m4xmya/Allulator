@@ -20,12 +20,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
+import com.allulator.ui.Cue
+import com.allulator.ui.LocalSounds
 import com.allulator.core.Found
-import com.allulator.shell.ui.Radius
+import com.allulator.ui.Radius
 import com.allulator.shell.ui.Sheet
 import com.allulator.shell.ui.SheetText
 import com.allulator.shell.ui.SheetTitle
-import com.allulator.shell.ui.Space
+import com.allulator.ui.Space
 import java.io.File
 
 /** What was found in the picked file or folder. Usually one game: then this is only a last look before it is added. */
@@ -33,6 +35,7 @@ import java.io.File
 fun FoundSheet(found: List<Found>, close: () -> Unit, add: (Found) -> Unit) {
     val playable = found.filter { it.problem == null }
     var chosen by remember(found) { mutableIntStateOf(0) }
+    val sounds = LocalSounds.current
     Sheet("Add a game", close) {
         if (playable.size == 1) {
             SheetTitle(playable[0].title)
@@ -42,7 +45,7 @@ fun FoundSheet(found: List<Found>, close: () -> Unit, add: (Found) -> Unit) {
             Column {
                 playable.forEachIndexed { i, f ->
                     Row(
-                        Modifier.fillMaxWidth().clip(Radius.cover).selectable(i == chosen, role = Role.RadioButton) { chosen = i }.padding(vertical = Space.s),
+                        Modifier.fillMaxWidth().clip(Radius.cover).selectable(i == chosen, role = Role.RadioButton) { chosen = i; sounds.play(Cue.SELECT) }.padding(vertical = Space.s),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         RadioButton(i == chosen, null, Modifier.padding(horizontal = Space.m))

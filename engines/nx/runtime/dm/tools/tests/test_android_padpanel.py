@@ -16,10 +16,12 @@ TEST = REPO / 'android/app/src/jvmtest/java/dev/nxnative/android/PadPanelJvmTest
 class Wiring(unittest.TestCase):
     def test_activity(self):
         t = (JAVA / 'GameActivity.java').read_text()
-        self.assertIn('combo.key(', t)                  # every pad key goes through the combination first
-        self.assertIn('panel.padMotion(e)', t)          # sticks and the hat move through the open panel, never the game
+        # Allulator: the shared menu (NxMenu) is in the panel's place
+        self.assertIn('if (menu.key(e)) return true;', t)   # every pad key goes through the menu first
+        self.assertIn('menu.motion(e)', t)              # sticks and the hat move through the open menu, never the game
         self.assertIn('releaseGameInput', t)            # the game's held buttons are released when the panel opens
-        self.assertIn('PadPanel.confirmBack(', t)       # confirm / back from the game's mapping
+        menu = REPO.parent / 'allulator/java/dev/nxnative/android/NxMenu.kt'
+        self.assertIn('PadPanel.confirmBack(', menu.read_text(encoding='utf-8'))   # confirm / back from the game's mapping
 
     def test_panel(self):
         t = (JAVA / 'SidePanel.java').read_text()

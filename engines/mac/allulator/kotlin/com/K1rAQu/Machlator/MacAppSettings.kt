@@ -23,6 +23,7 @@ internal object MacAppSettings {
             input.path?.let { MacInbox.add(c, File(it), progress) } ?: TaskResult.failed("Pick a folder.")
         })),
         SettingsSection(Topic.STORAGE, "Installing games", installing(ctx)),
+        SettingsSection(Topic.STORAGE, "Games on your PC", listOf(MacPc.row(ctx))),
         SettingsSection(Topic.STORAGE, "Clean up", cleanUp(ctx)),
         SettingsSection(Topic.SYSTEM, "Language", listOf(language(ctx))),
     ).filter { it.items.isNotEmpty() }
@@ -116,6 +117,9 @@ internal object MacAppSettings {
                     else -> { DmgInstallUi.setDefaultInstallDir(c, picked); TaskResult.done("Games go to ${picked.path}") }
                 }
             },
+            Setting.Toggle("accept_changed", "Install even if files differ from the signature", "$FOR For disk images that were changed after the game was signed. The image itself has to " +
+                "be whole. Files that differ are installed as they are, so the game may lack sound or close; files that are empty in the image are left out.",
+                DmgInstallUi.acceptSealMismatch(ctx)) { DmgInstallUi.setAcceptSealMismatch(ctx, it) },
             if (dir.absolutePath == DmgInstallUi.builtInInstallDir().absolutePath) null else Setting.Task("install_dir_reset", "Use the usual folder again",
                 DmgInstallUi.builtInInstallDir().path) { c, _, _ -> DmgInstallUi.setDefaultInstallDir(c, null); TaskResult.done() },
         )
@@ -149,7 +153,7 @@ internal object MacAppSettings {
 
     private fun language(ctx: Context): Setting {
         val p = ctx.getSharedPreferences(LogStorage.PREFS_NAME, Context.MODE_PRIVATE)
-        return Setting.Choice("language", "Language of the menu inside games", FOR, listOf(Option("", "Same as the phone")) + L10n.LANGUAGES.map { (code, name) -> Option(code, name) },
+        return Setting.Choice("language", "Language of the start screen and messages in games", FOR, listOf(Option("", "Same as the phone")) + L10n.LANGUAGES.map { (code, name) -> Option(code, name) },
             p.getString(L10n.KEY_LANGUAGE, "") ?: "") { v ->
             p.edit().apply { if (v.isEmpty()) remove(L10n.KEY_LANGUAGE) else putString(L10n.KEY_LANGUAGE, v) }.apply()
         }

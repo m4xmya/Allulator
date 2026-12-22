@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import com.allulator.core.Option
 import com.allulator.core.Setting
+import com.allulator.core.SettingsSection
 import com.allulator.core.TaskResult
 import java.io.File
 import java.io.IOException
@@ -60,6 +61,17 @@ internal object NxRows {
     }
 
     fun short(name: String): String = named("", name).label
+
+    /** The same row over a running game: [after] is what a change sets off, once the value is kept */
+    fun live(row: Setting, note: String = row.note, after: () -> Unit): Setting = when (row) {
+        is Setting.Toggle -> Setting.Toggle(row.key, row.title, note, row.value) { row.set.set(it); after() }
+        is Setting.Choice -> Setting.Choice(row.key, row.title, note, row.options, row.value) { row.set.set(it); after() }
+        is Setting.Range -> Setting.Range(row.key, row.title, note, row.min, row.max, row.step, row.value, row.unit) { row.set.set(it); after() }
+        is Setting.Text -> Setting.Text(row.key, row.title, note, row.value, row.multiline) { row.set.set(it); after() }
+        is Setting.Action -> Setting.Action(row.key, row.title, note, row.value, row.danger) { row.run.run(it); after() }
+        is Setting.Page -> Setting.Page(row.key, row.title, note, row.value) { c -> row.sections.read(c).map { s -> SettingsSection(s.topic, s.title, s.items.map { live(it, after = after) }, s.note) } }
+        is Setting.Task, is Setting.Info -> row
+    }
 
     fun onOff(on: Boolean) = if (on) "On" else "Off"
 

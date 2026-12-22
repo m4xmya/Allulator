@@ -9,8 +9,8 @@ import java.io.File
 enum class EngineId(val key: String, val title: String) {
     WINDOWS("win", "Windows game"),
     SWITCH2("ns2", "Switch 2 game"),
-    PS4("ps4", "PS4 game"),
-    MACOS("mac", "Mac game");
+    MACOS("mac", "Mac game"),
+    ANDROID("android", "Android game");
 
     companion object {
         @JvmStatic fun of(key: String): EngineId? = entries.firstOrNull { it.key == key }
@@ -32,7 +32,7 @@ enum class GameStatus {
  * One game of the merged library.
  *
  * @param key what the engine knows it by: the .desktop file's path (Windows), title id and game folder (Switch 2), the game folder
- *   (PS4), the library id (macOS)
+ *   (Switch 2 folders), the library id (macOS), the package name (Android)
  * @param source where it comes from, for people: the container, the game folder
  * @param lastPlayed epoch milliseconds, 0 = never
  * @param icon the engine's own picture of it, shown until there is a cover

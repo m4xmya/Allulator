@@ -5,6 +5,9 @@ import android.content.Context;
 import android.content.Intent;
 import android.util.Log;
 
+import org.json.JSONException;
+import org.json.JSONObject;
+
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -36,11 +39,12 @@ final class NxPrepare {
         Outcome(How how, String text, File pack) { this.how = how; this.text = text; this.pack = pack; }
     }
 
-    /** What was asked for: any = an untested version was agreed to, again = check the code too, shaders = the whole shader set */
+    /** What was asked for: any = an untested version was agreed to, again = check the code too, shaders = the whole shader set, own = nobody asked (NxAuto) */
     static final class Wish {
         final File dump;
-        final boolean any, again, shaders;
-        Wish(File dump, boolean any, boolean again, boolean shaders) { this.dump = dump; this.any = any; this.again = again; this.shaders = shaders; }
+        final boolean any, again, shaders, own;
+        Wish(File dump, boolean any, boolean again, boolean shaders) { this(dump, any, again, shaders, false); }
+        Wish(File dump, boolean any, boolean again, boolean shaders, boolean own) { this.dump = dump; this.any = any; this.again = again; this.shaders = shaders; this.own = own; }
     }
 
     // ---- What runs now ----
@@ -146,7 +150,7 @@ final class NxPrepare {
                 int t = l.indexOf('\t');
                 if (t < 0 || t == l.length() - 1) continue;
                 String flags = l.substring(0, t);
-                out.add(new Wish(new File(l.substring(t + 1)), flags.contains("u"), flags.contains("a"), flags.contains("s")));
+                out.add(new Wish(new File(l.substring(t + 1)), flags.contains("u"), flags.contains("a"), flags.contains("s"), flags.contains("i")));
             }
         } catch (IOException e) {
             Log.w(TAG, "the line of games to prepare: " + e);
@@ -159,7 +163,7 @@ final class NxPrepare {
         try {
             if (l.isEmpty()) { Files.deleteIfExists(f.toPath()); return; }
             StringBuilder s = new StringBuilder();
-            for (Wish w : l) s.append('-').append(w.any ? "u" : "").append(w.again ? "a" : "").append(w.shaders ? "s" : "").append('\t').append(w.dump.getPath()).append('\n');
+            for (Wish w : l) s.append('-').append(w.any ? "u" : "").append(w.again ? "a" : "").append(w.shaders ? "s" : "").append(w.own ? "i" : "").append('\t').append(w.dump.getPath()).append('\n');
             Files.write(tmp.toPath(), s.toString().getBytes(StandardCharsets.UTF_8));
             Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         } catch (IOException e) {
@@ -167,12 +171,15 @@ final class NxPrepare {
         }
     }
 
-    static boolean waits(Context c, File dump) {
-        for (Wish w : waiting(c)) if (GameList.samePath(w.dump.getPath(), dump.getPath())) return true;
-        return false;
+    static boolean waits(Context c, File dump) { return wish(c, dump) != null; }
+
+    /** What a game waits for in the line, null when it is not in it */
+    static Wish wish(Context c, File dump) {
+        for (Wish w : waiting(c)) if (GameList.samePath(w.dump.getPath(), dump.getPath())) return w;
+        return null;
     }
 
-    private static void enqueue(Context c, Wish w) {
+    static void enqueue(Context c, Wish w) {
         List<Wish> l = waiting(c);
         l.removeIf(x -> GameList.samePath(x.dump.getPath(), w.dump.getPath()));
         l.add(w);
@@ -184,6 +191,12 @@ final class NxPrepare {
         if (l.removeIf(x -> GameList.samePath(x.dump.getPath(), dump.getPath()))) write(c, l);
     }
 
+    /** Takes out what nobody asked for */
+    static void dequeueOwn(Context c) {
+        List<Wish> l = waiting(c);
+        if (l.removeIf(w -> w.own)) write(c, l);
+    }
+
     /** True while the job in front was paused by the person or by Android: the line then waits for it, and does not start by itself */
     static boolean held(Context c) {
         Job j = current(c);
@@ -193,12 +206,23 @@ final class NxPrepare {
     /** Why a game that waited was not started, null when nothing went wrong */
     static String problem(File dump) { return refused.get(GameList.canon(dump.getPath())); }
 
-    /** Takes over a finished job and starts the next game of the line. Cheap when there is nothing to do */
+    /**
+     * Takes over a finished job, goes on with one that was cut off, and starts the next game of the line: what the person asked for before what NxAuto adds.
+     * Cheap when there is nothing to do
+     */
     static void pump(Context c) {
         adopt(c);
-        List<Wish> l = waiting(c);
-        if (l.isEmpty() || running(c) != null || alive(c) || held(c)) return;
-        Wish w = l.get(0);
+        if (running(c) != null || alive(c) || !NxAuto.front()) return;
+        if (NxAuto.goOn(c, current(c)) || held(c)) return;
+        Wish w = next(c, false);
+        if (w == null) {
+            if (NxAuto.goOnOther(c)) return;
+            NxAuto.renew(c);
+            w = next(c, true);
+            if (w == null || NxAuto.hold(c) != null) return;
+            Game g = NxLibrary.at(c, w.dump);
+            if (g != null) NxAuto.tried(c, g);
+        }
         Outcome o;
         try {
             o = begin(c, w);
@@ -207,8 +231,13 @@ final class NxPrepare {
             o = new Outcome(How.FAILED, "Preparing could not start.", null);
         }
         dequeue(c, w.dump);
-        if (o.how == How.FAILED || o.how == How.OTHER_VERSION) refused.put(GameList.canon(w.dump.getPath()), o.text);
+        if (!w.own && (o.how == How.FAILED || o.how == How.OTHER_VERSION)) refused.put(GameList.canon(w.dump.getPath()), o.text);
         if (o.pack != null) NxLibrary.usePack(c, w.dump, o.pack);
+    }
+
+    private static Wish next(Context c, boolean own) {
+        for (Wish w : waiting(c)) if (w.own == own) return w;
+        return null;
     }
 
     // ---- A finished job ----
@@ -247,7 +276,8 @@ final class NxPrepare {
     // ---- Starting ----
 
     /** Gives the job to PackService. @return why Android did not take it, or null */
-    static String start(Context c, Job j) {
+    static String start(Context c, Job job) {
+        Job j = named(c, job);
         Job.remember(c, j.file);
         asked.put(j.file.getPath(), System.currentTimeMillis());
         try {
@@ -257,6 +287,21 @@ final class NxPrepare {
             asked.remove(j.file.getPath());
             Log.w(TAG, "prepare: " + e);
             return "Android did not let the preparation start. Keep Allulator open and try again.";
+        }
+    }
+
+    /** The job under the name the person gave the game: the notification shows the job's */
+    private static Job named(Context c, Job j) {
+        Game g = NxLibrary.at(c, j.dump());
+        if (g == null || !Game.renamed(c, g) || g.name.equals(j.name())) return j;
+        try {
+            Job n = Job.of(j.file, new JSONObject(j.json()).put("name", g.name).toString());
+            if (n == null) return j;
+            n.save();
+            return n;
+        } catch (IOException | JSONException e) {
+            Log.w(TAG, "name of " + j.titleId() + ": " + e);
+            return j;
         }
     }
 

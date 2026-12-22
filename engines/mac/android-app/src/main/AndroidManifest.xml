@@ -95,6 +95,22 @@
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
             android:configChanges="orientation|screenSize|screenLayout|keyboard|keyboardHidden|navigation|smallestScreenSize|uiMode|density|fontScale|locale|layoutDirection|colorMode" />
 
+        <!-- Allulator: the touch buttons of a game, moved without the game running (LayoutActivity). -->
+        <activity
+            android:name=".LayoutActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:screenOrientation="sensorLandscape"
+            android:theme="@style/Theme.Machlator.Game"
+            android:configChanges="orientation|screenSize|screenLayout|keyboard|keyboardHidden|navigation|smallestScreenSize|uiMode|density|fontScale|locale|layoutDirection|colorMode" />
+
+        <!-- Allulator: keeps an installation from a disk image going with the app closed (InstallService). -->
+        <service
+            android:name=".InstallService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
         <service
             android:name=".GameKeepAliveService"
             android:exported="false"

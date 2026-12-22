@@ -1,5 +1,6 @@
 package com.K1rAQu.Machlator
 
+import com.allulator.core.Pads
 import android.app.Activity
 import android.app.ActivityManager
 import android.content.Context
@@ -332,7 +333,9 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
      * upscaler and frame generation choices and the engine that runs.
      */
     private var mfxRan = false
-    private lateinit var settingsPanel: GameSettingsPanel
+    // Allulator: the menu that every game has, filled by MacMenu, instead of GameSettingsPanel.
+    private lateinit var menu: com.allulator.ui.GameMenu
+    private lateinit var menuRows: MacMenu
     // The PSO compile screen has no game picture: its progress is the log, so the full HUD always shows there.
     private var psoWarmupOnly = false
     private val hudMode: Int get() = if (psoWarmupOnly) LiveSettings.HUD_FULL_LOG else live.hudMode
@@ -959,7 +962,6 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
         overlayFacts.mfxUpscaler = true
         applySpatialUpscaler()
         MachlatorJni.nativeSetFrameGenEngine(LiveSettings.effectiveFgEngine(live.fgEngine, mfxRan))
-        settingsPanel.factsChanged()
     }
 
     private val perfUpdater = object : Runnable {
@@ -982,6 +984,7 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
             if (tick % 4 == 0) {
                 checkMetalFxRun()
                 checkFsrFgHint()
+                if (menu.isOpen && menuRows.changed()) menu.refresh()  // Allulator: in place of the panel's own refresh
             }
             // LSFG stands in for FSR 3.1 while the game gives no motion vectors (fsrHint 1).
             val fgName = if (LiveSettings.effectiveFgEngine(live.fgEngine, mfxRan) == LiveSettings.FG_ENGINE_FSR &&
@@ -1400,7 +1403,7 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
         gyroAim = GyroAim(this) { yaw, pitch, dt -> controlsView.gyro(yaw, pitch, dt) }
         // A connected keyboard and mouse: the mouse's arrow lies over the controls, under the panel and the editor.
         keyMouse = KeyboardMouse(this, surfaceView, gamePlays = { gameTakesInput() }, runtimeAlive = { launched && !gameReturned },
-            onUsed = { keyMouseUsed() }, onSettings = { if (settingsPanel.isShown) settingsPanel.hide() else openSettings() })
+            onUsed = { keyMouseUsed() }, onSettings = { if (menu.isOpen) menu.close() else openSettings() })
         root.onCapturedPointer = { ev -> keyMouse.onCaptured(ev) }
         root.addView(keyMouse.focusHolder, FrameLayout.LayoutParams(1, 1, Gravity.TOP or Gravity.START))
         root.addView(
@@ -1447,27 +1450,48 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
             mfxFrameGen = metalFx?.frameInterpolation == true,
         )
         recorder = GameRecorder(this, live) { GameLibrary.current?.name ?: "" }
-        settingsPanel = GameSettingsPanel(
-            this,
-            live,
-            overlayFacts,
-            onAspect = { mode -> applyAspect(mode) },
-            onSideBars = { mode -> applySideBarMode(mode) },
-            controls = { controls },
-            onPadChanged = { applyPadSettings() },
-            onEditLayout = { startLayoutEditor() },
-            onSwitchLayout = { switchLayout() },
-            onHudChanged = { applyHudMode() },
-            onUpscaler = { applySpatialUpscaler() },
-            onExit = { quitGame() },
-            onVisibility = { shown ->
-                if (!shown) controlsView.wake()
+        // Allulator: what the menu needs of this window (was GameSettingsPanel's list of callbacks).
+        menuRows = MacMenu(this, live, overlayFacts, object : MacMenu.Window {
+            override var paused: Boolean
+                get() = manualPaused
+                set(v) {
+                    manualPaused = v
+                    applyGameFocus()
+                    aspectFrameView.refreshState()
+                }
+            override fun shown(open: Boolean) {
+                if (open) {
+                    if (editor.isShown) finishLayoutEditor()
+                    // Whatever was held is released: the menu takes the touches, the keys and the controller from here on.
+                    controlsView.reset()
+                    physicalPad.reset()
+                } else {
+                    controlsView.wake()
+                    applyPadsOfAllGames()
+                }
                 applyGameFocus()
                 keyMouse.update()
-            },
-            onFrameProbe = { label -> requestFrameProbe(label) },
-            recorder = recorder,
-        )
+            }
+            override fun leave() = quitGame()
+            override fun status() = listOfNotNull("${(perfStats[0] + 5) / 10} FPS".takeIf { launched && !manualPaused },
+                "${Math.round(lastBatTempC)} °C".takeIf { !lastBatTempC.isNaN() }, if (recorder.running) recorder.status() else null).joinToString(" · ")
+            override val layouts get() = controls
+            override fun editLayout() = startLayoutEditor()
+            override fun aspect(mode: Int) = applyAspect(mode)
+            override fun sideBars(mode: Int) = applySideBarMode(mode)
+            override fun upscaler() = applySpatialUpscaler()
+            override fun controls() = applyPadSettings()
+            override fun numbers() = applyHudMode()
+            override fun focus() = applyGameFocus()
+            override val recording get() = recorder.running
+            override fun record(on: Boolean) = recorder.toggle(on)
+            override fun askForMicrophone() = recorder.askForMicrophone()
+            override fun probe() {
+                say(if (requestFrameProbe("panel")) "The next picture is written to the log: the lines with PROBE." else "Not now: the last one is not written yet, or there is no log.")
+                menu.close()
+            }
+            override fun say(text: String) = Toast.makeText(this@GameActivity, text, Toast.LENGTH_LONG).show()
+        })
         // A window of controls the game shows before its picture (a launcher's options, an updater's sign-in): drawn over
         // the game and its controls, under this panel (UiForms).
         root.addView(
@@ -1478,10 +1502,6 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
             FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT),
         )
         root.addView(recorder.mark, recorder.markPlace)
-        root.addView(
-            settingsPanel.root,
-            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT),
-        )
         (getSystemService(Context.INPUT_SERVICE) as InputManager).registerInputDeviceListener(inputListener, perfHandler)
         refreshControllers(announce = false)
 
@@ -1493,7 +1513,15 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
             hud.held = true
         }
 
+        // Allulator targets Android 9 (Winlator runs its programs from its own folder), so the system does not draw this
+        // screen from edge to edge by itself, as it does for Machlator: it has to ask, or the picture starts beside the camera.
+        window.attributes = window.attributes.apply {
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        }
+        window.setDecorFitsSystemWindows(false)
         setContentView(root)
+        menu = com.allulator.ui.GameMenu.attach(this, menuRows)  // Allulator
+        applyPadsOfAllGames()
         window.insetsController?.let { ctrl ->
             ctrl.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
             ctrl.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -1725,15 +1753,12 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
         // Not over a start that still stands upright (a controller's button): the panel is made for a screen on its side.
         // Nor once the game is on its way out.
         if (turnWhenReady || turning || quitting) return
-        if (::editor.isInitialized && editor.isShown) finishLayoutEditor()
-        // Whatever was held on the controls is released: the panel takes the touches from here on.
-        controlsView.reset()
-        settingsPanel.show()
+        menu.open()  // Allulator: what else happens then is in MacMenu.Window.shown
     }
 
     /** Layout editor for the layout on screen: the controls stop reaching the game until Done. */
     private fun startLayoutEditor() {
-        settingsPanel.hide()
+        menu.close()
         // Edit the full set even when a physical controller hid the buttons.
         controlsView.controlsEnabled = true
         controlsView.editing = true
@@ -1761,7 +1786,7 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
     /** The game is on screen with nothing of ours over it: keys and the mouse are the game's. */
     private fun gameTakesInput(): Boolean = launched && !gameReturned && resumed && !quitting && !psoWarmupOnly &&
         hasWindowFocus() && loadingView.visibility != View.VISIBLE && !UiForms.isShown &&
-        ::settingsPanel.isInitialized && !settingsPanel.isShown && !editor.isShown
+        ::menu.isInitialized && !menu.isOpen && !editor.isShown
 
     /**
      * A key was pressed in the game or the mouse used. Not the mere presence of a device hides the controls: some phones
@@ -1848,15 +1873,18 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
             "Геймпад работает как мышь и клавиши, $click — левая кнопка мыши.",
             "Геймпад працює як миша й клавіші, $click — ліва кнопка миші.")
         val where = if (GameProfiles.hasOwnGamepadSwitch(intent.getStringExtra(EXTRA_PROFILE_ID)) && !live.ownGamepad)
-            tr("The game's own gamepad controls: settings, Profile", "Управление с геймпада от самой игры: настройки, «Профиль»",
-                "Керування з геймпада від самої гри: налаштування, «Профіль»")
-        else tr("To change it: settings, Controls", "Изменить: настройки, «Управление»", "Змінити: налаштування, «Керування»")
+            "The game's own controller support: menu, Controls"  // Allulator: the menu's words, here and below
+        else "To change it: menu, Controls"
         Toast.makeText(this, how + "\n" + where, Toast.LENGTH_LONG).show()
     }
 
-    private val physicalPad = PhysicalGamepad(onModeButton = {
-        if (settingsPanel.isShown) settingsPanel.hide() else openSettings()
-    }, out = padRouter)
+    private val physicalPad = PhysicalGamepad(onModeButton = {}, out = padRouter)  // Allulator: the menu itself takes this button
+
+    /** Allulator: what is chosen once for the controllers of every game. */
+    private fun applyPadsOfAllGames() {
+        physicalPad.deadZone = Pads.deadZone(this, PhysicalGamepad.DEAD_ZONE)
+        Rumble.strength = Pads.rumble(this)
+    }
     private var physicalConnected = false
     private var physicalNames: List<String> = emptyList()
     private var lastControllerReport = ""
@@ -1907,8 +1935,19 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
         // The game is on its way out (showClosing): no key or controller button reaches it or the panel any more. The
         // system's own keys (volume; Back, which handleBack ignores by then) go their usual way.
         if (quitting) return if (event.isSystem) super.dispatchKeyEvent(event) else true
-        // Escape on a keyboard closes the panel or the layout editor, as Back does.
-        if (event.keyCode == KeyEvent.KEYCODE_ESCAPE && (settingsPanel.isShown || editor.isShown)) {
+        // Allulator: the menu has every key first (its own buttons of a controller, and all of them while it is open), but it does not
+        // come over a start that still stands upright. Ctrl + Alt + M closes it too.
+        if (menu.isOpen && event.keyCode == KeyEvent.KEYCODE_M && event.isCtrlPressed && event.isAltPressed && keyMouse.onKey(event)) return true
+        if (!turnWhenReady && !turning && menu.key(event)) return true
+        return keyForGame(Pads.event(this, event))
+    }
+
+    /** Allulator: [event] is what the pressed button is in every game (Pads). */
+    private fun keyForGame(event: KeyEvent): Boolean {
+        // Unhandled, some buttons come again as Back or Enter.
+        if (Pads.isMapped(event) && event.keyCode == Pads.NOTHING) return true
+        // Escape on a keyboard closes the layout editor, as Back does.
+        if (event.keyCode == KeyEvent.KEYCODE_ESCAPE && editor.isShown) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) handleBack()
             return true
         }
@@ -1924,8 +1963,10 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
         return super.dispatchKeyEvent(event)
     }
 
-    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
         if (quitting) return true
+        if (menu.motion(event)) return true  // Allulator
+        val ev = Pads.motion(this, event)  // Allulator
         if (UiForms.isShown) return super.dispatchGenericMotionEvent(ev)  // the form's (Android moves the focus with a stick)
         if (physicalPad.onMotion(ev)) return true
         if (keyMouse.onPointer(ev)) return true
@@ -2188,7 +2229,7 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
     private fun applyGameFocus() {
         if (!launched) return
         val paused = !psoWarmupOnly &&
-            (manualPaused || (::settingsPanel.isInitialized && settingsPanel.isShown && live.overlay.pauseOnOpen))
+            (manualPaused || (::menu.isInitialized && menu.isOpen && live.overlay.pauseOnOpen))
         val focused = resumed && !paused
         if (focusSent == focused) return
         focusSent = focused
@@ -2527,7 +2568,7 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
      */
     private fun showClosing() {
         if (::editor.isInitialized && editor.isShown) finishLayoutEditor()
-        if (::settingsPanel.isInitialized && settingsPanel.isShown) settingsPanel.hide()
+        if (::menu.isInitialized) menu.close()
         if (::textInput.isInitialized) runCatching { textInput.hide() }
         // Releasing what was held tells the game so: only while its runtime is still there.
         val alive = launched && !gameReturned
@@ -2560,8 +2601,9 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
             finishLayoutEditor()
             return
         }
-        if (::settingsPanel.isInitialized && settingsPanel.isShown) {
-            settingsPanel.hide()
+        // Allulator: Back is the menu, which has the way out. Before it can be opened, twice Back leaves as before.
+        if (::menu.isInitialized && !turnWhenReady && !turning) {
+            menu.back()
             return
         }
         val now = SystemClock.elapsedRealtime()
@@ -2579,11 +2621,6 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
         handleBack()
     }
 
-    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        if (keyCode == KeyEvent.KEYCODE_BACK) {
-            handleBack()
-            return true
-        }
-        return super.onKeyDown(keyCode, event)
-    }
+    // Allulator: onKeyDown no longer takes Back. Android calls onBackPressed when it is let go of; opened when it is pressed, the menu
+    // would take the letting go as another Back and close again.
 }

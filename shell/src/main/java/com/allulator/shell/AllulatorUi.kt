@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import android.view.InputDevice
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.GetContent
@@ -21,17 +22,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -45,12 +43,17 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.LayoutDirection
@@ -66,34 +69,44 @@ import com.allulator.shell.game.GameSheet
 import com.allulator.shell.game.RemoveSheet
 import com.allulator.shell.home.HomeActions
 import com.allulator.shell.home.HomeScreen
+import com.allulator.shell.settings.PadTestScreen
 import com.allulator.shell.settings.PageTitle
 import com.allulator.shell.settings.ReadingScreen
+import com.allulator.shell.settings.SOUNDS
 import com.allulator.shell.settings.SettingsActions
 import com.allulator.shell.settings.SettingsPage
 import com.allulator.shell.settings.SettingsScreen
+import com.allulator.shell.settings.openButtons
 import com.allulator.shell.settings.openSettings
 import com.allulator.shell.start.AgreementPoints
 import com.allulator.shell.start.AgreementScreen
 import com.allulator.shell.start.SetupScreen
 import com.allulator.shell.start.SetupState
-import com.allulator.shell.ui.AllulatorTheme
+import com.allulator.ui.AccentPicker
+import com.allulator.ui.AllulatorTheme
+import com.allulator.ui.Cue
+import com.allulator.ui.LocalSounds
 import com.allulator.shell.ui.AskSheet
-import com.allulator.shell.ui.Motion
+import com.allulator.ui.Motion
 import com.allulator.shell.ui.NoteSheet
 import com.allulator.shell.ui.ProgressSheet
-import com.allulator.shell.ui.Radius
+import com.allulator.ui.Radius
 import com.allulator.shell.ui.Sheet
 import com.allulator.shell.ui.SheetText
 import com.allulator.shell.ui.SheetTitle
-import com.allulator.shell.ui.Space
+import com.allulator.ui.OptionRow
+import com.allulator.ui.RowActions
+import com.allulator.ui.Space
 import com.allulator.shell.ui.layer
+import com.allulator.shell.ui.readable
+import com.allulator.shell.ui.stepsHeard
 import java.io.File
 import kotlinx.coroutines.delay
 
 /** The whole app: the agreement, the setup, then Home with its screens and sheets above it. Its English reads left to right on every phone. */
 @Composable
-fun AllulatorUi(model: Model, refuse: () -> Unit) = AllulatorTheme(model.prefs.theme) { CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+fun AllulatorUi(model: Model, refuse: () -> Unit) = AllulatorTheme(model.prefs.theme, model.prefs.accent) { CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr, LocalSounds provides model.sounds) {
+    Box(Modifier.fillMaxSize().stepsHeard(model.sounds).background(MaterialTheme.colorScheme.background)) {
         when {
             !model.agreed -> AgreementScreen(model::agree, refuse)
             model.setup != SetupState.Done -> SetupScreen(model.setup, { model.act(ALL_FILES) }, model::prepare, model::ready)
@@ -113,13 +126,14 @@ private val ALL_FILES = ActivityAction { a ->
 private fun Main(model: Model) {
     val app = LocalContext.current.applicationContext as Application
     val covered = model.over != null || model.work != null
+    LaunchedEffect(Unit) { model.homeDrawn() }
     LaunchedEffect(model.anyBusy) { while (model.anyBusy) { delay(3000); model.refresh() } }
 
     Box(Modifier.fillMaxSize().layer(front = !covered && model.screens.isEmpty())) {
         HomeScreen(
             model.games, model.prefs.homeView, model.prefs.lastFocused,
             HomeActions(
-                play = model::play, more = { model.over = Over.OfGame(it.ref.uid) }, add = model::addGame, settings = { model.openSettings(app) },
+                play = model::play, more = { model.show(Over.OfGame(it.ref.uid), Cue.SHEET) }, add = model::addGame, settings = { model.openSettings(app) },
                 focused = { model.prefs.lastFocused = it.ref.uid },
             ),
         )
@@ -159,31 +173,40 @@ private fun Above(model: Model, app: Application, screen: Screen) {
             )
         }
         is Screen.Reading -> ReadingScreen(screen.title, screen.text) { model.back() }
+        is Screen.Pad -> PadTestScreen(screen.test, { model.back() }, { model.openButtons(app) }) { model.message = it }
         Screen.Agreement -> Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             PageTitle(stringResource(R.string.agreement_own_title)) { model.back() }
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = Space.xl, vertical = Space.l), Arrangement.spacedBy(Space.l)) { AgreementPoints() }
+            val scroll = rememberScrollState()
+            Column(Modifier.readable(scroll).verticalScroll(scroll).padding(horizontal = Space.xl, vertical = Space.l), Arrangement.spacedBy(Space.l)) { AgreementPoints() }
         }
     }
 }
 
 private class PageActions(private val model: Model, private val page: SettingsPage) : SettingsActions {
     override fun back() { model.back() }
-    override fun change(engine: GameEngine?, set: () -> Unit) = model.change(page, engine, set)
-    override fun choose(engine: GameEngine?, setting: Setting.Choice) {
-        model.over = Over.Options(setting) { value -> model.change(page, engine) { setting.set.set(value) } }
+    override fun of(engine: GameEngine?) = object : RowActions {
+        override fun change(set: () -> Unit) = model.change(page, engine, set)
+        override fun choose(setting: Setting.Choice) {
+            model.show(Over.Options(setting) { value -> model.change(page, engine) { setting.set.set(value) } })
+        }
+        override fun type(setting: Setting.Text) {
+            model.show(Over.Type(setting.title, setting.value, setting.multiline) { value -> model.change(page, engine) { setting.set.set(value) } })
+        }
+        override fun act(action: ActivityAction) {
+            // the app's own rows open something of the app's, which is heard already
+            if (model.act(action) && engine != null) model.sounds.play(Cue.SELECT)
+        }
+        override fun task(task: Setting.Task) = model.task(engine, task, this@PageActions.page)
+        override fun open(page: Setting.Page) =
+            model.open(SettingsPage(page.title, listOf(engine to { page.sections.read(model.context) })))
     }
-    override fun type(engine: GameEngine?, setting: Setting.Text) {
-        model.over = Over.Type(setting.title, setting.value, setting.multiline) { value -> model.change(page, engine) { setting.set.set(value) } }
-    }
-    override fun act(action: ActivityAction) = model.act(action)
-    override fun task(engine: GameEngine?, task: Setting.Task) = model.task(engine, task, page)
-    override fun open(engine: GameEngine?, page: Setting.Page) =
-        model.open(SettingsPage(page.title, listOf(engine to { page.sections.read(model.context) })))
 }
 
 @Composable
 private fun OverSheet(model: Model, over: Over) {
-    val close = { if (model.over === over) model.over = null }
+    val close = { if (model.over === over) model.over = null }   // with a result, which has a sound of its own
+    val leave = { model.dismiss(over) }
+    val chosen = { close(); model.sounds.play(Cue.SELECT) }
     when (over) {
         is Over.OfGame -> {
             val game = model.game(over.uid)
@@ -194,54 +217,57 @@ private fun OverSheet(model: Model, over: Over) {
                 close()
             }
             GameSheet(
-                game, remember(game) { model.hasOwnArt(over.uid) }, close, play = { model.play(game) }, settings = { model.openGameSettings(game) },
-                pickArt = { picker.launch("image/*") }, clearArt = { model.clearOwnArt(over.uid); close() }, remove = { model.askRemove(game) },
+                game, remember(game) { model.hasOwnArt(over.uid) }, leave, play = { model.play(game) }, settings = { model.openGameSettings(game) },
+                pickArt = { picker.launch("image/*"); model.sounds.play(Cue.SELECT) }, clearArt = { model.clearOwnArt(over.uid); chosen() }, remove = { model.askRemove(game) },
+                rename = { model.rename(game) }, pin = { close(); model.pin(game) },
             )
         }
-        is Over.ConfirmRemove -> RemoveSheet(over.game, over.files, close) { model.remove(over.game, it) }
-        is Over.Ask -> AskSheet(over.title, over.text, over.yes, over.danger, close = close, agree = over.then)
+        is Over.ConfirmRemove -> RemoveSheet(over.game, over.files, leave) { chosen(); model.remove(over.game, it) }
+        is Over.Ask -> AskSheet(over.title, over.text, over.yes, over.danger, close = leave, agree = { close(); over.then() })
         is Over.Note -> {
             val then = over.then
-            if (over.action != null && then != null) AskSheet(over.title, over.text, over.action, no = "Not now", close = close, agree = then)
-            else NoteSheet(over.title, over.text, close)
+            if (over.action != null && then != null) AskSheet(over.title, over.text, over.action, no = "Not now", close = leave, agree = { close(); then() })
+            else NoteSheet(over.title, over.text, leave)
         }
-        is Over.Choose -> Sheet(over.title, close) {
+        is Over.Choose -> Sheet(over.title, leave) {
             SheetTitle(over.title)
-            over.options.forEach { o -> Button({ close(); model.act(o.run) }, Modifier.fillMaxWidth()) { Text(o.label) } }
+            over.options.forEach { o -> Button({ close(); model.launch(o.run) }, Modifier.fillMaxWidth()) { Text(o.label) } }
         }
-        is Over.Pick -> FoundSheet(over.found, close, model::add)
-        is Over.Type -> TypeSheet(over, close)
-        is Over.Options -> Sheet(over.setting.title, close) {
+        is Over.Pick -> FoundSheet(over.found, leave, model::add)
+        is Over.Type -> TypeSheet(over, leave) { chosen(); over.then(it) }
+        Over.Colours -> ColoursSheet(model, leave)
+        is Over.Options -> Sheet(over.setting.title, leave) {
             SheetTitle(over.setting.title)
             if (over.setting.note.isNotEmpty()) SheetText(over.setting.note)
             Column {
-                over.setting.options.forEach { o ->
-                    Row(
-                        Modifier.fillMaxWidth().clip(Radius.cover).selectable(o.value == over.setting.value, role = Role.RadioButton) { close(); if (o.value != over.setting.value) over.then(o.value) }
-                            .heightIn(min = 48.dp).padding(vertical = Space.xs),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(o.value == over.setting.value, null, Modifier.padding(horizontal = Space.m))
-                        Column {
-                            Text(o.label, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
-                            if (o.note.isNotEmpty()) Text(o.note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
+                over.setting.options.forEach { o -> OptionRow(o, o.value == over.setting.value) { if (over.setting.key == SOUNDS) close() else chosen(); if (o.value != over.setting.value) over.then(o.value) } }
             }
         }
     }
 }
 
 @Composable
-private fun TypeSheet(over: Over.Type, close: () -> Unit) {
+private fun ColoursSheet(model: Model, close: () -> Unit) = Sheet("Icon and colour", close) {
+    SheetTitle("Icon and colour")
+    AccentPicker(model.prefs.accent, model::choose)   // it stays open: the app changes behind it
+    SheetText("The icon on the home screen changes when you leave Allulator.")
+}
+
+@Composable
+private fun TypeSheet(over: Over.Type, close: () -> Unit, save: (String) -> Unit) {
     var text by rememberSaveable(over) { mutableStateOf(over.value) }
     Sheet(over.title, close) {
         SheetTitle(over.title)
-        OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), singleLine = !over.multiline, minLines = if (over.multiline) 4 else 1)
+        val focus = LocalFocusManager.current
+        OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth().onPreviewKeyEvent { e ->
+            // the field keeps up and down for itself: a controller would never get out of it
+            if (e.key != Key.DirectionDown || over.multiline && e.nativeKeyEvent.source and InputDevice.SOURCE_KEYBOARD == InputDevice.SOURCE_KEYBOARD) return@onPreviewKeyEvent false
+            if (e.type == KeyEventType.KeyDown) focus.moveFocus(FocusDirection.Down)
+            true
+        }, singleLine = !over.multiline, minLines = if (over.multiline) 4 else 1)
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(Space.s, Alignment.End)) {
             TextButton(close) { Text("Cancel") }
-            Button({ close(); over.then(text) }) { Text("Save") }
+            Button({ save(text) }) { Text("Save") }
         }
     }
 }

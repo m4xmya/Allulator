@@ -8,6 +8,7 @@ import com.allulator.core.GameEngine
 import com.allulator.core.SettingsSection
 import com.allulator.core.Topic
 import com.allulator.shell.Owned
+import com.allulator.ui.Place
 
 /**
  * One page of settings.
@@ -28,6 +29,7 @@ class SettingsPage(
     /** Where the person is on the page, kept while a page above it is open. */
     var topic by mutableStateOf<Topic?>(null)
     val scroll = LazyListState()
+    val place = Place()
 
     internal var turn = 0
         private set

@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -38,12 +39,24 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.allulator.ui.Cue
+import com.allulator.ui.LocalSounds
 import com.allulator.shell.settings.PageTitle
-import com.allulator.shell.ui.Space
+import com.allulator.ui.Space
+import com.allulator.ui.take
 import java.io.File
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -67,18 +80,33 @@ fun BrowseScreen(
         value = null
         value = if (dir == null) places else withContext(reader) { Files.list(dir, endings) }
     }
-    fun go(to: File?) { at = to?.path; moved(to) }
-    BackHandler { if (dir == null) close() else go(Files.above(dir, places)) }
+    val sounds = LocalSounds.current
+    fun go(to: File?, cue: Cue) { at = to?.path; moved(to); sounds.play(cue) }
+    val back = { if (dir == null) close() else go(Files.above(dir, places), Cue.BACK) }
+    BackHandler { back() }
     val scheme = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxSize().background(scheme.background), horizontalAlignment = Alignment.CenterHorizontally) {
-        PageTitle(title) { if (dir == null) close() else go(Files.above(dir, places)) }
+    val mode = LocalInputModeManager.current.inputMode
+    val takeFolder = if (folderButton != null && dir != null) ({ pick(dir) }) else null
+    Column(
+        Modifier.fillMaxSize().background(scheme.background)
+            // the button for the folder is below all that is in it: X takes the folder from anywhere
+            .onPreviewKeyEvent { e ->
+                if (e.key != Key.ButtonX || takeFolder == null) return@onPreviewKeyEvent false
+                if (e.type == KeyEventType.KeyUp) takeFolder()
+                true
+            },
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        PageTitle(title, back)
         Text(
             dir?.let { shortPath(it, places) } ?: hint, Modifier.fillMaxWidth().padding(horizontal = Space.xl).padding(bottom = Space.s),
             style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.StartEllipsis,
         )
         val list = rememberLazyListState()
         LaunchedEffect(at) { list.scrollToItem(0) }
-        LazyColumn(Modifier.widthIn(max = 720.dp).weight(1f).fillMaxWidth(), list, PaddingValues(horizontal = Space.m)) {
+        // a controller goes on in the folder that was opened: the row it was on is gone
+        val rows = remember { FocusRequester() }
+        LaunchedEffect(entries, mode) { if (!entries.isNullOrEmpty() && mode == InputMode.Keyboard) rows.take() }
+        LazyColumn(Modifier.widthIn(max = 720.dp).weight(1f).fillMaxWidth().focusRequester(rows).focusGroup(), list, PaddingValues(horizontal = Space.m)) {
             val shown = entries
             if (shown != null && shown.isEmpty()) item {
                 Text(
@@ -86,11 +114,11 @@ fun BrowseScreen(
                     Modifier.padding(Space.l), style = MaterialTheme.typography.bodyLarge, color = scheme.onSurfaceVariant,
                 )
             }
-            items(shown.orEmpty(), key = { it.label + it.file.path }) { e -> Row(e) { if (e.folder) go(e.file) else pick(e.file) } }
+            items(shown.orEmpty(), key = { it.label + it.file.path }) { e -> Row(e) { if (e.folder) go(e.file, Cue.SELECT) else pick(e.file) } }
         }
-        if (folderButton != null && dir != null) {
-            Button({ pick(dir) }, Modifier.navigationBarsPadding().padding(Space.l).widthIn(max = 480.dp).fillMaxWidth()) {
-                Text(folderButton, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (folderButton != null && takeFolder != null) {
+            Button(takeFolder, Modifier.navigationBarsPadding().padding(Space.l).widthIn(max = 480.dp).fillMaxWidth()) {
+                Text(if (mode == InputMode.Keyboard) "$folderButton (X)" else folderButton, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }

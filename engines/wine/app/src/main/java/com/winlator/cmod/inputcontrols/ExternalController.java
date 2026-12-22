@@ -169,6 +169,21 @@ public class ExternalController {
         return obj instanceof ExternalController ? ((ExternalController)obj).id.equals(this.id) : super.equals(obj);
     }
 
+    // Allulator: the dead zone set for every game (below zero: none is), and triggers that are only a key
+    private static volatile float chosenDeadZone = -1f;
+    private boolean keyL, keyR;
+
+    public static void readDeadZone(Context context) {
+        Integer percent = com.allulator.core.Pads.chosenDeadZone(context);
+        chosenDeadZone = percent == null ? -1f : percent / 100f;
+    }
+
+    private static boolean triggerByKey(KeyEvent event, int axis, int otherAxis) {
+        if (com.allulator.core.Pads.isMapped(event)) return true;
+        InputDevice device = event.getDevice();
+        return device != null && device.getMotionRange(axis) == null && device.getMotionRange(otherAxis) == null;
+    }
+
     private void processJoystickInput(MotionEvent event, int historyPos) {
         state.thumbLX = getCenteredAxis(event, MotionEvent.AXIS_X, historyPos);
         state.thumbLY = getCenteredAxis(event, MotionEvent.AXIS_Y, historyPos);
@@ -191,6 +206,8 @@ public class ExternalController {
     private void processTriggerButton(MotionEvent event) {
         float l = event.getAxisValue(MotionEvent.AXIS_LTRIGGER) == 0f ? event.getAxisValue(MotionEvent.AXIS_BRAKE) : event.getAxisValue(MotionEvent.AXIS_LTRIGGER);
         float r = event.getAxisValue(MotionEvent.AXIS_RTRIGGER) == 0f ? event.getAxisValue(MotionEvent.AXIS_GAS) : event.getAxisValue(MotionEvent.AXIS_RTRIGGER);
+        if (keyL) l = 1f;   // Allulator: a button that was made a trigger
+        if (keyR) r = 1f;
         state.triggerL = l;
         state.triggerR = r;
         state.setPressed(IDX_BUTTON_L2, l == 1.0f);
@@ -368,8 +385,10 @@ public class ExternalController {
         int buttonIdx = getButtonIdxByKeyCode(keyCode);
         if (buttonIdx != -1) {
             if (buttonIdx == IDX_BUTTON_L2) {
+                if (triggerByKey(event, MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_BRAKE)) { keyL = pressed; state.triggerL = pressed ? 1f : 0f; state.setPressed(IDX_BUTTON_L2, pressed); }
                 return true;
             } else if (buttonIdx == IDX_BUTTON_R2) {
+                if (triggerByKey(event, MotionEvent.AXIS_RTRIGGER, MotionEvent.AXIS_GAS)) { keyR = pressed; state.triggerR = pressed ? 1f : 0f; state.setPressed(IDX_BUTTON_R2, pressed); }
                 return true;
             } else
                 state.setPressed(buttonIdx, pressed);
@@ -554,6 +573,8 @@ public class ExternalController {
         if (Math.abs(value) <= flat) return 0.0f;
 
         if (axis == MotionEvent.AXIS_X || axis == MotionEvent.AXIS_Y || axis == MotionEvent.AXIS_Z || axis == MotionEvent.AXIS_RZ) {
+             // Allulator: the dead zone set for every game
+             if (chosenDeadZone >= 0) return com.allulator.core.Pads.axis(value, chosenDeadZone);
              return Math.abs(value) >= ControlElement.STICK_DEAD_ZONE ? value : 0.0f;
         }
 

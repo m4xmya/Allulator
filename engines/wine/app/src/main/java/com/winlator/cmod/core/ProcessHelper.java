@@ -286,6 +286,8 @@ public abstract class ProcessHelper {
             if (data == null) data = "";
 
             String cmdline = readCmdline(proc, allPids[index]);
+            // Allulator: the other engines' programs work with files called "exefs" and the like
+            if (cmdline.contains("/files/nx/") || cmdline.contains("/files/mac/")) continue;
             String haystack = data + " " + cmdline;
             for (String filter : filterList) {
                 if (haystack.contains(filter)) {

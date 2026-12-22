@@ -123,6 +123,7 @@ public final class AspectFrameView extends View {
 
     // Latest polled values (written by bg thread / tick, read on UI thread)
     private volatile boolean fpsFresh;
+    private long askedNs;
     private volatile float liveFps, dispFps, frameMs;
     private volatile boolean fgActive;
     private volatile String fgName = "FG";
@@ -238,6 +239,16 @@ public final class AspectFrameView extends View {
 
     public void recordFrames(long count) {
         if (count > 0) frameAccum.addAndGet((int) Math.min(count, 10000L));
+    }
+
+    /** For the menu, which asks every second. @return frames per second since it last asked, or -1: it did not ask just before */
+    public int framesNow() {
+        long now = System.nanoTime();
+        long since = now - askedNs;
+        askedNs = now;
+        if (telemetryRunning) return Math.round(liveFps);   // its own clock takes the frames away
+        int frames = frameAccum.getAndSet(0);
+        return since < 200_000_000L || since > 3_000_000_000L ? -1 : Math.round(frames / (since / 1e9f));
     }
 
     public void setMode(int m) {

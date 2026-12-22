@@ -236,6 +236,9 @@ internal object WineLibrary {
         shortcut.saveData()
     }
 
+    /** Another title. The entry's own name stays: saves and play time are kept under it. Empty: that name again. */
+    fun rename(ctx: Context, key: String, title: String) = edit(ctx, key) { putExtra(TITLE, WineNames.clean(title).takeIf { it.isNotEmpty() && it != name }) }
+
     /** Points the game to another program (it was moved, or the wrong one was picked). @return what is wrong, or null */
     fun setProgram(ctx: Context, key: String, program: File): String? {
         val shortcut = open(ctx, key) ?: return "This game is not in the library any more."

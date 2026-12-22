@@ -35,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -47,6 +48,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.style.TextAlign
@@ -58,9 +60,11 @@ import androidx.compose.ui.util.lerp
 import com.allulator.shell.ui.COVER_RATIO
 import com.allulator.shell.ui.CoverCard
 import com.allulator.shell.ui.HomeGame
-import com.allulator.shell.ui.Motion
-import com.allulator.shell.ui.Radius
-import com.allulator.shell.ui.Space
+import com.allulator.ui.Cue
+import com.allulator.ui.LocalSounds
+import com.allulator.ui.Motion
+import com.allulator.ui.Radius
+import com.allulator.ui.Space
 import com.allulator.shell.ui.rememberPicture
 import com.allulator.shell.ui.statusLabel
 import kotlin.math.absoluteValue
@@ -79,12 +83,17 @@ fun CarouselHome(games: List<HomeGame>, focusedUid: String, actions: HomeActions
     val current = games[pager.targetPage.coerceIn(0, games.lastIndex)]
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
+    val sounds = LocalSounds.current
+    val focuses = LocalFocusManager.current
     val focus = remember { FocusRequester() }
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
 
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     LaunchedEffect(pager, games) {
+        var last = pager.targetPage
         snapshotFlow { pager.targetPage }.drop(1).collect {
+            sounds.play(Cue.MOVE, if (it > last) 1f else -1f)
+            last = it
             haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
             games.getOrNull(it)?.let(actions.focused)
         }
@@ -106,8 +115,10 @@ fun CarouselHome(games: List<HomeGame>, focusedUid: String, actions: HomeActions
                 when {
                     step != 0 -> {
                         val target = pager.targetPage + step
-                        if (target !in games.indices) return@onKeyEvent false   // at an end the focus may leave the row
-                        if (e.type == KeyEventType.KeyDown) move(step)
+                        if (e.type != KeyEventType.KeyDown) return@onKeyEvent true
+                        if (target in games.indices) move(step)
+                        // at an end the focus may leave the row; when there is nothing to go to, that is heard once
+                        else if (!focuses.moveFocus(if (e.key == Key.DirectionLeft) FocusDirection.Left else FocusDirection.Right) && e.nativeKeyEvent.repeatCount == 0) sounds.play(Cue.EDGE)
                         true
                     }
                     e.key in PLAY_KEYS -> { if (e.type == KeyEventType.KeyUp) actions.play(current); true }

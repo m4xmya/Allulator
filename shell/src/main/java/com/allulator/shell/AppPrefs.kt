@@ -5,7 +5,10 @@ import android.content.SharedPreferences
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import com.allulator.shell.ui.ThemeChoice
+import com.allulator.core.SharedDefaults
+import com.allulator.ui.Accent
+import com.allulator.ui.SoundSet
+import com.allulator.ui.ThemeChoice
 import kotlin.properties.ReadWriteProperty
 import kotlin.reflect.KProperty
 
@@ -19,11 +22,21 @@ class AppPrefs(context: Context) {
     var agreement by number("agreement")
     var homeView by enum("home_view", HomeView.GRID)
     var theme by enum("theme", ThemeChoice.DARK)
+    /** The icon's colour and the app's. Kept with the shared settings: the menu over a game is drawn in the game's own process. */
+    var accent by Pref(Accent.of(context)) { SharedDefaults.prefs(context).edit().putString(SharedDefaults.ACCENT, it.name).commit() }
+    var sounds by enum("sounds", SoundSet.DEFAULT)
+    /** A game was started and nobody has come back yet. */
+    var away by flag("away", false)
     /** The person's own SteamGridDB key (Q5). Empty: no artwork is fetched. */
     var steamGridDbKey by text("steamgriddb_key")
     var fetchArt by flag("fetch_art", true)
     /** uid of the game Home last had in focus */
     var lastFocused by text("last_focused")
+    /** Ask GitHub once a day whether there is a newer Allulator. */
+    var updates by flag("updates", true)
+    /** The day (since 1970) of the last look, and the version the person has been told about. */
+    var updateDay by number("update_day")
+    var updateTold by text("update_told")
     /** The folder games were last added from */
     var lastFolder by text("last_folder")
 

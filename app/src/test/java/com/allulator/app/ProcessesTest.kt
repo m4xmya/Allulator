@@ -13,11 +13,17 @@ class ProcessesTest {
         assertEquals(setOf(Engine.WINE, Engine.NX), Processes.enginesFor(pkg, pkg))
 
     @Test fun nxProcessesRunOnlyNx() {
-        for (p in listOf("pack", "selftest", "readiness", "nx_game", "ps4", "ps4restart")) assertEquals(p, setOf(Engine.NX), Processes.enginesFor("$pkg:$p", pkg))
+        for (p in listOf("pack", "selftest", "readiness", "nx_game")) assertEquals(p, setOf(Engine.NX), Processes.enginesFor("$pkg:$p", pkg))
     }
 
-    @Test fun wineGpuTestRunsOnlyWine() =
-        assertEquals(setOf(Engine.WINE), Processes.enginesFor("$pkg:labs_gpu_test", pkg))
+    @Test fun windowsProcessesRunOnlyWine() {
+        for (p in listOf("win_game", "labs_gpu_test")) assertEquals(p, setOf(Engine.WINE), Processes.enginesFor("$pkg:$p", pkg))
+    }
+
+    /** Winlator ends every process with one of these in its name (ProcessHelper) when a game is left. */
+    @Test fun noProcessLooksLikeAWindowsProgram() {
+        for (p in Processes.table.keys) assertTrue(p, "wine" !in "$pkg:$p" && "exe" !in "$pkg:$p")
+    }
 
     @Test fun unknownProcessGetsEverything() =
         assertEquals(Engine.entries.toSet(), Processes.enginesFor("$pkg:other", pkg))
@@ -34,10 +40,6 @@ class ProcessesTest {
         ).map { File(root, it) }
         val removed = removedComponents(File(root, "app/src/main/AndroidManifest.xml"))
         val declared = mutableSetOf<String>()
-        // The PS4 build's activities (-Pps4=true) are a fragment prepare_ps4.py puts in nx's manifest, with no root element of its own
-        val ps4 = File(root, "engines/nx/runtime/android/app/src/dual/activities.xml").readText()
-        declared += Regex("android:process=\":(\\w+)\"").findAll(ps4).map { it.groupValues[1] }
-        assertEquals(setOf("ps4", "ps4restart"), declared)
         for (m in manifests) {
             assertTrue("$m", m.isFile)
             val doc = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }.newDocumentBuilder().parse(m)

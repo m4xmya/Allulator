@@ -1,5 +1,7 @@
 package dev.nxnative.android
 
+import android.app.ActivityManager
+import android.app.ApplicationExitInfo
 import com.allulator.core.EngineId
 import com.allulator.core.Found
 import com.allulator.core.GameStatus
@@ -12,6 +14,8 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowActivityManager
 import java.io.File
 
 /** Finding, adding, preparing, starting and removing, through the bridge as the app does it. */
@@ -196,6 +200,203 @@ class NxLibraryTest : NxTest() {
         assertNotNull(icon)
         assertTrue(icon!!.length() > 0)
         assertEquals(icon, games().single().icon)
+    }
+
+    // ---- By itself ----
+
+    private fun byItself(on: Boolean) = row<Setting.Toggle>(NxBridge.settings(ctx), "nx.prepare.auto").set.set(on)
+
+    @Test fun shadersAreMadeAgainAfterAnUpdateAndTheGameStaysPlayable() {
+        val g = ready()
+        games()
+        assertTrue(asked().isEmpty())
+        outdated(ownPack(one), one)
+        games()
+        val job = asked().single()
+        inPlace(job)
+        preparing(true)
+        assertEquals(GameStatus.READY, now(g.key).status)
+        assertTrue(NxBridge.play(ctx, g) !is Launch.Blocked)
+        finish(job)
+        assertEquals(GameStatus.READY, now(g.key).status)
+        assertNull(Pack.libraryProblem(ownPack(one), one))
+        assertTrue(asked().isEmpty())
+    }
+
+    @Test fun aFailureIsNotRepeatedWithTheSameVersion() {
+        ready()
+        outdated(ownPack(one), one)
+        games()
+        val job = asked().single()
+        Job.read(File(job)).run { fail(PrepareText.Failure("It stopped", "why", PrepareText.FIX_RETRY)); save() }
+        after(job)
+        repeat(3) { games() }
+        assertTrue(asked().isEmpty())
+        File(job).delete()
+        repeat(3) { games() }
+        assertTrue(asked().isEmpty())
+    }
+
+    @Test fun onlyAGameThatHadAllItsShadersGetsThemAgain() {
+        ready(shaders = false)
+        games()
+        assertTrue(asked().isEmpty())
+        assertTrue(NxPrepare.waiting(ctx).isEmpty())
+    }
+
+    @Test fun nothingStartsByItselfOnALowBatteryOrBehindOtherApps() {
+        ready()
+        outdated(ownPack(one), one)
+        battery(8)
+        games()
+        assertTrue(asked().isEmpty())
+        battery(80)
+        android(playing = false, front = false)
+        games()
+        assertTrue(asked().isEmpty())
+        playing(true)
+        games()
+        assertTrue(asked().isEmpty())
+        playing(false)
+        battery(8, plugged = true)
+        games()
+        assertEquals(1, asked().size)
+    }
+
+    @Test fun theSwitchKeepsItOff() {
+        ready()
+        byItself(false)
+        outdated(ownPack(one), one)
+        games()
+        assertTrue(asked().isEmpty())
+        byItself(true)
+        games()
+        assertEquals(1, asked().size)
+    }
+
+    @Test fun aPreparationThatWasCutOffGoesOn() {
+        val g = add(dump("One", one))
+        val job = asked().single()
+        stop(job, "running")
+        assertEquals(GameStatus.BUSY, now(g.key).status)
+        assertEquals(listOf(job), asked())
+        // cut off at the same place again and again: then it is the person's to look at
+        for (i in 1..5) {
+            stop(job, "running")
+            games()
+        }
+        assertEquals(2, asked().size)
+        assertEquals(GameStatus.NEEDS_SETUP, now(g.key).status)
+    }
+
+    @Test fun aPreparationThePersonPausedOrThatFailedDoesNotGoOn() {
+        add(dump("One", one))
+        val job = asked().single()
+        stop(job, "paused", "user")
+        games()
+        assertTrue(asked().isEmpty())
+        Job.read(File(job)).run { fail(PrepareText.Failure("It stopped", "why", PrepareText.FIX_RETRY)); save() }
+        games()
+        assertTrue(asked().isEmpty())
+        stop(job, "paused", "battery")
+        byItself(false)
+        games()
+        assertTrue(asked().isEmpty())
+        byItself(true)
+        games()
+        assertEquals(listOf(job), asked())
+    }
+
+    // ---- Names ----
+
+    @Test fun aNewNameStaysThroughReadingAgainAndPreparing() {
+        val g = ready()
+        assertNull(NxBridge.rename(ctx, g, "  My   Game "))
+        assertEquals("My Game", now(g.key).title)
+        NxLibrary.forgetAll()
+        assertEquals("My Game", now(g.key).title)
+        assertEquals("My Game", add(File(folder, "One")).title)
+        outdated(ownPack(one), one)
+        games()
+        val job = asked().single()
+        assertEquals("My Game", Job.read(File(job)).name())
+        finish(job)
+        assertEquals("My Game", now(g.key).title)
+        assertNull(NxBridge.rename(ctx, g, ""))
+        assertEquals(title(one), now(g.key).title)
+    }
+
+    @Test fun aNewNameMovesWithTheGame() {
+        val g = ready()
+        assertNull(NxBridge.rename(ctx, g, "Mine"))
+        val other = pack(File(storage, "Packs/one"), File(folder, "One"), one, shaders = true)
+        NxLibrary.usePack(ctx, File(g.key.substringAfter('|')), other)
+        assertEquals("Mine", now(g.key).title)
+        assertNull(NxBridge.rename(ctx, g, " "))
+        assertEquals(title(one), now(g.key).title)
+        assertNull(NxBridge.remove(ctx, g, false))
+        assertNotNull(NxBridge.rename(ctx, g, "x"))
+    }
+
+    // ---- A game that ended ----
+
+    private fun ended(state: String = "running", reason: Int = ApplicationExitInfo.REASON_CRASH_NATIVE, status: Int = 11, start: Long = System.currentTimeMillis() + 60_000, log: String = "") {
+        val dir = LogProvider.dir(ctx).apply { mkdirs() }
+        if (log.isNotEmpty()) File(dir, "run.log").writeText(log)
+        ExitWatch.record(ctx).run {
+            parentFile!!.mkdirs()
+            writeText("title=$one\nname=x\npid=4711\nstart=$start\nstate=$state\n" + if (log.isEmpty()) "" else "log=run.log\n")
+        }
+        if (reason != 0) shadowOf(ctx.getSystemService(ActivityManager::class.java)).addApplicationExitInfo(
+            ShadowActivityManager.ApplicationExitInfoBuilder.newBuilder().setPid(4711).setProcessName(ctx.packageName + GameActivity.PROCESS).setReason(reason).setStatus(status)
+                .setImportance(ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND).setTimestamp(start + 1000).build(),
+        )
+    }
+
+    @Test fun aCrashIsToldOnceWithTheLog() {
+        val g = ready()
+        assertNull(NxBridge.ended(ctx))
+        NxBridge.rename(ctx, g, "Mine")
+        ended(log = "one line\n")
+        playing(true)
+        assertNull("it still runs", NxBridge.ended(ctx))
+        playing(false)
+        val e = NxBridge.ended(ctx)!!
+        assertEquals("Mine", e.title)
+        assertTrue(e.text, e.text.startsWith("The game crashed."))
+        assertNotNull(e.share)
+        assertNull(NxBridge.ended(ctx))
+    }
+
+    @Test fun whatThePersonStoppedIsNotTold() {
+        ready()
+        ended(state = "stopped", reason = ApplicationExitInfo.REASON_USER_REQUESTED)
+        assertNull(NxBridge.ended(ctx))
+    }
+
+    @Test fun aLackOfMemoryIsSaid() {
+        ready()
+        ended(reason = ApplicationExitInfo.REASON_LOW_MEMORY, status = 0)
+        val e = NxBridge.ended(ctx)!!
+        assertTrue(e.text, e.text.contains("ran out of memory"))
+        assertNull(e.share)
+    }
+
+    @Test fun aRestartOfThePhoneIsSaid() {
+        ready()
+        ended(reason = 0, start = 1000)
+        val e = NxBridge.ended(ctx)!!
+        assertTrue(e.text, e.text.startsWith("The phone was switched off or restarted"))
+    }
+
+    /** Every verdict there is has words of ours, and none names an engine or is written for programmers */
+    @Test fun everyEndHasPlainWords() {
+        val kinds = listOf("out_of_memory", "killed", "driver_lost", "hang", "anr", "host_fatal", "java_crash", "crashed", "host_error", "cut_short", "something new")
+        val rules = listOf("", "gpu-hang", "fence-stuck", "upload-stuck", "device-lost", "graceful-late", "game-abort", "romfs-missing", "fatal-open", "missing-symbol", "crash-ill", "tls-slot", "guest-block", "save-journal", "crash-bus")
+        for (k in kinds) for (r in rules) for (behind in listOf(true, false)) {
+            val text = NxEnd.words(ExitWatch.End("", ApplicationExitInfo.REASON_CRASH_NATIVE, 11, "", behind), LogDigest.Verdict().apply { kind = k; rule = r })!!
+            assertTrue(text, text.endsWith(".") && !Regex("nxnative|\\b(pack|dump|host|romfs|vulkan|sig[a-z]+)\\b", RegexOption.IGNORE_CASE).containsMatchIn(text))
+        }
     }
 
     // ---- Starting ----

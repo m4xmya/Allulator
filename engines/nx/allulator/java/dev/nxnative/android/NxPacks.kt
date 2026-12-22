@@ -13,8 +13,8 @@ import java.io.IOException
 internal object NxPacks {
     private const val MB = 1L shl 20
 
-    fun exportRow(key: String) = Setting.Task(
-        "nx.pack.export", "Export prepared data", "One file to import on another phone, so the game need not be prepared there. It holds no save and not the game itself.",
+    fun exportRow(key: String, title: String = "Export prepared data") = Setting.Task(
+        "nx.pack.export", title, "One file to import on another phone, so the game need not be prepared there. It holds no save and not the game itself.",
         pick = FilePick("Pick a folder for the file", true),
     ) { ctx, input, progress ->
         val to = input.path?.let(::File) ?: return@Task TaskResult.failed("Pick a folder.")
@@ -36,15 +36,15 @@ internal object NxPacks {
         return TaskResult.done("Saved as ${out.name} (${SaveStore.size(out.length())}).")
     }
 
-    fun importRow(key: String) = Setting.Task(
-        "nx.pack.import", "Import prepared data", "A file that Allulator exported for the same version of this game.", pick = NxPrepareRows.PACK_PICK,
+    fun importRow(key: String, title: String = "Import prepared data") = Setting.Task(
+        "nx.pack.import", title, "A file that Allulator exported for the same version of this game.", pick = NxPrepareRows.PACK_PICK,
     ) { ctx, input, progress ->
         val from = input.path?.let(::File) ?: return@Task TaskResult.failed("Pick a file.")
         if (!NxLibrary.mayRead(ctx, from)) return@Task TaskResult.failed(NxLibrary.NO_ACCESS)
         NxRows.alone(ctx, key) { importData(ctx, key, from) { progress.step(it, -1) } }
     }
 
-    private fun importData(ctx: Context, key: String, from: File, step: (String) -> Unit): TaskResult {
+    fun importData(ctx: Context, key: String, from: File, step: (String) -> Unit): TaskResult {
         val g = NxLibrary.of(ctx, key) ?: return TaskResult.failed(NxPrepareRows.GONE)
         val id = g.titleId
         step("Checking the file")
@@ -84,8 +84,8 @@ internal object NxPacks {
         )
     }
 
-    fun importShadersRow(key: String) = Setting.Task(
-        "nx.pack.shaders", "Import shaders", "A shader file (dmsh_vk.lib) that was made for this game on a computer.", pick = FilePick("Pick the shader file", false, listOf(".lib")),
+    fun importShadersRow(key: String, title: String = "Import shaders") = Setting.Task(
+        "nx.pack.shaders", title, "A shader file (dmsh_vk.lib) that was made for this game on a computer.", pick = FilePick("Pick the shader file", false, listOf(".lib")),
     ) { ctx, input, progress ->
         val from = input.path?.let(::File) ?: return@Task TaskResult.failed("Pick a file.")
         if (!NxLibrary.mayRead(ctx, from)) return@Task TaskResult.failed(NxLibrary.NO_ACCESS)
@@ -96,7 +96,7 @@ internal object NxPacks {
     }
 
     /** PackUi.importLibraryRun: checked under a temporary name, then renamed in */
-    private fun importShaders(ctx: Context, key: String, from: File): TaskResult {
+    fun importShaders(ctx: Context, key: String, from: File): TaskResult {
         val g = NxLibrary.of(ctx, key) ?: return TaskResult.failed(NxPrepareRows.GONE)
         if (NxLibrary.pack(File(g.packDir)) == null) return TaskResult.failed("Prepare the game first, or import its prepared data.")
         if (preparing(ctx, key)) return TaskResult.failed("The game is being prepared. Wait until it is done.")

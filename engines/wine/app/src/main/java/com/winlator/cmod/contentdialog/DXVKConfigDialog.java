@@ -336,6 +336,11 @@ public class DXVKConfigDialog extends ContentDialog {
             content += "dxgi.maxFrameLatency = 1";
         }
 
+        if (config.get("lowDetail").equals("1")) {   // Allulator: "Keep the phone cooler"
+            if (!content.isEmpty()) content += "; ";
+            content += "d3d11.samplerAnisotropy = 1; d3d9.samplerAnisotropy = 1; d3d11.samplerLodBias = 0.5; d3d9.samplerLodBias = 0.5; d3d11.disableMsaa = True";
+        }
+
         String async = config.get("async");
         if (!async.isEmpty() && !async.equals("0"))
             envVars.put("DXVK_ASYNC", "1");

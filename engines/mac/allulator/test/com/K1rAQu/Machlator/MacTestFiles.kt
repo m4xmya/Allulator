@@ -41,6 +41,7 @@ abstract class MacTest {
     @Before fun phone() {
         mayReadFiles(true)
         ShadowStatFs.registerStats(Environment.getExternalStorageDirectory(), 1 shl 22, 1 shl 21, 1 shl 21)
+        MacSearch.forget()
         MacBridge.started(ctx)
     }
 

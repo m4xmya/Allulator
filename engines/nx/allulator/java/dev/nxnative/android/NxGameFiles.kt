@@ -20,6 +20,7 @@ internal object NxGameFiles {
         val dump = File(g.gameDir)
         val running = NxPrepare.running(ctx)?.takeIf { NxPrepare.isFor(it, g) }
         val stopped = if (running == null) NxPrepare.unfinished(dump, g.titleId) else null
+        val wish = if (running == null) NxPrepare.wish(ctx, dump) else null
         if (running != null) {
             rows += Setting.Info("nx.prepare.now", NxPrepare.workingText(running), "It goes on while you do something else. Saves are not touched.")
             if (running.canGoOn()) rows += Setting.Task("nx.prepare.hot", "Go on anyway", "The phone may get hot or run low on battery") { c, _, _ ->
@@ -27,10 +28,19 @@ internal object NxGameFiles {
                 TaskResult.done("Preparing goes on.")
             }
             rows += NxPrepareRows.pause(key)
-        } else if (NxPrepare.waits(ctx, dump)) {
-            rows += Setting.Info("nx.prepare.now", "Waiting", if (NxPrepare.held(ctx)) "The game before it is paused. Go on with that one, or prepare this one now." else "It starts as soon as the game before it is done.")
-            if (NxPrepare.held(ctx)) rows += NxPrepareRows.prepare(key, "Prepare now")
+        } else if (wish != null) {
+            val hold = if (wish.own) NxAuto.hold(ctx) else null
+            val held = NxPrepare.held(ctx)
+            rows += Setting.Info(
+                "nx.prepare.now", "Waiting", when {
+                    held -> "The game before it is paused. Go on with that one, or prepare this one now."
+                    hold != null -> "$hold. Then it starts by itself."
+                    else -> "It starts as soon as the game before it is done."
+                },
+            )
+            if (held || hold != null) rows += NxPrepareRows.prepare(key, "Prepare now", any = wish.any, again = wish.again, shaders = wish.shaders)
             rows += Setting.Task("nx.prepare.leave", "Do not prepare it now", "You can start it again at any time") { c, _, _ ->
+                if (NxPrepare.wish(c, dump)?.own == true) NxAuto.tried(c, g)
                 NxPrepare.dequeue(c, dump)
                 NxLibrary.forget(g)
                 TaskResult.done()

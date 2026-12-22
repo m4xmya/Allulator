@@ -63,7 +63,10 @@ final class HudLayout {
         root.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> layout());
     }
 
-    private void resize(int percent) {
+    /** Allulator: for the shared menu (NxMenu) and its editor (NxHudEditor): whether there is anything to move */
+    boolean shows() { return stats.visible || version.visible; }
+
+    void resize(int percent) {
         size = percent;
         layout();
     }
@@ -221,7 +224,7 @@ final class HudLayout {
                 selected.bounds.top + (dir == PadPanel.UP ? -delta : dir == PadPanel.DOWN ? delta : 0));
     }
 
-    View editor(SidePanel panel) {
+    View editor(java.util.function.Consumer<Boolean> finish) {   // Allulator: was the panel, whose finishHud this is
         var c = root.getContext();
         selected = stats.visible ? stats : version;
         FrameLayout layer = new FrameLayout(c) {
@@ -270,8 +273,8 @@ final class HudLayout {
             version.x = version.y = stats.x = stats.y = -1;
             layout();
         }));
-        bar.addView(Ui.button(c,Tx.s(R.string.common_cancel),Ui.Kind.QUIET,v -> panel.finishHud(false)));
-        bar.addView(Ui.button(c,Tx.s(R.string.common_done),Ui.Kind.PRIMARY,v -> panel.finishHud(true)));
+        bar.addView(Ui.button(c,Tx.s(R.string.common_cancel),Ui.Kind.QUIET,v -> finish.accept(false)));
+        bar.addView(Ui.button(c,Tx.s(R.string.common_done),Ui.Kind.PRIMARY,v -> finish.accept(true)));
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                 Math.min(Ui.dp(c,510),root.getWidth()-2*pad),-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);
         lp.bottomMargin = pad;

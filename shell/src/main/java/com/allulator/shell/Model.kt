@@ -2,6 +2,13 @@ package com.allulator.shell
 
 import android.app.Activity
 import android.app.Application
+import android.content.ComponentName
+import android.content.Intent
+import android.content.pm.ShortcutInfo
+import android.content.pm.ShortcutManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.drawable.Icon
 import android.os.Environment
 import android.util.Log
 import androidx.compose.runtime.getValue
@@ -13,6 +20,7 @@ import com.allulator.core.ActivityAction
 import com.allulator.core.AddResult
 import com.allulator.core.FilePick
 import com.allulator.core.Found
+import com.allulator.core.GameEnd
 import com.allulator.core.GameEngine
 import com.allulator.core.GameRef
 import com.allulator.core.GameStatus
@@ -28,10 +36,16 @@ import com.allulator.shell.art.Http
 import com.allulator.shell.art.HttpError
 import com.allulator.shell.art.SteamGridDb
 import com.allulator.shell.art.WebHttp
+import com.allulator.shell.settings.PadTest
 import com.allulator.shell.settings.SettingsPage
 import com.allulator.shell.start.AGREEMENT_VERSION
 import com.allulator.shell.start.SetupState
 import com.allulator.shell.ui.HomeGame
+import com.allulator.shell.update.Release
+import com.allulator.shell.update.Updates
+import com.allulator.ui.Accent
+import com.allulator.ui.Cue
+import com.allulator.ui.Sounds
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
@@ -71,6 +85,8 @@ sealed interface Over {
     class Pick(val found: List<Found>) : Over
     class Type(val title: String, val value: String, val multiline: Boolean, val then: (String) -> Unit) : Over
     class Options(val setting: Setting.Choice, val then: (String) -> Unit) : Over
+    /** The icon and its colour. */
+    data object Colours : Over
 }
 
 /** The screens above Home, in the order they were opened. */
@@ -80,6 +96,7 @@ sealed interface Screen {
     class Browse(val pick: FilePick?, val then: (File) -> Unit) : Screen
     class Reading(val title: String, val text: String) : Screen
     data object Agreement : Screen
+    class Pad(val test: PadTest) : Screen
 }
 
 class LegalText(val title: String, val about: String, val asset: String)
@@ -97,6 +114,8 @@ class Model(
     val about: About,
     private val workers: Workers,
     private val http: Http = WebHttp,
+    private val updates: Updates = Updates(app, about.source, http),
+    val sounds: Sounds = Sounds.None,
     private val hasAccess: () -> Boolean = Environment::isExternalStorageManager,
 ) {
     val context: Application get() = app
@@ -127,6 +146,42 @@ class Model(
         prepare()
     }
 
+    // ---- what comes up and goes, and how it sounds: one sound for each thing the person does ----
+
+    fun show(next: Over, cue: Cue = Cue.SELECT) {
+        over = next
+        sounds.play(cue)
+    }
+
+    /** Closed with no result. */
+    fun dismiss(what: Over) {
+        if (over !== what) return
+        over = null
+        sounds.play(Cue.BACK)
+    }
+
+    fun go(screen: Screen) {
+        screens += screen
+        sounds.play(Cue.SELECT)
+    }
+
+    private fun failed(title: String, text: String, action: String? = null, then: (() -> Unit)? = null) = show(Over.Note(title, text, action, then), Cue.ERROR)
+
+    /** As [failed], for what one line can say. */
+    private fun sorry(text: String) {
+        message = text
+        sounds.play(Cue.ERROR)
+    }
+
+    /** false: Allulator was only closed by Android while a game ran, and this is the way back. */
+    private var greet = !prefs.away
+
+    /** Home is on the screen. The first time it has a sound, unless a game starts at once. */
+    fun homeDrawn() {
+        if (greet && wanted == null) sounds.play(Cue.BOOT)
+        greet = false
+    }
+
     // ---- first start ----
 
     private var preparing = false
@@ -135,7 +190,7 @@ class Model(
     fun prepare() {
         if (!agreed || preparing) return
         if (!hasAccess()) { setup = SetupState.NeedsAccess; return }
-        if (setup == SetupState.Done) { refresh(); return }
+        if (setup == SetupState.Done) { arrived(); return }
         preparing = true
         setup = SetupState.Checking
         on(null, {
@@ -163,7 +218,25 @@ class Model(
         if (games == null) on(null, { index.loadCached(); index.games.map(::home) }) { cached ->
             if (games == null) cached.getOrNull()?.takeIf { it.isNotEmpty() }?.let { games = it }
         }
+        arrived()
+    }
+
+    /** The person came to Allulator, or back to it. */
+    private fun arrived() {
+        prefs.away = false
         refresh()
+        for (engine in running) on(engine, { engine.ended(app) }) { result -> result.getOrNull()?.let(::tellEnd) }
+        val today = (System.currentTimeMillis() / 86_400_000).toInt()
+        if (prefs.updates && prefs.updateDay != today && about.source.startsWith("https://github.com/")) {
+            prefs.updateDay = today
+            lookForUpdate(asked = false)
+        }
+    }
+
+    private fun tellEnd(end: GameEnd) {
+        if (over != null || work != null) { message = "${end.title} stopped."; return }
+        val share = end.share
+        over = Over.Note("${end.title} stopped", end.text, if (share == null) null else "Send the log", share?.let { { act(it) } })
     }
 
     // ---- the library ----
@@ -191,6 +264,7 @@ class Model(
             refreshing = false
             result.onSuccess { list ->
                 games = list
+                wanted?.let { uid -> wanted = null; playFromOutside(uid) }
                 index.errors.values.firstOrNull { it != BUSY }?.let { message = "Some games could not be read: $it" }
                 fetchArt()
             }.onFailure { message = words(it) }
@@ -214,36 +288,79 @@ class Model(
     fun play(game: HomeGame) {
         val engine = engineOf(game.ref) ?: return
         if (starting) return
-        if (game.ref.status == GameStatus.BUSY) { message = game.ref.detail.ifEmpty { "This game is still being prepared." }; return }
+        if (game.ref.status == GameStatus.BUSY) { sorry(game.ref.detail.ifEmpty { "This game is still being prepared." }); return }
         starting = true
         over = null
         on(engine, { engine.play(app, game.ref) }) { result ->
             starting = false
-            result.onFailure { over = Over.Note(game.ref.title, words(it)) }.onSuccess { launch ->
+            result.onFailure { failed(game.ref.title, words(it)) }.onSuccess { launch ->
                 when (launch) {
-                    is Launch.Start -> act(launch.run)
-                    is Launch.Ask -> over = Over.Ask(game.ref.title, launch.question, launch.yes, false) { act(launch.run) }
-                    is Launch.Choose -> over = Over.Choose(launch.title, launch.options)
-                    is Launch.Blocked -> over = Over.Note(game.ref.title, launch.reason, launch.fix?.title, launch.fix?.let { fix -> { task(engine, fix, null) } })
+                    is Launch.Start -> launch(launch.run)
+                    is Launch.Ask -> show(Over.Ask(game.ref.title, launch.question, launch.yes, false) { launch(launch.run) })
+                    is Launch.Choose -> show(Over.Choose(launch.title, launch.options))
+                    is Launch.Blocked -> failed(game.ref.title, launch.reason, launch.fix?.title, launch.fix?.let { fix -> { task(engine, fix, null) } })
                 }
             }
         }
     }
 
-    /** Runs something that needs the activity in front. */
-    fun act(action: ActivityAction) {
-        val a = activity ?: return
+    /** A game starts. */
+    fun launch(run: ActivityAction) {
+        if (!act(run)) return
+        prefs.away = true
+        greet = false
+        sounds.play(Cue.LAUNCH)
+    }
+
+    private var wanted: String? = null
+
+    /** A home-screen shortcut: starts the game as soon as there is a library to find it in. */
+    fun playFromOutside(uid: String) {
+        if (setup != SetupState.Done || refreshing || games == null) { wanted = uid; return }
+        val game = game(uid)
+        if (game == null) sorry("That game is not in the library any more.") else play(game)
+    }
+
+    /** Asks the phone's launcher to put the game on the home screen. */
+    fun pin(game: HomeGame) {
+        val shortcuts = app.getSystemService(ShortcutManager::class.java)
+        // Allulator's window by its own name: what opens the app from the home screen changes with the icon's colour (LauncherIcon in :app)
+        val window = activity ?: return
+        if (!shortcuts.isRequestPinShortcutSupported) { sorry("This phone's home screen does not take shortcuts from apps."); return }
+        val open = Intent(Intent.ACTION_VIEW).setComponent(ComponentName(app.packageName, window.javaClass.name))
+        sounds.play(Cue.SELECT)
+        on(null, { game.cover?.let(::square) ?: game.ref.icon?.let(::square) }) { picture ->
+            val icon = picture.getOrNull()?.let(Icon::createWithBitmap) ?: Icon.createWithResource(app, app.applicationInfo.icon)
+            shortcuts.requestPinShortcut(
+                ShortcutInfo.Builder(app, game.ref.uid).setShortLabel(game.ref.title).setIcon(icon)
+                    .setIntent(open.putExtra(EXTRA_GAME, game.ref.uid).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)).build(), null,
+            )
+        }
+    }
+
+    /** The upper part of a cover is where the game's picture is. */
+    private fun square(file: File): Bitmap? {
+        val all = BitmapFactory.decodeFile(file.path) ?: return null
+        val side = minOf(all.width, all.height)
+        return Bitmap.createScaledBitmap(Bitmap.createBitmap(all, (all.width - side) / 2, (all.height - side) / 4, side, side), 256, 256, true)
+    }
+
+    /** Runs something that needs the activity in front. @return whether it went well */
+    fun act(action: ActivityAction): Boolean {
+        val a = activity ?: return false
         try {
             action.run(a)
+            return true
         } catch (e: RuntimeException) {
             Log.e(TAG, "action", e)
-            over = Over.Note("That did not work", words(e))
+            failed("That did not work", words(e))
+            return false
         }
     }
 
     // ---- adding ----
 
-    fun addGame() { screens += Screen.Browse(null, ::look) }
+    fun addGame() = go(Screen.Browse(null, ::look))
 
     /** Asks every engine what the picked file or folder is. */
     private fun look(picked: File) {
@@ -254,10 +371,10 @@ class Model(
                 .sortedWith(compareBy({ it.problem != null }, { it.rank }))
         }) { found ->
             val playable = found.filter { it.problem == null }
-            over = when {
-                found.isEmpty() -> Over.Note("No game found", "\"${picked.name}\" is not a game Allulator can run. Pick the game's own file, or the folder the game is in.")
-                playable.isEmpty() -> Over.Note(found.first().title, found.first().problem.orEmpty())
-                else -> Over.Pick(found)
+            when {
+                found.isEmpty() -> failed("No game found", "\"${picked.name}\" is not a game Allulator can run. Pick the game's own file, or the folder the game is in.")
+                playable.isEmpty() -> failed(found.first().title, found.first().problem.orEmpty())
+                else -> show(Over.Pick(found))
             }
         }
     }
@@ -272,18 +389,29 @@ class Model(
                     screens.clear()
                     prefs.lastFocused = game.uid
                     message = if (game.status == GameStatus.BUSY) "${game.title} is being prepared. You can keep using the app." else "${game.title} was added."
+                    sounds.play(Cue.DONE)
                     refresh()
                 }
-                result.error != null -> over = Over.Note(found.title, result.error!!)
+                result.error != null -> failed(found.title, result.error!!)
             }
         }
     }
 
     // ---- one game ----
 
+    fun rename(game: HomeGame) {
+        val engine = engineOf(game.ref) ?: return
+        show(Over.Type("Name of the game", game.ref.title, false) { name ->
+            on(engine, { engine.rename(app, game.ref, name.trim()) }) { result ->
+                result.fold({ it }, ::words)?.let { failed(game.ref.title, it) }
+                refresh()
+            }
+        })
+    }
+
     fun askRemove(game: HomeGame) {
         val engine = engineOf(game.ref) ?: return
-        on(engine, { engine.removableFiles(app, game.ref) }) { over = Over.ConfirmRemove(game, it.getOrNull()) }
+        on(engine, { engine.removableFiles(app, game.ref) }) { show(Over.ConfirmRemove(game, it.getOrNull())) }
     }
 
     fun remove(game: HomeGame, files: Boolean) {
@@ -293,8 +421,11 @@ class Model(
             it.step(if (files) "Deleting its files" else "", -1)
             engine.remove(app, game.ref, files)
         }) { problem ->
-            if (problem == null) on(null, { art.remove(game.ref.uid) }) { refresh() }
-            else { over = Over.Note(game.ref.title, problem); refresh() }
+            if (problem == null) on(null, {
+                art.remove(game.ref.uid)
+                app.getSystemService(ShortcutManager::class.java)?.disableShortcuts(listOf(game.ref.uid), "This game is not in Allulator any more.")
+            }) { refresh() }
+            else { failed(game.ref.title, problem); refresh() }
         }
     }
 
@@ -306,7 +437,7 @@ class Model(
 
     /** @param read the picture's bytes, read on the app's worker */
     fun setOwnArt(uid: String, read: () -> ByteArray?) = on(null, { read()?.let { art.keepOwn(uid, ArtKind.COVER, it) } == true }) {
-        if (it.getOrDefault(false)) refresh() else message = "That picture could not be read."
+        if (it.getOrDefault(false)) refresh() else sorry("That picture could not be read.")
     }
 
     fun clearOwnArt(uid: String) = on(null, { art.removeOwn(uid) }) { refresh() }
@@ -354,8 +485,18 @@ class Model(
 
     // ---- settings ----
 
+    /** The colour of the icon and the app. The app has it at once, the icon when the person leaves (LauncherIcon in :app). */
+    fun choose(accent: Accent) {
+        prefs.accent = accent
+        sounds.play(Cue.SELECT)
+        (screens.lastOrNull() as? Screen.Page)?.page?.let(::load)   // its row says the colour's name
+    }
+
+    /** The controller test, while it is what the person sees: it gets everything a controller does. */
+    val padTest: PadTest? get() = (screens.lastOrNull() as? Screen.Pad)?.test?.takeIf { over == null && work == null }
+
     fun open(page: SettingsPage) {
-        screens += Screen.Page(page)
+        go(Screen.Page(page))
         load(page)
     }
 
@@ -374,35 +515,64 @@ class Model(
 
     /** Runs a setter where its engine reads, then draws the page anew. */
     fun change(page: SettingsPage?, engine: GameEngine?, set: () -> Unit) = on(engine, set) { result ->
-        result.onFailure { message = words(it) }
+        result.onFailure { sorry(words(it)) }
         page?.let(::load)
     }
 
     /** Asks for what the task needs, one after the other, and runs it. */
     fun task(engine: GameEngine?, task: Setting.Task, page: SettingsPage?) {
         fun go(text: String, file: File?) = run(task.title, engine, { task.run.run(app, TaskInput(text, file?.path), it) }) { result ->
-            if (result.ok) message = result.message.ifEmpty { null } else over = Over.Note(task.title, result.message)
+            if (result.ok) { message = result.message.ifEmpty { null }; sounds.play(Cue.DONE) } else failed(task.title, result.message)
             page?.let(::load)
             refresh()
         }
         fun confirm(text: String, file: File?) {
             val question = task.confirm ?: return go(text, file)
-            over = Over.Ask(task.title, question, task.title, task.danger) { go(text, file) }
+            show(Over.Ask(task.title, question, task.title, task.danger) { go(text, file) })
         }
         fun pick(text: String) {
             val what = task.pick ?: return confirm(text, null)
-            screens += Screen.Browse(what) { screens.removeLastOrNull(); confirm(text, it) }
+            go(Screen.Browse(what) { screens.removeLastOrNull(); confirm(text, it) })
         }
         val input = task.input ?: return pick("")
-        over = Over.Type(input, task.inputValue, false) { pick(it) }
+        show(Over.Type(input, task.inputValue, false) { pick(it) })
+    }
+
+    // ---- new versions of Allulator ----
+
+    /** @param asked the person is waiting for the answer. By itself it only speaks when there is something new, once for each version. */
+    fun lookForUpdate(asked: Boolean) {
+        if (asked) { message = "Looking for a new version…"; sounds.play(Cue.SELECT) }
+        workers.named("update").execute {
+            val result = runCatching { updates.tidy(); updates.newer(about.version) }.onFailure { Log.w(TAG, "update", it) }
+            workers.main.execute {
+                val release = result.getOrNull()
+                when {
+                    release != null && (asked || prefs.updateTold != release.version && over == null && work == null && screens.isEmpty()) -> {
+                        message = null
+                        prefs.updateTold = release.version
+                        val notes = release.notes.take(700).let { if (it.isEmpty()) "" else "\n\n$it" }
+                        over = Over.Ask("Allulator ${release.version}", "A new version is there. You have ${about.version}. Your games, saves and settings stay. The download has ${release.size shr 20} MB.$notes", "Update", false) { update(release) }
+                    }
+                    asked && result.isFailure -> { message = null; failed("Update", "GitHub could not be asked. Check the connection and try again.") }
+                    asked && release == null -> message = "You have the newest version."
+                }
+            }
+        }
+    }
+
+    private fun update(release: Release) {
+        over = null
+        run("Allulator ${release.version}", null, { updates.fetch(release, it) }) { file -> if (file != null) act { Updates.install(it, file) } }
     }
 
     // ---- helpers ----
 
     /** Back: closes what is on top. @return false when only Home is left */
     fun back(): Boolean {
-        if (over != null) { over = null; return true }
-        return screens.removeLastOrNull() != null
+        if (over != null) over = null else if (screens.removeLastOrNull() == null) return false
+        sounds.play(Cue.BACK)
+        return true
     }
 
     private fun <T> run(title: String, engine: GameEngine?, job: (Work) -> T, then: (T) -> Unit) {
@@ -414,7 +584,7 @@ class Model(
             engine?.let(busy::remove)
             work = null
             // cancelled: what it had done by then may still have changed the library
-            result.onSuccess { if (!w.stopping || it is AddResult) then(it) else refresh() }.onFailure { over = Over.Note(title, words(it)) }
+            result.onSuccess { if (!w.stopping || it is AddResult) then(it) else refresh() }.onFailure { failed(title, words(it)) }
         }
     }
 
@@ -434,9 +604,11 @@ class Model(
 
     private class Busy : Exception(BUSY)
 
-    private companion object {
-        const val TAG = "Allulator"
-        const val BUSY = "busy"
+    companion object {
+        /** In the intent that opens Allulator: the uid of the game to start. */
+        const val EXTRA_GAME = "com.allulator.game"
+        private const val TAG = "Allulator"
+        private const val BUSY = "busy"
     }
 }
 

@@ -22,6 +22,13 @@ object Rumble {
     private var phoneAmplitude = false
     @Volatile private var pad: Pad? = null
 
+    /** Allulator: percent of what the game asks for, chosen once for every game (com.allulator.core.Pads); 0 also stops what runs. */
+    @Volatile var strength = 100
+        set(v) {
+            field = v
+            if (v == 0) play(0, 0, 0)
+        }
+
     private var attached = false
     private var usedDeviceId = -1
     private var lastReport = ""
@@ -81,7 +88,9 @@ object Rumble {
     }
 
     /** Called by the runtime's haptics mixer thread. Replaces what runs; both 0 = stop. */
-    fun play(left: Int, right: Int, durationMs: Int) {
+    fun play(left: Int, right: Int, durationMs: Int) = drive(left * strength / 100, right * strength / 100, durationMs)  // Allulator: strength
+
+    private fun drive(left: Int, right: Int, durationMs: Int) {
         try {
             val p = pad
             if (p == null) {

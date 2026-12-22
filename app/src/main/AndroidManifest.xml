@@ -13,8 +13,8 @@
     <uses-feature android:name="oculus.software.handtracking" tools:node="remove" />
     <uses-feature android:name="oculus.software.overlay_keyboard" tools:node="remove" />
 
-    <!-- No engine installs APKs any more (P13b): their updaters are off and gone -->
-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" tools:node="remove" />
+    <!-- Allulator's own update (P49). The engines' updaters are off and gone (P13b) -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Winlator lists it and nothing in the engine uses it: only adb can grant it -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:node="remove" />
@@ -60,6 +60,15 @@
             </intent-filter>
         </activity>
 
+        <!-- P49: hands the downloaded update to Android's installer -->
+        <provider
+            android:name="com.allulator.shell.update.UpdateFiles"
+            android:authorities="${applicationId}.update"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/update_files" />
+        </provider>
+
         <!-- One app (P40): the engines are services behind Allulator's screens. Their own home, library, first-start and updater
              screens go. Their code stays in the libraries, unreachable. tools/check_apk.py checks the built APK. -->
         <activity android:name="com.winlator.cmod.MainActivity" tools:node="remove" tools:ignore="Instantiatable" />
@@ -79,7 +88,7 @@
         <receiver android:name="com.K1rAQu.Machlator.AppUpdateReceiver" tools:node="remove" tools:ignore="Instantiatable" />
 
         <!-- Nothing starts a game from outside: it would go around the agreement. nx opened game files and frontends' requests,
-             Winlator took home-screen shortcuts. -->
+             Winlator took home-screen shortcuts. Allulator's own shortcuts open its window, which asks for the agreement first. -->
         <activity android:name="dev.nxnative.android.FrontendLaunch" tools:node="remove" tools:ignore="Instantiatable" />
         <activity-alias android:name="${applicationId}.Launch" tools:node="remove" tools:ignore="Instantiatable" />
         <activity-alias android:name="${applicationId}.Open" tools:node="remove" tools:ignore="Instantiatable" />

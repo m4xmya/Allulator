@@ -15,6 +15,7 @@ public final class WinlatorApplication extends Application {
 
     /** Winlator's start-up, for the app's Application (Allulator's AllulatorApp) in each process that runs Winlator code */
     public static void init(Application app) {
+        com.winlator.cmod.core.GameProcess.use(app.getFilesDir());
         UiStrings.install(app);
         com.winlator.cmod.inputcontrols.ExternalController.initializeBlockedDevices(app);
         locales = app.getResources().getConfiguration().getLocales();

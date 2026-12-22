@@ -4,6 +4,7 @@ import android.content.Context
 import com.allulator.core.AddResult
 import com.allulator.core.EngineId
 import com.allulator.core.Found
+import com.allulator.core.GameEnd
 import com.allulator.core.GameEngine
 import com.allulator.core.GameRef
 import com.allulator.core.GameStatus
@@ -57,6 +58,13 @@ class FakeEngine(override val id: EngineId, private val ending: String, vararg t
         return null
     }
     override fun removableFiles(ctx: Context, game: GameRef) = "Phone storage/Games/${game.title}"
+    override fun rename(ctx: Context, game: GameRef, name: String): String? {
+        if (name == "bad") return "That name does not work."
+        games.replaceAll { if (it.uid == game.uid) it.copy(title = name.ifEmpty { it.key }) else it }
+        return null
+    }
+    var end: GameEnd? = null
+    override fun ended(ctx: Context) = end.also { end = null }
     override fun play(ctx: Context, game: GameRef) = launch(game)
     override fun gameSettings(ctx: Context, game: GameRef) = listOf(
         SettingsSection(Topic.PICTURE, "Resolution", listOf(

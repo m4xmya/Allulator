@@ -27,9 +27,19 @@ internal object NxGameSettings {
         val rec = Rec(ctx, g.titleId)
         return listOfNotNull(
             resolution(ctx, g, prof, rec), sharpening(ctx, g.titleId, prof, rec), screen(ctx, g.titleId, prof),
-            recommended(ctx, g, rec), frameRate(ctx, g.titleId, rec), detail(ctx, g, prof, rec), gpu(ctx, g.titleId, rec),
-            touch(ctx, g.titleId), controller(ctx, g),
+            recommended(ctx, g, rec), frameRate(ctx, g.titleId, rec), detail(ctx, g, prof, rec), gpu(ctx, g.titleId, rec), NxReadyShaders.section(ctx, key, g),
+            controller(ctx, g), touch(ctx, g.titleId),
         ) + NxSaves.sections(ctx, key) + NxGameFiles.sections(ctx, key) + listOfNotNull(game(ctx, g, prof), extras(ctx, g, prof)) + advanced(ctx, g, prof)
+    }
+
+    /** The rows that the menu in the running game has too (NxMenu), by their keys. The menu leaves out what a running game cannot show */
+    fun inGame(ctx: Context, g: Game): Map<String, Setting> {
+        val id = g.titleId
+        val prof = Profile.of(id) ?: return emptyMap()
+        val rec = Rec(ctx, id)
+        return listOfNotNull(
+            resolution(ctx, g, prof, rec), sharpening(ctx, id, prof, rec), screen(ctx, id, prof), frameRate(ctx, id, rec), detail(ctx, g, prof, rec), touch(ctx, id), controller(ctx, g), game(ctx, g, prof),
+        ).flatMap { it.items }.associateBy { it.key }
     }
 
     /** This phone's recommended values: a row whose value was changed says what the recommended one is */
@@ -169,7 +179,7 @@ internal object NxGameSettings {
         } else {
             val names = Tx.arr(R.array.arr_upscaler_modes)
             rows += NxRows.numbered(
-                "nx.upscaler", "Upscaling", rec.note(Recommend.UPSCALER, "How the game's picture is made as large as the screen"),
+                "nx.upscaler", NxAppSettings.ENLARGE, rec.note(Recommend.UPSCALER, "How the game's picture is made as large as the screen"),
                 rec.first(Recommend.UPSCALER, NxRows.shared(NxRows.short(names[GameUpscaler.mode(ctx)]))), names, if (GameUpscaler.ownMode(ctx, id)) GameUpscaler.mode(ctx, id) else null,
             ) { GameUpscaler.mode(ctx, id, it) }
             if (GameUpscaler.mode(ctx, id) == GameUpscaler.MODE_FSR) rows += sharp("Sharpness")
@@ -192,7 +202,7 @@ internal object NxGameSettings {
                 if (it != AspectFrameView.MODE_BLACK) Prefs.stretch(ctx, id, false)   // a stretched picture leaves no bars
             }
         }
-        rows += Setting.Range("nx.size", "Picture size", "Smaller leaves room for the on-screen controls", PictureFit.SIZE_MIN, PictureFit.SIZE_MAX, PictureFit.SIZE_STEP, Prefs.pictureSize(ctx, id), "%") { Prefs.pictureSize(ctx, id, it) }
+        rows += Setting.Range("nx.size", "Picture size", "Smaller leaves room for the buttons on the screen", PictureFit.SIZE_MIN, PictureFit.SIZE_MAX, PictureFit.SIZE_STEP, Prefs.pictureSize(ctx, id), "%") { Prefs.pictureSize(ctx, id, it) }
         val aspects = GameSettings.aspects(prof)
         if (aspects.isNotEmpty() && !EldenResolution.supports(id)) rows += Setting.Choice(
             "nx.aspect", "Shape of the picture", "", listOf(Option("", "16:9", "As the game was made")) + aspects.map {
@@ -227,14 +237,14 @@ internal object NxGameSettings {
             val profile = Prefs.profileLimit(id)
             val otherwise = if (profile > 0) "$DEFAULT (${fps(Prefs.paceOf(profile))})" else "$DEFAULT (${fps(Prefs.paceOf(Prefs.fpsCap(ctx)))})"
             rows += Setting.Choice(
-                "nx.cap", "Highest frame rate", rec.note(Recommend.FPS_CAP, if (Prefs.presentOnly(id)) "Still being tested: the game may run too slowly or too fast" else "Lower keeps the phone cooler"),
+                "nx.cap", NxAppSettings.CAP, rec.note(Recommend.FPS_CAP, if (Prefs.presentOnly(id)) "Still being tested: the game may run too slowly or too fast" else "Lower keeps the phone cooler"),
                 listOf(Option("", rec.first(Recommend.FPS_CAP, otherwise))) + Prefs.PACE_CAPS.map { Option(it.toString(), fps(it)) }, if (own) Prefs.paceCap(ctx, id).toString() else "",
             ) { Prefs.fpsCap(ctx, id, it.toIntOrNull()) }
         } else if (Prefs.ownRate(ctx, id)) {
-            rows += Setting.Info("nx.cap", "Highest frame rate", "This game picks its own frame rate.")
+            rows += Setting.Info("nx.cap", NxAppSettings.CAP, "This game picks its own frame rate.")
         } else {
             rows += Setting.Choice(
-                "nx.cap", "Highest frame rate", rec.note(Recommend.FPS_CAP, "Lower keeps the phone cooler"),
+                "nx.cap", NxAppSettings.CAP, rec.note(Recommend.FPS_CAP, "Lower keeps the phone cooler"),
                 listOf(Option("", rec.first(Recommend.FPS_CAP, DEFAULT + Prefs.fpsCap(ctx).let { if (it < 0) "" else " (${cap(it)})" }))) + Prefs.FPS_CAPS.map { Option(it.toString(), cap(it)) },
                 if (own) Prefs.fpsCap(ctx, id).toString() else "",
             ) { Prefs.fpsCap(ctx, id, it.toIntOrNull()) }
@@ -325,7 +335,7 @@ internal object NxGameSettings {
         val modes = NxAppSettings.TOUCH
         val turn = Prefs.rotationAuto(ctx)
         return SettingsSection(Topic.CONTROLS, "Touch and motion", listOf(
-            NxRows.numbered("nx.touch", "On-screen controls", "", NxRows.shared(modes[TouchControls.mode(ctx)]), modes, if (TouchControls.ownMode(ctx, id)) TouchControls.mode(ctx, id) else null) { TouchControls.mode(ctx, id, it) },
+            NxRows.numbered("nx.touch", NxAppSettings.TOUCH_TITLE, "", NxRows.shared(modes[TouchControls.mode(ctx)]), modes, if (TouchControls.ownMode(ctx, id)) TouchControls.mode(ctx, id) else null) { TouchControls.mode(ctx, id, it) },
             NxRows.numbered(
                 "nx.motion", "Motion sensitivity", "How far the game turns when you turn the phone. 100% is the real turn", "$DEFAULT (${Prefs.MOTION_NAMES[Prefs.MOTION_DEFAULT]})", Prefs.MOTION_NAMES,
                 if (Prefs.ownMotionSens(ctx, id)) Prefs.motionSens(ctx, id) else null,
@@ -341,14 +351,13 @@ internal object NxGameSettings {
 
     private fun controller(ctx: Context, g: Game): SettingsSection {
         val id = g.titleId
-        val opens = NxAppSettings.PAD_OPEN
-        val xbox = NxAppSettings.XBOX
-        val map = if (Prefs.ownPadMap(ctx, id)) PadMap.summary(Prefs.padMap(ctx, id)) else NxRows.SHARED
-        return SettingsSection(Topic.CONTROLS, "Controller", listOf(
-            Setting.Action("nx.padmap", "Buttons", "Which button of the controller is which button in the game", map) { PadMapUi.forGame(it, g) {} },
-            NxRows.numbered("nx.xbox", "Xbox buttons", "For controllers with A and B, X and Y the other way round", NxRows.shared(xbox[Prefs.xboxButtons(ctx)]), xbox, if (Prefs.ownXboxButtons(ctx, id)) Prefs.xboxButtons(ctx, id) else null) { Prefs.xboxButtons(ctx, id, it) },
+        val map = Prefs.padMap(ctx, id)
+        val shared = Option("", NxRows.shared(PadButtons.name(Prefs.xboxButtons(ctx))))
+        return SettingsSection(Topic.CONTROLS, "Controller", listOfNotNull(
+            NxAppSettings.buttons("nx.xbox", "", map, shared, if (Prefs.ownXboxButtons(ctx, id)) Prefs.xboxButtons(ctx, id) else null) { Prefs.xboxButtons(ctx, id, it) },
+            Setting.Action("nx.padmap", "Your own button map", "Put any button of the game on any button of the controller", if (Prefs.ownPadMap(ctx, id)) PadMap.summary(map) else NxRows.SHARED) { PadMapUi.forGame(it, g) {} },
+            if (map.isEmpty()) null else NxAppSettings.clearMap("nx.padmap.clear") { PadButtons.clearMap(it, id) },
             NxRows.switch("nx.rumble", "Vibration", "", NxRows.shared(NxRows.onOff(Prefs.rumble(ctx))), if (Prefs.ownRumble(ctx, id)) Prefs.rumble(ctx, id) else null) { Prefs.rumbleOwn(ctx, id, it) },
-            NxRows.numbered("nx.panelpad", "Open the menu in a game", "With a controller", NxRows.shared(opens[Prefs.panelPad(ctx)]), opens, if (Prefs.ownPanelPad(ctx, id)) Prefs.panelPad(ctx, id) else null) { Prefs.panelPad(ctx, id, it) },
         ))
     }
 
@@ -523,7 +532,7 @@ internal object NxGameSettings {
 
     private fun switches(ctx: Context, id: String?): List<AdvancedTable.Row> = AdvancedTable.visible(AdvancedSettings.table(ctx), id, false, "").filter { it.editable() }
 
-    private fun switchRow(ctx: Context, r: AdvancedTable.Row, id: String?): Setting {
+    fun switchRow(ctx: Context, r: AdvancedTable.Row, id: String?): Setting {
         val own = AdvancedSettings.own(ctx, r.name, id)
         val all = if (id == null) null else AdvancedSettings.own(ctx, r.name, null)
         val auto = if (all != null) NxRows.shared(r.optionLabel(all)) else "Automatic"

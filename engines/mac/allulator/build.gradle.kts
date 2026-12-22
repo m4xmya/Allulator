@@ -5,6 +5,7 @@
 //  - Kotlin: android-app/src/main/kotlin, compiled against the Steam client's libraries (tools/steam_libs.py)
 //  - Zink: Mesa's OpenGL-over-Vulkan libraries from the release that tools/zink_libs.py names
 //  - assets/licenses: the licence texts build_apk.py puts in the APK
+//  - assets/pc: tools/machlator_host.py, which build_apk.py leaves out
 // The pinned versions, sizes and SHA-256 sums are read from tools/steam_libs.py and tools/zink_libs.py, so the
 // upstream files stay the one place they are written.
 
@@ -104,6 +105,7 @@ fun steamNotation(lib: SteamLib) =
 
 dependencies {
     implementation(project(":core"))   // MacBridge implements its GameEngine
+    implementation(project(":ui"))     // the menu over a running game (GameMenu), which MacMenu fills
     // Not transitive: the set is exactly what steam_libs.py lists, as build_apk.py compiles and dexes it.
     for (lib in steamForApk) {
         implementation(steamNotation(lib)) { isTransitive = false }
@@ -266,6 +268,18 @@ abstract class MachlatorZink : DefaultTask() {
     }
 }
 
+// The program a PC runs to lend its Mac games to the phone (MacPc.kt saves it to a folder): assets/pc, from tools/.
+abstract class MachlatorPcProgram : DefaultTask() {
+    @get:InputFile abstract val program: RegularFileProperty
+    @get:OutputDirectory abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun run() {
+        val from = program.get().asFile
+        from.copyTo(outputDir.get().asFile.resolve("pc/${from.name}"), overwrite = true)
+    }
+}
+
 // build_apk.py LICENSE_FILES, and the two Kotlin texts it takes from the compiler (allulator/licenses: Kotlin's
 // license/ folder at the version this build compiles with).
 val fixedLicences = listOf(
@@ -297,7 +311,13 @@ val machlatorZink = tasks.register<MachlatorZink>("machlatorZink") {
     assetsDir.set(layout.buildDirectory.dir("generated/machlator/zink/assets"))
 }
 
+val machlatorPcProgram = tasks.register<MachlatorPcProgram>("machlatorPcProgram") {
+    program.set(macDir.resolve("tools/machlator_host.py"))
+    outputDir.set(layout.buildDirectory.dir("generated/machlator/pc"))
+}
+
 extensions.getByType(LibraryAndroidComponentsExtension::class.java).onVariants { variant ->
+    variant.sources.assets?.addGeneratedSourceDirectory(machlatorPcProgram, MachlatorPcProgram::outputDir)
     variant.sources.assets?.addGeneratedSourceDirectory(machlatorLicenses, MachlatorLicenses::outputDir)
     variant.sources.assets?.addGeneratedSourceDirectory(machlatorZink, MachlatorZink::assetsDir)
     variant.sources.jniLibs?.addGeneratedSourceDirectory(machlatorZink, MachlatorZink::jniDir)

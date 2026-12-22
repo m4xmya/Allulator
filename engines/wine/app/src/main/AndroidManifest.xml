@@ -72,6 +72,7 @@
 
         <service
             android:name="com.winlator.cmod.services.NotificationService"
+            android:process=":win_game"
             android:foregroundServiceType="specialUse"
             android:exported="false" />
 
@@ -128,6 +129,7 @@
 
         <activity
             android:name="com.winlator.cmod.XServerDisplayActivity"
+            android:process=":win_game"
             android:theme="@style/AppThemeFullscreen"
             android:launchMode="singleTask"
             android:supportsPictureInPicture="true"

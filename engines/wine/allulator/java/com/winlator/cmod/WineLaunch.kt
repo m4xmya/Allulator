@@ -12,6 +12,7 @@ import com.allulator.core.TaskResult
 import com.winlator.cmod.container.Container
 import com.winlator.cmod.contents.ContentsManager
 import com.winlator.cmod.core.ContainerSessionGate
+import com.winlator.cmod.core.GameProcess
 import com.winlator.cmod.core.ProtonPackageManager
 import com.winlator.cmod.core.WineInfo
 import com.winlator.cmod.core.WineRuntimeGuard
@@ -19,15 +20,35 @@ import java.io.File
 
 /** The checks before a start. The game's activity makes none of them: it closes without a word, or shows a black screen. */
 internal object WineLaunch {
+    private const val LAST_KEY = "last_key"
+    private const val LAST_TITLE = "last_title"
+    /** The files that a game was started without. */
+    private const val WITHOUT = "allulatorWithout"
+
     private class Session(val key: String, val title: String)
 
-    /** What was started last. The process ends with the game, so this never outlives it for long. */
+    /** What was started last. Kept in a file too: Android may end this process while a game runs in its own. */
     @Volatile private var last: Session? = null
 
-    private val running: Session? get() = last.takeIf { ContainerSessionGate.hasActiveSessions() }
+    private val running: Session? get() = last.takeIf { ContainerSessionGate.hasActiveSessions() && !GameProcess.isEnding() }
+
+    private fun started(ctx: Context, key: String, title: String) {
+        last = Session(key, title)
+        WineLibrary.prefs(ctx).edit().putString(LAST_KEY, key).putString(LAST_TITLE, title).apply()
+    }
+
+    /** At the app's start, before anything asks. */
+    fun restore(ctx: Context) {
+        val prefs = WineLibrary.prefs(ctx)
+        if (last == null) last = prefs.getString(LAST_KEY, null)?.let { Session(it, prefs.getString(LAST_TITLE, "").orEmpty()) }
+    }
+
+    fun lastTitle(ctx: Context): String? { restore(ctx); return last?.title?.ifEmpty { null } }
+
     fun isRunning(key: String): Boolean = running?.key == key
 
     fun play(ctx: Context, game: GameRef): Launch {
+        if (!GameProcess.awaitEnd(5000)) return Launch.Blocked("The last Windows game is still closing: its saves are being copied. Try again in a moment.")
         if (ContainerSessionGate.hasActiveSessions()) {
             val now = running
             if (now?.key == game.key) return Launch.Start(bringBack)
@@ -49,16 +70,29 @@ internal object WineLaunch {
         // a memory card gets a drive letter when the game is added, but the person may have removed it since
         if (WineFiles.within(program, WineFiles.driveC(container)).not()) WineLibrary.mapDrive(container, WineFiles.unix(program))?.let { return Launch.Blocked(it) }
         if (ContainerSessionGate.anyBusy()) return Launch.Blocked("The Windows files are being changed right now. Wait until that is done and try again.")
+        if (WineCool.settle(ctx, shortcut)) shortcut.saveData()
+        if (WineSteam.isOn(shortcut)) try {
+            WineSteam.beforeStart(ctx, shortcut)
+        } catch (e: Exception) {
+            return Launch.Blocked("\"Start without Steam\" is on for this game, but its files could not be put in place. Check the connection and the free space, or turn it off in the game's settings.")
+        }
 
         val id = container.id
         val path = shortcut.file.path
         val name = shortcut.name   // playtime is kept under it
-        return Launch.Start { activity ->
-            last = Session(game.key, game.title)
+        val start = ActivityAction { activity ->
+            started(activity, game.key, game.title)
             activity.startActivity(
                 Intent(activity, XServerDisplayActivity::class.java)
                     .putExtra("container_id", id).putExtra("shortcut_path", path).putExtra("shortcut_name", name),
             )
+        }
+        val missing = WineNeeds.missing(ctx, container, program)
+        val seen = shortcut.getExtra(WITHOUT)   // the person knows, and the game works all the same
+        if (missing.isEmpty() || missing.joinToString() == seen) return Launch.Start(start)
+        return Launch.Ask(WineNeeds.words(missing), "Start anyway") { activity ->
+            runCatching { WineLibrary.edit(activity, game.key) { putExtra(WITHOUT, missing.joinToString()) } }
+            start.run(activity)
         }
     }
 
@@ -69,7 +103,7 @@ internal object WineLaunch {
         return ActivityAction { activity ->
             if (ContainerSessionGate.hasActiveSessions()) return@ActivityAction bringBack.run(activity)
             check(!ContainerSessionGate.anyBusy()) { "The Windows files are being changed right now. Wait until that is done and try again." }
-            last = Session("desktop:$id", title)
+            started(activity, "desktop:$id", title)
             activity.startActivity(Intent(activity, XServerDisplayActivity::class.java).putExtra("container_id", id))
         }
     }

@@ -6,6 +6,7 @@ import android.os.Environment
 import com.allulator.core.AddResult
 import com.allulator.core.EngineId
 import com.allulator.core.Found
+import com.allulator.core.GameEnd
 import com.allulator.core.GameEngine
 import com.allulator.core.GameRef
 import com.allulator.core.GameStatus
@@ -13,16 +14,25 @@ import com.allulator.core.GpuDrivers
 import com.allulator.core.Launch
 import com.allulator.core.LosslessFile
 import com.allulator.core.Progress
+import com.allulator.core.Setting
 import com.allulator.core.SettingsSection
+import com.allulator.core.Topic
 import java.io.File
+import java.util.concurrent.TimeUnit
 
-/** Mac games as Allulator sees them. The parts: [MacFinder], [MacInstall], [MacLaunch], [MacGameSettings], [MacAppSettings], [MacDrivers]. */
+/**
+ * Mac games as Allulator sees them. The parts: [MacFinder], [MacInstall], [MacLaunch], [MacEnd], [MacPc], [MacGameSettings], [MacAppSettings],
+ * [MacDrivers].
+ */
 object MacBridge : GameEngine {
     override val id = EngineId.MACOS
     override val drivers: GpuDrivers get() = MacDrivers
     override val lossless: LosslessFile get() = MacLossless
 
     private val lock = Any()
+    private const val GONE = "This game is not in the library any more. Add it again."
+    /** How long removing a game waits for its installation to stop; what was unpacked is deleted in that time. */
+    private const val STOP_S = 60L
 
     /**
      * [work] with the game [id] selected. [GameLibrary.current] is one for the process, and [LiveSettings], [ControlStore] and
@@ -46,15 +56,23 @@ object MacBridge : GameEngine {
     }
 
     override fun games(ctx: Context): List<GameRef> {
+        val installing = MacInstall.job  // before the list is read: a game that is done in between shows once more as installing, never not at all
         val all = GameLibrary.refresh(ctx)
         val parts = GameLibrary.hiddenParts(ctx, all)
-        return all.filter { it.id !in parts }.map { ref(ctx, it) }
+        return all.filter { it.id !in parts && it.appDir != installing?.plan?.dest?.absolutePath }.map { ref(ctx, it) } +
+            listOfNotNull(installing?.let { MacInstall.ref(it) })
     }
+
+    private fun entry(ctx: Context, game: GameRef): GameEntry? = GameLibrary.find(ctx, MacInstall.keyOf(game.key))
+
+    /** Where the game's files are, for the person. */
+    internal fun place(ctx: Context, e: GameEntry): String =
+        if (e.isNet) listOf(NetHosts.find(ctx, e.netHost)?.name ?: "A PC", e.netRoot, e.netBase).filter { it.isNotEmpty() }.joinToString("/") else e.dataRoot
 
     internal fun ref(ctx: Context, e: GameEntry): GameRef {
         // Without the permission no file can be seen, and that says nothing about the game: its start asks for it.
         val wrong = if (Environment.isExternalStorageManager()) MacLaunch.problem(ctx, e) else MacLaunch.problemText(e)
-        return GameRef(EngineId.MACOS, e.id, e.name, e.dataRoot, MacPrefs.lastPlayed(ctx, e.id),
+        return GameRef(EngineId.MACOS, e.id, MacPrefs.name(ctx, e), place(ctx, e), MacPrefs.lastPlayed(ctx, e.id),
             if (wrong == null) GameStatus.READY else GameStatus.MISSING, GameLibrary.iconFile(ctx, e.id).takeIf { it.isFile }, wrong ?: "")
     }
 
@@ -72,7 +90,7 @@ object MacBridge : GameEngine {
         AddResult.failed("The game could not be added. Check that its files can be read and try again.")
     }
 
-    override fun removableFiles(ctx: Context, game: GameRef): String? = GameLibrary.find(ctx, game.key)?.let { target(ctx, it) }?.path
+    override fun removableFiles(ctx: Context, game: GameRef): String? = entry(ctx, game)?.let { target(ctx, it) }?.path
 
     /** The game and its further programs, whose tiles are hidden ([GameLibrary.partsOf]): they come and go together. */
     private fun family(ctx: Context, e: GameEntry): Set<String> = GameLibrary.partsOf(GameLibrary.load(ctx)).filterValues { it == e.id }.keys + e.id
@@ -84,7 +102,12 @@ object MacBridge : GameEngine {
     }
 
     override fun remove(ctx: Context, game: GameRef, deleteFiles: Boolean): String? {
-        val e = GameLibrary.find(ctx, game.key) ?: return null
+        MacInstall.at(game.key)?.let { job ->  // taking it away is the way to cancel it
+            MacInstall.stop(job)
+            job.done.await(STOP_S, TimeUnit.SECONDS)
+            return null
+        }
+        val e = entry(ctx, game) ?: return null
         val family = family(ctx, e)
         if (GameRemoval.gameRunning(ctx) && MacPrefs.started(ctx) in family) return "This game is running. Quit it first, then remove it."
         val dir = if (deleteFiles) target(ctx, e) ?: return "Its files can't be deleted from here. Remove it from the library only." else null
@@ -100,11 +123,34 @@ object MacBridge : GameEngine {
         return if (left == 0) null else "The game was removed, but $left of its files could not be deleted. They are in ${dir?.path}."
     }
 
-    override fun play(ctx: Context, game: GameRef): Launch =
-        withGame(ctx, game.key) { MacLaunch.play(ctx, it) } ?: Launch.Blocked("This game is not in the library any more. Add it again.")
+    override fun rename(ctx: Context, game: GameRef, name: String): String? {
+        if (MacInstall.at(game.key) != null) return "${game.title} is still being installed. Rename it when that is done."
+        val e = entry(ctx, game) ?: return GONE
+        val typed = name.replace(Regex("\\s+"), " ").trim().take(80).trim()
+        MacPrefs.setName(ctx, e.id, typed.takeIf { it.isNotEmpty() && it != e.name })
+        return null
+    }
 
-    override fun gameSettings(ctx: Context, game: GameRef): List<SettingsSection> =
-        withGame(ctx, game.key) { MacGameSettings(ctx.applicationContext, it).sections() } ?: emptyList()
+    override fun play(ctx: Context, game: GameRef): Launch {
+        MacInstall.at(game.key)?.let { return Launch.Blocked("${it.title} is still being installed. You can play it when that is done.") }
+        return withGame(ctx, MacInstall.keyOf(game.key)) { MacLaunch.play(ctx, it) } ?: Launch.Blocked(GONE)
+    }
+
+    override fun ended(ctx: Context): GameEnd? {
+        MacPrefs.takeInstallFailure(ctx)?.let { (title, text) ->
+            InstallService.unsay(ctx)
+            return GameEnd("$title could not be installed", text)
+        }
+        return MacEnd.look(ctx)
+    }
+
+    override fun gameSettings(ctx: Context, game: GameRef): List<SettingsSection> {
+        MacInstall.at(game.key)?.let {
+            return listOf(SettingsSection(Topic.STORAGE, "Installing",
+                listOf(Setting.Info("installing", "${it.title} is still being installed", "Its settings are here when that is done."))))
+        }
+        return withGame(ctx, MacInstall.keyOf(game.key)) { MacGameSettings(ctx.applicationContext, it).sections() } ?: emptyList()
+    }
 
     override fun settings(ctx: Context): List<SettingsSection> = MacAppSettings.sections(ctx)
 }

@@ -922,6 +922,18 @@ final class TouchControls extends View {
     private void settings() { if (openSettings != null) openSettings.run(); }
 
     /** The on-screen controls' rows of the in-game panel: Auto / On / Off, opacity, size, the haptic tick, the log over the game, Reset and the layout editor; each applies at once (kept for every game) */
+    // Allulator: what controlRows changes, for the shared menu (NxMenu): each is kept and shown at once
+    boolean mobile() { return mobile; }
+    void setMobile(boolean on) { mobile = on; mobile(getContext(), on); readStyle(); relayout(); invalidate(); }
+    int lookSpeed() { return sensitivity; }
+    void setLookSpeed(int percent) { sensitivity = percent; prefs().edit().putInt("look_speed", percent).apply(); configureLook(); }
+    int opacityPercent() { return Math.round(opacity * 100); }
+    int sizePercent() { return Math.round(scale * 100); }
+    void setStyle(int opacityPercent, int sizePercent) { opacity = opacityPercent / 100f; scale = sizePercent / 100f; save(); relayout(); invalidate(); }
+    boolean haptics() { return haptics; }
+    void setHaptics(boolean on) { haptics = on; save(); }
+    void resetStyle() { setStyle(mobile ? 90 : 60, 100); setHaptics(true); setToggleButton(false); if (mobile) setLookSpeed(100); }
+
     void controlRows(Context ctx, LinearLayout box) {
         RadioGroup mg = new RadioGroup(ctx);
         mg.setOrientation(RadioGroup.HORIZONTAL);

@@ -165,7 +165,7 @@ final class SidePanel extends FrameLayout {
     void editHud(HudLayout hud) {
         if (editingHud != null) return;
         editingHud = hud;
-        hudEditor = hud.editor(this);
+        hudEditor = hud.editor(this::finishHud);   // Allulator: HudLayout.editor
         drawer.setVisibility(INVISIBLE);
         scrim.setVisibility(INVISIBLE);
         addView(hudEditor,new LayoutParams(-1,-1));

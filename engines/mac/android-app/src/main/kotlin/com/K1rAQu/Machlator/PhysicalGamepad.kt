@@ -37,7 +37,7 @@ class PhysicalGamepad(
         private const val BTN_MENU = 12
         private const val BTN_OPTIONS = 13
         private const val HAT_MASK = (1 shl BTN_UP) or (1 shl BTN_DOWN) or (1 shl BTN_LEFT) or (1 shl BTN_RIGHT)
-        private const val DEAD_ZONE = 0.12f
+        const val DEAD_ZONE = 0.12f
 
         private fun hasPadSources(d: InputDevice): Boolean {
             val s = d.sources
@@ -120,6 +120,9 @@ class PhysicalGamepad(
     private var sentMask = -1
     private var sentAxes = FloatArray(6)
 
+    /** Allulator: chosen once for every game (com.allulator.core.Pads). */
+    var deadZone = DEAD_ZONE
+
     /** True when the event came from a controller and was consumed. */
     fun onKey(event: KeyEvent): Boolean {
         if (!isController(event.device)) return false
@@ -158,8 +161,8 @@ class PhysicalGamepad(
     /** Radial dead zone, rescaled so the stick still reaches 1.0 at its edge. */
     private fun stick(x: Float, y: Float): Pair<Float, Float> {
         val len = hypot(x, y)
-        if (len < DEAD_ZONE) return 0f to 0f
-        val k = ((len - DEAD_ZONE) / (1f - DEAD_ZONE)).coerceAtMost(1f) / len
+        if (len <= deadZone) return 0f to 0f  // Allulator: "<=", for a dead zone of 0
+        val k = ((len - deadZone) / (1f - deadZone)).coerceAtMost(1f) / len
         return (x * k).coerceIn(-1f, 1f) to (y * k).coerceIn(-1f, 1f)
     }
 

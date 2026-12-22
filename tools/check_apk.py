@@ -3,7 +3,7 @@
 
   tools/check_apk.py <apk> <aapt2>
 
-- one launcher icon, Allulator's
+- one launcher icon, Allulator's, in one of its six colours
 - none of the engines' own home, library, store or VR screens
 - nothing another app can open except what is listed here with its reason: the agreement must not have a way around it
 - no Steam client files of Valve's, and the licence texts are there
@@ -14,6 +14,8 @@ import sys
 import zipfile
 
 HOME = "com.allulator.app.MainActivity"
+# The home-screen icon in each colour: aliases of HOME, one of them on (LauncherIcon). None goes around the agreement: each one opens HOME.
+ICONS = [f"com.allulator.app.Icon{c}" for c in ("Bone", "Orange", "Lime", "Sunset", "Ice", "Red")]
 
 # The engines' own front screens and what only they use. Their code stays in the libraries.
 GONE = [
@@ -29,6 +31,7 @@ GONE = [
 # Components other apps may reach, each with the permission that guards it, or None.
 EXPORTED = {
     HOME: None,
+    **{icon: None for icon in ICONS},
     # the system's Files app shows these folders; only the system holds this permission
     "com.winlator.cmod.core.WinlatorFilesProvider": "android.permission.MANAGE_DOCUMENTS",
     "com.K1rAQu.Machlator.SavesDocumentsProvider": "android.permission.MANAGE_DOCUMENTS",
@@ -72,20 +75,37 @@ def components(nodes):
     return out
 
 
+def true(value):
+    return value in ("true", "0xffffffff")
+
+
+def check_icons(launchers):
+    """[launchers]: (tag, attributes) of everything the phone's home screen can show"""
+    wrong = []
+    names = [a.get("name") for _, a in launchers]
+    if sorted(names) != sorted(ICONS):
+        wrong.append(f"launcher icons: {names}, wanted {ICONS}")
+    for tag, a in launchers:
+        if tag != "activity-alias" or a.get("targetActivity") != HOME:
+            wrong.append(f"launcher icon {a.get('name')} does not open {HOME}")
+    on = [a.get("name") for _, a in launchers if true(a.get("enabled", "true"))]
+    if on != ICONS[:1]:
+        wrong.append(f"icons that are on after the installation: {on}, wanted {ICONS[:1]}")
+    return wrong
+
+
 def check(apk, aapt2):
     wrong = []
     parts = components(tree(apk, aapt2))
     if not parts:
         return ["no components were read from the manifest"]
-    icons = [a.get("name") for _, a, _, launcher in parts if launcher]
-    if icons != [HOME]:
-        wrong.append(f"launcher icons: {icons}, wanted only {HOME}")
+    wrong += check_icons([(tag, a) for tag, a, _, launcher in parts if launcher])
     for tag, a, filtered, _ in parts:
         name = a.get("name", "")
         if any(re.fullmatch(p, name) for p in GONE):
             wrong.append(f"{tag} {name} is still in the app")
         # targetSdk 28: a component with an intent filter and no android:exported is exported
-        exported = a["exported"] in ("true", "0xffffffff") if "exported" in a else filtered
+        exported = true(a["exported"]) if "exported" in a else filtered
         if exported:
             if name not in EXPORTED:
                 wrong.append(f"{tag} {name} can be opened by other apps")

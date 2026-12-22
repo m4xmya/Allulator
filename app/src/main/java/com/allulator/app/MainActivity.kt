@@ -83,6 +83,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         player.leave()
+        if (!isChangingConfigurations) LauncherIcon.follow(this)
         if (Rest.due) rest.postDelayed({ Rest.now(applicationContext, busy = model.work != null || model.anyBusy) }, 3000)
     }
 

@@ -93,6 +93,26 @@ class AuditTest(unittest.TestCase):
         self.assertTrue((audit.ROOT / "app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml").is_file())
         self.assertFalse((audit.ROOT / "app/src/main/res/mipmap-anydpi").exists())
 
+    def test_the_icons_of_the_home_screen(self):
+        # one alias for each colour, all of them Allulator's window, one of them on: in the manifest, and what check_apk.py says of an APK
+        import xml.etree.ElementTree as ET
+        import check_apk
+        android = "{http://schemas.android.com/apk/res/android}"
+        app = ET.parse(audit.ROOT / "app/src/main/AndroidManifest.xml").getroot().find("application")
+        icons = [(c.tag, {k.removeprefix(android): v for k, v in c.attrib.items()}) for c in app
+                 if any(x.get(android + "name") == "android.intent.category.LAUNCHER" for x in c.iter("category"))]
+        self.assertEqual([], check_apk.check_icons(icons))
+        self.assertEqual(3, len(check_apk.check_icons([("activity", {"name": "com.winlator.cmod.MainActivity"})])))
+        two = [(t, dict(a, enabled="true")) for t, a in icons]
+        self.assertEqual(1, len(check_apk.check_icons(two)))
+        # each colour of the app has its picture
+        accents = (audit.ROOT / "ui/src/main/java/com/allulator/ui/Accent.kt").read_text(encoding="utf-8")
+        for _, a in icons:
+            colour = a["name"].removeprefix("com.allulator.app.Icon")
+            self.assertIn(f"    {colour.upper()}(", accents)
+            self.assertEqual(f"@mipmap/allulator_{colour.lower()}", a["icon"])
+            self.assertTrue((audit.ROOT / f"app/src/main/res/mipmap-anydpi-v26/allulator_{colour.lower()}.xml").is_file())
+
     def test_no_engine_translates_what_the_app_names(self):
         # a resource with a language qualifier beats the app's plain one on phones in that language: Winlator's values-en/app_name
         # named the installed app "Winlator" in every English and Portuguese

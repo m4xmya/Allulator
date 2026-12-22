@@ -86,6 +86,15 @@
             android:theme="@style/Theme.Machlator.Game"
             android:configChanges="orientation|screenSize|screenLayout|keyboard|keyboardHidden|navigation|touchscreen|smallestScreenSize|uiMode|density|fontScale|locale|layoutDirection|colorMode" />
 
+        <!-- Allulator: starts the program a game asked for as it quit (Relaunch), once that game's process is gone. -->
+        <activity
+            android:name=".RelaunchActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:configChanges="orientation|screenSize|screenLayout|keyboard|keyboardHidden|navigation|smallestScreenSize|uiMode|density|fontScale|locale|layoutDirection|colorMode" />
+
         <service
             android:name=".GameKeepAliveService"
             android:exported="false"

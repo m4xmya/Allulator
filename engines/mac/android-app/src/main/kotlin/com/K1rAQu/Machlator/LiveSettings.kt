@@ -1,6 +1,7 @@
 package com.K1rAQu.Machlator
 
 import android.content.Context
+import com.allulator.core.SharedDefaults
 import java.io.File
 import java.util.Properties
 
@@ -13,6 +14,15 @@ import java.util.Properties
  * replace atomically (write + rename) when they change it.
  */
 class LiveSettings {
+    /**
+     * Allulator: which of [K_HUD_MODE], [K_SCREEN_RATE] and [K_SIDE_BARS] this game has a value of its own for. The others follow
+     * [SharedDefaults] and are not written, or a change there would never reach a game that was once saved.
+     */
+    private val own = HashSet<String>()
+    fun followsAllulator(key: String): Boolean = key !in own
+    /** Back to Allulator's own setting; the value here is the shared one after the next [load]. */
+    fun followAllulator(key: String) { own.remove(key) }
+
     /** What runs the game's own MetalFX upscaler (its "MetalFX" resolution scaling): an id of [MtlfxUpscaler]. */
     var mtlfxUpscaler = MtlfxUpscaler.FSR3
     /** Not saved: whether this screen / run is in debug mode (the game's Debug tab switch): Debug-only choices apply. */
@@ -110,6 +120,7 @@ class LiveSettings {
     var gyroInvertY = false
     /** HUD rows over the game: HUD_OFF .. HUD_FULL_LOG. The FPS line by default since 0.1.246 (was FULL + LOG). */
     var hudMode = HUD_FPS
+        set(v) { field = v; own += K_HUD_MODE }
     /** Where the HUD card stands (GameHud.POS_*), its opacity and its text size, percent. */
     var hudPos = 0
     var hudOpacity = 90
@@ -170,6 +181,9 @@ class LiveSettings {
      * never went past 60 fps, and a frame that missed its moment waited 16.7 ms for the next one instead of 8.3.
      */
     var screenRate = SCREEN_RATE_PANEL
+        set(v) { field = v; own += K_SCREEN_RATE }
+    /** Whether the screen is asked for its fastest mode: not when that is off in Allulator's settings and nothing here needs it. */
+    val asksFastScreen: Boolean get() = screenRate == SCREEN_RATE_PANEL || K_SCREEN_RATE in own || frameGen != 0
     /** Thermal guard: 30 fps while the phone is about to overheat (gfx::metal::set_thermal_guard); on by default. */
     var thermalGuard = true
     /**
@@ -205,6 +219,7 @@ class LiveSettings {
     var fullScreenStretch = false
     /** What fills the bars beside a fitted picture (AspectFrameView): 0 black, 1 pattern, 2 right + guide, 3 right + stats. */
     var sideBarMode = SIDE_BARS_BLACK
+        set(v) { field = v; own += K_SIDE_BARS }
     /** The game renders at the screen's own aspect ratio instead of 16:9 (= aspectMode ASPECT_SCREEN). */
     var widescreen: Boolean
         get() = aspectMode == ASPECT_SCREEN
@@ -319,7 +334,7 @@ class LiveSettings {
         p.setProperty(K_GYRO_SENS, gyroSens.toString())
         p.setProperty(K_GYRO_INVERT_X, gyroInvertX.toString())
         p.setProperty(K_GYRO_INVERT_Y, gyroInvertY.toString())
-        p.setProperty(K_HUD_MODE, hudMode.toString())
+        if (K_HUD_MODE in own) p.setProperty(K_HUD_MODE, hudMode.toString())
         p.setProperty(K_HUD_POS, hudPos.toString())
         p.setProperty(K_HUD_OPACITY, hudOpacity.toString())
         p.setProperty(K_HUD_SCALE, hudScale.toString())
@@ -339,7 +354,7 @@ class LiveSettings {
         p.setProperty(K_GAME_FG_ENGINE, gameFgEngine.toString())
         p.setProperty(K_CPU_MASK, cpuMask.toString())
         p.setProperty(K_FPS_LIMIT, fpsLimit.toString())
-        p.setProperty(K_SCREEN_RATE, screenRate.toString())
+        if (K_SCREEN_RATE in own) p.setProperty(K_SCREEN_RATE, screenRate.toString())
         p.setProperty(K_THERMAL_GUARD, thermalGuard.toString())
         p.setProperty(K_HDR_OUTPUT, hdrOutput.toString())
         p.setProperty(K_COMPILE_MODE, compileMode.toString())
@@ -347,7 +362,7 @@ class LiveSettings {
         p.setProperty(K_WIDESCREEN, widescreen.toString())
         p.setProperty(K_ASPECT, aspectMode.toString())
         p.setProperty(K_STRETCH, fullScreenStretch.toString())
-        p.setProperty(K_SIDE_BARS, sideBarMode.toString())
+        if (K_SIDE_BARS in own) p.setProperty(K_SIDE_BARS, sideBarMode.toString())
         p.setProperty(K_REC_SIZE, recordSize.toString())
         p.setProperty(K_REC_QUALITY, recordQuality.toString())
         p.setProperty(K_REC_HEVC, recordHevc.toString())
@@ -554,7 +569,7 @@ class LiveSettings {
         private const val K_GYRO_SENS = "gyro_sens"
         private const val K_GYRO_INVERT_X = "gyro_invert_x"
         private const val K_GYRO_INVERT_Y = "gyro_invert_y"
-        private const val K_HUD_MODE = "hud_mode"
+        const val K_HUD_MODE = "hud_mode"
         private const val K_HUD_POS = "hud_pos"
         private const val K_HUD_OPACITY = "hud_opacity"
         private const val K_HUD_SCALE = "hud_scale"
@@ -584,13 +599,13 @@ class LiveSettings {
         private const val K_GAME_FG_ENGINE = "game_fg_engine"
         private const val K_CPU_MASK = "cpu_mask"
         private const val K_FPS_LIMIT = "fps_limit"
-        private const val K_SCREEN_RATE = "screen_rate"
+        const val K_SCREEN_RATE = "screen_rate"
         const val SCREEN_RATE_PANEL = 0
         const val SCREEN_RATE_60 = 1
         val SCREEN_RATE_LABELS get() = listOf(tr("As the phone's", "Как у телефона", "Як у телефона"), tr("60 Hz", "60 Гц", "60 Гц"))
         private const val K_WIDESCREEN = "widescreen"
         private const val K_ASPECT = "aspect_mode"
-        private const val K_SIDE_BARS = "side_bars"
+        const val K_SIDE_BARS = "side_bars"
         private const val K_STRETCH = "full_screen_stretch"
         private const val K_REC_SIZE = "record_size"
         private const val K_REC_QUALITY = "record_quality"
@@ -745,7 +760,7 @@ class LiveSettings {
             // Without a saved mode: the old HUD log switch of builds up to 0.1.97 if the launcher still has it,
             // otherwise the FPS line.
             val hudFallback = when {
-                !old.contains(LogStorage.KEY_HUD_LOG) -> HUD_FPS
+                !old.contains(LogStorage.KEY_HUD_LOG) -> if (SharedDefaults.overlay(ctx)) HUD_FPS else HUD_OFF
                 old.getBoolean(LogStorage.KEY_HUD_LOG, true) -> HUD_FULL
                 else -> HUD_FULL
             }
@@ -779,7 +794,7 @@ class LiveSettings {
             s.cpuMask = (p.getProperty(K_CPU_MASK)?.trim()?.toLongOrNull() ?: 0L) and allCoresMask()
             if (s.cpuMask == allCoresMask()) s.cpuMask = 0L
             s.fpsLimit = int(K_FPS_LIMIT, 0).let { if (it == 0) 0 else it.coerceIn(FPS_LIMIT_MIN, FPS_LIMIT_MAX) }
-            s.screenRate = int(K_SCREEN_RATE, SCREEN_RATE_PANEL).coerceIn(SCREEN_RATE_PANEL, SCREEN_RATE_60)
+            s.screenRate = int(K_SCREEN_RATE, if (SharedDefaults.maxRefresh(ctx)) SCREEN_RATE_PANEL else SCREEN_RATE_60).coerceIn(SCREEN_RATE_PANEL, SCREEN_RATE_60)
             s.thermalGuard = bool(K_THERMAL_GUARD, true)
             s.hdrOutput = bool(K_HDR_OUTPUT, false)
             s.compileMode = int(K_COMPILE_MODE, COMPILE_BALANCED).coerceIn(COMPILE_FAST, COMPILE_QUIET)
@@ -791,7 +806,7 @@ class LiveSettings {
             // The ratio (0.2.45); a file from before it has only the widescreen switch, read just above.
             p.getProperty(K_ASPECT)?.trim()?.toIntOrNull()?.let { s.aspectMode = it.coerceIn(ASPECT_16_9, ASPECT_4_3) }
             s.fullScreenStretch = bool(K_STRETCH, s.fullScreenStretch)
-            s.sideBarMode = int(K_SIDE_BARS, SIDE_BARS_BLACK).coerceIn(SIDE_BARS_BLACK, SIDE_BARS_RIGHT_STATS)
+            s.sideBarMode = int(K_SIDE_BARS, SharedDefaults.sideBars(ctx)).coerceIn(SIDE_BARS_BLACK, SIDE_BARS_RIGHT_STATS)
             s.recordSize = p.getProperty(K_REC_SIZE)?.trim()?.toIntOrNull()?.takeIf { it in RECORD_SIZES } ?: 0
             s.recordQuality = (p.getProperty(K_REC_QUALITY)?.trim()?.toIntOrNull() ?: 1).coerceIn(0, 2)
             s.recordHevc = bool(K_REC_HEVC, s.recordHevc)
@@ -804,6 +819,7 @@ class LiveSettings {
             }
             s.population = (int(K_POPULATION, 100).coerceIn(0, 100) / 5) * 5
             s.overlay.read { key -> p.getProperty(key) }
+            s.own.retainAll { p.getProperty(it) != null }
             s.known = s.toProperties()
             return s
         }

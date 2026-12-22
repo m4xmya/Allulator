@@ -30,10 +30,10 @@ internal object FsrFgHint {
             "Генерації кадрів FSR 3.1 потрібен апскейлер MetalFX гри: увімкніть його в налаштуваннях графіки гри. Поки " +
             "кадри не додаються.")
         NO_FRAMES -> tr("FSR 3.1 frame generation gets the game's motion vectors but makes no frames: this is a " +
-            "Machlator fault, please send the log.",
-            "Генерация кадров FSR 3.1 получает векторы движения игры, но кадры не строит: это ошибка Machlator, " +
+            "fault of this app, please send the log.",
+            "Генерация кадров FSR 3.1 получает векторы движения игры, но кадры не строит: это ошибка приложения, " +
             "пришлите, пожалуйста, лог.",
-            "Генерація кадрів FSR 3.1 отримує вектори руху гри, але кадри не будує: це помилка Machlator, надішліть, будь " +
+            "Генерація кадрів FSR 3.1 отримує вектори руху гри, але кадри не будує: це помилка застосунку, надішліть, будь " +
             "ласка, лог.")
         else -> null
     }
@@ -282,9 +282,9 @@ internal object PicturePage {
         val main = h.selectRow(tr("Frame generation", "Генерация кадров", "Генерація кадрів"), "", labels, choices.indexOf(choice()).coerceAtLeast(0),
             enabled = { i -> OverlayModel.frameGenEnabled(choices[i], f) },
             onDisabled = {
-                h.toast(tr("LSFG needs a Lossless.dll chosen in the launcher (Components) before the game starts",
-                    "Для LSFG нужен Lossless.dll, выбранный в лаунчере («Компоненты») до запуска игры",
-                    "Для LSFG потрібен Lossless.dll, вибраний у лаунчері («Компоненти») до запуску гри"), long = true)
+                h.toast(tr("LSFG needs Lossless.dll: add it in Allulator's settings before the game starts",
+                    "Для LSFG нужен Lossless.dll: добавьте его в настройках Allulator до запуска игры",
+                    "Для LSFG потрібен Lossless.dll: додайте його в налаштуваннях Allulator до запуску гри"), long = true)
             }) { i ->
             when (choices[i]) {
                 FrameGenChoice.OFF -> live.frameGen = 0
@@ -372,9 +372,9 @@ internal object PicturePage {
             LiveSettings.gameFgIndex(live.gameFgEngine),
             enabled = { i -> LiveSettings.GAME_FG_CHOICES[i] != LiveSettings.GAME_FG_LSFG || h.facts.frameGenLaunched },
             onDisabled = {
-                h.toast(tr("LSFG needs a Lossless.dll chosen in the launcher before the game starts",
-                    "Для LSFG нужен Lossless.dll, выбранный в лаунчере до запуска игры",
-                    "Для LSFG потрібен Lossless.dll, вибраний у лаунчері до запуску гри"), long = true)
+                h.toast(tr("LSFG needs Lossless.dll: add it in Allulator's settings before the game starts",
+                    "Для LSFG нужен Lossless.dll: добавьте его в настройках Allulator до запуска игры",
+                    "Для LSFG потрібен Lossless.dll: додайте його в налаштуваннях Allulator до запуску гри"), long = true)
             }) { i ->
             live.gameFgEngine = LiveSettings.GAME_FG_CHOICES[i]
             MachlatorJni.nativeSetGameFg(live.gameFgEngine)

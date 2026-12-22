@@ -95,12 +95,13 @@ void* queue_command_buffer(MlrMTLCommandQueue* queue, objc::SEL) {
         cb->upload_image = VK_NULL_HANDLE;
         cb->upload_n = 0;
         // Metal tracks hazards across command buffers of a queue (and encodeWaitForEvent orders them);
-        // Vulkan submissions on one queue may overlap. Order everything earlier before this buffer.
+        // Vulkan submissions on one queue may overlap. Order everything earlier before this buffer, what the CPU wrote
+        // included (Allulator: here once, no longer in front of the dispatches).
         {
             VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-            mb.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
+            mb.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT | VK_ACCESS_HOST_WRITE_BIT;
             mb.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
-            vkCmdPipelineBarrier(cb->cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1,
+            vkCmdPipelineBarrier(cb->cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT | VK_PIPELINE_STAGE_HOST_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1,
                                  &mb, 0, nullptr, 0, nullptr);
             count_barrier(kBarCbStart);
         }

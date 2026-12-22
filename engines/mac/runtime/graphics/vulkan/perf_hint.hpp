@@ -50,5 +50,7 @@ void on_present(int64_t now_ns, uint64_t gpu_busy_total_ns, int64_t paced_period
 
 // AThermal_getThermalHeadroom(10 s forecast), NaN when unavailable. At most once a second (the API's own limit).
 float thermal_headroom();
+// Allulator: the same by the phone's own sensors (ChipHeat.kt, every 2 s); used while the system's forecast is below 0.1.
+void set_sensor_headroom(float headroom);
 
 }  // namespace machlator::gfx::vk::perf_hint

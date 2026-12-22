@@ -52,6 +52,9 @@ android {
         res.srcDir(upstreamApp.resolve("src/main/res"))
         assets.srcDir(upstreamApp.resolve("src/main/assets"))
     }
+    sourceSets["test"].kotlin.srcDir(file("test"))
+
+    testOptions { unitTests.isIncludeAndroidResources = true }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -105,6 +108,8 @@ dependencies {
     for (lib in steamForApk) {
         implementation(steamNotation(lib)) { isTransitive = false }
     }
+    testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
 }
 
 // The same libraries in a configuration of their own, so their files can be checked against steam_libs.py whatever

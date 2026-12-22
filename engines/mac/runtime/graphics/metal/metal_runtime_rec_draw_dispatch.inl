@@ -1427,9 +1427,18 @@ bool cenc_dispatch_prologue_locked(MlrMTLComputeCommandEncoder* enc, VkPipeline 
     if (!enc->cmd_buf->compute_finish_pending) {
         // Vertex-shader storage writes of an earlier render pass as well (R7, docs/runtime-audit.md).
         src_stages |= VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
-                      VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
-                      VK_PIPELINE_STAGE_HOST_BIT;
-        mb.srcAccessMask |= VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_HOST_WRITE_BIT;
+                      VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+        mb.srcAccessMask |= VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        // Allulator: not the host. What the CPU wrote before the submission is visible to all of it (the command buffer's first
+        // barrier names it too), and on Adreno the host here costs a cache clean to memory. MACHLATOR_HOST_PROLOGUE=1: as before.
+        static const bool s_host = [] {
+            const char* v = std::getenv("MACHLATOR_HOST_PROLOGUE");
+            return v && v[0] == '1';
+        }();
+        if (s_host) {
+            src_stages |= VK_PIPELINE_STAGE_HOST_BIT;
+            mb.srcAccessMask |= VK_ACCESS_HOST_WRITE_BIT;
+        }
     } else if (enc->cmd_buf->xfer_pending) {
         // Deferred blit copies (xfer_begin_locked) are only ordered before the compute stage by the first dispatch's
         // barrier: a later indirect dispatch may read arguments one of them wrote.
@@ -1479,8 +1488,8 @@ void cb_host_barrier_locked(MlrMTLCommandBuffer* cb) MLR_REQUIRES_SHARED(g_vk_cm
 // Game dispatches do not end with cenc_finish_dispatch: its broad destination (indirect arguments, the host, copies)
 // costs a UCHE clean on Turnip after every dispatch, while a serial compute encoder's next dispatch only needs
 // compute -> compute ordering (cenc_dispatch_prologue_locked). A dispatch marks the command buffer instead, and the full
-// barrier is recorded once before the next non-compute command: at the compute encoder's endEncoding, and (in case
-// an encoder was never ended) when a render / blit encoder starts and at commit. Blit-encoder buffer copies are
+// barrier is recorded once before the next non-compute command: when a render / blit encoder starts and at commit (and at
+// the compute encoder's endEncoding while buffer copies are pending, see there). Blit-encoder buffer copies are
 // deferred the same way (xfer_pending, xfer_begin_locked); when both are pending one barrier covers them.
 // Caller holds g_vk_cmd_mtx (or the target's RecGuard).
 //
@@ -1699,10 +1708,10 @@ void split_cmd_buf_after_heavy_compute_locked(MlrMTLCommandBuffer* cb) MLR_REQUI
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     vkBeginCommandBuffer(cb->cmd, &bi);
     VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-    mb.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
+    mb.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT | VK_ACCESS_HOST_WRITE_BIT;
     mb.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
-    vkCmdPipelineBarrier(cb->cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &mb,
-                         0, nullptr, 0, nullptr);
+    vkCmdPipelineBarrier(cb->cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT | VK_PIPELINE_STAGE_HOST_BIT,
+                         VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &mb, 0, nullptr, 0, nullptr);
     count_barrier(kBarCbStart);
 }
 
@@ -1973,8 +1982,11 @@ void cenc_end_encoding(MlrMTLComputeCommandEncoder* enc, objc::SEL) {
     const bg3fx::ComputeEnd bg3_end{enc};
     ui_audit::on_compute_end(enc);  // interface audit (returns at once outside its frames)
     if (enc->probe_ndisp == 0) {  // only this command buffer: recording mode
+        // Allulator: left to the next command that is not a dispatch, so compute encoders in a row need only the narrow barrier
+        // between them. Not while buffer copies are pending: a further copy would then record no barrier (xfer_begin_locked) and
+        // could read what these dispatches still write.
         RecGuard rg(enc->cmd_buf);
-        flush_compute_writes_locked(enc->cmd_buf);
+        if (enc->cmd_buf->xfer_pending) flush_compute_writes_locked(enc->cmd_buf);
         return;
     }
     ExclusiveRec lock(g_vk_cmd_mtx, kExProbeCompute);  // frame probe snapshot: shared probe state

@@ -236,7 +236,8 @@ object DmgInstallJob {
                     }
                     // The game goes into the library here, so that it is there even if no screen is open.
                     val bundle = runCatching { MacBundles.inspect(plan.dest) }.getOrNull()
-                    if (bundle != null) GameLibrary.add(app, bundle, "dmg", plan.dest.absoluteFile.parentFile?.absolutePath ?: "")
+                    if (bundle != null) GameLibrary.add(app, bundle, "dmg", plan.dest.absoluteFile.parentFile?.absolutePath ?: "",
+                        beside = MacFinder.keep(app))
                     finished = plan.dest
                 }
             } catch (e: Throwable) {

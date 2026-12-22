@@ -777,6 +777,17 @@ void on_present(int64_t now_ns, uint64_t gpu_busy_total_ns, int64_t paced_period
     if (now_ns - g_log_ns >= kLogNs) log_window(now_ns);
 }
 
+namespace {
+std::atomic<float> g_sensor_headroom{NAN};
+std::atomic<int64_t> g_sensor_ns{0};
+}  // namespace
+
+void set_sensor_headroom(float headroom) {
+    g_sensor_headroom.store(headroom, std::memory_order_relaxed);
+    g_sensor_ns.store(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                          std::chrono::steady_clock::now().time_since_epoch()).count(), std::memory_order_relaxed);
+}
+
 float thermal_headroom() {
     using AcquireFn = void* (*)();
     using HeadroomFn = float (*)(void*, int);
@@ -801,6 +812,19 @@ float thermal_headroom() {
     if (s_last_ns != 0 && now - s_last_ns < 1'000'000'000) return s_last;
     s_last_ns = now;
     s_last = s_fn(s_mgr, 10);
+    // OxygenOS answers 0.00-0.07 with the chip at 95 C. A forecast that works is 0.25 and more on a phone in use and is
+    // left alone, and so is a missing one.
+    if (s_last < 0.1f && now - g_sensor_ns.load(std::memory_order_relaxed) < 10'000'000'000) {
+        const float sensors = g_sensor_headroom.load(std::memory_order_relaxed);
+        if (sensors > s_last) {  // false for NaN
+            static bool s_said = false;
+            if (!s_said && sensors >= 0.5f) {
+                s_said = true;
+                MLR_LOGW(kTag, "The system's thermal forecast is %.2f while the phone's sensors say %.2f: the sensors count", s_last, sensors);
+            }
+            s_last = sensors;
+        }
+    }
     return s_last;
 }
 

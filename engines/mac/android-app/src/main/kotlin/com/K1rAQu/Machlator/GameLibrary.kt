@@ -245,7 +245,7 @@ object GameLibrary {
         }
         val tmp = File(libraryDir(ctx), "games.json.tmp")
         java.io.FileOutputStream(tmp).use { it.write(JSONArray(games.map { e -> e.toJson() }).toString(1).toByteArray()); it.fd.sync() }
-        if (!tmp.renameTo(f)) throw java.io.IOException("games.json could not be replaced")
+        java.nio.file.Files.move(tmp.toPath(), f.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)  // Allulator: also on Windows, for the tests
     }
 
     /** One change of the list at a time: read, change, written. [change] is quick (it also runs on the UI thread). */

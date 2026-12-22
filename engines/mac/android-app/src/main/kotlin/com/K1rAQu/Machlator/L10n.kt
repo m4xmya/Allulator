@@ -16,7 +16,7 @@ object L10n {
     const val EN = "en"
     const val RU = "ru"
     const val UK = "uk"
-    private const val KEY_LANGUAGE = "ui_language"
+    const val KEY_LANGUAGE = "ui_language"
 
     /** The languages as the setting lists them: code and the language's own name. */
     val LANGUAGES: List<Pair<String, String>> = listOf(EN to "English", UK to "Українська", RU to "Русский")
@@ -39,6 +39,9 @@ object L10n {
         val saved = ctx.getSharedPreferences(LogStorage.PREFS_NAME, Context.MODE_PRIVATE).getString(KEY_LANGUAGE, null)
         language = saved?.takeIf { code -> LANGUAGES.any { it.first == code } } ?: ofSystem()
     }
+
+    /** Allulator: its own process speaks English, like the rest of the app; what the person chose stays for the game's process. */
+    fun english() { language = EN }
 
     fun set(ctx: Context, code: String) {
         if (LANGUAGES.none { it.first == code }) return

@@ -225,7 +225,7 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
     private val pipeHistory = ArrayDeque<LongArray>()
     private var cpuTempZones: List<File>? = null  // thermal_zone*/temp of CPU / GPU sensors, found on first use
     private var gpuTempZones: List<File>? = null
-    private var ddrTempZones: List<File>? = null  // these two for the left dock only
+    private var ddrTempZones: List<File>? = null
     private var skinTempZones: List<File>? = null
     private var lastThermalStatus = -1  // PowerManager.currentThermalStatus last written to the log
 
@@ -536,20 +536,13 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
     }
 
     /** What the left dock shows on top of the HUD's temperatures: DDR, the phone's shell, battery power, the clock caps. */
-    private fun readDockSensors(battery: Intent?, pm: PowerManager, cpu: Double?, gpu: Double?, batt: Double?, pct: Int, plugged: Boolean) {
+    private fun readDockSensors(battery: Intent?, pm: PowerManager, cpu: Double?, gpu: Double?, ddr: Double?, skin: Double?, batt: Double?,
+                                watts: Double?, pct: Int, plugged: Boolean) {
         val voltMv = battery?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1) ?: -1
-        val bm = getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
-        val rawCur = bm?.getLongProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW) ?: Long.MIN_VALUE
-        val watts: Double? = if (voltMv > 0 && rawCur != Long.MIN_VALUE && rawCur != 0L) {
-            // Microamperes by the documentation; some phones give milliamperes.
-            val absCur = kotlin.math.abs(rawCur)
-            val ma = if (absCur > 25_000L) absCur / 1000.0 else absCur.toDouble()
-            ((ma * voltMv) / 1_000_000.0).takeIf { it in 0.2..60.0 }
-        } else null
         lastCpuTempC = cpu?.toFloat() ?: Float.NaN
         lastGpuTempC = gpu?.toFloat() ?: Float.NaN
-        lastDdrTempC = maxTempC(ddrTempZones)?.toFloat() ?: Float.NaN
-        lastSkinTempC = maxTempC(skinTempZones)?.toFloat() ?: Float.NaN
+        lastDdrTempC = ddr?.toFloat() ?: Float.NaN
+        lastSkinTempC = skin?.toFloat() ?: Float.NaN
         lastBatTempC = batt?.toFloat() ?: Float.NaN
         lastBatLevel = pct
         lastBatCharging = plugged
@@ -557,6 +550,19 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
         lastBatVolts = if (voltMv > 1000) voltMv / 1000f else if (voltMv in 1..19) voltMv.toFloat() else Float.NaN
         runCatching { pm.getThermalHeadroom(10) }.getOrNull()?.let { if (!it.isNaN()) lastThermalHeadroom = it }
         readCpuClusters()
+    }
+
+    /** What the battery gives (or takes while it charges). */
+    private fun batteryWatts(battery: Intent?): Double? {
+        val voltMv = battery?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1) ?: -1
+        val bm = getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+        val rawCur = bm?.getLongProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW) ?: Long.MIN_VALUE
+        return if (voltMv > 0 && rawCur != Long.MIN_VALUE && rawCur != 0L) {
+            // Microamperes by the documentation; some phones give milliamperes.
+            val absCur = kotlin.math.abs(rawCur)
+            val ma = if (absCur > 25_000L) absCur / 1000.0 else absCur.toDouble()
+            ((ma * voltMv) / 1_000_000.0).takeIf { it in 0.2..60.0 }
+        } else null
     }
 
     /**
@@ -575,8 +581,14 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
         if (cpu != null) MachlatorJni.nativeSetCpuTemp(cpu.toFloat())
         val gpu = maxTempC(gpuTempZones)
         val batt = if (battTenths != Int.MIN_VALUE) battTenths / 10.0 else null
-        val parts = arrayListOf<Pair<String, CharSequence>>(
-            "CPU" to tempValue(cpu, false), "GPU" to tempValue(gpu, false), tr("Battery", "Батарея", "Батарея") to tempValue(batt, true))
+        val ddr = maxTempC(ddrTempZones)
+        val skin = maxTempC(skinTempZones)
+        val watts = batteryWatts(battery)
+        MachlatorJni.nativeSetSensorHeadroom(ChipHeat.of(cpu, gpu, skin))
+        val parts = arrayListOf<Pair<String, CharSequence>>("CPU" to tempValue(cpu, false), "GPU" to tempValue(gpu, false))
+        if (ddr != null) parts += tr("RAM", "ОЗУ", "ОЗП") to tempValue(ddr, false)
+        if (skin != null) parts += tr("Phone", "Корпус", "Корпус") to tempValue(skin, true)
+        parts += tr("Battery", "Батарея", "Батарея") to tempValue(batt, true)
         // Battery charge: on a nearly empty battery the phone's battery limiter lowers GPU / CPU clocks with no thermal
         // status at all (log 20261201_160858: 2 %, every shader 20-25 % slower than an hour before on a hotter phone).
         val level = battery?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
@@ -585,8 +597,9 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
         val plugged = (battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         val saver = pm.isPowerSaveMode
+        if (watts != null && !plugged) parts += tr("power", "расход", "витрата") to String.format(Locale.US, "%.1f W", watts)
         if (pct in 0..15 && !plugged) parts += tr("charge", "заряд", "заряд") to hud.colored("$pct%", Ui.DANGER)
-        if (AspectFrameView.isRightDocked(live.sideBarMode)) readDockSensors(battery, pm, cpu, gpu, batt, pct, plugged)
+        if (AspectFrameView.isRightDocked(live.sideBarMode)) readDockSensors(battery, pm, cpu, gpu, ddr, skin, batt, watts, pct, plugged)
         val tempsText = hud.line(*parts.toTypedArray())
         runOnUiThread { hud.temps.text = tempsText }
         val batteryKey = "${when { pct < 0 -> -1; pct <= 5 -> 5; pct <= 10 -> 10; pct <= 15 -> 15; pct <= 20 -> 20; else -> 100 }}" +
@@ -1091,7 +1104,7 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
      * display really runs at reaches frame pacing through checkDisplayRate. Not on the PSO compile screen.
      */
     private fun updatePreferredDisplayMode() {
-        if (psoWarmupOnly || gameReturned) return
+        if (psoWarmupOnly || gameReturned || !live.asksFastScreen) return
         val d = display ?: return
         val cur = d.mode
         val sameSize = d.supportedModes.filter {
@@ -1300,7 +1313,7 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
         // Side-bar frame view around the fitted picture (Black bars / Game pattern / Right + Guide / Right + Stats).
         aspectFrameView = AspectFrameView(this)
         aspectFrameView.setGameBranding(
-            GameLibrary.current?.name ?: "Machlator",
+            GameLibrary.current?.name ?: "Allulator",
             GameLibrary.current?.let { GameIcons.get(this, it.id) },
         )
         aspectFrameView.setActions(object : AspectFrameView.Actions {
@@ -1621,14 +1634,14 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
     private fun showShaderStubs(count: Long) {
         if (count <= 0L) return
         // Shown with the HUD off too.
-        hud.warn(tr("Shaders stubbed after GPU faults: $count — the picture is incomplete (reset: launcher → Game graphics)", "Шейдеров-заглушек после сбоев GPU: $count — картинка неполная (сброс: лаунчер → Графика игры)",
-            "Шейдерів-заглушок після збоїв GPU: $count — картинка неповна (скидання: лаунчер → Графіка гри)"))
+        hud.warn(tr("Shaders stubbed after GPU faults: $count — the picture is incomplete (Allulator, the game's settings: bring back switched-off effects)", "Шейдеров-заглушек после сбоев GPU: $count — картинка неполная (сброс: Allulator, настройки игры)",
+            "Шейдерів-заглушок після збоїв GPU: $count — картинка неповна (скидання: Allulator, налаштування гри)"))
         if (!stubToastShown) {
             stubToastShown = true
-            Toast.makeText(this, tr("Shaders disabled after GPU faults: $count — the picture is incomplete. Reset: " +
-                "launcher → \"Game graphics\".", "Отключено шейдеров после сбоев GPU: $count — картинка неполная. " +
-                "Сброс: лаунчер → «Графика игры».",
-                    "Вимкнено шейдерів після збоїв GPU: $count — картинка неповна. Скидання: лаунчер → «Графіка гри»."), Toast.LENGTH_LONG).show()
+            Toast.makeText(this, tr("Shaders disabled after GPU faults: $count — the picture is incomplete. To undo it: " +
+                "Allulator, the game's settings, \"Bring back switched-off effects\".", "Отключено шейдеров после сбоев GPU: $count — картинка неполная. " +
+                "Сброс: Allulator, настройки игры.",
+                    "Вимкнено шейдерів після збоїв GPU: $count — картинка неповна. Скидання: Allulator, налаштування гри."), Toast.LENGTH_LONG).show()
         }
     }
 

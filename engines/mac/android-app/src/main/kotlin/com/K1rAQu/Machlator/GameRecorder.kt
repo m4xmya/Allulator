@@ -58,7 +58,7 @@ class GameRecorder(private val activity: Activity, private val live: LiveSetting
         MachlatorJni.nativeRecordingState(state)
         ended = state[8]
         @Suppress("DEPRECATION")
-        val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "Machlator")
+        val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "Allulator")
         dir.mkdirs()
         val target = File(dir, RecordNames.file(gameName(), java.time.LocalDateTime.now()))
         file = target
@@ -111,7 +111,7 @@ class GameRecorder(private val activity: Activity, private val live: LiveSetting
         val f = file
         if (saved && f != null) {
             MediaScannerConnection.scanFile(activity.applicationContext, arrayOf(f.absolutePath), arrayOf("video/mp4"), null)
-            val place = "Movies/Machlator/${f.name}"
+            val place = "Movies/Allulator/${f.name}"
             say(if (why.isEmpty()) tr("Video saved: $place", "Видео сохранено: $place", "Відео збережено: $place")
                 else tr("The recording stopped by itself ($why). What was recorded is saved: $place",
                     "Запись остановилась сама ($why). Записанное сохранено: $place", "Запис зупинився сам ($why). Записане збережено: $place"))

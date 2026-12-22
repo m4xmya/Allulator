@@ -3350,7 +3350,7 @@ class MainActivity : Activity() {
  * A game that quits and starts another app of its own: The Long Dark's Episode 5 build starts its WINTERMUTE build
  * (tld_dlc/wintermute/tld.app) with the chosen episode in its arguments (2026-12-12). The runtime writes the request to
  * <log folder>/[FILE_NAME] (the program's path, then one argument per line; spawn_prepare in game_runner.cpp); as the
- * game process ends, [handOver] gives it to the game page of the launcher's process ([MainActivity]), which waits for
+ * game process ends, [handOver] gives it to the launcher's process ([RelaunchActivity]), which waits for
  * that process to be gone and starts the app named, with the same HOME (on a Mac both run as the same user).
  */
 object Relaunch {
@@ -3369,7 +3369,7 @@ object Relaunch {
         val lines = runCatching { file.readLines() }.getOrNull() ?: return false
         file.delete()
         val exe = lines.firstOrNull()?.takeIf { it.isNotEmpty() } ?: return false
-        val intent = Intent(ctx, MainActivity::class.java)
+        val intent = Intent(ctx, RelaunchActivity::class.java)
             .putExtra(EXTRA_EXE, exe)
             .putExtra(EXTRA_ARGS, lines.drop(1).toTypedArray())
             .putExtra(EXTRA_FROM, GameLibrary.current?.id ?: "")

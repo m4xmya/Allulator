@@ -288,17 +288,17 @@ fun runningGameNoticeTests() {
     val uk = { _: String, _: String, u: String -> u }
     eq("notice: title is the running game", RunningGameNotice.title("Frostpunk 2"), "Frostpunk 2")
     eq("notice: another game, its own title", RunningGameNotice.title("Lies of P"), "Lies of P")
-    eq("notice: text names the app, not a game", RunningGameNotice.text("Frostpunk 2", en), "Running in Machlator")
-    eq("notice: Russian text", RunningGameNotice.text("Frostpunk 2", ru), "Запущена в Machlator")
-    eq("notice: Ukrainian text", RunningGameNotice.text("Frostpunk 2", uk), "Запущено в Machlator")
+    eq("notice: text names the app, not a game", RunningGameNotice.text("Frostpunk 2", en), "Running in Allulator")
+    eq("notice: Russian text", RunningGameNotice.text("Frostpunk 2", ru), "Запущена в Allulator")
+    eq("notice: Ukrainian text", RunningGameNotice.text("Frostpunk 2", uk), "Запущено в Allulator")
     eq("notice: unknown name, generic Ukrainian text", RunningGameNotice.text(null, uk), "Гру запущено")
     for (g in listOf("Frostpunk 2", "Stray", "Saleblazers", "", null)) {
         val all = RunningGameNotice.title(g) + " " + RunningGameNotice.text(g, en) + " " + RunningGameNotice.text(g, ru)
         check("notice: no other game named for <$g>", !all.contains("Cyberpunk"), all)
     }
-    eq("notice: unknown name, app title", RunningGameNotice.title(""), "Machlator")
-    eq("notice: null name, app title", RunningGameNotice.title(null), "Machlator")
-    eq("notice: blank name, app title", RunningGameNotice.title("  \t\n "), "Machlator")
+    eq("notice: unknown name, app title", RunningGameNotice.title(""), "Allulator")
+    eq("notice: null name, app title", RunningGameNotice.title(null), "Allulator")
+    eq("notice: blank name, app title", RunningGameNotice.title("  \t\n "), "Allulator")
     eq("notice: unknown name, generic text", RunningGameNotice.text(" ", en), "A game is running")
     eq("notice: unknown name, generic Russian text", RunningGameNotice.text(null, ru), "Игра запущена")
     eq("notice: control characters and runs of spaces", RunningGameNotice.title(" Game\u0000\n  Name\t2 "), "Game Name 2")

@@ -502,6 +502,9 @@ object MachlatorJni {
     /** The hottest CPU sensor in degrees C (every 2 s): background compiles slow down by it. */
     @JvmStatic
     external fun nativeSetCpuTemp(celsius: Float)
+    /** [ChipHeat]: used while the system's own forecast is plainly wrong. */
+    @JvmStatic
+    external fun nativeSetSensorHeadroom(headroom: Float)
 
     // Low latency without frame generation (the next frame starts only as early as the GPU can begin it). Before or
     // while the game runs.

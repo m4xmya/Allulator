@@ -1268,9 +1268,9 @@ class ControlProfilesBlock(
             if (onImportFile != null) files += ui.ghost(tr("Load from a file…", "Загрузить из файла…", "Завантажити з файлу…"), Ui.TEXT) { onImportFile.invoke() }
             root.addView(ui.row(*files.toTypedArray()))
         } else {
-            root.addView(ui.body(tr("Saving to a file and loading from one: in the launcher, on the game's screen.",
-                "Сохранение в файл и загрузка из файла — в лаунчере, на экране игры.",
-                "Збереження у файл і завантаження з файлу — у лаунчері, на екрані гри."), Ui.DIM, 12f))
+            root.addView(ui.body(tr("Saving to a file and loading from one: in Allulator, in the game's settings.",
+                "Сохранение в файл и загрузка из файла — в Allulator, в настройках игры.",
+                "Збереження у файл і завантаження з файлу — в Allulator, у налаштуваннях гри."), Ui.DIM, 12f))
         }
         val back = ui.ghost(tr("Back", "Назад", "Назад"), Ui.MUTED) {
             form = FORM_NONE

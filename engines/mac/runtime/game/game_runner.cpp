@@ -74,6 +74,7 @@
 #include "../graphics/mvk/mvk_direct.hpp"
 #include "../graphics/vulkan/gpu_turbo.hpp"
 #include "../graphics/vulkan/perf_hint.hpp"
+#include "../graphics/metal/spirv_fences.hpp"
 #include "../graphics/metal/spirv_relaxed.hpp"
 #include "../graphics/vulkan/vk_context.hpp"
 #include "../loader/dyld_compat.hpp"
@@ -2012,6 +2013,7 @@ gfx::vk::VkDriverConfig configure_driver(const RunnerConfig& cfg, const MarkerSe
                      "a whole wave stay in ordinary registers, not the shared ones; own shader caches", features.c_str());
         }
     }
+    gfx::metal::spirv_fences::set_wanted(turnip);  // Allulator
     // The draw trail names the draw a GPU hangs in only if the GPU finishes one draw before the next begins.
     if (const char* trail = std::getenv("MACHLATOR_DRAW_TRAIL");
         turnip && trail && std::strcmp(trail, "1") == 0 && tu_debug.find("syncdraw") == std::string::npos) {

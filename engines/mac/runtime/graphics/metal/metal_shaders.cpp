@@ -29,6 +29,7 @@
 #include "../../core/logger.hpp"
 #include "constexpr_sampler.hpp"
 #include "msl_to_air.hpp"
+#include "spirv_fences.hpp"
 #include "spirv_relaxed.hpp"
 
 namespace machlator::gfx::metal {
@@ -1885,6 +1886,7 @@ bool translate_air_to_spirv(
                 const size_t words_before = out_spirv.size();
                 maybe_relax_precision(fn, out_spirv);  // P3 experiment; the cache keeps the unrelaxed module
                 info.post_processed = out_spirv.size() != words_before;  // every relaxed result adds an OpDecorate
+                if (spirv_fences::apply(out_spirv)) info.post_processed = true;
             }
             return true;
         }
@@ -1899,6 +1901,7 @@ bool translate_air_to_spirv(
         const size_t words_before = out_spirv.size();
         maybe_relax_precision(fn, out_spirv);
         info.post_processed = out_spirv.size() != words_before;
+        if (spirv_fences::apply(out_spirv)) info.post_processed = true;
     }
     return true;
 }
@@ -2009,6 +2012,7 @@ bool translate_linked_vertex_to_spirv(
             const size_t words_before = out_spirv.size();
             maybe_relax_precision(fn, out_spirv);
             info.post_processed = out_spirv.size() != words_before;
+            if (spirv_fences::apply(out_spirv)) info.post_processed = true;
             return true;
         }
         info = ShaderTranslateInfo{};
@@ -2026,6 +2030,7 @@ bool translate_linked_vertex_to_spirv(
     const size_t words_before = out_spirv.size();
     maybe_relax_precision(fn, out_spirv);
     info.post_processed = out_spirv.size() != words_before;
+    if (spirv_fences::apply(out_spirv)) info.post_processed = true;
     return true;
 }
 

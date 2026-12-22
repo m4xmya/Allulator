@@ -311,8 +311,13 @@ void cb_commit_locked(MlrMTLCommandBuffer* cb, PendingPresent& pp, fg_present::F
     if (!lock.exclusive()) {
         // Recording mode: only this command buffer (commit_needs_exclusive said it has no swapchain work).
         if (cb->cmd != VK_NULL_HANDLE) {
-            flush_compute_writes_locked(cb);  // later command buffers see the last dispatches
-            cb_host_barrier_locked(cb);       // and the host everything this command buffer wrote
+            // Allulator: no barrier of their own for the last dispatches and copies. The one to the host covers them, and the
+            // next command buffer starts with one for everything before it.
+            upload_run_close_locked(cb);
+            cb->compute_finish_pending = false;
+            cb->xfer_pending = false;
+            cb->xfer_n = 0;
+            cb_host_barrier_locked(cb);
             vkEndCommandBuffer(cb->cmd);
         }
         SubmitLock order;

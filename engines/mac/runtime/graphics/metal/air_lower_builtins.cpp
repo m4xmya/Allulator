@@ -536,12 +536,21 @@ bool AirLowering::waterfall_bf(const AirInst& bf) {
         };
         const int64_t ea = on_entry(ha), eb = on_entry(hb);
         if (ea < 0 || eb < 0 || term[p] < 0) return false;
-        const AirInst& pbr = mod.insts[static_cast<size_t>(term[p])];
+        // Allulator: the guard is on the edge into H, or on the one into an unconditional block before it (the owner's build;
+        // OdinPunk's wf_preheader).
+        uint32_t target = H, from = p;
+        if (const AirInst& br = mod.insts[static_cast<size_t>(term[p])];
+            br.rec_code == 11 && br.args.size() == 1 && pred[p].size() == 1 && pred[p][0] != p && term[pred[p][0]] >= 0) {
+            target = p;
+            from = pred[p][0];
+        }
+        const AirInst& pbr = mod.insts[static_cast<size_t>(term[from])];
         if (pbr.rec_code != 11 || pbr.args.size() < 3 || pbr.args[0] == pbr.args[1]) return false;
+        if (pbr.args[0] != target && pbr.args[1] != target) return false;
         const AirInst* g = pbr.args[2] < mod.values.size() ? def_of(pbr.args[2]) : nullptr;
         if (!g || g->rec_code != 28 || g->args.size() < 2 || g->op_kind < 32 || g->op_kind > 41) return false;
         const Fact need = norm(lc->op_kind, static_cast<uint32_t>(ea), static_cast<uint32_t>(eb), cont_true);
-        const Fact have = norm(g->op_kind, g->args[0], g->args[1], pbr.args[0] == H);
+        const Fact have = norm(g->op_kind, g->args[0], g->args[1], pbr.args[0] == target);
         if (!same_fact(need, have)) return false;
     }
     return true;

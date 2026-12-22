@@ -1085,6 +1085,12 @@ Java_com_K1rAQu_Machlator_MachlatorJni_nativeSetCpuTemp(JNIEnv* /*env*/, jclass 
     machlator::gfx::metal::compile_gov::set_cpu_temp(celsius);
 }
 
+// Allulator: how near the phone is to throttling by its own sensors (ChipHeat.kt), every 2 s.
+extern "C" JNIEXPORT void JNICALL
+Java_com_K1rAQu_Machlator_MachlatorJni_nativeSetSensorHeadroom(JNIEnv* /*env*/, jclass /*clazz*/, jfloat headroom) {
+    machlator::gfx::vk::perf_hint::set_sensor_headroom(headroom);
+}
+
 // Arguments of the game's store for the next start (game::set_store_args); before nativeRunGame.
 extern "C" JNIEXPORT void JNICALL
 Java_com_K1rAQu_Machlator_MachlatorJni_nativeSetStoreArgs(JNIEnv* env, jclass /*clazz*/, jobjectArray args) {

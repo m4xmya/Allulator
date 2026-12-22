@@ -388,7 +388,7 @@ void start_frame(uint64_t fnum, bool probed) {
 void init() {
     g_inited = true;
     g_t0 = std::chrono::steady_clock::now();
-    const bool a840 = device::gpu_model_code() == 0x840;
+    const bool a840 = false;  // Allulator: it costs frames; only with the marker file, on the Adreno 840 too
     const std::string dir = frame_probe::log_dir();
     const std::string path = dir.empty() ? std::string() : dir + "/machlator_ui_audit";
     bool marker = false, off = false;

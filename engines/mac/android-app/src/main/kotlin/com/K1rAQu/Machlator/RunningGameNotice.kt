@@ -9,7 +9,7 @@ package com.K1rAQu.Machlator
 object RunningGameNotice {
     /** Longest title shown; a longer name is cut with an ellipsis. */
     const val MAX_TITLE = 60
-    const val APP_NAME = "Machlator"
+    const val APP_NAME = "Allulator"
 
     /** The game's name made fit for a notification title: control characters out, spaces collapsed, length capped. */
     fun cleanName(name: String?): String {

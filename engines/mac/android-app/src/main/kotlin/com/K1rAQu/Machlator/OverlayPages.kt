@@ -575,7 +575,7 @@ internal object DebugPage {
         val f = h.facts
         val c = h.foldRow(item.id, tr("This run", "Этот запуск", "Цей запуск"))
         fun row(key: String, value: String) = c.addView(h.ui.stat(key, value, Ui.TEXT))
-        row("Machlator", f.version.ifEmpty { "?" })
+        row("Allulator", f.version.ifEmpty { "?" })
         if (f.gameName.isNotEmpty()) row(tr("Game", "Игра", "Гра"), f.gameName)
         row(tr("Game profile", "Профиль игры", "Профіль гри"), f.profileId.ifEmpty { tr("none", "нет", "немає") })
         row(tr("Render size", "Размер рендера", "Розмір рендера"), OverlayModel.resolutionText(f.renderWidth, f.renderHeight))

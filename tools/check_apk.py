@@ -22,7 +22,7 @@ GONE = [
     r"com\.winlator\.cmod\.(storage|ui)\..*",
     r"com\.winlator\.cmod\.(stores|steam|gog)\..*",
     r"dev\.nxnative\.android\.(MainActivity|FrontendLaunch|Open|Launch)",
-    r"com\.K1rAQu\.Machlator\.(LibraryActivity|DownloadService|SteamHostService)",
+    r"com\.K1rAQu\.Machlator\.(MainActivity|LibraryActivity|AppUpdateReceiver|DownloadService|SteamHostService)",
     r"dev\.(bananative|eldennative)\.android\..*",
 ]
 

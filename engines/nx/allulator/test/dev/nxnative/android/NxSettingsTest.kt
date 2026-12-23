@@ -290,6 +290,8 @@ class NxSettingsTest : NxTest() {
         val g = ready(shaders = false)
         library(File(ownPack(one), "shaders/v-35ab6d63d120/dmsh_vk.lib"), one, chain = "35ab6d63d120", abi = "2059ca1e9d54", inputs = "d8446140ca21")
         assertEquals("Most are ready", row<Setting.Page>(NxBridge.gameSettings(ctx, g).also { NxLibrary.forgetAll() }, "nx.shaders.ready").value)
+        games()   // the shaders that are new since then are asked for by themselves
+        asked().forEach { inPlace(it) }
         assertEquals(GameStatus.READY, now(g.key).status)
         val file = library(File(storage, "Download/banana.lib"), one, chain = "35ab6d63d120", abi = "2059ca1e9d54", inputs = "d8446140ca21")
         assertTrue(hits(g)[file.name] is Setting.Task)

@@ -43,17 +43,32 @@ internal object NxAppSettings {
         preparing(ctx),
         controller(ctx),
         touch(ctx),
+        sound(ctx),
         NxSaves.section(ctx),
         NxPlayers.section(ctx),
+        SettingsSection(Topic.STORAGE, "Your games", listOf(NxFolders.page(ctx))),
         SettingsSection(Topic.STORAGE, "Clean up", listOf(Setting.Page("nx.storage", "Files of Switch 2 games", "Old shaders, logs and leftovers. Never saves or your own game files") { NxStorage.sections(it) })),
         checks(),
         advanced(ctx),
     )
 
-    /** The rows that the menu in the running game has too (NxMenu), by their keys */
-    fun inGame(ctx: Context): Map<String, Setting> = (overlay(ctx).items + touch(ctx).items).associateBy { it.key }
+    /** The rows that the menu of the running game [id] has too (NxMenu), by their keys: the ones a game has no own values for */
+    fun inGame(ctx: Context, id: String): Map<String, Setting> = (look(ctx, id) + touch(ctx).items).associateBy { it.key }
 
     // ---- Picture ----
+
+    val HUD = arrayOf("Frame rate", "A bit more", "Everything")
+    val BUILDING = arrayOf("Off", "Only the number", "Number and text")
+
+    /** Size and strength of the numbers, the same in every game. @param id the game whose numbers show, null: the setting for all */
+    private fun look(ctx: Context, id: String?): List<Setting> {
+        if (!Prefs.overlay(ctx, id) && !Prefs.showBuildVersion(ctx, id)) return emptyList()   // the label has the same size and strength
+        val p = Prefs.of(ctx)
+        return listOf(
+            Setting.Range("nx.hud.size", "Size of the numbers", FOR, 50, 150, 10, p.getInt("hud_size_pct", 70), "%") { p.edit().putInt("hud_size_pct", it).commit() },
+            Setting.Range("nx.hud.opacity", "Strength of the numbers", "$FOR. Lower lets the game shine through", 10, 100, 10, Overlay.opacity(p), "%") { p.edit().putInt("hud_opacity_pct", it).commit() },
+        )
+    }
 
     private fun overlay(ctx: Context): SettingsSection {
         val p = Prefs.of(ctx)
@@ -62,16 +77,13 @@ internal object NxAppSettings {
             "nx.overlay", "Numbers over the game", FOR, NxRows.shared(NxRows.onOff(SharedDefaults.overlay(ctx))), if (p.contains("overlay")) Prefs.overlay(ctx) else null,
         ) { if (it == null) p.edit().remove("overlay").commit() else Prefs.overlay(ctx, it) }
         if (Prefs.overlay(ctx)) {
-            rows += Setting.Choice("nx.hud", "What they show", FOR, listOf(Option("0", "Frame rate"), Option("1", "A bit more"), Option("2", "Everything")), Overlay.style(p).toString()) { p.edit().putInt("hud_style", it.toInt()).commit() }
+            rows += Setting.Choice("nx.hud", "What they show", FOR, HUD.mapIndexed { i, n -> Option("$i", n) }, Overlay.style(p).toString()) { p.edit().putInt("hud_style", it.toInt()).commit() }
         }
-        if (Prefs.overlay(ctx) || Prefs.showBuildVersion(ctx)) {   // the label has the same size and strength
-            rows += Setting.Range("nx.hud.size", "Size of the numbers", FOR, 50, 150, 10, p.getInt("hud_size_pct", 70), "%") { p.edit().putInt("hud_size_pct", it).commit() }
-            rows += Setting.Range("nx.hud.opacity", "Strength of the numbers", "$FOR. Lower lets the game shine through", 10, 100, 10, Overlay.opacity(p), "%") { p.edit().putInt("hud_opacity_pct", it).commit() }
-        }
+        rows += look(ctx, null)
         rows += Setting.Toggle("nx.hud.tag", "The words SWITCH 2 at the top", "$FOR. A small label that says what runs the game", Prefs.showBuildVersion(ctx)) { p.edit().putBoolean("overlay_tag", it).commit() }
         rows += Setting.Choice(
             "nx.hud.shaders", "Shaders being built", "$FOR. A small count at the top while a game makes shaders it lacks",
-            listOf(Option("0", "Off"), Option("1", "Only the number"), Option("2", "Number and text")), Prefs.layerLabel(ctx).toString(),
+            BUILDING.mapIndexed { i, n -> Option("$i", n) }, Prefs.layerLabel(ctx).toString(),
         ) { Prefs.layerLabel(ctx, it.toInt()) }
         return SettingsSection(Topic.PICTURE, "Numbers over the game", rows)
     }
@@ -90,7 +102,7 @@ internal object NxAppSettings {
     // ---- Performance ----
 
     private fun performance(ctx: Context) = SettingsSection(Topic.PERFORMANCE, "Speed", listOfNotNull(
-        frameGeneration(ctx, FOR),
+        frameGeneration(ctx, null),
         Setting.Toggle("nx.pin.all", "Only the fast processor cores", "$FOR. Can make them more even. The phone gets warmer", Prefs.pinThreads(ctx)) { Prefs.pinThreadsDefault(ctx, it) },
     ))
 
@@ -101,19 +113,35 @@ internal object NxAppSettings {
         ) { NxAuto.on(ctx, it) },
     ))
 
-    fun frameGeneration(ctx: Context, note: String): Setting? = if (!BuildConfig.NX_LSFG) null else Setting.Page(
-        "nx.fg", ADDED, "Smoother movement. $note", if (!Lsfg.on(ctx)) "Off" else if (Lsfg.zero(ctx) || Lsfg.nativeFg(ctx, null) || Lsfg.available(ctx)) "On" else "Needs Lossless.dll",
-    ) { frameGenerationPage(it) }
+    /** @param id the game whose page it is, null: the setting for all */
+    fun frameGeneration(ctx: Context, id: String?): Setting? = if (!BuildConfig.NX_LSFG) null else Setting.Page(
+        "nx.fg", ADDED, "Smoother movement. " + if (id == null) FOR else if (Lsfg.own(ctx, id)) "Only for this game" else "The same as in every Switch 2 game",
+        if (!Lsfg.on(ctx, id)) "Off" else if (Lsfg.zero(ctx, id) || Lsfg.nativeFg(ctx, id) || Lsfg.available(ctx)) "On" else "Needs Lossless.dll",
+    ) { frameGenerationPage(it, id) }
 
-    /** Lsfg.rows, with the same conditions */
-    private fun frameGenerationPage(ctx: Context): List<SettingsSection> {
+    /** The game starts with the values it has now, all of them, so that a change of the setting for all does not reach it */
+    private fun ownFrames(ctx: Context, id: String) {
         val p = Prefs.of(ctx)
-        val zero = Lsfg.zero(ctx)
-        val built = Lsfg.nativeFg(ctx, null)
-        val on = Lsfg.on(ctx)
+        val e = p.edit()
+        for ((k, v) in p.all) if (k in Lsfg.KEYS) when (v) {
+            is Boolean -> e.putBoolean(OwnSetting.key(k, id), v)
+            is Int -> e.putInt(OwnSetting.key(k, id), v)
+        }
+        e.putBoolean(OwnSetting.key("lsfg", id), Lsfg.on(ctx)).commit()
+    }
+
+    /** Lsfg.rows, with the same conditions. While a game has no values of its own, its page changes the ones for all */
+    private fun frameGenerationPage(ctx: Context, id: String?): List<SettingsSection> {
+        val p = Prefs.of(ctx)
+        val at = id?.takeIf { Lsfg.own(ctx, it) }
+        fun k(key: String) = OwnSetting.key(key, at)
+        val zero = Lsfg.zero(ctx, at)
+        val built = Lsfg.nativeFg(ctx, at)
+        val on = Lsfg.on(ctx, at)
         val dll = Lsfg.find(ctx) != null
         val main = mutableListOf<Setting>()
-        main += Setting.Toggle("nx.fg.on", ADDED, "Smoother movement, a little more delay and heat", on) { p.edit().putBoolean("lsfg", it).commit() }
+        if (id != null) main += Setting.Toggle("nx.fg.own", "Set it for this game alone", "Off: the same in every Switch 2 game, also what you change here", at != null) { if (it) ownFrames(ctx, id) else Lsfg.ownClear(ctx, id) }
+        main += Setting.Toggle("nx.fg.on", ADDED, "Smoother movement, a little more delay and heat", on) { p.edit().putBoolean(k("lsfg"), it).commit() }
         main += Setting.Choice(
             "nx.fg.engine", "Made by", "",
             listOf(
@@ -121,28 +149,28 @@ internal object NxAppSettings {
                 Option("native", "The game's own movement", "Needs no other file. Only Fire Emblem: Fortune's Weave has it so far, the others use Lossless Scaling"),
             ),
             if (built) "native" else if (zero) "zero" else "lsfg",
-        ) { p.edit().putBoolean("zerofg", it == "zero").putInt(FgChoice.KEY, if (it == "native") FgChoice.NATIVE else FgChoice.LSFG).commit() }
+        ) { p.edit().putBoolean(k("zerofg"), it == "zero").putInt(k(FgChoice.KEY), if (it == "native") FgChoice.NATIVE else FgChoice.LSFG).commit() }
         if (!zero && !dll) main += Setting.Info("nx.fg.dll", "Lossless.dll", if (built) "Missing. Only games without their own movement need it" else "Missing. Add it in Settings, under Performance")
-        val out = mutableListOf(SettingsSection(Topic.PERFORMANCE, "Frame generation", main, "The same for every Switch 2 game."))
+        val out = mutableListOf(SettingsSection(Topic.PERFORMANCE, "Frame generation", main, if (at == null) "The same for every Switch 2 game." else "Only for this game."))
         if (!on || !zero && !dll) return out
 
         val rows = mutableListOf<Setting>()
-        val target = Lsfg.target(ctx)
+        val target = Lsfg.target(ctx, at)
         val hz = Lsfg.maxHz(ctx)
         val screen = if (hz > 0) "Your screen shows up to $hz" else ""
-        if (!zero) rows += Setting.Choice("nx.fg.target", "Aim for", screen, Lsfg.targets(ctx).map { if (it == 0) Option("0", "A fixed number of frames") else Option(it.toString(), "$it fps") }, target.toString()) { p.edit().putInt("lsfg_target", it.toInt()).commit() }
+        if (!zero) rows += Setting.Choice("nx.fg.target", "Aim for", screen, Lsfg.targets(ctx).map { if (it == 0) Option("0", "A fixed number of frames") else Option(it.toString(), "$it fps") }, target.toString()) { p.edit().putInt(k("lsfg_target"), it.toInt()).commit() }
         if (zero || target == 0) rows += Setting.Choice(
-            "nx.fg.mult", "Frames shown for each frame of the game", if (zero) screen else "", Lsfg.multipliers(ctx).map { Option(it.toString(), it.toString()) }, Lsfg.multiplier(ctx).toString(),
-        ) { p.edit().putInt(if (zero) "zero_mult" else "lsfg_mult", it.toInt()).commit() }
+            "nx.fg.mult", "Frames shown for each frame of the game", if (zero) screen else "", Lsfg.multipliers(ctx).map { Option(it.toString(), it.toString()) }, Lsfg.multiplier(ctx, at).toString(),
+        ) { p.edit().putInt(k(if (zero) "zero_mult" else "lsfg_mult"), it.toInt()).commit() }
         if (zero) {
-            rows += Setting.Toggle("nx.fg.pacer", "Even timing", "Shows the added frames in step with the screen. Can add delay", Lsfg.pacer(ctx)) { p.edit().putBoolean("zeropacer", it).commit() }
+            rows += Setting.Toggle("nx.fg.pacer", "Even timing", "Shows the added frames in step with the screen. Can add delay", Lsfg.pacer(ctx, at)) { p.edit().putBoolean(k("zeropacer"), it).commit() }
         } else {
-            rows += Setting.Choice("nx.fg.quality", "Quality", "", listOf(Option("fast", "Fast"), Option("best", "Better", "Takes about four times as much of the graphics chip")), if (Lsfg.quality(ctx)) "best" else "fast") { p.edit().putBoolean("lsfg_quality", it == "best").commit() }
-            rows += Setting.Choice("nx.fg.flow", "Accuracy of the added frames", "Higher has fewer errors around things that move, and is slower", Lsfg.FLOWS.map { Option(it.toString(), "$it%") }, Lsfg.flow(ctx).toString()) { p.edit().putInt("lsfg_flow", it.toInt()).commit() }
+            rows += Setting.Choice("nx.fg.quality", "Quality", "", listOf(Option("fast", "Fast"), Option("best", "Better", "Takes about four times as much of the graphics chip")), if (Lsfg.quality(ctx, at)) "best" else "fast") { p.edit().putBoolean(k("lsfg_quality"), it == "best").commit() }
+            rows += Setting.Choice("nx.fg.flow", "Accuracy of the added frames", "Higher has fewer errors around things that move, and is slower", Lsfg.FLOWS.map { Option(it.toString(), "$it%") }, Lsfg.flow(ctx, at).toString()) { p.edit().putInt(k("lsfg_flow"), it.toInt()).commit() }
             if (hasNpu(ctx)) {
                 val npu = p.getBoolean("lsfg_npu", false)
-                rows += Setting.Toggle("nx.fg.npu", "Use the AI processor", "Only with 2 frames and Fast. Still being tested, can add delay", npu) { p.edit().putBoolean("lsfg_npu", it).commit() }
-                if (npu && target == 0 && Lsfg.multiplier(ctx) == 2 && !Lsfg.quality(ctx)) rows += Setting.Toggle("nx.fg.hud", "Keep text and bars steady", "", p.getBoolean("lsfg_bacteria", false)) { p.edit().putBoolean("lsfg_bacteria", it).commit() }
+                rows += Setting.Toggle("nx.fg.npu", "Use the AI processor", "$FOR. Only with 2 frames and Fast. Still being tested, can add delay", npu) { p.edit().putBoolean("lsfg_npu", it).commit() }
+                if (npu && target == 0 && Lsfg.multiplier(ctx, at) == 2 && !Lsfg.quality(ctx, at)) rows += Setting.Toggle("nx.fg.hud", "Keep text and bars steady", FOR, p.getBoolean("lsfg_bacteria", false)) { p.edit().putBoolean("lsfg_bacteria", it).commit() }
             }
         }
         out += SettingsSection(Topic.PERFORMANCE, "Quality and timing", rows)
@@ -170,8 +198,14 @@ internal object NxAppSettings {
 
     private fun controller(ctx: Context) = SettingsSection(Topic.CONTROLS, "Controller", listOfNotNull(
         buttons("nx.xbox.all", "$FOR. ", Prefs.padMap(ctx), null, Prefs.xboxButtons(ctx)) { Prefs.xboxButtonsDefault(ctx, it ?: PadButtons.PLACES) },
-        Setting.Action("nx.padmap.all", "Your own button map", "$FOR. Put any button of the game on any button of the controller", PadMap.summary(Prefs.padMap(ctx))) { PadMapUi.forDefault(it) {} },
+        Setting.Action("nx.padmap.all", "Your own button map", "$FOR. Put any button of the game on any button of the controller. Each connected controller can have its own", PadMap.summary(Prefs.padMap(ctx))) { PadMapUi.forDefault(it) {} },
         if (Prefs.padMap(ctx).isEmpty()) null else clearMap("nx.padmap.clear.all") { Prefs.padMapDefault(it, "") },
+    ))
+
+    // ---- Sound ----
+
+    private fun sound(ctx: Context) = SettingsSection(Topic.SOUND, "Sound", listOf(
+        Setting.Range("nx.volume.all", "Volume", "$FOR without their own. The phone's buttons work on top of it", AppVolume.MIN, AppVolume.MAX, AppVolume.STEP, Prefs.volume(ctx), "%") { Prefs.volumeDefault(ctx, it) },
     ))
 
     // ---- System ----

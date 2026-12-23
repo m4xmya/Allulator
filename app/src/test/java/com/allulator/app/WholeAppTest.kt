@@ -111,11 +111,10 @@ class WholeAppTest {
             assertNull(model.message)
 
             // every row an engine has must be on a page that Settings leads to
-            for (engine in model.running) assertEquals("${engine.id}", emptyList<String>(), engine.settings(app).filter { it.topic == Topic.SOUND }.map { it.title })
             window.onActivity { model.openSettings(app) }
             settle { page(model)?.sections != null }
             picture(window, "whole_settings")
-            for (topic in Topic.entries - Topic.SOUND) {
+            for (topic in Topic.entries) {
                 val wanted = model.running.sumOf { engine -> engine.settings(app).count { it.topic == topic } }
                 compose.onNode(hasScrollAction()).performScrollToNode(hasText(topic.title))
                 compose.onNode(hasText(topic.title)).performClick()

@@ -42,6 +42,7 @@ class ShadowNative {
         var cap = "0 63 58"
         var measured = 0f
         var cheat = 1
+        var figure = 0
 
         private fun tell(what: String, vararg v: Any) { told += (listOf(what) + v).joinToString(" ") }
 
@@ -69,6 +70,9 @@ class ShadowNative {
         @Implementation @JvmStatic fun frameGenConfigure(zero: Boolean, on: Boolean, multiplier: Int, targetRate: Int, flowPct: Int, quality: Boolean) = tell("frameGen", zero, on, multiplier, targetRate, flowPct, quality)
         @Implementation @JvmStatic fun frameGenStatus() = "1 working"
         @Implementation @JvmStatic fun cheatSet(key: String, on: Boolean) = cheat.also { tell("cheatSet", key, on) }
+        @Implementation @JvmStatic fun audioVolume(gain: Float) = tell("audioVolume", gain)
+        @Implementation @JvmStatic fun amiiboState() = figure
+        @Implementation @JvmStatic fun amiiboRemove() = tell("amiiboRemove")
         @Implementation @JvmStatic fun setRumbleListener(listener: Any?) = true
         @Implementation @JvmStatic fun skipStatus() = ""
         @Implementation @JvmStatic fun lifecycle(event: Int) = tell("lifecycle", event)
@@ -93,6 +97,7 @@ class NxMenuTest : NxTest() {
         ShadowNative.told.clear()
         ShadowNative.cap = "0 63 58"
         ShadowNative.cheat = 1
+        ShadowNative.figure = 0
         ctl.parentFile!!.mkdirs()
         ctl.writeText("")
     }
@@ -155,7 +160,7 @@ class NxMenuTest : NxTest() {
     }
 
     /** Rows of a choice that is made now, what the panel said at its top, and what is new */
-    private val more = setOf("nx.sharp", "nx.clarity", "nx.dlss.sharp", "nx.cap.held", "nx.er.gfx.own", "nx.padmap.clear", "nx.about", "nx.lang", "nx.xbox")
+    private val more = setOf("nx.sharp", "nx.clarity", "nx.dlss.sharp", "nx.cap.held", "nx.er.gfx.own", "nx.padmap.clear", "nx.about", "nx.lang", "nx.xbox", "nx.volume", "nx.volume.clear", "nx.amiibo", "nx.amiibo.remove")
 
     @Test fun everyRowOfTheOldPanelIsThereAndNoOther() {
         TouchControls.mobile(ctx, true)
@@ -172,7 +177,7 @@ class NxMenuTest : NxTest() {
         menu.row<Setting.Choice>("nx.touch.kind").set.set("pad")
         assertFalse("nx.touch.look" in menu.keys())
         menu.row<Setting.Choice>("nx.overlay").set.set("off")
-        menu.row<Setting.Toggle>("nx.hud.tag").set.set(false)
+        menu.row<Setting.Choice>("nx.hud.tag").set.set("off")
         assertEquals(emptySet<String>(), menu.keys() intersect setOf("nx.hud", "nx.hud.size", "nx.hud.opacity", "nx.hud.move"))
         assertFalse("nx.player1" in menu.keys())
         connect()
@@ -301,6 +306,35 @@ class NxMenuTest : NxTest() {
         ShadowNative.cheat = 0
         assertThrows(IllegalArgumentException::class.java) { (parts()[1].items[0] as Setting.Toggle).set.set(true) }
         assertFalse((parts()[1].items[0] as Setting.Toggle).value)
+    }
+
+    @Test fun theVolumeIsHeardAtOnceAndIsThisGamesOwn() {
+        val a = play()
+        a.menu.row<Setting.Range>("nx.volume").set.set(40)
+        assertEquals("audioVolume 0.4", ShadowNative.told.last())
+        assertEquals(listOf(40, 100), listOf(Prefs.volume(ctx, one), Prefs.volume(ctx)))
+        a.menu.row<Setting.Action>("nx.volume.clear").run.run(a)
+        assertEquals("audioVolume 1.0", ShadowNative.told.last())
+        assertFalse(Prefs.ownVolume(ctx, one))
+    }
+
+    @Test fun anAmiiboIsOfferedWhileTheGameAsksForOne() {
+        val a = play()
+        assertFalse("nx.amiibo" in a.menu.keys())
+        ShadowNative.figure = 1
+        assertTrue("nx.amiibo" in a.menu.keys() && "nx.amiibo.remove" !in a.menu.keys())
+        a.menu.row<Setting.Action>("nx.amiibo").run.run(a)
+        assertEquals(Intent.ACTION_OPEN_DOCUMENT, shadowOf(a).nextStartedActivityForResult.intent.action)
+        ShadowNative.figure = 2
+        a.menu.row<Setting.Action>("nx.amiibo.remove").run.run(a)
+        assertEquals("amiiboRemove", ShadowNative.told.last())
+    }
+
+    @Test fun theNumbersInTheMenuAreThisGamesOwn() {
+        val menu = play().menu
+        menu.row<Setting.Choice>("nx.overlay").set.set("on")
+        menu.row<Setting.Choice>("nx.hud").set.set("0")
+        assertEquals(listOf(0, 2), listOf(Overlay.style(ctx, one), Overlay.style(ctx, null)))
     }
 
     // ---- opening it, and a controller ----

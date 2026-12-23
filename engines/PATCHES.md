@@ -131,7 +131,7 @@ For the next release, merge again with r0.4.0-preview as the base.
 | `dm/gfx/vk_android/vka_shader.c`, `vka_spvpatch.c` | Everything | |
 | `../build-standalone.py` | | The release the packer comes from is `banana-native-0.4.0-preview.apk`. |
 | `dm/gfx/nvn/hle_nvn.c` | `DM_ER_TEXTURE_CLASS`, for a test | A texture says its real storage class. Ours always said 0. |
-| `dm/games/0400F5802371E000` | Elden Ring's cheats, buttons, frame limit, memory hints | The list of its shaders (2 more). Their `fps_target 60` is not taken: it lifts the game's limit for everyone, and that is heat. `geo_pairs.tsv` held a header only and is gone. |
+| `dm/games/0400F5802371E000` | Elden Ring's cheats, buttons, memory hints, and the frame limit that can be changed in play | The list of its shaders (2 more), and `fps_target 60`: the game aims for 60 for everyone. "Aim for 60 fps" in our settings is on by default and turns that off (`GameActivity.settingsEnv`, `Prefs.elden60`). `geo_pairs.tsv` held a header only and is gone. |
 | `dm/games/game.py`, `android/host/catalog.py` | `fs_nan_zero`, now also in the catalog of all games | `pool_giveback` was in both |
 | `dm/gfx/tools/shader_split.py` | `er_decode` (our `liber_dcx.so`) and the limits on sizes | The rest: their readers cover Elden Ring's archives |
 | `dm/tools/docs_patches.py`, `docs/*.tsv`, `docs/agents/game-patches.md` | Our switches and rows | Made again with their tools |
@@ -142,6 +142,8 @@ For the next release, merge again with r0.4.0-preview as the base.
 | `GameActivity.java`, `SidePanel.java`, `HudLayout.java`, `Overlay.java`, `TouchControls.java` | The app's menu over a game (P50), our numbers over the game, now set for each game | The look of the touch buttons for each game |
 | `AdvancedSettings.java` | The settings file is opened once for the whole table, not once for each of its thousand rows. | |
 | `Lsfg.java` | ZeroFG | Frame generation set for each game, with ZeroFG as its fourth choice |
-| `MainActivity.java`, `GameSettings.java` | Our icons, no `CheatsUi` | Their new rows |
+| `MainActivity.java`, `GameSettings.java` | Our icons. `CheatsUi` is not here: `NxCheats` (`nx/allulator`) is the app's own page for the same files. | Their new rows. The app shows them in its own settings (`NxGameSettings`, `NxAppSettings`, `NxFolders`, `NxGifts`, `NxSavesFolder`). |
+| `Cheats.java` | `installText`: the list that comes with the app can be an asset, not only a file | Everything else: own files, their export and import |
+| `GameActivity.java` (`cheatsEnv`) | The list comes from the app or the prepared data (`NxCheats.shipped`) | Own files are joined to it |
 | `Updater.java`, `UpdateCheck.java` | Off (P13b) | They read the new names of releases |
 | `Nup.java`, `AlbumFiles.java` | Both sides' checks. Pictures go to a folder called Allulator. | |

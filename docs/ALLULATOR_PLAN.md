@@ -399,8 +399,11 @@ Rules for every patch:
   - In the app: `.nx` files can be added, frame generation can be made from the game's own movement (one game has it so far), and the lists of processes and licences
     have the new parts.
   - Version 0.3.0 (code 4). 0.2.1 was never published, so 0.3.0's text names its switch too.
-  - Not in the app's settings yet: volume, frame generation and overlay for one game alone, a folder of games, gifts and events from files, amiibo, a button map
-    for each controller, a second screen.
+  - Elden Ring aims for 60 fps as in that release, for everyone; "Aim for 60 fps" turns it off, and "Keep the phone cooler" (P58) stays a switch of its own. What a release
+    brings is for every phone, also those with a fan: offer a switch, do not leave it out.
+  - Its new settings are in the app's own pages: cheat files (`NxCheats`), folders of games (`NxFolders`), gifts and events (`NxGifts`), a folder for the saves
+    (`NxSavesFolder`), amiibo and volume in the menu, volume, frame generation and numbers for one game alone, the second screen. A button map for each controller is in
+    "Your own button map".
   - Not seen on a phone yet. Look first at Elden Ring: its textures now get their real storage class (`DM_ER_TEXTURE_CLASS` sets another for a test), and
     the number of submission slots follows the load after a start of 12.
 

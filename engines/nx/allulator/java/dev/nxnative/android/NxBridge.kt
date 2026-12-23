@@ -36,6 +36,7 @@ object NxBridge : GameEngine {
         quietly("vibration") { vibration(ctx) }
         quietly("GPU") { GpuGl.probe(ctx.applicationContext, null) }
         quietly("list") { Game.collapse(ctx) }
+        quietly("games folders") { NxFolders.start(ctx) }
         quietly("preparing") { NxPrepare.pump(ctx) }
     }
 

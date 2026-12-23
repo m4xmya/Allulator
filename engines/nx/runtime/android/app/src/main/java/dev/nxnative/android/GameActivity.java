@@ -738,7 +738,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (EldenResolution.supports(id)) {
             String graphics = EldenGraphics.read(this, id);
             if (!graphics.isEmpty()) env.add("DM_ER_GRAPHICS=" + EldenGraphics.indices(graphics));
-            if (Prefs.elden60(this, id)) env.add("DM_ER_TIMING=60");
+            env.add(Prefs.elden60(this, id) ? "DM_ER_TIMING=60" : "DM_FPS_TARGET=0");   // Allulator: the profile aims for 60 (fps_target); off is the game's own 30 and 40. The first is for packs that do not name the table
             for (EldenResolution r : EldenResolution.values()) {
                 int selected = Prefs.resChoice(this, id, r);
                 if (r == EldenResolution.OUTPUT && ScreenShape.CHOICE.equals(Prefs.aspect(this, id))) {
@@ -989,28 +989,28 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         } catch (RuntimeException e) { /* no answer: left as it was */ }
     }
 
-    // Only expose the built-in list when enabled for this launch.
     private List<Cheats.Entry> cheatList = java.util.Collections.emptyList();
     private String cheatNote;   // the log line of the cheats this run started with (after the start, with the save's)
     /** The cheats this run started with, for the in-game panel's Cheats section: empty while Game settings › Cheats is off (Cheats.panel) */
     List<Cheats.Entry> cheats() { return cheatList; }
 
-    private void cheatsEnv(String id, Pack pack, List<String> env) {
+    private void cheatsEnv(String id, Pack pack, File packDir, List<String> env) {
         boolean has = Prefs.cheatsGame(id), on = Prefs.cheats(this, id);
         if (!has || !on) return;
         java.util.Set<String> builds = Cheats.builds16(String.join(" ", pack.builds));
         String build = builds.isEmpty() ? null : builds.iterator().next();
         if (build == null) { unknownNotes.add("[nxlaunch] Cheats: the pack names no main build; this start runs without cheats"); return; }
-        File folder = new File(new File(NxDirs.files(GameActivity.this), "cheats"), id);
-        try (java.io.InputStream asset = getAssets().open("cheats/" + id + "/" + build + ".txt")) {
+        File folder = NxCheats.folder(this, id);
+        try {
             java.util.Set<String> enabled = Prefs.cheatsOn(this, id);
-            List<Cheats.Entry> entries = Cheats.install(asset, folder, build, enabled);
-            if (entries == null) return;
+            String shipped = NxCheats.shipped(this, id, build, packDir);
+            List<Cheats.Entry> entries = Cheats.installText(shipped, folder, build, enabled);
+            if (entries == null) { unknownNotes.add("[nxlaunch] Cheats: no cheat file for build " + build + " with the app, and none added"); return; }
             env.addAll(Cheats.env(true, true, folder));
             cheatList = Cheats.panel(true, true, entries);
             int active = 0;
             for (Cheats.Entry entry : cheatList) if (enabled.contains(entry.key)) active++;
-            cheatNote = "[nxlaunch] cheats: " + cheatList.size() + " entries for build " + build + ", " + active + " on";
+            cheatNote = "[nxlaunch] cheats: " + cheatList.size() + " entries for build " + build + (shipped.isEmpty() ? " (added files only)" : "") + ", " + active + " on";
         } catch (IOException e) { unknownNotes.add("[nxlaunch] Cheats: not set up (" + e.getMessage() + "); this start runs without cheats"); }
     }
 
@@ -1233,7 +1233,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             } catch (java.io.FileNotFoundException e) {   // an APK built without fontTools: the host's [YELLOW] line says so
             } catch (IOException e) { unknownNotes.add("[nxlaunch] the button-icon font is not placed (" + e.getMessage() + "): button icons in game text draw as '?'"); }
             String gpuNote = settingsEnv(id, packDir(), env);
-            cheatsEnv(id, pack, env);
+            cheatsEnv(id, pack, packDir(), env);
             // The 3D scene (Game settings › Resolution, ResPresets; Advanced › 3D scene, SceneRes): the chosen RomFS overlay in the pack, made by the pack step from the player's files,
             // or the chosen game arguments (scene_arg); a DM_ROMFS_OVERLAY or DM_GAME_ARGS_ADD line of the user's comes later and wins
             Profile sceneProf = Profile.of(id);

@@ -319,7 +319,7 @@ final class Prefs {
     static final String[] GAME_SETTINGS = {"er_graphics", "er_timing_60", "er_output", "er_scene", "window", "render_pct", "gfx_quality", "fps_cap", "gpu_driver", "gpu_ts", "pause_return", "ndsr_choice2", "ndsr_sharp", "drs2", "ram_saver", "ram_saver_strong", "decouple", "hold60", "vk_adpf_span_any", "full_vegetation", "gsr2_clarity", "dlss_sharp", "dlss_mode", "scene_res", "res_preset", "aspect", "aspect_frame", "cheats", "screen_scale",
             "stretch", "picture_size", "motion_pct", "layer_label", "overlay", "hud_style", "lsfg", "lsfg_mult", "lsfg_target", "lsfg_flow", "lsfg_quality", "lsfg_engine", "zerofg", "zero_mult", "zeropacer", "custom_card"};
     static boolean elden60(Context c, String id) {
-        return of(c).getBoolean(gameKey("er_timing_60", id), false);
+        return of(c).getBoolean(gameKey("er_timing_60", id), true);   // Allulator: on, as the profile's fps_target
     }
     static void elden60(Context c, String id, boolean enabled) {
         of(c).edit().putBoolean(gameKey("er_timing_60", id), enabled).commit();

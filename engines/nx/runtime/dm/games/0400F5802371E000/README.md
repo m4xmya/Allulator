@@ -15,7 +15,7 @@ A Switch 2 game: base build `v0` (display version 1.0.1), SDK 19.3.9 built for t
 | `romfs_marker regulation.bin`, `zip_store .dcx:.pck:.bk2:.metallib` | `game.tsv` | the RomFS is 41.14 GB (113,673 files, 115,848 entries including directories) of DCX-compressed archives, Wwise `.pck` banks and Bink 2 `.bk2` movies |
 | `shader_groups /shader/=shader` | `game.tsv` | the shaders are `CGSB` NVN2 records in the BND4 archives of `/shader/*.dcx` |
 | `depth_mode zero` | `game.tsv` | the game calls `nvnDeviceSetDepthMode` with near = 0 |
-| `fps_limit 60`, `fps_limit_present 1` | `game.tsv` | the host's presentation limiter, adjustable in play. Upstream's `fps_target 60` is left out (see [In Allulator](#in-allulator)) |
+| `fps_limit 60`, `fps_limit_present 1` | `game.tsv` | the host's presentation limiter on top of `fps_target 60`, adjustable in play |
 | `mem_used 0x5600000` | `game.tsv` | the used memory `GetInfo` reports, as tested with Elden Native |
 | `cheats` | `game.tsv`, [`cheats/`](cheats/AE47A0F46AFA8322.txt) | the built-in cheat list for `main` `ae47a0f46afa8322` |
 | `dlss_input_range 2 1` | `game.tsv` | handheld mode (`DM_OPMODE=0`) renders the 3D scene at `1536x864` into a `1536x864` method-0 DLSS network and clamps `SetInputSubrectangleSize` to `[lo, hi]` from `nvnDlssNetworkBuilderGetOptimalSettings` (`main+0x2bdedd0..0x2bdee04`) without resizing the G-buffer; without `upper_div = 1`, `hi` collapses to `768x432` and crops the 3D frame to the top-left quarter |
@@ -26,9 +26,9 @@ A Switch 2 game: base build `v0` (display version 1.0.1), SDK 19.3.9 built for t
 
 ## In Allulator
 
-This profile joins Elden Native 0.30's, which was tested on a phone, with Banana Native 0.4.0's. Where the two disagree, Elden Native's value stays:
+This profile joins Elden Native 0.30's, which was tested on a phone, with Banana Native 0.4.0's:
 
-- **The game keeps its own 40 / 30 fps cap** until the player asks for more, since a higher rate is more heat. `fps_target 60` would write 1/60 s into `CSFlipper`'s table for everyone. The frame rate cap in the menu (`DM_FPS_TARGET`) uses that same table, and `DM_ER_TIMING=60` (`loader.c` `elden_timing`) changes only modes 4 and 13.
+- **60 fps for everyone** (`fps_target 60`), as upstream. With "Aim for 60 fps" off in the game's settings the launcher passes `DM_FPS_TARGET=0`, and the game keeps its own 40 / 30 fps cap. With it on the launcher also passes `DM_ER_TIMING=60` (`loader.c` `elden_timing`): a pack from before 0.4.0 does not name `CSFlipper`'s table, and there it changes modes 4 and 13.
 - **Changes made to the launch image, never to the pack**, all bound to `main` `ae47a0f46afa8322153bc8541855a908` (`loader.c`, `elden_*`): the output size (`DM_ER_OUTPUT`), a fixed 3D scale (`DM_ER_SCENE`), quality rows (`DM_ER_QUALITY_TRIAL`), another pool split (`DM_ER_POOL_2032`), and three guards for crashes in the game's code (Melina's cutscene skip, a missing shadow resource, a malformed binding).
 - **Kraken files are decoded in the shader job itself** by `liber_dcx.so` when the app carries it (`shader_split.py` `er_decode`), else by the game's own decoder as below.
 
@@ -52,7 +52,7 @@ On the Odin 3 (Adreno 830), on both Turnip Gen8 V39 and Qualcomm's proprietary d
 
 ## Frame rate and Android performance
 
-`CSFlipper::Execute` (`main+0x19d1a80`) picks mode `13` (40 fps, 25.00 ms docked) or mode `4` (30 fps, 33.33 ms handheld) from a 10-float `.rodata` table (`main+0x344aa70`) and spins on `nn::os::GetSystemTick()` until the frame time has passed. With a 60 fps cap (`DM_FPS_TARGET=60`; upstream's profile sets `fps_target 60`) the host writes `1/60 - 0.5 ms` into the table, found by its lookup rather than by build ID, so the host's present pacing sets 60 fps; without one, as here by default, the game keeps its own cap. Upstream measured 40.0 fps with the stock cap and 59.6 to 60.0 fps with `fps_target 60` on an Apple M6 ([FromSoftware's `CSFlipper` frame-time table](../../../docs/reference/frame-rate.md#fromsoftwares-csflipper-frame-time-table-found-by-its-lookup)).
+`CSFlipper::Execute` (`main+0x19d1a80`) picks mode `13` (40 fps, 25.00 ms docked) or mode `4` (30 fps, 33.33 ms handheld) from a 10-float `.rodata` table (`main+0x344aa70`) and spins on `nn::os::GetSystemTick()` until the frame time has passed. With `fps_target 60` the host writes `1/60 - 0.5 ms` into the table, found by its lookup rather than by build ID, so the host's present pacing sets 60 fps. Upstream measured 40.0 fps with the stock cap and 59.6 to 60.0 fps with `fps_target 60` on an Apple M6 ([FromSoftware's `CSFlipper` frame-time table](../../../docs/reference/frame-rate.md#fromsoftwares-csflipper-frame-time-table-found-by-its-lookup)).
 
 Measured on AYN Odin 3 (Adreno 830, 1100 MHz GPU, 16 GB RAM) in open Limgrave (~1,470-1,670 draws, ~22-23 submissions/frame, on the combined branch carrying the open rendering fixes):
 

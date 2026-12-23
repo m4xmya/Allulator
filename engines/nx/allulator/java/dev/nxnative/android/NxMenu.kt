@@ -83,7 +83,7 @@ internal class NxMenu(private val a: GameActivity, private val controls: TouchCo
     override fun sections(): List<SettingsSection> {
         val cap = cap()
         if (cap != null && cap.most >= 0 && cap.now > 0) Prefs.ownRate(a, id, cap.rates == 0)   // its settings page shows no limit then either
-        val rows = NxGameSettings.inGame(a, game) + NxAppSettings.inGame(a)
+        val rows = NxAppSettings.inGame(a, id) + NxGameSettings.inGame(a, game)
         return listOf(
             SettingsSection(Topic.PICTURE, "Resolution", resolution(rows)),
             SettingsSection(Topic.PICTURE, "Sharper picture", sharper(rows)),
@@ -95,7 +95,8 @@ internal class NxMenu(private val a: GameActivity, private val controls: TouchCo
             SettingsSection(Topic.CONTROLS, "Touch controls", touch(rows)),
             SettingsSection(Topic.CONTROLS, "Controller", Pads.settings(a).map { NxRows.live(it) { shared() } }, "The same in every game."),
             SettingsSection(Topic.CONTROLS, "In this game", controller(rows)),
-            SettingsSection(Topic.SYSTEM, "Game", listOfNotNull(rows["nx.lang"]?.let(::later), rows["nx.pause"])),
+            SettingsSection(Topic.SOUND, "Sound", sound(rows)),
+            SettingsSection(Topic.SYSTEM, "Game", amiibo() + listOfNotNull(rows["nx.lang"]?.let(::later), rows["nx.pause"])),
         ) + cheats() + SettingsSection(Topic.ADVANCED, "Details", details())
     }
 
@@ -268,7 +269,26 @@ internal class NxMenu(private val a: GameActivity, private val controls: TouchCo
 
     private fun sendButtons() = a.send(PadButtons.live(Prefs.xboxButtons(a, id), Prefs.padMap(a, id)))
 
+    // ---- sound ----
+
+    private fun sound(rows: Map<String, Setting>): List<Setting> {
+        val now = { Native.audioVolume(AppVolume.gain(Prefs.volume(a, id))) }
+        return listOfNotNull(
+            rows["nx.volume"]?.let { NxRows.live(it, after = now) },
+            rows["nx.volume.clear"]?.let { row -> Setting.Action(row.key, row.title, row.note) { Prefs.volumeOwn(a, id, null); now() } },
+        )
+    }
+
     // ---- system ----
+
+    /** Only while the game asks for a figure, or has one: from a file, as the game has no reader here */
+    private fun amiibo(): List<Setting> {
+        val state = Native.amiiboState()
+        return listOfNotNull(
+            if (state <= 0) null else Setting.Action("nx.amiibo", "Scan an amiibo", "Pick the file of a figure that you own") { menu.close(); a.pickAmiibo() },
+            if (state <= 1) null else Setting.Action("nx.amiibo.remove", "Take the amiibo away", "") { Native.amiiboRemove() },
+        )
+    }
 
     /** The cheats this game started with, in the parts their file has. One that is written as an "on" and an "off" is one switch: the game undoes it by itself */
     private fun cheats(): List<SettingsSection> {
@@ -278,7 +298,7 @@ internal class NxMenu(private val a: GameActivity, private val controls: TouchCo
         val out = mutableListOf<SettingsSection>()
         for (e in all) {
             if (e.name.endsWith(OFF) && e.name.removeSuffix(OFF) in pairs) continue
-            val title = if (e.section.isEmpty()) "Cheats" else "Cheats: ${e.section}"
+            val title = if (e.section.isEmpty()) "Cheats" else if (e.imported()) "Cheats from ${e.section.removePrefix(Cheats.SECTION_IMPORTED)}" else "Cheats: ${e.section}"
             val row = Setting.Toggle("nx.cheat." + e.key, e.name.removeSuffix(ON), "", e.key in on) {
                 val done = Native.cheatSet(e.key, it)
                 if (done != 1) {

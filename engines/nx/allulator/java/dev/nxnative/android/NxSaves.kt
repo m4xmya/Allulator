@@ -62,9 +62,9 @@ internal object NxSaves {
         }
     }
 
-    fun section(ctx: Context): SettingsSection? {
+    fun section(ctx: Context): SettingsSection {
         val games = Game.load(ctx).filter { Profile.of(it.titleId) != null }
-        if (games.isEmpty()) return null
+        if (games.isEmpty()) return SettingsSection(Topic.SAVES, "Saves", NxSavesFolder.rows(ctx))   // a folder from before the app was installed anew can be picked first
         val all = Setting.Task("nx.saves.all", "Back up all saves", "For Switch 2 games. A game that runs is left out") { c, _, p ->
             val l = Game.load(c)
             var done = 0
@@ -88,7 +88,7 @@ internal object NxSaves {
                 Setting.Page("nx.save." + g.titleId, g.name, "", if (hasSave(Folders.userSave(c, g))) "" else "No save yet") { x -> sections(x, key) }
             }))
         }
-        return SettingsSection(Topic.SAVES, "Saves", listOf(all, each))
+        return SettingsSection(Topic.SAVES, "Saves", listOf(all, each) + NxSavesFolder.rows(ctx))
     }
 
     private fun restorePage(ctx: Context, key: String): List<SettingsSection> {

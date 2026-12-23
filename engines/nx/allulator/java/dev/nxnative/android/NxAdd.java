@@ -17,7 +17,12 @@ import java.util.List;
 final class NxAdd {
     private NxAdd() {}
 
-    static AddResult add(Context c, Found found, Progress progress) {
+    static AddResult add(Context c, Found found, Progress progress) { return add(c, found, progress, true); }
+
+    /** Only into the list (a games folder, NxFolders): the person starts the preparation, which takes long and warms the phone */
+    static AddResult card(Context c, Found found) { return add(c, found, Progress.None.INSTANCE, false); }
+
+    private static AddResult add(Context c, Found found, Progress progress, boolean prepare) {
         File f = new File(found.getPath());
         if (!NxLibrary.mayRead(c, f)) return AddResult.failed(NxLibrary.NO_ACCESS);
         if (!f.exists()) return AddResult.failed("The game's files are not there any more.");
@@ -51,7 +56,10 @@ final class NxAdd {
         if (progress.cancelled()) return AddResult.cancelled();
 
         File pack;
-        if (own && Pack.isDump(f)) {
+        if (own && Pack.isDump(f) && !prepare) {
+            File have = Folders.packFor(c, f, id);
+            pack = have != null ? have : AppStorage.pack(c, id);
+        } else if (own && Pack.isDump(f)) {
             NxPrepare.Outcome o = NxPrepare.begin(c, new NxPrepare.Wish(f, false, false, false));
             if (o.how == NxPrepare.How.FAILED && o.pack == null) return AddResult.failed(o.text);
             pack = o.pack != null ? o.pack : AppStorage.pack(c, id);

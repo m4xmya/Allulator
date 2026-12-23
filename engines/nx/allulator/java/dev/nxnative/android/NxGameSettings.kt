@@ -26,10 +26,10 @@ internal object NxGameSettings {
         val prof = Profile.of(g.titleId) ?: return NxSaves.sections(ctx, key) + NxGameFiles.sections(ctx, key)
         val rec = Rec(ctx, g.titleId)
         return listOfNotNull(
-            resolution(ctx, g, prof, rec), sharpening(ctx, g.titleId, prof, rec), screen(ctx, g.titleId, prof),
+            resolution(ctx, g, prof, rec), sharpening(ctx, g.titleId, prof, rec), screen(ctx, g, prof), numbers(ctx, g.titleId),
             recommended(ctx, g, rec), frameRate(ctx, g.titleId, rec), detail(ctx, g, prof, rec), gpu(ctx, g.titleId, rec), NxReadyShaders.section(ctx, key, g),
-            controller(ctx, g), touch(ctx, g.titleId),
-        ) + NxSaves.sections(ctx, key) + NxGameFiles.sections(ctx, key) + listOfNotNull(game(ctx, g, prof), extras(ctx, g, prof)) + advanced(ctx, g, prof)
+            controller(ctx, g), touch(ctx, g.titleId), sound(ctx, g.titleId),
+        ) + NxSaves.sections(ctx, key) + NxGameFiles.sections(ctx, key) + listOf(game(ctx, g, prof), extras(ctx, g, prof)) + advanced(ctx, g, prof)
     }
 
     /** The rows that the menu in the running game has too (NxMenu), by their keys. The menu leaves out what a running game cannot show */
@@ -38,7 +38,7 @@ internal object NxGameSettings {
         val prof = Profile.of(id) ?: return emptyMap()
         val rec = Rec(ctx, id)
         return listOfNotNull(
-            resolution(ctx, g, prof, rec), sharpening(ctx, id, prof, rec), screen(ctx, id, prof), frameRate(ctx, id, rec), detail(ctx, g, prof, rec), touch(ctx, id), controller(ctx, g), game(ctx, g, prof),
+            resolution(ctx, g, prof, rec), sharpening(ctx, id, prof, rec), screen(ctx, g, prof), numbers(ctx, id), frameRate(ctx, id, rec), detail(ctx, g, prof, rec), touch(ctx, id), controller(ctx, g), sound(ctx, id), game(ctx, g, prof),
         ).flatMap { it.items }.associateBy { it.key }
     }
 
@@ -191,7 +191,8 @@ internal object NxGameSettings {
         return SettingsSection(Topic.PICTURE, "Sharper picture", rows)
     }
 
-    private fun screen(ctx: Context, id: String, prof: Profile): SettingsSection {
+    private fun screen(ctx: Context, g: Game, prof: Profile): SettingsSection {
+        val id = g.titleId
         val rows = mutableListOf<Setting>()
         rows += Setting.Choice("nx.stretch", "Picture on the screen", "", listOf(Option("fit", "Keep its shape", "With bars at the sides"), Option("stretch", "Fill the screen", "The picture gets wider")), if (Prefs.stretch(ctx, id)) "stretch" else "fit") {
             Prefs.stretch(ctx, id, it == "stretch")
@@ -209,12 +210,68 @@ internal object NxGameSettings {
         rows += Setting.Range("nx.size", "Picture size", "Smaller leaves room for the buttons on the screen", PictureFit.SIZE_MIN, PictureFit.SIZE_MAX, PictureFit.SIZE_STEP, Prefs.pictureSize(ctx, id), "%") { Prefs.pictureSize(ctx, id, it) }
         val aspects = GameSettings.aspects(prof)
         if (aspects.isNotEmpty() && !EldenResolution.supports(id)) rows += Setting.Choice(
-            "nx.aspect", "Shape of the picture", "", listOf(Option("", "16:9", "As the game was made")) + aspects.map {
+            "nx.aspect", "Shape of the picture", shape(ctx, g, prof), listOf(Option("", "16:9", "As the game was made")) + aspects.map {
                 if (it == ScreenShape.CHOICE) Option(it, "Like the screen", "The picture fills the screen")
                 else Option(it, it, if (prof.aspectVariant(it) != null) "Menus and view made for it" else "Only the 3D view follows it")
             }, Prefs.aspect(ctx, id)?.takeIf { it in aspects } ?: "",
         ) { Prefs.aspect(ctx, id, it.ifEmpty { null }) }
+        val screens = ctx.getSystemService(DisplayManager::class.java)?.displays.orEmpty()
+        if (screens.size > 1) {
+            val all = AdvancedSettings.own(ctx, SECOND, null)
+            val names = mapOf("1" to "Only the phone's own two screens", "2" to "Any other screen")
+            rows += Setting.Choice(
+                "nx.second", "Keep the other screen for the game", "It stays black while you play. Try it when Android closes the game, or when a touch there leaves it",
+                listOf(Option("", if (all == null) "No" else NxRows.shared(names[all] ?: "No"))) + names.map { Option(it.key, it.value) }, AdvancedSettings.own(ctx, SECOND, id) ?: "",
+            ) { AdvancedSettings.set(ctx, SECOND, id, it.ifEmpty { null }) }
+        }
         return SettingsSection(Topic.PICTURE, "Screen", rows)
+    }
+
+    private const val SECOND = "DM_SECOND_SCREEN"
+
+    /** What is missing for the chosen shape: menus and view made for it are in the prepared data, and one from before the game had them, or of a version without them, has none */
+    private fun shape(ctx: Context, g: Game, prof: Profile): String {
+        val variant = Prefs.aspect(ctx, g.titleId)?.let(prof::aspectVariant) ?: return ""
+        return when (VariantState.of(File(g.packDir), variant, prof.variantModules(variant))) {
+            VariantState.State.MISSING -> "The menus and view made for this shape are missing. Storage, Prepare again adds them"
+            VariantState.State.NONE -> "This version of the game has no menus and view made for this shape"
+            else -> ""
+        }
+    }
+
+    private fun numbers(ctx: Context, id: String): SettingsSection {
+        val p = Prefs.of(ctx)
+        fun own(k: String) = p.contains(Prefs.gameKey(k, id))
+        fun clear(k: String) = p.edit().remove(Prefs.gameKey(k, id)).commit()
+        val rows = mutableListOf<Setting>(NxRows.switch(
+            "nx.overlay", "Numbers over the game", "", NxRows.shared(NxRows.onOff(Prefs.overlay(ctx))), if (own("overlay")) Prefs.overlay(ctx, id) else null,
+        ) { if (it == null) clear("overlay") else Prefs.overlay(ctx, id, it) })
+        if (Prefs.overlay(ctx, id)) rows += NxRows.numbered(
+            "nx.hud", "What they show", "", NxRows.shared(NxAppSettings.HUD[Overlay.style(ctx, null)]), NxAppSettings.HUD, if (own("hud_style")) Overlay.style(ctx, id) else null,
+        ) { if (it == null) clear("hud_style") else p.edit().putInt(Prefs.gameKey("hud_style", id), it).commit() }
+        rows += NxRows.switch(
+            "nx.hud.tag", "The words SWITCH 2 at the top", "", NxRows.shared(NxRows.onOff(Prefs.showBuildVersion(ctx))), if (own("overlay_tag")) Prefs.showBuildVersion(ctx, id) else null,
+        ) { if (it == null) clear("overlay_tag") else Prefs.overlayItem(ctx, "tag", id, it) }
+        rows += NxRows.numbered(
+            "nx.hud.shaders", "Shaders being built", "A small count at the top while the game makes shaders it lacks", NxRows.shared(NxAppSettings.BUILDING[Prefs.layerLabel(ctx)]), NxAppSettings.BUILDING,
+            if (Prefs.ownLayerLabel(ctx, id)) Prefs.layerLabel(ctx, id) else null,
+        ) { Prefs.layerLabel(ctx, id, it) }
+        return SettingsSection(Topic.PICTURE, "Numbers over the game", rows)
+    }
+
+    // ---- Sound ----
+
+    private fun sound(ctx: Context, id: String): SettingsSection {
+        val own = Prefs.ownVolume(ctx, id)
+        return SettingsSection(Topic.SOUND, "Sound", listOfNotNull(
+            Setting.Range(
+                "nx.volume", "Volume", if (own) "Only for this game" else "The same as in every Switch 2 game, until you change it here", AppVolume.MIN, AppVolume.MAX, AppVolume.STEP, Prefs.volume(ctx, id), "%",
+            ) { Prefs.volume(ctx, id, it) },
+            if (!own) null else Setting.Task("nx.volume.clear", "Same volume as the other games", "They are at ${Prefs.volume(ctx)}%") { c, _, _ ->
+                Prefs.volumeOwn(c, id, null)
+                TaskResult.done()
+            },
+        ))
     }
 
     // ---- Performance ----
@@ -264,9 +321,9 @@ internal object NxGameSettings {
             rec.first(Recommend.DRS, "$DEFAULT (${Prefs.DRS_NAMES[Prefs.drs(ctx)]})"), Prefs.DRS_NAMES, if (Prefs.ownDrs(ctx, id)) Prefs.drs(ctx, id) else null,
         ) { Prefs.drs(ctx, id, it) }
         if (EldenResolution.supports(id)) rows += Setting.Toggle(
-            "nx.er.60", "Aim for 60 fps", "The game itself aims for 30 or 40. Turn it off if the game's speed feels wrong. Still being tested", Prefs.elden60(ctx, id),
+            "nx.er.60", "Aim for 60 fps", "Off, the game aims for 30 or 40, as it was made. Try that if its speed feels wrong", Prefs.elden60(ctx, id),
         ) { Prefs.elden60(ctx, id, it) }
-        NxAppSettings.frameGeneration(ctx, "The same for every Switch 2 game")?.let { rows += it }
+        NxAppSettings.frameGeneration(ctx, id)?.let { rows += it }
         return SettingsSection(Topic.PERFORMANCE, "Frame rate", rows)
     }
 
@@ -382,7 +439,7 @@ internal object NxGameSettings {
         return SettingsSection(Topic.SYSTEM, "Game", rows)
     }
 
-    private fun extras(ctx: Context, g: Game, prof: Profile): SettingsSection? {
+    private fun extras(ctx: Context, g: Game, prof: Profile): SettingsSection {
         val id = g.titleId
         val key = NxLibrary.key(g)
         val rows = mutableListOf<Setting>()
@@ -392,8 +449,9 @@ internal object NxGameSettings {
             val off = Prefs.modsOff(ctx, id)
             rows += Setting.Page("nx.mods", "Mods", "Changes to the game's files, made by players", if (all.isEmpty()) "None" else "${all.count { it.name !in off }} of ${all.size} on") { c -> mods(c, key, id) }
         }
-        if (Prefs.cheatsGame(id)) rows += Setting.Toggle("nx.cheats", "Cheats", "Pick them in the menu of the running game. Back up the save first: what a cheat changed stays", Prefs.cheats(ctx, id)) { Prefs.cheats(ctx, id, it) }
-        return if (rows.isEmpty()) null else SettingsSection(Topic.SYSTEM, "Extras", rows)
+        rows += NxCheats.rows(ctx, key, g)
+        rows += NxGifts.page(ctx, key, g)
+        return SettingsSection(Topic.SYSTEM, "Extras", rows)
     }
 
     private fun mods(ctx: Context, key: String, id: String): List<SettingsSection> {

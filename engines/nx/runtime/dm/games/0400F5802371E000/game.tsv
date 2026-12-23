@@ -41,9 +41,9 @@ shader_note	ELDEN RING Tarnished Edition shaders
 # ---- Graphics ----
 # the game calls nvnDeviceSetDepthMode with near = 0
 depth_mode	zero
-# CSFlipper hardcodes a 40 fps spin-wait cap (30 fps handheld) while stepping by real elapsed time (Game.IsVFRMode = 1). Upstream lifts it for everyone with
-# fps_target 60; here the game keeps its own cap (less heat) until the player asks for more: the frame rate cap of the menu (DM_FPS_TARGET, hle_fpslock.c
-# fs_flip) or the 60 fps timing (DM_ER_TIMING=60, loader.c elden_timing). The host's presentation limiter below stays adjustable in play
+# CSFlipper hardcodes a 40 fps spin-wait cap (30 fps handheld) while stepping by real elapsed time (Game.IsVFRMode = 1)
+fps_target	60
+# Allulator: the host's presentation limiter, adjustable in play, on top of it
 fps_limit	60
 fps_limit_present	1
 # handheld renders at 1536x864 (0.8 * 1920x1080) into a 1536x864 method-0 DLSS network and clamps SetInputSubrectangleSize to [lo, hi] without resizing the G-buffer; without upper_div=1, hi collapses to 768x432 and crops to the top-left quarter

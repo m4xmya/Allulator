@@ -67,11 +67,19 @@ Copy the saves out first.
 | # | Do | Passes when |
 |---|---|---|
 | 37 | Start a Switch 2 game that was prepared by 0.2.x, without preparing it again. | It reaches gameplay, with no black screen and no missing objects. |
-| 38 | Elden Ring: a save in the open world, a fog gate, a grace, then ten minutes. | The picture is as it was in 0.2.1: ground, water, fog and characters. As fast and not hotter. |
+| 38 | Elden Ring: a save in the open world, a fog gate, a grace, then ten minutes. | The picture is as it was in 0.2.1: ground, water, fog and characters. With "Aim for 60 fps" on, as it comes, it goes above 30 where the phone can; with it off it is as it was. Note the frame rate and the heat of both. |
 | 39 | Elden Ring: Prepare again when it is offered. | It ends, and the game still starts with its saves. |
 | 40 | Ocarina of Time in Kakariko: walls and trees, and load the save three times. | Nothing flickers. The memory does not fill up. |
 | 41 | A Switch 2 game: the phone's Home button, two other apps, then back. | The same game, where it was. |
 | 42 | Prepare two games one after the other, and play a third while they are prepared. | Preparing waits during play and goes on by itself. |
+| 43 | A game's settings, Your own cheat files: add a .txt for this version, start the game, switch it on in the menu. | It is under "Cheats from" its file, and it works. A file for another version is refused with its number. |
+| 44 | Volume in the menu of a running game, then "Same volume as the other games". | It is heard at once. Another game keeps its own. |
+| 45 | "Set it for this game alone" under added frames, and the numbers over one game. | The other games stay as they were. |
+| 46 | Settings, Storage, Games folders: add a folder, put a new game into it, close Allulator and open it. | The new game is in the library and is not prepared by itself. A game that was removed does not come back. |
+| 47 | Settings, Saves: copy the saves out, choose a folder, play and save, then go back to Allulator's own place. | The newest save is there each time. What was replaced is under the game's backups. |
+| 48 | A game with gifts or events: add a file of them, then look for them in the game. | The game has them. |
+| 49 | A game that reads amiibo: the menu, "Scan an amiibo". | The row is there only while the game asks, and the figure counts. |
+| 50 | A phone with two screens: "Keep the other screen for the game" on. | The other screen is black, and the game stays open. |
 
 ## If something fails
 

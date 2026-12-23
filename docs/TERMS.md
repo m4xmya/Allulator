@@ -49,4 +49,4 @@ The source code is under the GPL-3.0 and the licences in [`NOTICE.md`](../NOTICE
 ### 9. Changes and questions
 
 A new version of these terms counts from the day it is published here. Questions, and notices from people who hold rights:
-[open an issue](https://github.com/maar102398/Allulator/issues).
+[open an issue](https://github.com/m4xmya/Allulator/issues).

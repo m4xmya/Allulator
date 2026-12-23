@@ -6,31 +6,71 @@
 
 **Your Windows, Switch 2 and Mac games, on your Android phone. One app, one library.**
 
-[![Downloads](https://img.shields.io/github/downloads/maar102398/Allulator/total?style=for-the-badge&label=Downloads&color=FF6A22&labelColor=1A1A1E)](https://github.com/maar102398/Allulator/releases)
-[![Build](https://img.shields.io/github/actions/workflow/status/maar102398/Allulator/build.yml?branch=main&style=for-the-badge&label=Build&labelColor=1A1A1E)](https://github.com/maar102398/Allulator/actions/workflows/build.yml)
+[![Downloads](https://img.shields.io/github/downloads/m4xmya/Allulator/total?style=for-the-badge&label=Downloads&color=FF6A22&labelColor=1A1A1E)](https://github.com/m4xmya/Allulator/releases)
+[![Build](https://img.shields.io/github/actions/workflow/status/m4xmya/Allulator/build.yml?branch=main&style=for-the-badge&label=Build&labelColor=1A1A1E)](https://github.com/m4xmya/Allulator/actions/workflows/build.yml)
 [![Android 13+](https://img.shields.io/badge/Android-13%2B-A8D020?style=for-the-badge&labelColor=1A1A1E)](#what-you-need)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-2F8FE0?style=for-the-badge&labelColor=1A1A1E)](LICENSE)
-[![Stars](https://img.shields.io/github/stars/maar102398/Allulator?style=for-the-badge&label=Stars&color=F0306E&labelColor=1A1A1E)](https://github.com/maar102398/Allulator/stargazers)
+[![Stars](https://img.shields.io/github/stars/m4xmya/Allulator?style=for-the-badge&label=Stars&color=F0306E&labelColor=1A1A1E)](https://github.com/m4xmya/Allulator/stargazers)
 
-[What it does](#what-it-does) · [Disclaimer](#disclaimer) · [What you need](#what-you-need) · [What it is made of](#what-it-is-made-of) · [Build it](#build-it) · [Terms of use](docs/TERMS.md)
+[Download](#download) · [Pictures](#on-a-phone) · [What it does](#what-it-does) · [Disclaimer](#disclaimer) · [What you need](#what-you-need) · [What it is made of](#what-it-is-made-of) · [Build it](#build-it) · [Terms of use](docs/TERMS.md)
 
-<img src="docs/pictures/home.png" width="860" alt="Home: the games in one row, the chosen one large in the middle">
+<img src="docs/pictures/home.jpg" width="860" alt="Home on a phone: a Mac, a Windows and a Switch 2 game in one row">
 
 </div>
 
 > [!WARNING]
 > **Allulator is an experimental tool for emulation and compatibility research.** Some games run, some run badly, many do not run at all.
-> There is no finished release yet: what is under Releases today is an old test build. What is done and what is not is in
+> It is young, and so far it has been tried on one phone: a OnePlus 15 (Snapdragon 8 Elite Gen 5, 16 GB). What is done and what is not is in
 > [the plan](docs/ALLULATOR_PLAN.md).
 
 > [!IMPORTANT]
 > **Only for games you own.** Allulator comes with no games, keys, firmware or system files, does not help to find any, and its
 > [terms](docs/TERMS.md) do not allow piracy. Please read the [disclaimer](#disclaimer).
 
+## Download
+
+**[Get the newest APK](https://github.com/m4xmya/Allulator/releases/latest)** from Releases, open it on the phone and allow the installation. The file is about
+700 MB. After that the app tells you when there is a new version. It asks for no account and no sign-in.
+
+## On a phone
+
+A OnePlus 15, three kinds of game, one app. The bar on the left is Allulator's own: the frame rate, the heat and the menu.
+
+<div align="center">
+
+<img src="docs/pictures/stray.jpg" width="860" alt="Stray, a Windows game, at 30 frames per second">
+
+**Windows** · Stray, 720p, limited to 30 fps and steady there · [video](https://github.com/m4xmya/Allulator/releases/download/v0.2.0/windows-stray.mp4)
+
+<img src="docs/pictures/control.jpg" width="860" alt="Control, a Mac game, at 30 frames per second">
+
+**Mac** · Control Ultimate Edition, 1080p, limited to 30 fps, 27 to 31 in play · [video](https://github.com/m4xmya/Allulator/releases/download/v0.2.0/mac-control.mp4)
+
+<img src="docs/pictures/zelda.jpg" width="860" alt="Ocarina of Time, a Switch 2 game">
+
+**Switch 2** · Ocarina of Time, 15 to 55 fps in the village, the heaviest of the three · [video](https://github.com/m4xmya/Allulator/releases/download/v0.2.0/switch-zelda.mp4)
+
+<img src="docs/pictures/menu.jpg" width="860" alt="The menu over a game">
+
+**The menu**, the same over every game
+
+<table><tr>
+<td><img src="docs/pictures/game-page.jpg" alt="A game's own page"></td>
+<td><img src="docs/pictures/performance.png" alt="A game's performance settings"></td>
+<td><img src="docs/pictures/saves.png" alt="A game's saves"></td>
+</tr></table>
+
+<table><tr>
+<td><img src="docs/pictures/controls.png" alt="One page for controllers"></td>
+<td><img src="docs/pictures/look.png" alt="Choosing the icon and the colour of the app"></td>
+</tr></table>
+
+</div>
+
 ## What it does
 
 - 🎮 **One library.** Windows, Switch 2, Mac and Android games side by side, as a grid or a carousel. Pick a game's file or folder and Allulator finds out what it is.
-- 🕹️ **Made for a controller.** Every screen works without touching the phone. One page sets up an Xbox controller, a Razer Kishi or any other, for all games at once, with a live test of every button.
+- 🕹️ **Made for a controller.** Every screen works without touching the phone. One page sets up an Xbox or PlayStation controller, a Razer Kishi or any other, for all games at once, with a live test of every button.
 - 📋 **One menu in every game.** Swipe in from the left, or press the controller's middle button: pause, picture, speed, controls and saves, always in the same place.
 - 🖼️ **Settings by what they do.** Picture, performance, controls, saves, storage. For every game, or for one.
 - 🌡️ **Runs cooler if you want.** "Keep the phone cooler" for Windows games, frame limits, upscaling (FSR, Snapdragon GSR) and added frames with your own copy of Lossless Scaling.
@@ -38,14 +78,11 @@
 - 🎨 **Six colours, three sets of sounds.** The icon on your home screen, the app and the menu over the game change together.
 
 <div align="center">
-<table><tr>
-<td><img src="docs/pictures/grid.png" alt="Home as a grid of covers"></td>
-<td><img src="docs/pictures/colours.png" alt="Choosing the icon and the colour of the app"></td>
-</tr></table>
+<img src="docs/pictures/grid.png" width="560" alt="Home as a grid of covers">
 
 <img src="docs/pictures/icon-bone.svg" width="64" alt="Bone"> <img src="docs/pictures/icon-orange.svg" width="64" alt="Orange"> <img src="docs/pictures/icon-lime.svg" width="64" alt="Lime"> <img src="docs/pictures/icon-sunset.svg" width="64" alt="Sunset"> <img src="docs/pictures/icon-ice.svg" width="64" alt="Ice"> <img src="docs/pictures/icon-red.svg" width="64" alt="Red">
 
-<sub>The pictures are the app's own screens with invented games, drawn on a computer.</sub>
+<sub>Home as a grid, here with invented games.</sub>
 </div>
 
 ## Disclaimer
@@ -66,7 +103,7 @@
 - **No connection to any company.** Allulator is not made, approved or supported by Sony, Nintendo, Apple, Microsoft, Valve, Razer or any
   publisher. All names and trademarks belong to their owners and are used only to say what the software works with.
 
-If you hold rights to something and think it should not be here, please [open an issue](https://github.com/maar102398/Allulator/issues).
+If you hold rights to something and think it should not be here, please [open an issue](https://github.com/m4xmya/Allulator/issues).
 
 ## What you need
 
@@ -75,7 +112,7 @@ If you hold rights to something and think it should not be here, please [open an
 | **Phone** | 64-bit ARM, Android 13 or newer. The engines are developed on Snapdragon phones with an Adreno graphics chip; others may not work |
 | **Memory and space** | A lot of both: large games need all the memory a phone has. The app takes several GB once it is set up, then each game its own size |
 | **Games** | Your own, original copies |
-| **Controller** | Optional. Xbox, Razer Kishi, and most others that Android knows |
+| **Controller** | Optional. Xbox, PlayStation, Razer Kishi, and most others that Android knows |
 
 ## What it is made of
 
@@ -108,7 +145,7 @@ docs/           the plan, the terms of use, signing, the phone check
 
 ## Build it
 
-GitHub builds every push to `main`; the APK is under [Actions](https://github.com/maar102398/Allulator/actions/workflows/build.yml), for people who are signed in. By hand: JDK 17 and the Android SDK with the NDK that
+GitHub builds every push to `main`; the APK is under [Actions](https://github.com/m4xmya/Allulator/actions/workflows/build.yml), for people who are signed in. By hand: JDK 17 and the Android SDK with the NDK that
 [`build.yml`](.github/workflows/build.yml) names, then
 
 ```

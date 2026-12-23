@@ -370,16 +370,32 @@ Rules for every patch:
 - **P51 One page for controllers** (`Pads`): buttons, sticks, dead zone, vibration, what opens the menu, and a live test.
 - **P52 Icon, colours and sounds.** The owner's design. `Accent` (:ui) has every colour, `UiSounds` the sounds, `LauncherIcon` (:app) switches the
   icon when the app is left.
+- **P53 The rest of the design.** Every point of the owner's design was gone through again. The opening (logo, motion, sound), a cover that grows
+  while its game starts, the platform's name under each game, the ring around a cover, a loudness for the sounds, sounds on vibrate too.
+  Home's plus and gear are reached with a controller.
+- **P54 Beside the picture.** One view for all engines (`SideView`, `SideArt`, `PlatformPattern` in `:ui`): the app's look, the platform's colour and
+  pattern, our own icons (`Glyph`) and no emojis. It keeps clear of the camera, and says whether the processor is held back by heat or by the phone.
+- **P55 Games without a picture** have one kind of card: the platform's pattern, the game's icon with its light, its name.
+- **P56 Less heat in Windows games.** With a frame limit of 60 or less the screen runs at the lowest rate that fits. A game that holds its limit
+  without the two fastest cores can be kept off them (`WineThreads`, in a game's Advanced settings), and gets them back when it falls behind. Off by
+  itself: measured in Stray at 30 frames on 23 December 2026, five times 40 seconds with and without, it made no difference. fsync is not possible on Android: the
+  phone does not let apps call `futex_waitv`, and this Proton build has it turned off.
 
-*Done* means: written, and its unit tests pass on a computer. None of phase G has run on a phone.
+- **P57 Seen on the phone** (OnePlus 15, 23 December 2026). Stray (Windows) steady at its limit of 30. Control (Mac) 27 to 31 at 1080p. Ocarina
+  of Time (Switch 2) 15 to 55 in Kakariko, with a shader library that Banana Native had made. Home, the settings, the panel, the menu over a game and the
+  copies of saves, with an Xbox controller. Fixed on the way: a controller whose stick trembles no longer takes player 1 in Windows games, any
+  controller joins a Switch 2 game with one button, a killed game's screen no longer comes back empty, the preparing of shaders waits during play.
+
+*Done* means: written, and its unit tests pass on a computer. What P57 does not name has not been seen on a phone.
 
 ---
 
 ## 7. Not done, and what only a phone can show
 
-- **Nothing here has run on a phone.** Unit tests, drawn screens, lint-free builds and the APK's own checks pass. Whether a game starts, how
-  fast it runs and how it looks is for `docs/DEVICE_CHECK.md`. In question most: the Windows engine's files under a new app id, and the
-  Switch 2 and Mac engines under targetSdk 28 with extracted libraries.
+- **One phone, one game of each kind** (P57). The rest of `docs/DEVICE_CHECK.md` is still to do, and no other phone has been tried.
+- **Ocarina of Time fills the memory** when saves are loaded again and again in one run: after three, 11 GB with the swap and 2 to 7 fps. A new start of the game puts it right.
+  The cause is not known. The textures' limit (`vka_texlimit.h`) is the first place to look.
+- **PlayStation controllers** have been tried in tests only: rumble and the light over Bluetooth; the fine vibration and the triggers with a cable.
 - **Look first at**, on the phone:
   - Mac games that flicker or have broken effects: the barrier changes of P45 (`MACHLATOR_HOST_PROLOGUE=1` puts the first one back).
   - Ocarina of Time's walls and trees: with "Keep cave walls" on, every 3rd split may not be enough on an Adreno 840
@@ -408,15 +424,15 @@ Rules for every patch:
 | Q4 | Android version | Android 13+ (minSdk 33) |
 | Q5 | SteamGridDB key | Your own key, pasted in Settings. No embedded key. |
 | Q6 | Name / package id | **Allulator** / `com.allulator.app` |
-| Q7 | Repo | GitHub, `maar102398/Allulator`. It is **public** (v3 said private). GitHub builds only what reaches `main`, or a branch when asked by hand. |
+| Q7 | Repo | GitHub, `m4xmya/Allulator`. It is **public** (v3 said private). GitHub builds only what reaches `main`, or a branch when asked by hand. |
 | Q8 | Test phone | OnePlus 15 |
 | Q9 | VR / Quest | VR entry and `XrActivity` removed from the app. Code stays unused. |
 | Q10 | One app or a launcher | **One app** (2026-12-22). Engines are services. |
 | Q11 | Agreement | Needed, before anything else (2026-12-22). |
-| Q12 | Platform names on covers | None. The kind of game is only on the game's own page. |
+| Q12 | Platform names on covers | Not on the cover. Under it, in the row and in the grid, as in the owner's design (2026-12-23; before: only on the game's own page). |
 | Q13 | Steam stand-ins, changed disk images | Offered as the engines offered them, off by default (2026-12-23; the first v4 had left them out). |
 | Q14 | Language | English. No Arabic UI (2026-12-23). |
-| Q15 | Publishing | Not yet: the owner says when (2026-12-23). |
+| Q15 | Publishing | A public release from 0.2.0 on (2026-12-23). |
 | Q16 | Updates | From inside the app, from this repository's releases, asked for or once a day. |
 | Q17 | One look | Home, settings, the menu over a game and the controller settings are the same for every kind of game, and all of it works with a controller alone (2026-12-23). |
 | Q18 | Icon, colours, sounds | The owner's design (six colours, three sets). A new install starts with Bone and Wood until the owner chooses otherwise. |

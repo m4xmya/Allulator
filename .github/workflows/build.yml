@@ -7,11 +7,11 @@ on:
   workflow_dispatch:
     inputs:
       release_run:
-        description: Id of a finished run whose APK to publish as a test release (nothing is built)
+        description: Id of a finished run whose APK to publish as a release (nothing is built)
         type: string
         default: ''
       release_tag:
-        description: The release's tag (its draft is filled and published, or a new one is made)
+        description: "The release's tag. v0.3.0 is a release for everyone, v0.3.0-test1 a test release. The text comes from docs/releases/<tag>.md"
         type: string
         default: ''
 
@@ -22,7 +22,7 @@ concurrency:
 jobs:
   # Publishing from here and not from a PC: the APK is 680 MB and is already on GitHub, as the run's artifact.
   release:
-    name: Test release
+    name: Release
     if: ${{ inputs.release_run }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -49,10 +49,13 @@ jobs:
             # A draft written by hand names the APK it is about: it must be this one.
             gh release view "$TAG" --json body --jq .body | grep -q "$sum" || { echo "the draft's notes do not name this APK's SHA-256"; exit 1; }
           else
-            gh release create "$TAG" --draft --prerelease --target "$commit" --title "Allulator ${TAG#v}" --notes "SHA-256: \`$sum\`"
+            gh api "repos/$GH_REPO/contents/docs/releases/$TAG.md?ref=$commit" -H "Accept: application/vnd.github.raw" > notes.md || echo "Allulator ${TAG#v}" > notes.md
+            printf '\nSHA-256 of `%s`: `%s`\n' "$file" "$sum" >> notes.md
+            gh release create "$TAG" --draft --prerelease --target "$commit" --title "Allulator ${TAG#v}" --notes-file notes.md
           fi
           gh release upload "$TAG" "$file" --clobber
-          gh release edit "$TAG" --draft=false --prerelease
+          case "$TAG" in *-*) kind=true ;; *) kind=false ;; esac
+          gh release edit "$TAG" --draft=false --prerelease=$kind
 
   checks:
     name: Checks and tests

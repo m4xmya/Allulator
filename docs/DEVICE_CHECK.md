@@ -45,7 +45,19 @@ The first run of the real app on a phone. Everything here was only tested on a c
 | 25 | Put a game on the home screen, change the colour twice, start the game from there. | It starts. |
 | 26 | Open the menu over a game. | It has the chosen colour. |
 | 27 | Carousel: hold a direction. | No crackle, no pile-up, quiet enough to hear a hundred times. |
-| 28 | Put the phone on silent. Then play music and use the app. | No sound on silent. The music goes on. |
+| 28 | Put the phone on vibrate, then on silent. Then play music and use the app. | Sounds on vibrate, none on silent. The music goes on. |
+| 29 | Close the app and start it. Start it again and tap at once. | The logo rises with its sound, once, then Home. A tap ends it. There are not two logos after each other. |
+| 30 | Leave a game. | Home comes back without the opening. |
+| 31 | Home, with a controller only: Down from the games, in the row and in the grid. | The gear, then the plus, with a ring. Up goes back to the same game. |
+| 32 | Start a game of each kind from its cover. | The cover grows with "Starting", and the game follows without a flash. |
+| 33 | Look at a game without a picture. | Its icon, name and platform on the platform's own pattern. |
+
+## Beside the picture, and heat
+
+| # | Do | Passes when |
+|---|---|---|
+| 34 | A game of each kind that is not as wide as the screen: Side bars, each choice. | The platform's pattern and colour. No icon or number lies under the camera. Each button on the panel does what it says. |
+| 35 | A Windows game with a limit of 30, ten minutes, "Fastest cores only when needed" on and off (Settings, Advanced, Processor). | The frame rate stays even. Cooler with it on, or no difference: in Stray at 30 there was none. |
 
 ## If something fails
 

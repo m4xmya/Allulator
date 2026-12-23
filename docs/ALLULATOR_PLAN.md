@@ -386,6 +386,9 @@ Rules for every patch:
   copies of saves, with an Xbox controller. Fixed on the way: a controller whose stick trembles no longer takes player 1 in Windows games, any
   controller joins a Switch 2 game with one button, a killed game's screen no longer comes back empty, the preparing of shaders waits during play.
 
+- **P58 Elden Ring, cooler.** One switch, "Keep the phone cooler", first in the game's settings (`NxCool`): 720p, 62.5 % 3D resolution and a limit of 30, the
+  values the owner played with in Elden Native. Off brings back what was set before. It is off by itself until it has been measured on the phone (section 7).
+
 *Done* means: written, and its unit tests pass on a computer. What P57 does not name has not been seen on a phone.
 
 ---
@@ -397,7 +400,9 @@ Rules for every patch:
   The cause is not known. The textures' limit (`vka_texlimit.h`) is the first place to look.
 - **Elden Ring runs hot as it comes.** At its own 1080p, limited to 30, the graphics chip stood at 104 to 105 degrees, took about 26 ms a frame, and the phone held the
   middle cores at 1228 MHz (23 December 2026). The owner played it cool in Elden Native at 720p, 62.5 % 3D resolution and a limit of 30: 18.5 ms a frame. The same rows are in
-  the game's settings here, but the owner's choices did not come over with the game. Next: measure those values here, then choose what a phone starts with.
+  the game's settings here, but the owner's choices did not come over with the game. "Keep the phone cooler" (P58) now sets them at once. Next: measure it here, then
+  choose what a phone starts with. All ten logs of Elden Native also had `DM_VK_GPU_FLOOR_AUTO=1` (the graphics clock's floor follows what a frame needs; without it the floor
+  is fixed), which is not set here: measure with and without it. It can be changed while the game runs.
 - **PlayStation controllers** have been tried in tests only: rumble and the light over Bluetooth; the fine vibration and the triggers with a cable.
 - **Look first at**, on the phone:
   - Mac games that flicker or have broken effects: the barrier changes of P45 (`MACHLATOR_HOST_PROLOGUE=1` puts the first one back).

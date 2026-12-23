@@ -123,6 +123,10 @@ internal object NxGameSettings {
             key, title, note, r.labels(output, "Decided by the game", "default", ratio).mapIndexed { i, l -> Option(i.toString(), l) }, Prefs.resChoice(ctx, id, r).toString(),
         ) { Prefs.resChoice(ctx, id, r, it.toIntOrNull() ?: 0) }
         return listOf(
+            Setting.Toggle(
+                "nx.er.cool", "Keep the phone cooler", "1280 × 720, the 3D part at 62.5% and at most 30 fps. A cool phone keeps its speed. Off brings back what was set before",
+                NxCool.isOn(ctx, id),
+            ) { NxCool.choose(ctx, id, it) },
             row(EldenResolution.OUTPUT, "nx.er.output", "Resolution", "The whole picture, with menus and text"),
             row(EldenResolution.SCENE, "nx.er.scene", "3D resolution", "Lower is faster. Menus and text stay sharp"),
             Setting.Toggle("nx.er.wide", "Widescreen", "Shows more of the world on a wide screen. Still being tested", wide) { Prefs.aspect(ctx, id, if (it) ScreenShape.CHOICE else null) },
@@ -505,6 +509,7 @@ internal object NxGameSettings {
             "nx.reset", "Reset this game's settings", "Picture and performance", danger = true, confirm = "Picture and performance settings of ${g.name} go back to their defaults. Controls, language and saves stay.",
         ) { c, _, _ ->
             Prefs.resetGame(c, id)
+            NxCool.forget(c, id)
             Prefs.customPicked(c, id, false)
             for (k in listOf("vk_instance", "vk_classic_rp", "vk_fp16", "vk_pso_async", "vk_skip_layers", "stretch", "picture_size")) Prefs.of(c).edit().remove(Prefs.gameKey(k, id)).commit()
             NxLibrary.of(c, key)?.let { NxLibrary.forget(it) }

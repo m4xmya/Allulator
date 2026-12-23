@@ -104,6 +104,61 @@ class NxSettingsTest : NxTest() {
         assertTrue(row<Setting.Choice>(read(), "nx.lang").value.isNotEmpty())
     }
 
+    // ---- Keep the phone cooler (Elden Ring) ----
+
+    private val elden = EldenResolution.TITLE_ID
+    private fun cool(g: GameRef) = row<Setting.Toggle>(NxBridge.gameSettings(ctx, g), "nx.er.cool")
+    /** The resolution, the 3D resolution, and the limit when the game has one of its own */
+    private fun eldenValues() = EldenResolution.values().map { it.choices[Prefs.resChoice(ctx, elden, it)] } +
+        if (Prefs.ownFpsCap(ctx, elden)) "${Prefs.paceCap(ctx, elden)}" else "none"
+    private fun eldenSet(output: String, scene: String, limit: Int?) {
+        Prefs.resChoice(ctx, elden, EldenResolution.OUTPUT, EldenResolution.OUTPUT.index(output))
+        Prefs.resChoice(ctx, elden, EldenResolution.SCENE, EldenResolution.SCENE.index(scene))
+        Prefs.fpsCap(ctx, elden, limit)
+    }
+
+    @Test fun coolerSetsTheThreeValuesAndBringsTheOldOnesBack() {
+        val g = ready("Elden", elden)
+        for (before in listOf(Triple("1080", "", null), Triple("900", "87.5", 40), Triple("720", "62.5", null), Triple("1080", "50", 20))) {
+            eldenSet(before.first, before.second, before.third)
+            val was = eldenValues()
+            assertFalse("$was", cool(g).value)
+            cool(g).set.set(true)
+            assertTrue("$was", cool(g).value)
+            // never up: a lower 3D resolution or limit stays
+            assertEquals(listOf("720", if (before.second == "50") "50" else "62.5", if (before.third == 20) "20" else "30"), eldenValues())
+            cool(g).set.set(false)
+            assertFalse("$was", cool(g).value)
+            assertEquals(was, eldenValues())
+        }
+    }
+
+    @Test fun coolerSaysWhatTheValuesAddUpTo() {
+        val g = ready("Elden", elden)
+        eldenSet("720", "62.5", 30)   // by hand
+        assertTrue(cool(g).value)
+        cool(g).set.set(false)
+        assertEquals(listOf("1080", "", "none"), eldenValues())
+        cool(g).set.set(true)
+        row<Setting.Choice>(NxBridge.gameSettings(ctx, g), "nx.er.output").set.set("0")
+        assertFalse(cool(g).value)
+    }
+
+    @Test fun aResetForgetsWhatWasBeforeCooler() {
+        val g = ready("Elden", elden)
+        eldenSet("900", "87.5", 40)
+        cool(g).set.set(true)
+        assertTrue(row<Setting.Task>(NxBridge.gameSettings(ctx, g), "nx.reset").go().ok)
+        assertEquals(listOf("1080", "", "none"), eldenValues())
+        eldenSet("720", "62.5", 30)
+        cool(g).set.set(false)
+        assertEquals(listOf("1080", "", "none"), eldenValues())
+    }
+
+    @Test fun onlyEldenRingHasTheCoolerRow() {
+        assertFalse(rows(NxBridge.gameSettings(ctx, ready())).any { it.key == "nx.er.cool" })
+    }
+
     // ---- Saves ----
 
     @Test fun aSaveIsBackedUpAndRestored() {

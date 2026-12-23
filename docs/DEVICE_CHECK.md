@@ -58,6 +58,7 @@ The first run of the real app on a phone. Everything here was only tested on a c
 |---|---|---|
 | 34 | A game of each kind that is not as wide as the screen: Side bars, each choice. | The platform's pattern and colour. No icon or number lies under the camera. Each button on the panel does what it says. |
 | 35 | A Windows game with a limit of 30, ten minutes, "Fastest cores only when needed" on and off (Settings, Advanced, Processor). | The frame rate stays even. Cooler with it on, or no difference: in Stray at 30 there was none. |
+| 36 | Elden Ring, "Keep the phone cooler" off, then on (the game's settings, Resolution), ten minutes each in the same place. | Cooler with it on, and an even 30. Text and menus can still be read at 720p. |
 
 ## If something fails
 

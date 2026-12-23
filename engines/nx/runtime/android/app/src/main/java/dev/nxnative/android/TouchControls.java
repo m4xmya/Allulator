@@ -65,6 +65,7 @@ final class TouchControls extends View {
         idleLook();
         poll();
     };
+    private final boolean elden;   // Allulator: the phone-game buttons with Elden Ring's pictures and places (MobileArtwork, mobileLayout) are for that game alone (and the PS4 pad, as before)
     private final String game;   // the running game (Prefs.gameOf; null in the self-test): its own look (opacity, size, the tick, the log, the show / hide button), else the main screen's
 
     // The layout in pixels, as the host has it
@@ -170,7 +171,8 @@ final class TouchControls extends View {
         this.input = input;
         this.pad = pad;
         game = pad != null ? null : Prefs.gameOf(c);
-        mobile = pad != null || mobile(c);
+        elden = pad != null || EldenResolution.supports(game);
+        mobile = pad != null || mobile(c, game);
         readStyle();
         sensitivity = Math.max(25, Math.min(250, prefs().getInt("look_speed", 100)));
         haptics = haptics(c, game);
@@ -223,7 +225,15 @@ final class TouchControls extends View {
     }
     /** Settings › Show / hide button: the small button at the top centre that shows or hides the controls (off by default), the default of every game */
     static boolean toggleButton(Context c) { return Prefs.open(c, "touch_controls").getBoolean("button", false); }
-    static boolean mobile(Context c) { return Prefs.open(c, "touch_controls").getBoolean("mobile", true); }
+    // Allulator: until the player chooses, the kind fits the game. Upstream's default is the phone-game kind in every game, which was made for Elden Ring: its swipe also
+    // takes every touch beside the buttons, so a game with a touchscreen got none, and there is no right stick
+    static final int KIND_AUTO = 0, KIND_PAD = 1, KIND_PHONE = 2;
+    static int kind(Context c) { return !file(c).contains("mobile") ? KIND_AUTO : file(c).getBoolean("mobile", true) ? KIND_PHONE : KIND_PAD; }
+    static void kind(Context c, int kind) {
+        if (kind == KIND_AUTO) file(c).edit().remove("mobile").commit(); else mobile(c, kind == KIND_PHONE);
+    }
+    static boolean mobile(Context c, String titleId) { int k = kind(c); return k == KIND_AUTO ? EldenResolution.supports(titleId) : k == KIND_PHONE; }
+    static boolean mobile(Context c) { return mobile(c, (String) null); }
     static void mobile(Context c, boolean on) { Prefs.open(c, "touch_controls").edit().putBoolean("mobile", on).commit(); }
     // The two layouts (like a phone game, like a controller) keep their opacity and size apart
     private static String styleKey(boolean mobile, String name) { return mobile ? "mobile_" + name : name; }
@@ -242,14 +252,14 @@ final class TouchControls extends View {
     private static SharedPreferences file(Context c) { return Prefs.open(c, "touch_controls"); }
     private static OwnSetting.Store store(Context c) { return Prefs.store(file(c)); }
     /** Opacity 0.1..1 (default 0.6, 0.9 for the phone-game layout) */
-    static float opacity(Context c, String titleId) { return opacity(c, titleId, mobile(c)); }
+    static float opacity(Context c, String titleId) { return opacity(c, titleId, mobile(c, titleId)); }
     /** Size 0.6..1.5 (default 1) */
-    static float scale(Context c, String titleId) { return scale(c, titleId, mobile(c)); }
+    static float scale(Context c, String titleId) { return scale(c, titleId, mobile(c, titleId)); }
     /** A short vibration on each press (on by default) */
     static boolean haptics(Context c, String titleId) { return OwnSetting.bool(store(c), "haptics", titleId, true); }
     static boolean toggleButton(Context c, String titleId) { return OwnSetting.bool(store(c), "button", titleId, false); }
     /** Writes one look value: the default (titleId null) or the game's own */
-    static void look(Context c, String titleId, float opacity, float scale, boolean haptics) { look(c, titleId, mobile(c), opacity, scale, haptics); }
+    static void look(Context c, String titleId, float opacity, float scale, boolean haptics) { look(c, titleId, mobile(c, titleId), opacity, scale, haptics); }
     private static void look(Context c, String titleId, boolean mobile, float opacity, float scale, boolean haptics) {
         file(c).edit().putFloat(lookKey(styleKey(mobile, "opacity"), titleId), opacity).putFloat(lookKey(styleKey(mobile, "scale"), titleId), scale).putBoolean(lookKey("haptics", titleId), haptics).commit();
     }
@@ -319,7 +329,8 @@ final class TouchControls extends View {
     private void layout(int w, int h) {
         if (w <= 0 || h <= 0) return;
         float dp = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 1, getResources().getDisplayMetrics()), u = unit();
-        String key = styleKey(mobile, Math.round(w / u / 40) + "x" + Math.round(h / u / 40));
+        String shape = Math.round(w / u / 40) + "x" + Math.round(h / u / 40);
+        String key = mobile && !elden ? "phone_" + shape : styleKey(mobile, shape);   // moves are kept from where a button stands by itself: the two phone layouts keep their own
         if (!key.equals(prof)) { prof = key; load(); }   // a new screen shape (a fold, an unfold): its own layout
         float effX = effectivePlaceX();
         float[] p = PictureFit.rect(w, h, effX, placeY, stretch, pictureSize, aspect);
@@ -333,7 +344,7 @@ final class TouchControls extends View {
         float y0 = Math.max(0, h - 380 * d), bh = h - y0;
         n = 0;
         if (mobile) {
-            mobileLayout(w, h, u);
+            if (elden) mobileLayout(w, h, u); else phoneLayout(w, h, u);
             configureLook();
         } else classicLayout(w, h, d, m, y0, bh);
         groups(w, h, u);
@@ -367,6 +378,31 @@ final class TouchControls extends View {
         // Larger global sizes need more than the original gaps in the arc.
         // Separate defaults before applying the player's individual edits.
         if (scale > 1f) spreadMobile(w, h, u);
+    }
+
+    /** Allulator: the phone-game kind for any game, with the buttons where a controller has them: A B X Y under the right thumb, R and ZR over them, L and ZL at the top
+     *  left. The same controls in the same order as mobileLayout (allKeys, groupOf). Larger buttons stand further apart (k) and grow only as far as the width allows */
+    private void phoneLayout(int w, int h, float unit) {
+        float u = Math.min(Math.min(w / 405f, h / 360f), unit * 1.2f);
+        float grown = Math.min(scale, Math.max(1, w / (405 * u))), k = Math.max(1, grown), size = u * grown;
+        float top = h - 360 * u + Math.max(34, 31 * k) * u, over = h - (40 + 178 * k) * u;
+        float lx = (19 + 55 * k + 140 * (k - 1)) * u, ly = h - (37 + 55 * k - 54 * (k - 1)) * u;   // the stick
+        float c = 25 + 75 * k, ax = w - c * u, ay = h - c * u, o = 48 * k * u;   // the middle of A B X Y, and how far each is from it
+        add(STICK, 0, 0, SHAPE_ROUND, lx, ly, 55*size, "");
+        add(DPAD, UP | DOWN | LEFT | RIGHT, 0, SHAPE_ROUND, (21 + 42*k)*u, h-(211 + 30*(k-1))*u, 42*size, "");
+        add(BUTTON, MINUS, 0, SHAPE_ROUND, (19 + 141*k)*u, top, 18*size, "−");
+        add(BUTTON, PLUS, 0, SHAPE_ROUND, w-(42 + 420*(k-1))*u, top, 18*size, "+");
+        add(BUTTON, X, 0, SHAPE_ROUND, ax, ay-o, 27*size, "X");
+        add(BUTTON, RS, 0, SHAPE_ROUND, ax-80*k*u, ay-86*k*u, 19*size, "R3");
+        add(BUTTON, ZR, 0, SHAPE_SHOULDER, w-(20 + 28*k)*u, over, 28*size, "ZR");
+        add(BUTTON, L, 0, SHAPE_SHOULDER, (19 + 89*k)*u, top, 27*size, "L");
+        add(BUTTON, ZL, 0, SHAPE_SHOULDER, (19 + 27*k)*u, top, 27*size, "ZL");
+        add(BUTTON, B, 0, SHAPE_ROUND, ax, ay+o, 27*size, "B");
+        add(BUTTON, A, 0, SHAPE_ROUND, ax+o, ay, 27*size, "A");
+        add(BUTTON, Y, 0, SHAPE_ROUND, ax-o, ay, 27*size, "Y");
+        add(BUTTON, LS, 0, SHAPE_ROUND, lx+78*k*u, ly-64*k*u, 19*size, "L3");
+        add(BUTTON, R, 0, SHAPE_SHOULDER, w-(20 + 95*k)*u, over, 28*size, "R");
+        if (grown > 1f) spreadMobile(w, h, u);
     }
 
     private void spreadMobile(int w, int h, float u) {
@@ -512,7 +548,7 @@ final class TouchControls extends View {
                 cx[i] = mx + (cx[i] - mx) * sc + gdx[g] * u; cy[i] = my + (cy[i] - my) * sc + gdy[g] * u; r[i] *= sc;
                 x0 = Math.min(x0, cx[i] - r[i]); y0 = Math.min(y0, cy[i] - r[i]); x1 = Math.max(x1, cx[i] + r[i]); y1 = Math.max(y1, cy[i] + r[i]);
             }
-            if (mobile && kind[g] == BUTTON) {
+            if (art() && kind[g] == BUTTON) {
                 x1 += .13f * r[g]; y0 -= .13f * r[g]; // keep the top-right badge on screen
             }
             float ox = x0 < 0 ? -x0 : x1 > w ? w - x1 : 0, oy = y0 < 0 ? -y0 : y1 > h ? h - y1 : 0;   // off the view: back inside
@@ -830,11 +866,11 @@ final class TouchControls extends View {
     }
 
     private void drawControls(Canvas c) {
-        if (mobile && opacity > 0) {
+        if (art() && opacity > 0) {
             if (artwork == null) artwork = new MobileArtwork(getContext());
             artwork.frame(android.os.SystemClock.uptimeMillis());
             if (isShown() && getWindowVisibility() == VISIBLE) postInvalidateDelayed(33);
-        } else if (mobile) return;
+        } else if (art()) return;
         for (int i = 0; i < n; i++) {
             boolean off = editing && hid[i];   // hidden by the player: faint with a stroke through it, in the editor only
             boolean held = pressed[i] != 0 && !off;
@@ -843,7 +879,7 @@ final class TouchControls extends View {
             line.setColor(Color.argb(alpha(0.9f), 255, 255, 255));
             if (kind[i] == STICK) drawStick(c, i);
             else if (kind[i] == DPAD) drawDpad(c, i);
-            else if (mobile) {
+            else if (art()) {
                 artwork.draw(c, cx[i], cy[i], r[i], buttons[i], pad != null ? pad.badge(buttons[i]) : label[i], alpha(1), held);
             }
             else {
@@ -904,7 +940,7 @@ final class TouchControls extends View {
     private void drawStick(Canvas c, int i) {
         float sx = sticks[2 * stick[i]], sy = sticks[2 * stick[i] + 1];
         boolean held = sx != 0 || sy != 0;
-        if (mobile) {
+        if (art()) {
             artwork.stick(c, cx[i], cy[i], r[i], sx, sy, alpha(1));
             return;
         }
@@ -921,7 +957,7 @@ final class TouchControls extends View {
 
     private void drawDpad(Canvas c, int i) {
         float x = cx[i], y = cy[i], rr = r[i], w = rr * .36f;
-        if (mobile) {
+        if (art()) {
             artwork.dpad(c, x, y, rr, alpha(1), pressed[i], DIRECTIONS);
             return;
         }
@@ -954,7 +990,10 @@ final class TouchControls extends View {
     // a game that has its own look (Game settings) keeps them as its own
     private String kept() { return ownLook(getContext(), game) ? game : null; }
     boolean mobile() { return mobile; }
-    void setMobile(boolean on) { mobile = on; mobile(getContext(), on); readStyle(); relayout(); invalidate(); }
+    /** The buttons have Elden Ring's pictures and places */
+    boolean art() { return mobile && elden; }
+    /** The kind of buttons as it is set now (NxMenu's row has written it) */
+    void readKind() { mobile = pad != null || mobile(getContext(), game); readStyle(); relayout(); invalidate(); }
     int lookSpeed() { return sensitivity; }
     void setLookSpeed(int percent) { sensitivity = percent; prefs().edit().putInt("look_speed", percent).apply(); configureLook(); }
     int opacityPercent() { return Math.round(opacity * 100); }

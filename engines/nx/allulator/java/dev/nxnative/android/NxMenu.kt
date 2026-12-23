@@ -236,7 +236,7 @@ internal class NxMenu(private val a: GameActivity, private val controls: TouchCo
 
     private fun touch(rows: Map<String, Setting>): List<Setting> = listOfNotNull(
         rows["nx.touch"]?.let { NxRows.live(it) { controls.setMode(TouchControls.mode(a, id)) } },
-        rows["nx.touch.kind"]?.let { NxRows.live(it) { controls.setMobile(TouchControls.mobile(a)) } },
+        rows["nx.touch.kind"]?.let { NxRows.live(it) { controls.readKind() } },
         if (controls.mobile()) Setting.Range("nx.touch.look", "Speed of looking around", "Swipe beside the buttons to look around", 25, 250, 5, controls.lookSpeed(), "%") { controls.setLookSpeed(it) } else null,
         Setting.Range("nx.touch.opacity", "How visible the buttons are", "", 10, 100, 5, controls.opacityPercent(), "%") { controls.setStyle(it, controls.sizePercent()) },
         Setting.Range("nx.touch.size", "Size of the buttons", "", 60, 150, 5, controls.sizePercent(), "%") { controls.setStyle(controls.opacityPercent(), it) },

@@ -256,6 +256,8 @@ class NxMenuTest : NxTest() {
         assertEquals(200, a.touch.lookSpeed())
         menu.row<Setting.Action>("nx.touch.reset").run.run(a)
         assertEquals(listOf(90, 100, true, 100), listOf(a.touch.opacityPercent(), a.touch.sizePercent(), a.touch.haptics(), a.touch.lookSpeed()))
+        menu.row<Setting.Choice>("nx.touch.kind").set.set("auto")   // this game is not the one with its own buttons
+        assertFalse(a.touch.mobile())
         menu.row<Setting.Action>("nx.touch.layout").run.run(a)
         assertTrue(a.touch.editing())
     }

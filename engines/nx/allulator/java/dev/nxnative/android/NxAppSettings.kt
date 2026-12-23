@@ -23,6 +23,7 @@ internal object NxAppSettings {
     const val ADDED = "Frames added between the game's"
     const val ENLARGE = "Enlarge the picture with"
     const val TOUCH_TITLE = "Buttons on the screen"
+    private val KINDS = listOf("auto", "pad", "mobile")   // TouchControls.KIND_*
 
     /** The first row of the controller's section, here and on a game's page. @param shared the option to follow the setting for all games. @param map the button map in use */
     fun buttons(key: String, about: String, map: String, shared: Option?, value: Int?, set: (Int?) -> Unit) = Setting.Choice(
@@ -189,9 +190,14 @@ internal object NxAppSettings {
     private fun touch(ctx: Context) = SettingsSection(Topic.CONTROLS, "Touch controls", listOf(
         Setting.Choice("nx.touch.all", TOUCH_TITLE, FOR, TOUCH.mapIndexed { i, n -> Option(i.toString(), n) }, TouchControls.mode(ctx).toString()) { TouchControls.mode(ctx, it.toInt()) },
         Setting.Choice(
-            "nx.touch.kind", "Kind of buttons", FOR, listOf(Option("mobile", "Like a phone game", "Swipe beside the buttons to look around"), Option("pad", "Like a controller", "With two sticks")),
-            if (TouchControls.mobile(ctx)) "mobile" else "pad",
-        ) { TouchControls.mobile(ctx, it == "mobile") },
+            "nx.touch.kind", "Kind of buttons", FOR,
+            listOf(
+                Option("auto", "What fits the game", "Elden Ring has its own buttons, every other game gets a controller"),
+                Option("pad", "Like a controller", "With two sticks"),
+                Option("mobile", "Like a phone game", "Swipe beside the buttons to look around"),
+            ),
+            KINDS[TouchControls.kind(ctx)],
+        ) { TouchControls.kind(ctx, KINDS.indexOf(it)) },
         Setting.Toggle("nx.touch.button", "Button to hide them", "$FOR. A small one at the top of the screen", TouchControls.toggleButton(ctx)) { TouchControls.toggleButton(ctx, it) },
         Setting.Choice("nx.rotation.all", "Screen rotation", FOR, listOf(Option("fixed", NxGameSettings.rotation(false)), Option("auto", NxGameSettings.rotation(true))), if (Prefs.rotationAuto(ctx)) "auto" else "fixed") { Prefs.rotationAuto(ctx, it == "auto") },
     ))

@@ -81,6 +81,13 @@ Copy the saves out first.
 | 49 | A game that reads amiibo: the menu, "Scan an amiibo". | The row is there only while the game asks, and the figure counts. |
 | 50 | A phone with two screens: "Keep the other screen for the game" on. | The other screen is black, and the game stays open. |
 
+## Touch buttons (P60)
+
+| # | Do | Passes when |
+|---|---|---|
+| 51 | Without a controller: Elden Ring, then another Switch 2 game. | Elden Ring has its own pictures. The other game has a plain controller with two sticks, and a tap on the picture reaches a game that uses the touchscreen. |
+| 52 | In the other game's menu, Controls, Kind of buttons: "Like a phone game", then "What fits the game". | At once: plain buttons and a swipe that turns the camera, then the controller again. Elden Ring's buttons stay where they were moved to. |
+
 ## If something fails
 
 Send the number, what you saw, and right after it:

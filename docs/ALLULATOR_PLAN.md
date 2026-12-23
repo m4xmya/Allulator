@@ -406,6 +406,9 @@ Rules for every patch:
     "Your own button map".
   - Not seen on a phone yet. Look first at Elden Ring: its textures now get their real storage class (`DM_ER_TEXTURE_CLASS` sets another for a test), and
     the number of submission slots follows the load after a start of 12.
+- **P60 Touch buttons that fit the game.** Every Switch and Switch 2 game opened with the buttons made for Elden Ring (upstream's default kind). They are Elden Ring's alone
+  now; the others get the controller with two sticks, and "Like a phone game" has a plain look and places of its own there. "What fits the game" is the first
+  choice and the default. Drawn in a test (`NxTouchTest`, `build/screens`), not seen on a phone yet. Version 0.3.1 (code 5).
 
 *Done* means: written, and its unit tests pass on a computer. What P57 does not name has not been seen on a phone.
 

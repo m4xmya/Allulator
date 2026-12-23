@@ -112,6 +112,7 @@ and are not listed.
 | P43 | `nx/.../Sundial.java` | The label over a game says Allulator and its version. | It said Elden Native 0.30, which is the engine and stays named in the credits. |
 | P51 | `wine/.../winhandler/WinHandler.java` | A controller becomes a player when it is really used: a button, a trigger or a clear push of a stick. | The trembling stick of a controller on the table took player 1, and the one in the hand did nothing in the game. |
 | P51 | `wine/.../winhandler/WinHandler.java`, `nx/.../Rumble.java`, `mac/.../Rumble.kt` | A game's vibration is offered to `PadFeel` (new, in `:core`) before Android's vibrators get it. In nx each player's controller is remembered for that. | The fine vibration of a PlayStation controller on the cable is sound, and Android has no vibrator for it. |
+| P60 | `nx/.../TouchControls.java` | Until the player chooses, the touch buttons fit the game: Elden Ring has the phone-game kind with its pictures and places (`MobileArtwork`, `mobileLayout`), every other game the controller with two sticks. The phone-game kind can still be chosen for all games. Outside Elden Ring it is drawn plainly and laid out like a controller (`phoneLayout`), and what the player moves is kept apart (`phone_<screen>`). | The kind made for Elden Ring was the default of every game: a sword for R, a flask for Y, a large R where A belongs, no right stick, and a swipe that took the touches a game's own touchscreen should get. |
 
 ## Banana Native r0.4.0-preview in `nx/runtime` (P59)
 

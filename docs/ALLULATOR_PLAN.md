@@ -395,6 +395,9 @@ Rules for every patch:
 - **One phone, one game of each kind** (P57). The rest of `docs/DEVICE_CHECK.md` is still to do, and no other phone has been tried.
 - **Ocarina of Time fills the memory** when saves are loaded again and again in one run: after three, 11 GB with the swap and 2 to 7 fps. A new start of the game puts it right.
   The cause is not known. The textures' limit (`vka_texlimit.h`) is the first place to look.
+- **Elden Ring runs hot as it comes.** At its own 1080p, limited to 30, the graphics chip stood at 104 to 105 degrees, took about 26 ms a frame, and the phone held the
+  middle cores at 1228 MHz (23 December 2026). The owner played it cool in Elden Native at 720p, 62.5 % 3D resolution and a limit of 30: 18.5 ms a frame. The same rows are in
+  the game's settings here, but the owner's choices did not come over with the game. Next: measure those values here, then choose what a phone starts with.
 - **PlayStation controllers** have been tried in tests only: rumble and the light over Bluetooth; the fine vibration and the triggers with a cable.
 - **Look first at**, on the phone:
   - Mac games that flicker or have broken effects: the barrier changes of P45 (`MACHLATOR_HOST_PROLOGUE=1` puts the first one back).

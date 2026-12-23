@@ -14,7 +14,7 @@
 
 [Download](#download) · [Pictures](#on-a-phone) · [What it does](#what-it-does) · [Disclaimer](#disclaimer) · [What you need](#what-you-need) · [What it is made of](#what-it-is-made-of) · [Build it](#build-it) · [Terms of use](docs/TERMS.md)
 
-<img src="docs/pictures/home.jpg" width="860" alt="Home on a phone: a Mac, a Windows and a Switch 2 game in one row">
+<img src="docs/pictures/home.jpg" width="860" alt="Home on a phone: a Switch 2, a Windows, a Mac and an Android game in one row">
 
 </div>
 
@@ -46,9 +46,9 @@ A OnePlus 15, three kinds of game, one app. The bar on the left is Allulator's o
 
 **Mac** · Control Ultimate Edition, 1080p, limited to 30 fps, 27 to 31 in play · [video](https://github.com/m4xmya/Allulator/releases/download/v0.2.0/mac-control.mp4)
 
-<img src="docs/pictures/zelda.jpg" width="860" alt="Ocarina of Time, a Switch 2 game">
+<img src="docs/pictures/elden-ring.jpg" width="860" alt="Elden Ring, a Switch 2 game, at 30 frames per second">
 
-**Switch 2** · Ocarina of Time, 15 to 55 fps in the village, the heaviest of the three · [video](https://github.com/m4xmya/Allulator/releases/download/v0.2.0/switch-zelda.mp4)
+**Switch 2** · Elden Ring Tarnished Edition, 1080p, limited to 30 fps, 28 to 31 in its first cave. It makes the phone hot
 
 <img src="docs/pictures/menu.jpg" width="860" alt="The menu over a game">
 

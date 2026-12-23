@@ -40,6 +40,7 @@ class ShadowNative {
     companion object {
         val told = mutableListOf<String>()
         var cap = "0 63 58"
+        var measured = 0f
         var cheat = 1
 
         private fun tell(what: String, vararg v: Any) { told += (listOf(what) + v).joinToString(" ") }
@@ -56,6 +57,7 @@ class ShadowNative {
         @Implementation @JvmStatic fun motionSens(factor: Float) = tell("motionSens", factor)
         @Implementation @JvmStatic fun picturePlace(x: Float, y: Float) = tell("picturePlace", x, y)
         @Implementation @JvmStatic fun fpsCapStatus() = cap
+        @Implementation @JvmStatic fun fps(out: FloatArray) = (measured > 0).also { out[0] = measured }
         @Implementation @JvmStatic fun fpsCapSet(fps: Int) = tell("fpsCapSet", fps)
         @Implementation @JvmStatic fun fpsLimitSet(fps: Int) = tell("fpsLimitSet", fps)
         @Implementation @JvmStatic fun decoupleSet(on: Boolean) = tell("decoupleSet", on)
@@ -274,7 +276,10 @@ class NxMenuTest : NxTest() {
         ctx.sendStickyBroadcast(Intent(Intent.ACTION_BATTERY_CHANGED).putExtra(BatteryManager.EXTRA_TEMPERATURE, 412))
         val menu = play().menu
         assertEquals("A game", menu.title)
-        assertEquals("58 FPS · 41 °C", menu.status())
+        assertEquals("while the game loads there is no rate", "41 °C", menu.status())
+        ShadowNative.cap = "0 63 60"
+        ShadowNative.measured = 23.6f
+        assertEquals("what is seen, and not what the game aims at", "24 FPS · 41 °C", menu.status())
         menu.pause(true)
         assertTrue(menu.paused)
         assertEquals("41 °C", menu.status())

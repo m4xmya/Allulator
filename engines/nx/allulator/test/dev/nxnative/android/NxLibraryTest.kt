@@ -1,6 +1,7 @@
 package dev.nxnative.android
 
 import android.app.ActivityManager
+import android.app.ActivityManager.RunningAppProcessInfo
 import android.app.ApplicationExitInfo
 import com.allulator.core.EngineId
 import com.allulator.core.Found
@@ -287,6 +288,32 @@ class NxLibraryTest : NxTest() {
         }
         assertEquals(2, asked().size)
         assertEquals(GameStatus.NEEDS_SETUP, now(g.key).status)
+    }
+
+    @Test fun aGameOfAnyPlatformOnTheScreenIsSeen() {
+        for (p in listOf(":nx_game", ":win_game", ":mac_game")) {
+            process(p, RunningAppProcessInfo.IMPORTANCE_FOREGROUND)
+            assertTrue(p, NxLibrary.playing(ctx))
+            process(p, RunningAppProcessInfo.IMPORTANCE_CACHED)
+            assertFalse(p, NxLibrary.playing(ctx))
+        }
+        process(":pack", RunningAppProcessInfo.IMPORTANCE_FOREGROUND)
+        assertFalse(NxLibrary.playing(ctx))
+    }
+
+    @Test fun aPreparationWaitsWhileAGameIsPlayedAndGoesOnAfterItEvenWhenItWasEnded() {
+        val g = add(dump("One", one))
+        val job = asked().single()
+        Job.read(File(job)).run { state("paused", "game", null); save() }
+        preparing(true)
+        assertTrue(now(g.key).detail, now(g.key).detail.startsWith("Waiting while you play"))
+        playing(true)
+        stop(job, "paused", "game")
+        games()
+        assertTrue(asked().isEmpty())
+        playing(false)
+        games()
+        assertEquals(listOf(job), asked())
     }
 
     @Test fun aPreparationThePersonPausedOrThatFailedDoesNotGoOn() {

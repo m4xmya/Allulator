@@ -2,9 +2,12 @@ package com.winlator.cmod
 
 import android.app.Activity
 import android.content.Context
+import android.view.Display
 import com.winlator.cmod.container.Shortcut
 import com.winlator.cmod.core.GameProcess
 import com.winlator.cmod.core.KeyValueSet
+import com.winlator.cmod.widget.VulkanRendererControls
+import com.winlator.cmod.widget.XServerRendererView
 import org.json.JSONObject
 
 /**
@@ -39,7 +42,7 @@ internal object WineCool {
     }
 
     private fun turnOn(game: Shortcut) {
-        val limit = if (game.getExtra("nativeFpsLimiterEnabled") == "0") 0 else game.getExtra("nativeFpsLimit").toIntOrNull() ?: 0
+        val limit = limit(game)
         val before = JSONObject()
         fun set(key: String, value: String?) {
             before.put(key, JSONObject().put("was", game.getExtra(key)).put("now", value.orEmpty()))
@@ -75,14 +78,37 @@ internal object WineCool {
         return "${w * lower / h / 2 * 2}x$lower"
     }
 
-    /** At 30 frames a second the screen has nothing to show at 165 Hz. @return the screen's rate during this game */
-    @JvmStatic fun screen(activity: Activity, game: Shortcut?, rate: Float): Float {
-        if (game == null || !isOn(game) || game.getExtra("frameGen") == "1") return rate
-        val display = activity.display ?: return rate
+    private fun limit(game: Shortcut) = if (game.getExtra("nativeFpsLimiterEnabled") == "0") 0 else game.getExtra("nativeFpsLimit").toIntOrNull() ?: 0
+
+    /** The limit that holds in a running game. 0: none, or frames are added to it */
+    @JvmStatic fun limit(picture: XServerRendererView?): Int =
+        if (picture == null || (picture as? VulkanRendererControls)?.isFrameGenerationEnabled == true) 0 else picture.fpsLimit
+
+    /**
+     * With a limit of 30 frames a second the screen has nothing to show at 165 Hz, and a phone that is asked for 165 keeps its fastest
+     * cores ready for them. Not below 60: a frame that is late would wait too long for its turn.
+     * @param otherwise the rate without a limit
+     */
+    @JvmStatic fun hertz(limit: Int, rates: FloatArray, otherwise: Float): Float {
+        if (limit !in 1..60) return otherwise
+        val enough = rates.filter { it > 59f && (otherwise <= 0f || it <= otherwise + 0.5f) }.sorted()
+        return enough.firstOrNull { Math.round(it) % limit == 0 } ?: enough.firstOrNull { it >= limit * 2 } ?: otherwise
+    }
+
+    /** Asks for the screen's rate that suits the game's limit. @return the rate during this game */
+    @JvmStatic fun screen(activity: Activity, game: Shortcut?, rate: Float): Float =
+        if (game == null || game.getExtra("frameGen") == "1") rate else screen(activity, limit(game), rate)
+
+    /** The screen a game is shown on. A window that is on none (Android throws for it instead of answering null) keeps its rate */
+    fun display(activity: Activity): Display? = try { activity.display } catch (e: UnsupportedOperationException) { null }
+
+    fun screen(activity: Activity, limit: Int, rate: Float): Float {
+        val display = display(activity) ?: return rate
         val now = display.mode
-        val calm = display.supportedModes.filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight && it.refreshRate > 59f }
-            .minByOrNull { it.refreshRate } ?: return rate
-        activity.window.attributes = activity.window.attributes.apply { preferredDisplayModeId = calm.modeId; preferredRefreshRate = calm.refreshRate }
-        return calm.refreshRate
+        val modes = display.supportedModes.filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight }
+        val wanted = hertz(limit, modes.map { it.refreshRate }.toFloatArray(), rate)
+        val mode = modes.firstOrNull { it.refreshRate == wanted } ?: return rate
+        activity.window.attributes = activity.window.attributes.apply { preferredDisplayModeId = mode.modeId; preferredRefreshRate = mode.refreshRate }
+        return mode.refreshRate
     }
 }

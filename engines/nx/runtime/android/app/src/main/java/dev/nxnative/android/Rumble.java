@@ -37,6 +37,7 @@ final class Rumble {
     private final Map<Vibrator, Env> env = new IdentityHashMap<>();
     private final Map<Vibrator, VibratorManager> multiMotor = new IdentityHashMap<>();   // under this: a controller with two motors or more, all of them driven
     private ScheduledExecutorService ticker;
+    private final Map<Integer, Integer> padOf = new java.util.concurrent.ConcurrentHashMap<>();   // Allulator: the controller of each player that has one
     private volatile float strength;   // Allulator: how strong, of what the game asks for (Pads.rumble)
     private volatile boolean muted;   // the in-game panel's Rumble off (mute): the game's changes are dropped until it is on again
 
@@ -63,6 +64,7 @@ final class Rumble {
         int p = Native.devicePlayer(device);
         InputDevice d = InputDevice.getDevice(device);
         if (p < 0 || d == null) return;
+        padOf.put(p, device);
         VibratorManager vm = d.getVibratorManager();
         int[] ids = vm.getVibratorIds();
         Vibrator v = ids.length > 0 ? vm.getDefaultVibrator() : phone;
@@ -76,6 +78,7 @@ final class Rumble {
     void reroute(Iterable<Integer> devices) {
         Integer[] players;
         synchronized (this) { players = byPlayer.keySet().toArray(new Integer[0]); }
+        padOf.clear();
         for (int p : players) set(p, p == 0 ? phone : null);
         for (int id : devices) route(id);
     }
@@ -93,6 +96,7 @@ final class Rumble {
     @SuppressWarnings("unused")
     void onRumble(int player, float intensity, float sharpness) {
         if (muted) return;
+        if (fine(player, intensity, sharpness)) intensity = 0;
         Vibrator v;
         synchronized (this) {
             v = byPlayer.get(player);
@@ -104,6 +108,12 @@ final class Rumble {
                 ticker.scheduleAtFixedRate(this::tick, 0, TICK_MS, TimeUnit.MILLISECONDS);
             }
         }
+    }
+
+    /** Allulator: a PlayStation controller on the cable follows every value by itself, the sharpness too. The square root is the vibrators' own (tick) */
+    private boolean fine(int player, float intensity, float sharpness) {
+        Integer pad = padOf.get(player);
+        return pad != null && com.allulator.core.PadFeel.touch(pad, strength * (float)Math.sqrt(Math.max(0, Math.min(1, intensity))), sharpness);
     }
 
     /** Every TICK_MS: each vibrator to its envelope (the peak since the last tick, else the level easing off) */
@@ -144,6 +154,7 @@ final class Rumble {
 
     /** The screen goes away or the game is suspended: every vibrator stops (the host sends the next change when the game rumbles again) */
     void stopAll() {
+        for (int player : padOf.keySet()) fine(player, 0, 0);
         Vibrator[] all;
         VibratorManager[] vms;
         synchronized (this) {

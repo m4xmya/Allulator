@@ -9,6 +9,7 @@ import android.os.Looper
 import android.os.SystemClock
 import androidx.annotation.RawRes
 import androidx.compose.runtime.staticCompositionLocalOf
+import kotlin.math.pow
 import kotlin.random.Random
 
 /** What happened, not what it sounds like: each [SoundSet] has its own sound for it. */
@@ -85,17 +86,28 @@ enum class SoundSet(val label: String) {
 }
 
 interface Sounds {
-    /** @param pan -1 left to 1 right: a step to the right is heard a little to the right */
-    fun play(cue: Cue, pan: Float = 0f)
+    /**
+     * @param pan -1 left to 1 right: a step to the right is heard a little to the right
+     * @param rate the pitch: a little higher or lower with the place of what the step leads to
+     */
+    fun play(cue: Cue, pan: Float = 0f, rate: Float = 1f)
+
+    /** How loud, in percent. The phone's own volume comes on top. */
+    fun loud(percent: Int) = Unit
 
     /** No sound: tests, previews, and the menu over a game until it has its own. */
-    object None : Sounds { override fun play(cue: Cue, pan: Float) = Unit }
+    object None : Sounds { override fun play(cue: Cue, pan: Float, rate: Float) = Unit }
 }
 
 val LocalSounds = staticCompositionLocalOf<Sounds> { Sounds.None }
 
 /**
- * Plays the interface's sounds. Main thread. It takes no audio focus, so the person's music goes on, and it is silent when the phone is.
+ * Plays the interface's sounds. Main thread. It takes no audio focus, so the person's music goes on.
+ *
+ * They are the app's own sounds, as a game's are: the media volume moves them, and a phone on vibrate plays them, since vibrate is about
+ * calls and messages. On silent there are none. (The design had them off on vibrate too. A phone can be on vibrate all the time, and then
+ * its owner chooses between three sets of sounds and never hears one.)
+ *
  * [set] when the app comes to the front and when the setting changes, [leave] when it goes to the back.
  */
 class UiSounds(context: Context) : Sounds {
@@ -108,6 +120,7 @@ class UiSounds(context: Context) : Sounds {
     private val ready = HashSet<Int>()
     private var loaded = SoundSet.NONE
     private var waiting: Cue? = null
+    private var volume = volume(DEFAULT_LOUD)
     private var lastMove = 0L
     private var moving = 0
 
@@ -147,29 +160,35 @@ class UiSounds(context: Context) : Sounds {
         loaded = SoundSet.NONE
     }
 
-    override fun play(cue: Cue, pan: Float) {
+    override fun loud(percent: Int) { volume = volume(percent) }
+
+    override fun play(cue: Cue, pan: Float, rate: Float) {
         val pool = pool ?: return
-        if (audio.ringerMode != AudioManager.RINGER_MODE_NORMAL) return
+        if (audio.ringerMode == AudioManager.RINGER_MODE_SILENT) return
         val id = ids[cue.ordinal]
         // the first sound is asked for before it is read; any other that is not there yet would only come late
         if (id !in ready) { if (cue == Cue.BOOT) waiting = cue; return }
-        var rate = 1f
+        var speed = rate
         if (cue == Cue.MOVE) {
             // a held direction moves faster than the sound lasts: one at a time, and never the very same twice
             val now = SystemClock.uptimeMillis()
             if (now - lastMove < MOVE_GAP_MS) return
             lastMove = now
             if (moving != 0) pool.stop(moving)
-            rate = 0.98f + Random.nextFloat() * 0.04f
+            speed *= 0.98f + Random.nextFloat() * 0.04f
         }
         val p = pan.coerceIn(-1f, 1f) * 0.4f
-        val stream = pool.play(id, if (p > 0) 1 - p else 1f, if (p < 0) 1 + p else 1f, if (cue == Cue.MOVE) 0 else 1, 0, rate)
+        val stream = pool.play(id, volume * if (p > 0) 1 - p else 1f, volume * if (p < 0) 1 + p else 1f, if (cue == Cue.MOVE) 0 else 1, 0, speed)
         if (cue == Cue.MOVE) moving = stream
     }
 
-    private companion object {
-        const val MOVE_GAP_MS = 45L
+    companion object {
+        const val DEFAULT_LOUD = 80
+        private const val MOVE_GAP_MS = 45L
         /** The longest start of a game lasts 2.9 s. */
-        const val LEAVE_MS = 3500L
+        private const val LEAVE_MS = 3500L
+
+        /** An ear hears the lower half of a plain scale as nearly the same. */
+        internal fun volume(percent: Int) = ((percent.coerceIn(0, 100) / 100f).pow(1.6f) * 1.25f).coerceAtMost(1f)
     }
 }

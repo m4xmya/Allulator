@@ -1,0 +1,239 @@
+package com.allulator.shell
+
+import android.app.Activity
+import android.app.Application
+import android.app.PendingIntent
+import android.hardware.usb.UsbConfiguration
+import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbDeviceConnection
+import android.hardware.usb.UsbEndpoint
+import android.hardware.usb.UsbInterface
+import android.hardware.usb.UsbManager
+import android.os.Looper
+import android.view.InputDevice
+import android.view.KeyEvent
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import com.allulator.core.EngineId
+import com.allulator.core.PadFeel
+import com.allulator.core.PadNames
+import com.allulator.core.Pads
+import com.allulator.core.Setting
+import com.allulator.core.SharedDefaults
+import com.allulator.core.TaskInput
+import com.allulator.core.Topic
+import com.allulator.shell.settings.topicPage
+import com.allulator.shell.start.AGREEMENT_VERSION
+import java.util.concurrent.Executor
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.robolectric.Robolectric
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowLooper
+import org.robolectric.shadows.ShadowUsbManager
+import org.robolectric.util.ReflectionHelpers
+import org.robolectric.util.ReflectionHelpers.ClassParameter
+
+/** A PlayStation controller: its own names everywhere, its page, and what goes down the cable and when. */
+@Config(shadows = [Plugged::class, Socket::class, Wire::class])
+class PlayStationTest : ScreenTest() {
+    private val app: Application get() = RuntimeEnvironment.getApplication()
+
+    @After fun unplug() { Plugged.pads = emptyList(); Wire.log.clear(); Wire.listens = false; Socket.questions = 0 }
+
+    @Test fun theNamesAreThoseOnTheController() {
+        fun names() = listOf(KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_Y, KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_R2, KeyEvent.KEYCODE_BUTTON_SELECT, KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_BUTTON_MODE).map { Pads.name(app, it) }
+        val xbox = listOf("A", "Y", "LB", "RT", "View", "Menu", "Logo button")
+        assertEquals(xbox, names())
+        for (product in listOf(0x0CE6, 0x0DF2)) {
+            Plugged.pads = listOf(pad(1, 0x054C, product))
+            assertEquals(listOf("Cross", "Triangle", "L1", "R2", "Create", "Options", "PS button"), names())
+        }
+        for (product in listOf(0x05C4, 0x09CC)) {
+            Plugged.pads = listOf(pad(1, 0x054C, product))
+            assertEquals(listOf("Cross", "Triangle", "L1", "R2", "Share", "Options", "PS button"), names())
+        }
+        assertEquals(PadNames.DUALSHOCK, Pads.names())
+        assertEquals(listOf("\u2715", "R1", "Share", "L3"), listOf("A", "RB", "View", "L3").map(Pads::cap))
+        // two kinds at once: one set of names has to do
+        Plugged.pads = listOf(pad(1, 0x054C, 0x0CE6), pad(2, 0x045E, 0x0B12))
+        assertEquals(xbox, names())
+        assertEquals("A", Pads.cap("A"))
+    }
+
+    @Test fun thePage() {
+        Plugged.pads = listOf(pad(1, 0x054C, 0x0CE6))
+        AppPrefs(app).agreement = AGREEMENT_VERSION
+        val now = Executor { it.run() }
+        val model = Model(app, listOf(FakeEngine(EngineId.WINDOWS, ".exe", "Hollow Harbor")), About("1", "", emptyList()), Workers(now) { now }) { true }
+        model.activity = compose.activity
+        model.prepare()
+        compose.setContent { AllulatorUi(model) { } }
+        compose.waitForIdle()
+        fun tap(text: String) { compose.onNodeWithText(text).performScrollTo().performClick(); compose.waitForIdle() }
+        compose.runOnIdle { model.open(model.topicPage(app, Topic.CONTROLS)) }
+        compose.waitForIdle()
+        compose.onNodeWithText("The PS button, or Create and Options held together").performScrollTo().assertIsDisplayed()
+        tap("PlayStation controller")
+        picture("playstation")
+        tap("Right trigger, R2")
+        picture("playstation-trigger")
+        tap("Click")
+        assertEquals("CLICK", SharedDefaults.prefs(app).getString(PadFeel.RIGHT, null))
+        compose.runOnIdle { model.back() }
+        compose.waitForIdle()
+        tap("Try your controller")
+        compose.runOnIdle { model.padTest!!.key(KeyEvent(1, 1, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BUTTON_X, 0, 0, 1, 0, 0, InputDevice.SOURCE_GAMEPAD)) }
+        compose.waitForIdle()
+        picture("playstation-test")
+        compose.onNodeWithText("Last pressed: Square").performScrollTo().assertIsDisplayed()
+        tap("Change the buttons")
+        compose.onNodeWithText("Cross, Circle, Square and Triangle").assertIsDisplayed()
+    }
+
+    /** One test for the whole life of it: it is one object for the process. */
+    @Test fun theTriggersAreToldOnceAndOnlyWithPermission() {
+        val shared = SharedDefaults.prefs(app)
+        val usb = shadowOf(app.getSystemService(UsbManager::class.java))
+        val device = dualSense("/dev/bus/usb/001/005")
+        fun choose(value: String) = ((PadFeel.sections(app).first().items.first { it.key == PadFeel.LEFT }) as Setting.Choice).set.set(value)
+        fun look() { settle(); }
+        Plugged.pads = listOf(pad(1, 0x054C, 0x0CE6))
+        usb.addOrUpdateUsbDevice(device, false)
+        PadFeel.follow(app, null)
+        val window = Robolectric.buildActivity(Activity::class.java).setup()
+        look()
+        assertEquals(0, Socket.questions)   // nothing is chosen, so nobody is asked
+        assertTrue(Wire.log.isEmpty())
+
+        choose("FIRM"); look()
+        assertEquals(1, Socket.questions)
+        // the person says no: the window comes back, and they are left alone
+        window.pause().resume(); look()
+        assertEquals(1, Socket.questions)
+        assertTrue(Wire.log.isEmpty())
+        // they choose it again and say yes
+        choose("FIRM"); look()
+        assertEquals(2, Socket.questions)
+        usb.addOrUpdateUsbDevice(device, true)
+        window.pause().resume(); look()
+        val firm = "02 0c 00 00 00 00 00 00 00 00 00 05 00 00 00 00 00 00 00 00 00 00 21 fe 03 b0 6d db 36 00 00 00 00"
+        assertEquals(listOf("ask", "claim", "bulk $firm", "release", "close"), Wire.log)
+        // the driver brings it back as a new controller
+        Wire.log.clear()
+        Plugged.pads = listOf(pad(2, 0x054C, 0x0CE6))
+        window.pause().resume(); look()
+        assertTrue(Wire.log.isEmpty())
+
+        // one that listens past the driver never goes away, and follows the game
+        Wire.listens = true
+        choose("SHAKE"); look()
+        assertFalse("claim" in Wire.log)
+        assertEquals("past 02 0c 00 00 00 00 00 00 00 00 00 05 00 00 00 00 00 00 00 00 00 00 05 00 00 00 00 00 00 00 00 00 00", Wire.log.last())   // the game is quiet
+        assertFalse(PadFeel.rumble(2, 1f, 0.2f, 0))   // no fine vibration here: the plain one is the engine's
+        look()
+        assertTrue(Wire.log.last(), Wire.log.last().startsWith("past 02 0c 00 00 00 00 00 00 00 00 00 05 00 00 00 00 00 00 00 00 00 00 26 fe 03 f8 ff ff 3f 00 00 1e"))
+        assertFalse(PadFeel.rumble(7, 1f, 1f, 0))   // another controller's
+
+        // out it goes, and in again: that is another time
+        Wire.listens = false
+        choose("CLICK"); look()
+        usb.removeUsbDevice(device)
+        Plugged.pads = emptyList()
+        window.pause().resume(); look()
+        Wire.log.clear()
+        usb.addOrUpdateUsbDevice(dualSense("/dev/bus/usb/001/006"), true)
+        Plugged.pads = listOf(pad(3, 0x054C, 0x0CE6))
+        window.pause().resume(); look()
+        assertEquals(listOf("ask", "claim", "bulk", "release", "close"), Wire.log.map { it.substringBefore(' ') })
+        val said = (PadFeel.sections(app)[1].items.last() as Setting.Task).run.run(app, TaskInput("", null), Work("")).message
+        assertEquals("Plain vibration. Pull the triggers now.", said)
+
+        // one that takes nothing is not tried again and again
+        Wire.log.clear()
+        Wire.takes = false
+        choose("LIGHT"); look()
+        window.pause().resume(); look()
+        assertEquals(1, Wire.log.count { it == "claim" })
+        assertEquals(1, Wire.log.count { it == "release" })
+        Wire.takes = true
+        window.pause(); look()
+        assertFalse(shared.getString("ps_sent", "")!!.endsWith("LIGHT OFF"))
+    }
+
+    private fun settle() {
+        shadowOf(Looper.getMainLooper()).idle()
+        for (l in ShadowLooper.getAllLoopers()) if (l != Looper.getMainLooper() && l.thread.isAlive) shadowOf(l).idleFor(java.time.Duration.ofSeconds(1))
+    }
+
+    private fun pad(id: Int, vendor: Int, product: Int): InputDevice {
+        val kind = Class.forName("android.view.InputDevice\$Builder")
+        val b = kind.getDeclaredConstructor().newInstance()
+        fun set(name: String, type: Class<*>, v: Any) = kind.getMethod(name, type).invoke(b, v)
+        set("setId", Int::class.java, id)
+        set("setName", String::class.java, if (vendor == 0x054C) "DualSense Wireless Controller" else "Xbox Wireless Controller")
+        set("setVendorId", Int::class.java, vendor)
+        set("setProductId", Int::class.java, product)
+        set("setDescriptor", String::class.java, "pad$id")
+        set("setSources", Int::class.java, InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK)
+        return kind.getMethod("build").invoke(b) as InputDevice
+    }
+
+    /** As the controller tells it: three interfaces of sound, and one with a way in and a way out. */
+    private fun dualSense(name: String): UsbDevice {
+        val int = Int::class.java
+        fun end(address: Int) = ReflectionHelpers.callConstructor(UsbEndpoint::class.java, ClassParameter(int, address), ClassParameter(int, 3), ClassParameter(int, 64), ClassParameter(int, 6))
+        fun face(id: Int, kind: Int, vararg ends: UsbEndpoint) = ReflectionHelpers.callConstructor(UsbInterface::class.java, ClassParameter(int, id), ClassParameter(int, 0), ClassParameter(String::class.java, null), ClassParameter(int, kind), ClassParameter(int, 0), ClassParameter(int, 0))
+            .also { ReflectionHelpers.callInstanceMethod<Any?>(it, "setEndpoints", ClassParameter(Array<android.os.Parcelable>::class.java, arrayOf<android.os.Parcelable>(*ends))) }
+        val whole = ReflectionHelpers.callConstructor(UsbConfiguration::class.java, ClassParameter(int, 1), ClassParameter(String::class.java, null), ClassParameter(int, 0), ClassParameter(int, 250))
+        ReflectionHelpers.callInstanceMethod<Any?>(whole, "setInterfaces", ClassParameter(Array<android.os.Parcelable>::class.java, arrayOf<android.os.Parcelable>(face(0, 1), face(1, 1), face(2, 1), face(3, 3, end(0x84), end(0x03)))))
+        val text = String::class.java
+        val reader = Class.forName("android.hardware.usb.IUsbSerialReader")
+        val yes = Boolean::class.java
+        return ReflectionHelpers.callConstructor(UsbDevice::class.java, ClassParameter(text, name), ClassParameter(int, 0x054C), ClassParameter(int, 0x0CE6), ClassParameter(int, 0), ClassParameter(int, 0), ClassParameter(int, 0),
+            ClassParameter(text, "Sony"), ClassParameter(text, "DualSense Wireless Controller"), ClassParameter(text, "1"), ClassParameter(Array<UsbConfiguration>::class.java, arrayOf(whole)), ClassParameter(reader as Class<Any>, ReflectionHelpers.createNullProxy(reader)),
+            ClassParameter(yes, true), ClassParameter(yes, true), ClassParameter(yes, false), ClassParameter(yes, false), ClassParameter(yes, false))
+    }
+}
+
+/** What is connected. */
+@Implements(InputDevice::class)
+class Plugged {
+    companion object {
+        var pads: List<InputDevice> = emptyList()
+        @JvmStatic @Implementation fun getDeviceIds(): IntArray = pads.map { it.id }.toIntArray()
+        @JvmStatic @Implementation fun getDevice(id: Int): InputDevice? = pads.firstOrNull { it.id == id }
+    }
+}
+
+@Implements(UsbManager::class)
+class Socket : ShadowUsbManager() {
+    @Implementation fun requestPermission(device: UsbDevice, answer: PendingIntent) { questions++ }
+    companion object { var questions = 0 }
+}
+
+/** The controller at the other end: what it was told. */
+@Implements(UsbDeviceConnection::class)
+class Wire {
+    @Implementation fun claimInterface(face: UsbInterface, force: Boolean): Boolean { log += "claim"; assertEquals(3, face.id); return true }
+    @Implementation fun releaseInterface(face: UsbInterface): Boolean { log += "release"; return true }
+    @Implementation fun close() { log += "close" }
+    @Implementation fun bulkTransfer(end: UsbEndpoint, b: ByteArray, size: Int, wait: Int): Int { log += "bulk ${hex(b)}"; assertEquals(0x03, end.address); return if (takes) size else -1 }
+    @Implementation fun controlTransfer(type: Int, request: Int, value: Int, index: Int, b: ByteArray, size: Int, wait: Int): Int {
+        if (type == 0xA0 && request == 1 && value == 0x320 && index == 3) { log += "ask"; if (listens) b[0] = 0x20; return if (listens) size else -1 }
+        if (type == 0x20 && request == 9 && value == 0x202 && index == 3) { log += "past ${hex(b)}"; return if (listens) size else -1 }
+        return -1
+    }
+    /** Up to the end of the triggers. */
+    private fun hex(b: ByteArray) = b.take(33).joinToString(" ") { "%02x".format(it) }
+    companion object { val log = java.util.Collections.synchronizedList(ArrayList<String>()); var listens = false; var takes = true }
+}

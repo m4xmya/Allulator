@@ -606,6 +606,11 @@ internal class WineGameSettings private constructor(private val ctx: Context, pr
                     edit { putExtra("cpuList", next.sorted().joinToString(",")) }
                 }
             } + toggle("syncCpuTopology", "Tell Windows only about these cores", "", s.container.isSyncCpuTopology), "The last ones are usually the fastest."),
+            advanced("Heat", listOf(
+                Setting.Toggle(WineThreads.ALWAYS, "Fastest cores only when needed", "May keep the phone cooler in a heavy game that holds its frame limit without them. Try it: not every game shows a difference.", WineThreads.wanted(s)) { on ->
+                    edit { putExtra(WineThreads.ALWAYS, if (on) "0" else null) }
+                },
+            )),
         )
     }
 
@@ -669,5 +674,5 @@ private val SETTINGS = listOf(
     "graphicsFilterMode", "rendererSwapRB", "graphicsSharpness", "graphicsPostFXMode", "graphicsColorMode", "frameGenEngine", "frameGen", "frameGenMultiplier",
     "frameGenTargetRate", "frameGenFlowScale", "alsaAudioApi", "alsaBufferSize", "pulseLatencyMs", "nativeFpsLimit", "nativeFpsLimiterEnabled", "graphicsFpsPreset",
     "envVars", "autoMesaGlVersionOverride", "forceSsbs", "sharpnessEffect", "sharpnessLevel", "sharpnessDenoise", "controlsProfile", "enableRelativeMouse",
-    "disableMouse", "hideCursor", "simTouchScreen", "execArgs", "blacklistedExtensions", WineCool.CHOICE, WineCool.BEFORE,
+    "disableMouse", "hideCursor", "simTouchScreen", "execArgs", "blacklistedExtensions", WineCool.CHOICE, WineCool.BEFORE, WineThreads.ALWAYS,
 )

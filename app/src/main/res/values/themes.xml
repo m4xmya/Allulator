@@ -5,6 +5,18 @@
         <item name="android:windowBackground">@color/allulator_window</item>
         <item name="android:statusBarColor">@color/allulator_window</item>
         <item name="android:navigationBarColor">@color/allulator_window</item>
+        <!-- Android's own start window: a colour and no icon (StartWindow). This is the one of the first start. -->
+        <item name="android:windowSplashScreenAnimatedIcon">@android:color/transparent</item>
+        <item name="android:windowSplashScreenBackground">#FF24262D</item>
     </style>
+    <!-- The others: the ground of each icon (Accent.ground in :ui), and the app's own background. -->
+    <style name="Theme.Allulator.Start.Bone" parent="Theme.Allulator"><item name="android:windowSplashScreenBackground">#FF24262D</item></style>
+    <style name="Theme.Allulator.Start.Orange" parent="Theme.Allulator"><item name="android:windowSplashScreenBackground">#FFFF7A2F</item></style>
+    <style name="Theme.Allulator.Start.Lime" parent="Theme.Allulator"><item name="android:windowSplashScreenBackground">#FFD6FA4E</item></style>
+    <style name="Theme.Allulator.Start.Sunset" parent="Theme.Allulator"><item name="android:windowSplashScreenBackground">#FF1D1A24</item></style>
+    <style name="Theme.Allulator.Start.Ice" parent="Theme.Allulator"><item name="android:windowSplashScreenBackground">#FF10202E</item></style>
+    <style name="Theme.Allulator.Start.Red" parent="Theme.Allulator"><item name="android:windowSplashScreenBackground">#FFF7F1E4</item></style>
+    <style name="Theme.Allulator.Start.Dark" parent="Theme.Allulator"><item name="android:windowSplashScreenBackground">#FF131417</item></style>
+    <style name="Theme.Allulator.Start.Light" parent="Theme.Allulator"><item name="android:windowSplashScreenBackground">#FFF4F2F3</item></style>
     <color name="allulator_window">#FF0E0F13</color>
 </resources>

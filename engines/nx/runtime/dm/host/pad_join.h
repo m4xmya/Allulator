@@ -79,6 +79,8 @@ static int pad_join_key(pad_join *j, const void *o, uint64_t button, int down) {
         for (int p = 0; p < j->max; p++) if (!j->player[p]) { j->player[p] = o; return p; }
         return -1;   // every player taken
     }
+    // Allulator: with one player there is nothing to number. A or B (which of the two is where differs between controllers) on the one that is to play takes the place and ends it
+    if (j->max == 1 && down && (button == DM_BTN_A || button == DM_BTN_B) && pad_join_of(j, o) < 0) { j->player[0] = o; j->provisional = 0; pad_join_finish(j); return 0; }
     if (button == DM_BTN_A && down && pad_join_of(j, o) >= 0) pad_join_finish(j);
     if (button == DM_BTN_B && down && pad_join_of(j, o) == 0) j->done = -1;   // only player 1's controller
     return -1;

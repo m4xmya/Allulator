@@ -47,11 +47,11 @@ const val AGREEMENT_VERSION = 1
  * the app or its engines runs before that.
  */
 @Composable
-fun AgreementScreen(agree: () -> Unit, refuse: () -> Unit) = InItsDirection {
+fun AgreementScreen(agree: () -> Unit, refuse: () -> Unit, front: Boolean = true) = InItsDirection {
     var read by rememberSaveable { mutableStateOf(false) }
     val scheme = MaterialTheme.colorScheme
     val scroll = rememberScrollState()
-    Box(Modifier.fillMaxSize().background(scheme.background).safeDrawingPadding().layer(front = true), contentAlignment = Alignment.TopCenter) {
+    Box(Modifier.fillMaxSize().background(scheme.background).safeDrawingPadding().layer(front), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 640.dp).fillMaxSize()) {
             Column(
                 Modifier.weight(1f).readable(scroll).verticalScroll(scroll).padding(horizontal = Space.xl).padding(top = Space.xl, bottom = Space.l),

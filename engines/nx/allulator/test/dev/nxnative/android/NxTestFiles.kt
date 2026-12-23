@@ -89,6 +89,9 @@ abstract class NxTest {
 
     protected fun playing(yes: Boolean) = android(playing = yes)
 
+    /** A game's process of any engine, on the screen or behind another app */
+    protected fun process(name: String, importance: Int) = activities.setProcesses(listOf(ActivityManager.RunningAppProcessInfo(ctx.packageName + name, 4712, null).also { it.importance = importance }))
+
     /** The app's processes: the game's, and the app itself on the screen or behind another app */
     protected fun android(playing: Boolean, front: Boolean = true) = activities.setProcesses(listOfNotNull(
         ActivityManager.RunningAppProcessInfo(ctx.packageName, Process.myPid(), null).apply {

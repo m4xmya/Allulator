@@ -1,6 +1,7 @@
 package dev.nxnative.android
 
 import com.allulator.core.GameRef
+import com.allulator.core.GameStatus
 import com.allulator.core.GpuDrivers
 import com.allulator.core.Setting
 import com.allulator.core.SettingsSection
@@ -270,6 +271,28 @@ class NxSettingsTest : NxTest() {
         assertEquals("All ready", row<Setting.Page>(NxBridge.gameSettings(ctx, g).also { NxLibrary.forgetAll() }, "nx.shaders.ready").value)
         assertTrue(hits(g).values.none { it is Setting.Task })
         assertTrue(shaders(g).none { it.title == "Make all shaders now" })
+    }
+
+    @Test fun aGameWithNoShadersAtAllIsNotCalledReadyWhileTheyAreMade() {
+        val g = ready(shaders = false)
+        assertEquals(GameStatus.READY, now(g.key).status)
+        assertTrue(now(g.key).detail, now(g.key).detail.startsWith("Black at first"))
+        assertTrue((shaders(g).single { it.title == "Make all shaders now" } as Setting.Task).go().ok)
+        inPlace(asked().single())
+        preparing(true)
+        assertEquals(GameStatus.BUSY, now(g.key).status)
+        library(File(ownPack(one), "shaders/v-$OLD/dmsh_vk.lib"), one, chain = OLD)   // with older ones it can be played meanwhile
+        NxLibrary.forgetAll()
+        assertEquals(GameStatus.READY, now(g.key).status)
+    }
+
+    @Test fun shadersMadeByBananaNativeAreUsed() {
+        val g = ready(shaders = false)
+        library(File(ownPack(one), "shaders/v-35ab6d63d120/dmsh_vk.lib"), one, chain = "35ab6d63d120", abi = "2059ca1e9d54", inputs = "d8446140ca21")
+        assertEquals("Most are ready", row<Setting.Page>(NxBridge.gameSettings(ctx, g).also { NxLibrary.forgetAll() }, "nx.shaders.ready").value)
+        assertEquals(GameStatus.READY, now(g.key).status)
+        val file = library(File(storage, "Download/banana.lib"), one, chain = "35ab6d63d120", abi = "2059ca1e9d54", inputs = "d8446140ca21")
+        assertTrue(hits(g)[file.name] is Setting.Task)
     }
 
     @Test fun preparedDataThatFitsIsFoundAndUsed() {

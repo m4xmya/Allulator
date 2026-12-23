@@ -9,6 +9,7 @@ import com.allulator.core.SharedDefaults
 import com.allulator.ui.Accent
 import com.allulator.ui.SoundSet
 import com.allulator.ui.ThemeChoice
+import com.allulator.ui.UiSounds
 import kotlin.properties.ReadWriteProperty
 import kotlin.reflect.KProperty
 
@@ -25,6 +26,8 @@ class AppPrefs(context: Context) {
     /** The icon's colour and the app's. Kept with the shared settings: the menu over a game is drawn in the game's own process. */
     var accent by Pref(Accent.of(context)) { SharedDefaults.prefs(context).edit().putString(SharedDefaults.ACCENT, it.name).commit() }
     var sounds by enum("sounds", SoundSet.DEFAULT)
+    /** How loud they are, in percent. */
+    var loud by number("sounds_loud", UiSounds.DEFAULT_LOUD)
     /** A game was started and nobody has come back yet. */
     var away by flag("away", false)
     /** The person's own SteamGridDB key (Q5). Empty: no artwork is fetched. */
@@ -41,7 +44,7 @@ class AppPrefs(context: Context) {
     var lastFolder by text("last_folder")
 
     private fun text(key: String) = Pref(prefs.getString(key, "") ?: "") { prefs.edit().putString(key, it).apply() }
-    private fun number(key: String) = Pref(prefs.getInt(key, 0)) { prefs.edit().putInt(key, it).apply() }
+    private fun number(key: String, default: Int = 0) = Pref(prefs.getInt(key, default)) { prefs.edit().putInt(key, it).apply() }
     private fun flag(key: String, default: Boolean) = Pref(prefs.getBoolean(key, default)) { prefs.edit().putBoolean(key, it).apply() }
     private inline fun <reified E : Enum<E>> enum(key: String, default: E) =
         Pref(enumValues<E>().firstOrNull { it.name == prefs.getString(key, null) } ?: default) { prefs.edit().putString(key, it.name).apply() }

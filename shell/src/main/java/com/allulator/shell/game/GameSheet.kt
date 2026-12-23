@@ -1,6 +1,9 @@
 package com.allulator.shell.game
 
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -8,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddToHomeScreen
 import androidx.compose.material.icons.rounded.Delete
@@ -23,6 +27,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -31,11 +36,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.allulator.ui.Cue
 import com.allulator.ui.LocalSounds
+import com.allulator.shell.home.moreKey
 import com.allulator.shell.ui.HomeGame
 import com.allulator.ui.Radius
 import com.allulator.shell.ui.Sheet
@@ -43,6 +50,8 @@ import com.allulator.shell.ui.SheetText
 import com.allulator.shell.ui.SheetTitle
 import com.allulator.shell.ui.SmallCover
 import com.allulator.ui.Space
+import com.allulator.ui.Ringed
+import com.allulator.ui.focusRing
 import com.allulator.shell.ui.statusLabel
 
 /** P28: one game: play it, set it up, change its picture, take it away. */
@@ -51,7 +60,7 @@ fun GameSheet(
     game: HomeGame, ownArt: Boolean, close: () -> Unit, play: () -> Unit, settings: () -> Unit, pickArt: () -> Unit, clearArt: () -> Unit, remove: () -> Unit,
     rename: () -> Unit, pin: () -> Unit,
 ) {
-    Sheet(game.ref.title, close) {
+    Sheet(game.ref.title, close, Modifier.moreKey(close)) {   // Y opened it, and Y closes it
         Row(horizontalArrangement = Arrangement.spacedBy(Space.l), verticalAlignment = Alignment.CenterVertically) {
             SmallCover(game)
             Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
@@ -61,9 +70,13 @@ fun GameSheet(
                 SheetText(listOf(game.ref.engine.title, game.ref.source).filter(String::isNotEmpty).joinToString(" · "))
             }
         }
-        Button(play, Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-            Icon(Icons.Rounded.PlayArrow, null, Modifier.padding(end = Space.s))
-            Text("Play")
+        val source = remember { MutableInteractionSource() }
+        val focused by source.collectIsFocusedAsState()
+        Ringed {
+            Button(play, Modifier.fillMaxWidth().padding(vertical = 2.dp).heightIn(min = 52.dp).focusRing(if (focused) 1f else 0f, gap = MaterialTheme.colorScheme.surfaceContainer), interactionSource = source) {
+                Icon(Icons.Rounded.PlayArrow, null, Modifier.padding(end = Space.s))
+                Text("Play")
+            }
         }
         Column {
             Line(Icons.Rounded.Tune, "Game settings", settings)
@@ -77,10 +90,14 @@ fun GameSheet(
 }
 
 @Composable
-private fun Line(icon: ImageVector, text: String, click: () -> Unit, danger: Boolean = false) {
+private fun Line(icon: ImageVector, text: String, click: () -> Unit, danger: Boolean = false) = Ringed {
     val color = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+    val source = remember { MutableInteractionSource() }
+    val focused by source.collectIsFocusedAsState()
+    val shape = RoundedCornerShape(14.dp)
     Row(
-        Modifier.fillMaxWidth().clip(Radius.cover).clickable(role = Role.Button, onClick = click).heightIn(min = 52.dp).padding(horizontal = Space.s),
+        Modifier.fillMaxWidth().border(2.5.dp, if (focused) MaterialTheme.colorScheme.primary else Color.Transparent, shape).clip(shape)
+            .clickable(source, ripple(), role = Role.Button, onClick = click).heightIn(min = 52.dp).padding(horizontal = Space.m),
         Arrangement.spacedBy(Space.l), Alignment.CenterVertically,
     ) {
         Icon(icon, null, tint = color)

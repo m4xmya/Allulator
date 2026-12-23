@@ -29,6 +29,20 @@ class WineCoolTest : WineTest() {
         assertNull(WineCool.smaller("no size"))
     }
 
+    @Test fun theScreenIsAsFastAsTheLimitNeeds() {
+        val rates = floatArrayOf(60f, 90f, 120.00001f, 144f, 165f)
+        fun hertz(limit: Int, most: Float = 165f) = WineCool.hertz(limit, rates, most)
+        assertEquals("no limit: as before", 165f, hertz(0), 0f)
+        assertEquals("more than 60: as before", 165f, hertz(90), 0f)
+        assertEquals(60f, hertz(30), 0f)
+        assertEquals(60f, hertz(60), 0f)
+        assertEquals("each frame for three turns", 120f, hertz(40), 0.1f)
+        assertEquals("each frame for two turns", 90f, hertz(45), 0f)
+        assertEquals("no rate fits: at least twice", 120f, hertz(50), 0.1f)
+        assertEquals("never faster than the person allows", 60f, hertz(40, 60f), 0f)
+        assertEquals(59.94f, WineCool.hertz(30, floatArrayOf(59.94f), 59.94f), 0f)
+    }
+
     @Test fun onAndOffAgain() {
         val key = add(exe(File(storage, "A/a.exe")), "A").key
         val before = values(key)

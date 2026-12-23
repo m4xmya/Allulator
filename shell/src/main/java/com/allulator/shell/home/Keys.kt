@@ -13,6 +13,9 @@ val PLAY_KEYS = setOf(Key.ButtonA, Key.DirectionCenter, Key.Enter, Key.NumPadEnt
 /** Y on a controller, Menu on a keyboard: the game's sheet. */
 val MORE_KEYS = setOf(Key.ButtonY, Key.Menu)
 
+/** The D-pad, and the left stick: Android makes these of it. */
+val DIRECTIONS = setOf(Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight)
+
 /** Opens the game's sheet with Y. (A already clicks: Android sends the centre key for a controller's A that nobody takes.) */
 fun Modifier.moreKey(more: () -> Unit): Modifier = onKeyEvent {
     if (it.key !in MORE_KEYS) return@onKeyEvent false

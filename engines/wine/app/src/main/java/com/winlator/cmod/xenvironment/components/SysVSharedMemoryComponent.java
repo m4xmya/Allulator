@@ -37,6 +37,6 @@ public class SysVSharedMemoryComponent extends EnvironmentComponent {
             connector = null;
         }
 
-        sysVSharedMemory.deleteAll();
+        if (sysVSharedMemory != null) sysVSharedMemory.deleteAll();   // Allulator: null when the start was cancelled before this was reached
     }
 }

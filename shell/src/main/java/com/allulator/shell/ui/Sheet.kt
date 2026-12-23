@@ -62,9 +62,10 @@ import com.allulator.shell.start.KeepScreenOn
  * controller's focus stays inside it and it looks the same in every orientation.
  *
  * @param close null while it cannot be closed
+ * @param keys what a sheet does with other buttons
  */
 @Composable
-fun Sheet(title: String, close: (() -> Unit)?, content: @Composable ColumnScope.() -> Unit) {
+fun Sheet(title: String, close: (() -> Unit)?, keys: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     val shown = remember { MutableTransitionState(false) }.apply { targetState = true }
     val focus = remember { FocusRequester() }
     val input = LocalInputModeManager.current
@@ -82,7 +83,7 @@ fun Sheet(title: String, close: (() -> Unit)?, content: @Composable ColumnScope.
             val most = maxHeight * 0.88f
             AnimatedVisibility(shown, enter = slideInVertically(Motion.focus()) { it / 3 } + fadeIn(Motion.fade()), exit = slideOutVertically { it / 3 } + fadeOut(Motion.fade())) {
                 Surface(
-                    Modifier.widthIn(max = 560.dp).fillMaxWidth().heightIn(max = most).focusRequester(focus)
+                    Modifier.widthIn(max = 560.dp).fillMaxWidth().heightIn(max = most).then(keys).focusRequester(focus)
                         .focusProperties { onExit = { cancelFocusChange() } }.focusGroup(),
                     shape = Radius.sheet, color = MaterialTheme.colorScheme.surfaceContainer,
                 ) {

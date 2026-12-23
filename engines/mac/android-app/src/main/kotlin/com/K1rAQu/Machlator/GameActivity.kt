@@ -1001,50 +1001,35 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
                 val rawFps = fpsX10 / 10f
                 val fgOn = fgRate > 0.5
                 val dispFps = if (fgOn) (rawFps + fgRate.toFloat()) else rawFps
-                val frameMs = if (fpsX10 > 0) (10_000.0 / fpsX10).toFloat() else 0f
-                val caps = lastCpuCapGHz
-                val maxs = lastCpuMaxGHz
-                val mainRatio = if (caps.isNotEmpty() && maxs.isNotEmpty() && maxs[0] > 0.1f) caps[0] / maxs[0] else Float.NaN
-                val thLevel = when {
-                    lastThermalStatus >= PowerManager.THERMAL_STATUS_MODERATE ||
-                        (!lastThermalHeadroom.isNaN() && lastThermalHeadroom >= 1.0f) ||
-                        (!mainRatio.isNaN() && mainRatio < 0.65f) -> 2
-                    lastThermalStatus >= PowerManager.THERMAL_STATUS_LIGHT ||
-                        (!lastThermalHeadroom.isNaN() && lastThermalHeadroom >= 0.85f) ||
-                        (!mainRatio.isNaN() && mainRatio < 0.85f) -> 1
-                    lastThermalStatus >= 0 || !lastThermalHeadroom.isNaN() || !mainRatio.isNaN() -> 0
-                    else -> -1
+                val ms = if (fpsX10 > 0) (10_000.0 / fpsX10).toFloat() else 0f
+                aspectFrameView.updateStats {
+                    fresh = fpsX10 > 0 || frames > 0
+                    fps = rawFps
+                    shownFps = if (fgOn) dispFps else 0f
+                    frameMs = ms
+                    addedBy = fgName
+                    gpuPercent = lastGpuLoadPct
+                    cpuPercent = lastCpuLoadPct
+                    topThreadPercent = lastTopThreadPct
+                    cpuC = lastCpuTempC
+                    gpuC = lastGpuTempC
+                    memoryC = lastDdrTempC
+                    bodyC = lastSkinTempC
+                    batteryC = lastBatTempC
+                    battery = lastBatLevel
+                    charging = lastBatCharging
+                    watts = lastBatWatts
+                    volts = lastBatVolts
+                    gameBytes = lastRssBytes
+                    ramTotal = lastMemTotalBytes
+                    ramFree = lastMemAvailBytes
+                    ramLow = lastMemLow
+                    thermal = lastThermalStatus
+                    headroom = lastThermalHeadroom
+                    coresNow = lastCpuCapGHz
+                    coresMax = lastCpuMaxGHz
+                    driver = overlayFacts.driver
                 }
-                aspectFrameView.updateStats(
-                    AspectFrameView.TelemetrySnapshot(
-                        fresh = fpsX10 > 0 || frames > 0,
-                        fps = rawFps,
-                        dispFps = dispFps,
-                        frameMs = frameMs,
-                        fgActive = fgOn,
-                        fgName = fgName,
-                        gpuLoadPct = lastGpuLoadPct,
-                        cpuLoadPct = lastCpuLoadPct,
-                        topThreadPct = lastTopThreadPct,
-                        cpuTempC = lastCpuTempC,
-                        gpuTempC = lastGpuTempC,
-                        ddrTempC = lastDdrTempC,
-                        skinTempC = lastSkinTempC,
-                        batTempC = lastBatTempC,
-                        batLevel = lastBatLevel,
-                        charging = lastBatCharging,
-                        batWatts = lastBatWatts,
-                        batVolts = lastBatVolts,
-                        rssBytes = lastRssBytes,
-                        memTotalBytes = lastMemTotalBytes,
-                        memAvailBytes = lastMemAvailBytes,
-                        memLow = lastMemLow,
-                        throttleLevel = thLevel,
-                        cpuCapGHz = caps,
-                        cpuMaxGHz = maxs,
-                        driverName = overlayFacts.driver,
-                    ),
-                )
             }
             showShaderStubs(perfStats[5])
             updateStartupNote(frames)
@@ -1347,10 +1332,6 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
             FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT),
         )
         surfaceView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> syncAspectFrameRect() }
-        root.setOnApplyWindowInsetsListener { v, insets ->
-            aspectFrameView.setSafeInsetLeft((insets.displayCutout?.safeInsetLeft ?: 0).toFloat())
-            v.onApplyWindowInsets(insets)
-        }
 
         // The HUD: one small card (GameHud) under the controls, so it never takes a touch. Its place, opacity and size
         // are the player's (applyHudMode).

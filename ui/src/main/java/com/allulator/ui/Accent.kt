@@ -12,38 +12,42 @@ import com.allulator.core.SharedDefaults
  * The colour of Allulator: the icon on the home screen, and the app's own colours with it. The name is what is saved and what the
  * icon's alias in the manifest is called after, so none is ever renamed.
  */
-enum class Accent(val label: String, @param:DrawableRes val back: Int, @param:DrawableRes val front: Int, internal val dark: Tone, internal val light: Tone) {
+enum class Accent(val label: String, @param:DrawableRes val back: Int, @param:DrawableRes val front: Int, ground: Long, groundEnd: Long, internal val dark: Tone, internal val light: Tone) {
     BONE(
-        "Bone", R.drawable.allulator_icon_bone_back, R.drawable.allulator_icon_bone_front,
+        "Bone", R.drawable.allulator_icon_bone_back, R.drawable.allulator_icon_bone_front, 0xFF24262D, 0xFF0C0D10,
         dark = Tone(0xFFF1EADB, 0xFF1A1A1E, 0xFF3A3730, 0xFFF4EFE2, 0xFFB8AC90, 0xFFFF8A80, 0xFF3B0907),
         light = Tone(0xFF26272E, 0xFFFBF8F1, 0xFFE3DCCB, 0xFF1A1A1E, 0xFFD9C38F, 0xFFB3261E, 0xFFFFFFFF),
     ),
     ORANGE(
-        "Orange", R.drawable.allulator_icon_orange_back, R.drawable.allulator_icon_orange_front,
+        "Orange", R.drawable.allulator_icon_orange_back, R.drawable.allulator_icon_orange_front, 0xFFFF7A2F, 0xFFF4480F,
         dark = Tone(0xFFFF8A47, 0xFF2A0E00, 0xFF4A2410, 0xFFFFDCC7, 0xFFFF6A22, 0xFFFF6B86, 0xFF3A0010),
         light = Tone(0xFFAD3A00, 0xFFFFFFFF, 0xFFFFDCC7, 0xFF3A1200, 0xFFFF7A2F, 0xFFB00032, 0xFFFFFFFF),
     ),
     LIME(
-        "Lime", R.drawable.allulator_icon_lime_back, R.drawable.allulator_icon_lime_front,
+        "Lime", R.drawable.allulator_icon_lime_back, R.drawable.allulator_icon_lime_front, 0xFFD6FA4E, 0xFFB4E51B,
         dark = Tone(0xFFC8F23A, 0xFF1B2400, 0xFF36420C, 0xFFE6FBA0, 0xFFA8D020, 0xFFFF8A80, 0xFF3B0907),
         light = Tone(0xFF4B6400, 0xFFFFFFFF, 0xFFDDF58A, 0xFF161F00, 0xFFB4E51B, 0xFFB3261E, 0xFFFFFFFF),
     ),
     SUNSET(
-        "Sunset", R.drawable.allulator_icon_sunset_back, R.drawable.allulator_icon_sunset_front,
+        "Sunset", R.drawable.allulator_icon_sunset_back, R.drawable.allulator_icon_sunset_front, 0xFF1D1A24, 0xFF0B0A0F,
         dark = Tone(0xFFFF7F96, 0xFF3B0614, 0xFF571A2C, 0xFFFFD9DF, 0xFFF0306E, 0xFFFFB74A, 0xFF3A2200),
         light = Tone(0xFFB3124A, 0xFFFFFFFF, 0xFFFFD9E0, 0xFF3F0016, 0xFFF0306E, 0xFF8A4B00, 0xFFFFFFFF),
     ),
     ICE(
-        "Ice", R.drawable.allulator_icon_ice_back, R.drawable.allulator_icon_ice_front,
+        "Ice", R.drawable.allulator_icon_ice_back, R.drawable.allulator_icon_ice_front, 0xFF10202E, 0xFF060C13,
         dark = Tone(0xFF6CCBFF, 0xFF00263D, 0xFF0E3B59, 0xFFCDEBFF, 0xFF2F8FE0, 0xFFFF8A80, 0xFF3B0907),
         light = Tone(0xFF0059B3, 0xFFFFFFFF, 0xFFCFE6FF, 0xFF001C3A, 0xFF49A4FF, 0xFFB3261E, 0xFFFFFFFF),
     ),
     RED(
-        "Red", R.drawable.allulator_icon_red_back, R.drawable.allulator_icon_red_front,
+        "Red", R.drawable.allulator_icon_red_back, R.drawable.allulator_icon_red_front, 0xFFF7F1E4, 0xFFE9DFCB,
         dark = Tone(0xFFFF7A66, 0xFF3D0600, 0xFF5C1910, 0xFFFFDAD3, 0xFFD8402C, 0xFFFFB74A, 0xFF3A2200),
         light = Tone(0xFFC02A18, 0xFFFFFFFF, 0xFFFFDAD3, 0xFF410001, 0xFFE8B85C, 0xFF8A4B00, 0xFFFFFFFF),
     ),
     ;
+
+    /** The icon's ground, from its upper left corner to its lower right one: the app opens on it. */
+    val ground = Color(ground)
+    val groundEnd = Color(groundEnd)
 
     companion object {
         val DEFAULT = BONE

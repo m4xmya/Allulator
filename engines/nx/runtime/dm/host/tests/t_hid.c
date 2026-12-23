@@ -323,6 +323,12 @@ static void t_join(void) {
     b[5] = 1; ctrl_arg_parse(&a, b);   // single mode: one player
     pad_join_start(&j, &a, held, 0xff);
     CHECK(j.max == 1 && j.player[0] == &odin && !j.player[1], "single mode: one player");
+    CHECK(pad_join_key(&j, &xbox, DM_BTN_B, 0) == -1 && !j.done && j.player[0] == &odin, "one player: letting B go does nothing");
+    CHECK(pad_join_key(&j, &xbox, DM_BTN_B, 1) == 0 && j.done == 1 && j.player[0] == &xbox && !j.player[1], "one player: B of another controller takes the place and ends it");
+    pad_join_start(&j, &a, held, 0xff);
+    CHECK(pad_join_key(&j, &xbox, DM_BTN_A, 1) == 0 && j.done == 1 && j.player[0] == &xbox, "one player: so does A");
+    pad_join_start(&j, &a, held, 0xff); pad_join_key(&j, &odin, DM_BTN_B, 1);
+    CHECK(j.done == -1 && j.player[0] == &odin, "one player: B of the controller that plays still cancels");
 }
 
 static dm_haptic_state vibration[DM_PLAYERS];

@@ -103,6 +103,7 @@ final class NxPrepare {
             case "paused":
                 if (j.reason().equals("battery")) return "Waiting for the charger";
                 if (j.reason().equals("thermal")) return "Waiting for the phone to cool down";
+                if (j.reason().equals("game")) return "Waiting while you play, at " + percent(j) + "%";
                 return "Preparing " + percent(j) + "%";
             default: return "Starting to prepare";
         }

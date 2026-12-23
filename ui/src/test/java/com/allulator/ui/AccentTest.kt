@@ -28,6 +28,15 @@ class AccentTest {
         }
     }
 
+    /** The opening goes on where the icon was: its ground is written down twice. */
+    @Test fun theGroundIsTheIcons() {
+        for (accent in Accent.entries) {
+            val icon = java.io.File("src/main/res/drawable/allulator_icon_${accent.name.lowercase()}_back.xml").readText()
+            val colours = Regex("android:color=\"#(\\w{8})\"").findAll(icon).map { Color(it.groupValues[1].toLong(16)) }.toList()
+            assertEquals(accent.name, colours, listOf(accent.ground, accent.groundEnd))
+        }
+    }
+
     @Test fun anUnknownNameIsTheDefault() {
         assertEquals(Accent.DEFAULT, Accent.named(null))
         assertEquals(Accent.DEFAULT, Accent.named("VIOLET"))

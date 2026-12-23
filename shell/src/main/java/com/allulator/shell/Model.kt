@@ -45,6 +45,7 @@ import com.allulator.shell.update.Release
 import com.allulator.shell.update.Updates
 import com.allulator.ui.Accent
 import com.allulator.ui.Cue
+import com.allulator.ui.SoundSet
 import com.allulator.ui.Sounds
 import java.io.File
 import java.io.IOException
@@ -80,7 +81,7 @@ sealed interface Over {
     class ConfirmRemove(val game: HomeGame, val files: String?) : Over
     class Ask(val title: String, val text: String, val yes: String, val danger: Boolean, val then: () -> Unit) : Over
     class Note(val title: String, val text: String, val action: String? = null, val then: (() -> Unit)? = null) : Over
-    class Choose(val title: String, val options: List<Launch.Pick>) : Over
+    class Choose(val title: String, val options: List<Launch.Pick>, val game: HomeGame) : Over
     /** What was found in a picked file or folder. */
     class Pick(val found: List<Found>) : Over
     class Type(val title: String, val value: String, val multiline: Boolean, val then: (String) -> Unit) : Over
@@ -173,13 +174,28 @@ class Model(
         sounds.play(Cue.ERROR)
     }
 
-    /** false: Allulator was only closed by Android while a game ran, and this is the way back. */
-    private var greet = !prefs.away
+    /**
+     * The opening is on the screen: once for each time the app is started, before anything else. Not on the way back from a game, for
+     * which Android or [com.allulator.shell.android.Rest] had closed the app, and not when a shortcut starts a game.
+     */
+    var opening by mutableStateOf(!prefs.away)
+        private set
 
-    /** Home is on the screen. The first time it has a sound, unless a game starts at once. */
-    fun homeDrawn() {
-        if (greet && wanted == null) sounds.play(Cue.BOOT)
-        greet = false
+    /** The opening is over, or was ended. */
+    fun opened() { opening = false }
+
+    /** Shows it once more. */
+    fun openAgain() { opening = true }
+
+    /** The next set of sounds. It answers by itself, in the new one. */
+    fun nextSounds() {
+        val sets = SoundSet.entries - SoundSet.NONE
+        prefs.sounds = sets[(sets.indexOf(prefs.sounds) + 1) % sets.size]
+    }
+
+    fun loud(percent: Int) {
+        prefs.loud = percent
+        workers.main.execute { sounds.loud(percent); sounds.play(Cue.MOVE) }
     }
 
     // ---- first start ----
@@ -188,6 +204,7 @@ class Model(
 
     /** At every return to the app: storage access, the engines' files, then the library. */
     fun prepare() {
+        leavingFor = null
         if (!agreed || preparing) return
         if (!hasAccess()) { setup = SetupState.NeedsAccess; return }
         if (setup == SetupState.Done) { arrived(); return }
@@ -295,20 +312,29 @@ class Model(
             starting = false
             result.onFailure { failed(game.ref.title, words(it)) }.onSuccess { launch ->
                 when (launch) {
-                    is Launch.Start -> launch(launch.run)
-                    is Launch.Ask -> show(Over.Ask(game.ref.title, launch.question, launch.yes, false) { launch(launch.run) })
-                    is Launch.Choose -> show(Over.Choose(launch.title, launch.options))
+                    is Launch.Start -> launch(game, launch.run)
+                    is Launch.Ask -> show(Over.Ask(game.ref.title, launch.question, launch.yes, false) { launch(game, launch.run) })
+                    is Launch.Choose -> show(Over.Choose(launch.title, launch.options, game))
                     is Launch.Blocked -> failed(game.ref.title, launch.reason, launch.fix?.title, launch.fix?.let { fix -> { task(engine, fix, null) } })
                 }
             }
         }
     }
 
+    /** The game whose window is on its way: its cover fills the screen until then. */
+    var leavingFor by mutableStateOf<HomeGame?>(null)
+        private set
+
+    fun left() { leavingFor = null }
+
     /** A game starts. */
-    fun launch(run: ActivityAction) {
+    fun launch(game: HomeGame, run: ActivityAction) {
         if (!act(run)) return
         prefs.away = true
-        greet = false
+        opening = false
+        leavingFor = game
+        // the game is starting already; only its window waits for the cover
+        @Suppress("DEPRECATION") activity?.overridePendingTransition(R.anim.allulator_game_in, R.anim.allulator_home_stays)
         sounds.play(Cue.LAUNCH)
     }
 
@@ -316,6 +342,7 @@ class Model(
 
     /** A home-screen shortcut: starts the game as soon as there is a library to find it in. */
     fun playFromOutside(uid: String) {
+        opening = false
         if (setup != SetupState.Done || refreshing || games == null) { wanted = uid; return }
         val game = game(uid)
         if (game == null) sorry("That game is not in the library any more.") else play(game)
@@ -486,9 +513,9 @@ class Model(
     // ---- settings ----
 
     /** The colour of the icon and the app. The app has it at once, the icon when the person leaves (LauncherIcon in :app). */
-    fun choose(accent: Accent) {
+    fun choose(accent: Accent, cue: Cue = Cue.SELECT, pan: Float = 0f) {
         prefs.accent = accent
-        sounds.play(Cue.SELECT)
+        sounds.play(cue, pan)
         (screens.lastOrNull() as? Screen.Page)?.page?.let(::load)   // its row says the colour's name
     }
 

@@ -53,7 +53,8 @@ internal class NxMenu(private val a: GameActivity, private val controls: TouchCo
     override val title: String get() = a.intent.getStringExtra("name") ?: id
 
     override fun status(): String {
-        val frames = cap()?.now ?: 0
+        val rate = FloatArray(6)
+        val frames = if (Native.fps(rate)) rate[0].roundToInt() else 0
         val heat = a.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0
         return listOfNotNull("$frames FPS".takeIf { frames > 0 && !paused }, "${(heat / 10f).roundToInt()} °C".takeIf { heat > 0 }).joinToString(" · ")
     }
@@ -322,9 +323,9 @@ internal class NxMenu(private val a: GameActivity, private val controls: TouchCo
 
         /** Once after the first start: how to open this */
         @JvmStatic fun hint(ctx: Context): String = "Menu: press Back, or swipe in from the right edge\nWith a controller: " + when (SharedDefaults.menuButton(ctx)) {
-            SharedDefaults.MENU_HOME -> "the logo button"
-            SharedDefaults.MENU_HELD -> "hold View and Menu"
-            else -> "the logo button, or hold View and Menu"
+            SharedDefaults.MENU_HOME -> "the ${Pads.logo()}"
+            SharedDefaults.MENU_HELD -> "hold ${Pads.middle()}"
+            else -> "the ${Pads.logo()}, or hold ${Pads.middle()}"
         }
     }
 }

@@ -23,6 +23,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import androidx.compose.material3.MaterialTheme
+import com.allulator.ui.Cue
+import com.allulator.ui.LocalSounds
 import com.allulator.ui.Radius
 import kotlinx.coroutines.launch
 
@@ -46,15 +48,19 @@ fun Modifier.readable(state: ScrollableState): Modifier {
         .focusable()
 }
 
-/** Things with a text around them, in a sheet: up and down go from one to the next, and where there is none they move the text. */
+/** Things with a text around them, in a sheet: up and down go from one to the next, and where there is none they move the text, to its end. */
 @Composable
 fun Modifier.scrollsAtItsEnds(state: ScrollableState): Modifier {
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
+    val sounds = LocalSounds.current
     val step = with(LocalDensity.current) { STEP.toPx() }
     return onKeyEvent { e ->
         val down = when (e.key) { Key.DirectionDown -> true; Key.DirectionUp -> false; else -> return@onKeyEvent false }
-        if (e.type == KeyEventType.KeyDown && !focus.moveFocus(if (down) FocusDirection.Down else FocusDirection.Up)) scope.launch { state.animateScrollBy(if (down) step else -step) }
+        if (e.type == KeyEventType.KeyDown && !focus.moveFocus(if (down) FocusDirection.Down else FocusDirection.Up)) {
+            if (if (down) state.canScrollForward else state.canScrollBackward) scope.launch { state.animateScrollBy(if (down) step else -step) }
+            else if (e.nativeKeyEvent.repeatCount == 0) sounds.play(Cue.EDGE)
+        }
         true
     }
 }

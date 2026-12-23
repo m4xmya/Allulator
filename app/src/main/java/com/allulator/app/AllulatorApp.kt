@@ -8,6 +8,8 @@ import com.allulator.shell.About
 import com.allulator.shell.LegalText
 import com.allulator.shell.Model
 import com.allulator.shell.Workers
+import com.allulator.core.PadFeel
+import com.allulator.ui.PlatformLook
 import com.allulator.ui.UiSounds
 import com.allulator.shell.android.AndroidGames
 import com.winlator.cmod.WineBridge
@@ -39,6 +41,8 @@ class AllulatorApp : Application() {
         engines = Processes.enginesFor(getProcessName(), packageName)
         if (Engine.WINE in engines) WinlatorApplication.init(this)
         if (Engine.NX in engines) NxApp.init(this)
+        val process = Processes.suffix(getProcessName(), packageName)
+        if (process in Processes.windows) PadFeel.follow(this, Processes.windows[process]?.color)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -47,7 +51,7 @@ class AllulatorApp : Application() {
     }
 }
 
-private const val SOURCE = "https://github.com/maar102398/Allulator"
+private const val SOURCE = "https://github.com/m4xmya/Allulator"
 
 /** The licence texts in the APK: the app's own list (app/legal.txt), then what the engines pack under assets/licenses. */
 internal object Legal {
@@ -84,9 +88,13 @@ object Processes {
         "readiness" to setOf(Engine.NX),
     )
 
+    /** The processes that show a window, with the platform of the games in it: a PlayStation controller's light is in its colour. */
+    val windows: Map<String, PlatformLook?> = mapOf("" to null, "win_game" to PlatformLook.WINDOWS, "nx_game" to PlatformLook.SWITCH2, "mac_game" to PlatformLook.MAC)
+
+    fun suffix(processName: String, packageName: String): String = if (processName == packageName) "" else processName.removePrefix("$packageName:")
+
     /** An unknown process gets every engine's start-up, as each engine's own app gave every process its Application. */
     fun enginesFor(processName: String, packageName: String): Set<Engine> {
-        val suffix = if (processName == packageName) "" else processName.removePrefix("$packageName:")
-        return table[suffix] ?: Engine.entries.toSet()
+        return table[suffix(processName, packageName)] ?: Engine.entries.toSet()
     }
 }

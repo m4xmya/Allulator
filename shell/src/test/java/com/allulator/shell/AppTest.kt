@@ -7,6 +7,8 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -104,7 +106,11 @@ class AppTest : ScreenTest() {
         compose.waitForIdle()
         assertEquals("start Hollow Harbor", win.log.last())
         assertEquals("start Glass Garden", mac.log.last())
-        for (word in listOf("Windows", "Switch", "macOS", "Winlator", "Machlator")) compose.onAllNodesWithText(word, substring = true).fetchSemanticsNodes().let { assertEquals(word, 0, it.size) }
+        // each game says where it comes from, under its cover, and nothing sorts them by it
+        compose.onNodeWithText("Windows").assertIsDisplayed()
+        compose.onNodeWithText("Mac").assertIsDisplayed()
+        for (word in listOf("Windows", "Mac", "Switch")) compose.onAllNodes(hasText(word, substring = true) and hasClickAction()).fetchSemanticsNodes().let { assertEquals(word, 0, it.size) }
+        for (word in listOf("macOS", "Winlator", "Machlator")) compose.onAllNodesWithText(word, substring = true).fetchSemanticsNodes().let { assertEquals(word, 0, it.size) }
     }
 
     @Test fun addingFindsOutWhatItIs() {

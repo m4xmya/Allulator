@@ -6,6 +6,8 @@ import androidx.appcompat.app.AlertDialog
 import com.winlator.cmod.container.Shortcut
 import com.winlator.cmod.core.ProcessHelper
 import java.io.File
+import java.util.function.IntSupplier
+import java.util.function.LongSupplier
 
 /**
  * Says so when nothing of a game runs any more. Windows itself goes on, so all that is left on the screen is an empty desktop: black.
@@ -53,20 +55,33 @@ internal class GameWatch {
             return setOf(own, name(command.substringBefore('\u0000'))).filterTo(HashSet()) { it.isNotEmpty() }
         }
 
-        private fun running(): List<Set<String>> = ProcessHelper.listRunningWineProcesses().map { pid ->
-            runCatching { names(File("/proc/$pid/stat").readText(), File("/proc/$pid/cmdline").readText()) }.getOrDefault(emptySet())
+        private fun running(): Map<Int, Set<String>> = ProcessHelper.listRunningWineProcesses().associate { pid ->
+            pid.toInt() to runCatching { names(File("/proc/$pid/stat").readText(), File("/proc/$pid/cmdline").readText()) }.getOrDefault(emptySet())
         }
 
-        /** Runs until the game's activity ends. @param leave what "Back" does */
-        @JvmStatic fun start(activity: Activity, shortcut: Shortcut?, leave: Runnable) {
+        /** The one that all others talk to: it stays as it is. */
+        private fun isServer(names: Set<String>) = names.any { WineFiles.lower(it).startsWith("wineserver") }
+
+        private fun isGame(names: Collection<String>) = names.isNotEmpty() && names.none { isWindows(WineFiles.lower(it)) }
+
+        /**
+         * Runs until the game's activity ends. Also shares out the cores ([WineThreads]).
+         * @param leave what "Back" does
+         * @param cores those the person gave the game, as bits
+         */
+        @JvmStatic fun start(activity: Activity, shortcut: Shortcut?, leave: Runnable, cores: Int, limit: IntSupplier, frames: LongSupplier) {
             if (shortcut == null) return   // the Windows desktop: it is there for its own sake
             Thread({
                 val watch = GameWatch()
+                val threads = if (WineThreads.wanted(shortcut)) WineThreads(WineThreads.real) else null
                 var dialog: AlertDialog? = null
                 try {
                     while (!activity.isFinishing && !activity.isDestroyed) {
                         Thread.sleep(STEP_MS)
-                        val end = watch.look(running())
+                        val programs = running()
+                        val end = watch.look(programs.values.toList())
+                        val (game, others) = programs.entries.filterNot { isServer(it.value) }.partition { isGame(it.value) }
+                        threads?.look(game.map { it.key }, others.map { it.key }, cores, limit.asInt, frames.asLong, WineThreads.held())
                         if (end == null) {
                             dialog?.let { d -> activity.runOnUiThread { d.dismiss() } }
                             dialog = null

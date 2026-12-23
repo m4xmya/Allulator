@@ -94,6 +94,17 @@ public final class PackService extends Service {
         @Override public void onReceive(Context c, Intent i) { battery(i); policy(); }
     };
 
+    /** Allulator: a game needs the cores and the cool phone more. Nothing tells a service that one was opened, so it looks */
+    private static final int LOOK_MS = 4000;
+    private final Runnable look = new Runnable() {
+        @Override public void run() {
+            boolean now = NxLibrary.playing(PackService.this);
+            if (now != playing) { playing = now; policy(); }
+            main.postDelayed(this, LOOK_MS);
+        }
+    };
+    private boolean playing;
+
     @Override public void onCreate() {
         super.onCreate();
         live = this;
@@ -110,10 +121,12 @@ public final class PackService extends Service {
         thermal = pm.getCurrentThermalStatus();
         pm.addThermalStatusListener(getMainExecutor(), thermalListener);
         policy();
+        look.run();
     }
 
     @Override public void onDestroy() {
         if (live == this) live = null;
+        main.removeCallbacks(look);
         unregisterReceiver(batteryReceiver);
         pm.removeThermalStatusListener(thermalListener);
         if (wake.isHeld()) wake.release();
@@ -273,12 +286,13 @@ public final class PackService extends Service {
     /** The automatic pause (PackPolicy): below 20 % on battery. Heat does not pause: a step started hot uses one worker */
     private void policy() {
         String r = PackPolicy.reason(batteryPct, charging, thermal, autoReason, heatOverride);
+        if (r == null && playing) r = "game";   // Allulator
         String was = autoReason;
         autoReason = r;
         Job j = job;
         boolean working = worker != null && worker.isAlive();
         if (r != null && !r.equals(was)) {
-            String why = r.equals("battery") ? "battery below " + PackPolicy.BATTERY_MIN + " % and not charging" : "thermal status " + PackPolicy.thermalName(thermal);
+            String why = r.equals("battery") ? "battery below " + PackPolicy.BATTERY_MIN + " % and not charging" : r.equals("game") ? "a game is on the screen" : "thermal status " + PackPolicy.thermalName(thermal);
             if (working) stepLog(j, "pausing: " + r + ": " + why + "; " + readings());
             else Log.i(TAG, "pausing: " + r + " (no job running): " + readings());
             if (inTool) engine.interrupt();
@@ -425,7 +439,7 @@ public final class PackService extends Service {
     /** Waits while the policy pauses the job; false when the job is to stop */
     private boolean waitWhileAuto(Job j) throws InterruptedException {
         if (autoReason == null) return stopReason == null;
-        if (wake.isHeld()) wake.release();
+        if (wake.isHeld() && !"game".equals(autoReason)) wake.release();   // Allulator: with the screen off right after a game nothing else would wake it to go on
         String shown = null;
         synchronized (lock) {
             String r;

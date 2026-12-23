@@ -16,24 +16,29 @@ import com.allulator.shell.HomeView
 import com.allulator.shell.Model
 import com.allulator.shell.Over
 import com.allulator.shell.Screen
+import com.allulator.ui.ACCENT_ROW
 import com.allulator.ui.SoundSet
 import com.allulator.ui.ThemeChoice
 import java.io.File
 
 /** The key of the row that picks the sounds: it is answered in the new ones, not in the old. */
 internal const val SOUNDS = "sounds"
+/** The rows that left and right change in place. */
+internal val TURNS = setOf("home_view", "theme", SOUNDS)
 
 /** Allulator's settings: one page per subject. The engines' rows sit under the subject they belong to, whatever engine they are from. */
 fun Model.openSettings(app: Application) = open(SettingsPage("Settings", listOf(null to { rootRows(app) })))
 
 private fun Model.rootRows(app: Application): List<SettingsSection> = listOf(
     SettingsSection(Topic.SYSTEM, "Look and sound", listOf(
-        Setting.Choice("home_view", "Home", options = HomeView.entries.map { Option(it.name, it.label) }, value = prefs.homeView.name) { prefs.homeView = HomeView.valueOf(it) },
+        Setting.Action(ACCENT_ROW, "Icon and colour", prefs.accent.label) { show(Over.Colours) },
         Setting.Choice("theme", "Theme", options = ThemeChoice.entries.map { Option(it.name, it.label) }, value = prefs.theme.name) { prefs.theme = ThemeChoice.valueOf(it) },
-        Setting.Action("accent", "Icon and colour", prefs.accent.label) { show(Over.Colours) },
         Setting.Choice(SOUNDS, "Sounds", "For moving, choosing and starting a game", SoundSet.entries.map { Option(it.name, it.label) }, prefs.sounds.name) { prefs.sounds = SoundSet.valueOf(it) },
+        Setting.Range("sounds_loud", "How loud the sounds are", "They are off while the phone is on silent", min = 0, max = 100, step = 10, value = prefs.loud, unit = " %") { loud(it) },
+        Setting.Choice("home_view", "Home", options = HomeView.entries.map { Option(it.name, it.label) }, value = prefs.homeView.name) { prefs.homeView = HomeView.valueOf(it) },
         Setting.Action("art", "Game art", "Covers and banners", if (prefs.steamGridDbKey.isEmpty()) "Off" else "On") { open(artPage()) },
     )),
+    SettingsSection(Topic.SYSTEM, "Every game", overEveryGame(app)),   // also under Picture, with the side bars
     SettingsSection(Topic.SYSTEM, "Games", listOf(
         topicRow(app, Topic.PICTURE, "Side bars, overlay, refresh rate"),
         topicRow(app, Topic.PERFORMANCE, "Graphics drivers, frame generation, speed"),
@@ -70,9 +75,7 @@ private fun Model.sharedRows(app: Application, topic: Topic): List<SettingsSecti
                 listOf(Option("0", "Black"), Option("1", "Pattern"), Option("2", "Button guide"), Option("3", "Live numbers", "Speed, heat and battery")),
                 SharedDefaults.sideBars(app).toString(),
             ) { shared.edit().putInt(SharedDefaults.SIDE_BARS, it.toInt()).commit() },
-            Setting.Toggle(SharedDefaults.OVERLAY, "Numbers over the game", "Frames per second and more", SharedDefaults.overlay(app)) { shared.edit().putBoolean(SharedDefaults.OVERLAY, it).commit() },
-            Setting.Toggle(SharedDefaults.MAX_REFRESH, "Highest refresh rate", "Runs the screen at its fastest during a game", SharedDefaults.maxRefresh(app)) { shared.edit().putBoolean(SharedDefaults.MAX_REFRESH, it).commit() },
-        ), "A game's own settings win over these."))
+        ) + overEveryGame(app), "A game's own settings win over these."))
         Topic.PERFORMANCE -> listOf(SettingsSection(topic, "Graphics", listOfNotNull(
             if (running.any { it.drivers != null }) Setting.Action("drivers", "Graphics drivers", "A newer driver can make games faster or fix their picture") { open(driversPage(app)) } else null,
             losslessRow(app, running.mapNotNull { it.lossless }),
@@ -82,10 +85,18 @@ private fun Model.sharedRows(app: Application, topic: Topic): List<SettingsSecti
 
             listOf(SettingsSection(topic, "Controllers", listOf<Setting>(
                 Setting.Action("pad_test", "Try your controller", names.joinToString(", ").ifEmpty { "None is connected" }) { go(Screen.Pad(PadTest(app) { back() })) },
-            ) + Pads.settings(app), "The same for an Xbox controller, a Razer Kishi and any other, in every Windows, Switch 2 and Mac game. Android games have their own."))
+            ) + Pads.settings(app), "The same for an Xbox or PlayStation controller, a Razer Kishi and any other, in every Windows, Switch 2 and Mac game. Android games have their own."))
         }
         else -> emptyList()
     }
+}
+
+private fun overEveryGame(app: Application): List<Setting> {
+    val shared = SharedDefaults.prefs(app)
+    return listOf(
+        Setting.Toggle(SharedDefaults.OVERLAY, "Numbers over the game", "Frames per second and more", SharedDefaults.overlay(app)) { shared.edit().putBoolean(SharedDefaults.OVERLAY, it).commit() },
+        Setting.Toggle(SharedDefaults.MAX_REFRESH, "Highest refresh rate", "Runs the screen at its fastest during a game", SharedDefaults.maxRefresh(app)) { shared.edit().putBoolean(SharedDefaults.MAX_REFRESH, it).commit() },
+    )
 }
 
 /** What each button of a controller does. */

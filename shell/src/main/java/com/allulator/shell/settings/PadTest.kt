@@ -40,7 +40,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.allulator.core.PadFeel
 import com.allulator.core.Pads
+import com.allulator.core.PlayStation
 import com.allulator.ui.Radius
 import com.allulator.ui.Space
 
@@ -49,7 +51,7 @@ class PadTest(private val ctx: Context, private val leave: () -> Unit) {
     /** The connected controllers, by name. */
     var pads by mutableStateOf<List<InputDevice>>(emptyList())
         private set
-    val names: List<String> get() = pads.map { it.name.orEmpty().ifEmpty { "Controller" } }
+    val titles: List<String> get() = pads.map { it.name.orEmpty().ifEmpty { "Controller" } }
 
     val pressed = mutableStateMapOf<Int, Boolean>()
     /** The buttons drawn: the usual ones, and the others that this phone has seen. */
@@ -63,15 +65,18 @@ class PadTest(private val ctx: Context, private val leave: () -> Unit) {
         private set
     var triggers by mutableStateOf(0f to 0f)
         private set
-    private var used = 0
+    private var used by mutableStateOf(0)
 
     fun look() { pads = Pads.connected() }
 
-    fun name(button: Int): String = Pads.name(ctx, button)
+    private val names get() = pads.firstOrNull { it.id == used }?.let(PlayStation::names) ?: Pads.names()
+
+    /** As it is called on the controller in hand. */
+    fun name(button: Int): String = Pads.name(ctx, button, names)
 
     /** What the button does in a game, when that was changed. */
     fun does(button: Int): String? = Pads.map(ctx)[button]?.let { to ->
-        if (to == Pads.NOTHING) "Nothing" else if (to == KeyEvent.KEYCODE_BUTTON_MODE) "Allulator's menu" else Pads.name(ctx, to)
+        if (to == Pads.NOTHING) "Nothing" else if (to == KeyEvent.KEYCODE_BUTTON_MODE) "Allulator's menu" else name(to)
     }
 
     val deadZone: Float get() = (Pads.chosenDeadZone(ctx) ?: 0) / 100f
@@ -111,6 +116,7 @@ class PadTest(private val ctx: Context, private val leave: () -> Unit) {
         val strength = Pads.rumble(ctx)
         if (strength == 0) return "Vibration is off."
         val device = pads.firstOrNull { it.id == used } ?: pads.firstOrNull() ?: return "No controller is connected."
+        if (PadFeel.rumble(device.id, strength / 100f, strength / 100f, 500)) return null
         val motors = device.vibratorManager
         if (motors.vibratorIds.isEmpty()) return "This controller has nothing that vibrates. Games use the phone's own vibration then."
         motors.vibrate(CombinedVibration.createParallel(VibrationEffect.createOneShot(500, (255 * strength / 100).coerceAtLeast(1))))
@@ -146,15 +152,15 @@ fun PadTestScreen(test: PadTest, back: () -> Unit, change: () -> Unit, say: (Str
             Arrangement.spacedBy(Space.l),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-                Text(if (test.pads.isEmpty()) "No controller is connected" else test.names.joinToString("\n"), style = MaterialTheme.typography.titleMedium, color = scheme.onBackground)
+                Text(if (test.pads.isEmpty()) "No controller is connected" else test.titles.joinToString("\n"), style = MaterialTheme.typography.titleMedium, color = scheme.onBackground)
                 Text(
-                    if (test.pads.isEmpty()) "Plug it in, or pair it in the phone's Bluetooth settings." else "Press every button once, also those on the back. Hold B to leave.",
+                    if (test.pads.isEmpty()) "Plug it in, or pair it in the phone's Bluetooth settings." else "Press every button once, also those on the back. Hold ${test.name(KeyEvent.KEYCODE_BUTTON_B)} to leave.",
                     style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant,
                 )
             }
             Row(Modifier.fillMaxWidth().clip(Radius.card).background(scheme.surfaceContainer).padding(Space.l), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
-                Stick("Left stick", test.left, test.deadZone, test.triggers.first, "LT")
-                Stick("Right stick", test.right, test.deadZone, test.triggers.second, "RT")
+                Stick("Left stick", test.left, test.deadZone, test.triggers.first, test.name(KeyEvent.KEYCODE_BUTTON_L2))
+                Stick("Right stick", test.right, test.deadZone, test.triggers.second, test.name(KeyEvent.KEYCODE_BUTTON_R2))
             }
             FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(Space.s), Arrangement.spacedBy(Space.s)) {
                 (test.buttons + PadTest.PAD).forEach { b -> Key(test.name(b), test.does(b), test.pressed.containsKey(b)) }
@@ -192,7 +198,7 @@ private fun Stick(name: String, at: Offset, zone: Float, trigger: Float, trigger
             drawCircle(scheme.primary, 8.dp.toPx(), center + Offset(at.x.coerceIn(-1f, 1f), at.y.coerceIn(-1f, 1f)) * r)
         }
         Text(name, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
-        Box(Modifier.size(width = 104.dp, height = 6.dp)) { LinearProgressIndicator({ trigger.coerceIn(0f, 1f) }, Modifier.fillMaxSize()) }
+        Box(Modifier.size(width = 104.dp, height = 6.dp)) { LinearProgressIndicator({ trigger.coerceIn(0f, 1f) }, Modifier.fillMaxSize(), drawStopIndicator = {}) }
         Text(triggerName, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
     }
 }

@@ -17,13 +17,15 @@ import com.allulator.ui.take
 /**
  * One of the things that lie over each other: Home, a screen, a sheet. Only the one in front can be reached, with a controller or a
  * screen reader. With a controller it takes the focus when it comes to the front, where it was the last time.
+ *
+ * @param first what has the focus when nothing had it before
  */
 @Composable
-fun Modifier.layer(front: Boolean): Modifier {
+fun Modifier.layer(front: Boolean, first: FocusRequester = FocusRequester.Default): Modifier {
     val focus = remember { FocusRequester() }
     val mode = LocalInputModeManager.current.inputMode
     LaunchedEffect(front, mode) { if (front && mode == InputMode.Keyboard) focus.take() }
-    return focusRequester(focus).focusRestorer()
+    return focusRequester(focus).focusRestorer(first)
         .focusProperties { onEnter = { if (!front) cancelFocusChange() } }
         .focusGroup()
         .then(if (front) Modifier else Modifier.clearAndSetSemantics { })

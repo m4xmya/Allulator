@@ -37,10 +37,10 @@ sealed interface SetupState {
 
 /** One setup for the whole app: storage access, then the files that games need to run. */
 @Composable
-fun SetupScreen(state: SetupState, allow: () -> Unit, retry: () -> Unit, skip: () -> Unit) {
+fun SetupScreen(state: SetupState, allow: () -> Unit, retry: () -> Unit, skip: () -> Unit, front: Boolean = true) {
     if (state is SetupState.Working) KeepScreenOn()
     val scheme = MaterialTheme.colorScheme
-    Box(Modifier.fillMaxSize().background(scheme.background).safeDrawingPadding().padding(Space.xl).layer(front = true), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxSize().background(scheme.background).safeDrawingPadding().padding(Space.xl).layer(front), contentAlignment = Alignment.Center) {
         Column(Modifier.widthIn(max = 420.dp), Arrangement.spacedBy(Space.l), Alignment.CenterHorizontally) {
             when (state) {
                 SetupState.NeedsAccess -> {

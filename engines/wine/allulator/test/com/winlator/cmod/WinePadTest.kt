@@ -6,6 +6,8 @@ import android.view.MotionEvent
 import com.allulator.core.Pads
 import com.allulator.core.SharedDefaults
 import com.winlator.cmod.inputcontrols.ExternalController
+import com.winlator.cmod.inputcontrols.GamepadState
+import com.winlator.cmod.winhandler.WinHandler
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -31,6 +33,16 @@ class WinePadTest : WineTest() {
         assertEquals(1f, pad.state.triggerL, 0f)   // a stick that moves does not let go of it
         pad.updateStateFromKeyEvent(key(KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.ACTION_UP))
         assertEquals(0f, pad.state.triggerL, 0f)
+    }
+
+    @Test fun aControllerThatOnlyTremblesIsNobodys() {
+        val inUse = WinHandler::class.java.getDeclaredMethod("inUse", GamepadState::class.java).apply { isAccessible = true }
+        fun used(change: GamepadState.() -> Unit) = inUse.invoke(null, GamepadState().apply(change)) as Boolean
+        assertFalse(used { thumbLY = -0.04f; thumbRX = 0.12f; triggerL = 0.05f })
+        assertTrue(used { setPressed(0, true) })
+        assertTrue(used { dpad[2] = true })
+        assertTrue(used { triggerR = 0.6f })
+        assertTrue(used { thumbRY = -0.7f })
     }
 
     @Test fun aTriggersOwnKeyStaysSilent() {

@@ -104,6 +104,16 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         setShowWhenLocked(true);
         setTurnScreenOn(true);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        // Allulator: after an update of the app, or when Android needed the memory, this screen can be made again without what it was opened with. A start that
+        // comes with it is taken (onNewIntent); else there is no game to show
+        if (!hostRunning && getIntent().getStringExtra("title_id") == null) {
+            nameless = true;
+            setContentView(new FrameLayout(this));
+            ui.postDelayed(() -> { startActivity(getPackageManager().getLaunchIntentForPackage(getPackageName())); end(); }, 800);
+            return;
+        }
+        boolean anew = saved == null || nameless;
+        nameless = false;
         // A screen created for another game in a process whose host runs one (RunGuard): it shows the running game, with the same "stop it first" as onNewIntent,
         // never Native.load of the other title or attach() to a host that is not the one asked for
         Intent otherAsked = null;
@@ -114,7 +124,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         // This game's own host (libnxhost_<title ID>.so, with its profile compiled in): a game this APK has no profile for gets a sentence, not a crash
         String id = String.valueOf(getIntent().getStringExtra("title_id"));
         // The run's exit record and the uncaught-exception handler (ExitWatch): first, so even a failure below reaches the launcher's notice. A new record only for a new run
-        ExitWatch.game(this, id, getIntent().getStringExtra("name"), saved == null && !hostRunning);
+        ExitWatch.game(this, id, getIntent().getStringExtra("name"), anew && !hostRunning);
         try {
             Native.load(id);
         } catch (IllegalStateException e) {
@@ -153,6 +163,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         hud = new HudLayout(root, Prefs.of(this), fps, tag, fpsBlock);
         stats = new Overlay(this);
         controls.openSettings = () -> menu.open();
+        aspectFrameView.setGame(id, getIntent().getStringExtra("name"));
         aspectFrameView.setActions(new AspectFrameView.Actions() {
             @Override public void openSettings() { if (menu != null) menu.open(); }
             @Override public void togglePause() { if (paused) unpause(); else pause(); }
@@ -1025,6 +1036,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
 
     /** Native.start returned 0 in this process: the game runs (until the process ends), and a new screen attaches to it instead of starting it */
     private static boolean hostRunning;
+    private static boolean nameless;   // Allulator: this screen was made without a game
     /** The intent of the screen that started the host: a screen created in this process for another game shows this one instead (RunGuard) */
     private static Intent runIntent;
     /** The run's DM_VK_STRETCH (Game settings › Display, the in-game panel) and DM_VK_PICTURE_SIZE, as the host has them now, for a screen that attaches to the running game */
@@ -1226,6 +1238,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     /** Play on another game while this one runs reaches this activity (singleTask, the same :game process): this game stays, and the user is told to stop it first */
     @Override protected void onNewIntent(android.content.Intent i) {
         super.onNewIntent(i);
+        if (nameless) { ui.removeCallbacksAndMessages(null); setIntent(i); recreate(); return; }
         String want = i.getStringExtra("title_id"), have = getIntent().getStringExtra("title_id");
         if (want == null || want.equals(have)) return;
         otherRunning(i);

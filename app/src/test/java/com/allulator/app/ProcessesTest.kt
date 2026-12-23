@@ -40,6 +40,7 @@ class ProcessesTest {
         ).map { File(root, it) }
         val removed = removedComponents(File(root, "app/src/main/AndroidManifest.xml"))
         val declared = mutableSetOf<String>()
+        val windows = mutableSetOf("")
         for (m in manifests) {
             assertTrue("$m", m.isFile)
             val doc = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }.newDocumentBuilder().parse(m)
@@ -48,11 +49,16 @@ class ProcessesTest {
                 val e = all.item(i) as org.w3c.dom.Element
                 val proc = e.getAttributeNS(ANDROID, "process")
                 val name = e.getAttributeNS(ANDROID, "name")
-                if (proc.startsWith(":") && name.substringAfterLast('.') !in removed) declared += proc.removePrefix(":")
+                if (proc.startsWith(":") && name.substringAfterLast('.') !in removed) {
+                    declared += proc.removePrefix(":")
+                    if (e.tagName == "activity") windows += proc.removePrefix(":")
+                }
             }
         }
         assertTrue(declared.isNotEmpty())
         for (p in declared) assertTrue("process :$p has no row in Processes.table", p in Processes.table)
+        // nx's two checks of the phone have a window too, but no game and nothing for a controller to feel
+        assertEquals("the processes that show a window", windows - setOf("selftest", "readiness"), Processes.windows.keys)
     }
 
     /** Simple names of the components the app's manifest takes out (tools:node="remove"), e.g. XrActivity's :vr_process */

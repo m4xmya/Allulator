@@ -39,6 +39,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -55,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import com.allulator.ui.Cue
 import com.allulator.ui.LocalSounds
 import com.allulator.shell.settings.PageTitle
+import com.allulator.ui.Ringed
 import com.allulator.ui.Space
 import com.allulator.ui.take
 import java.io.File
@@ -131,12 +133,12 @@ internal fun shortPath(dir: File, places: List<Entry>): String {
 }
 
 @Composable
-private fun Row(e: Entry, click: () -> Unit) {
+private fun Row(e: Entry, click: () -> Unit) = Ringed {
     val scheme = MaterialTheme.colorScheme
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
     Row(
-        Modifier.fillMaxWidth().border(2.dp, if (focused) scheme.primary else Color.Transparent, RoundedCornerShape(14.dp))
+        Modifier.fillMaxWidth().border(2.dp, if (focused) scheme.primary else Color.Transparent, RoundedCornerShape(14.dp)).clip(RoundedCornerShape(14.dp))
             .clickable(source, androidx.compose.material3.ripple(), role = Role.Button, onClick = click)
             .heightIn(min = 56.dp).padding(horizontal = Space.m, vertical = Space.s),
         Arrangement.spacedBy(Space.l), Alignment.CenterVertically,

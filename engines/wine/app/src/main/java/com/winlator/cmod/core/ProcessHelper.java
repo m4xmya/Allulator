@@ -316,6 +316,16 @@ public abstract class ProcessHelper {
         }
     }
 
+    // Allulator: for WineThreads. The code is in process_helper.c.
+    private static native int nativeSetProcessAffinity(int pid, int mask);
+    private static native int nativeGetProcessAffinity(int pid);
+    private static class Native { static { System.loadLibrary("winlator"); } static void load() {} }
+
+    /** The cores a thread may use, as bits. -1: it has ended */
+    public static int threadCores(int thread) { Native.load(); return nativeGetProcessAffinity(thread); }
+
+    public static void threadCores(int thread, int mask) { Native.load(); nativeSetProcessAffinity(thread, mask); }
+
     public static int getProcessAffinityMask(int pid) {
         try (BufferedReader br = new BufferedReader(
                 new InputStreamReader(new FileInputStream("/proc/" + pid + "/status")))) {

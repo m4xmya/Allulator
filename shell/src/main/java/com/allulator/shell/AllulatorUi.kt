@@ -10,6 +10,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.GetContent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -18,6 +20,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -66,13 +69,16 @@ import com.allulator.shell.add.Files
 import com.allulator.shell.add.FoundSheet
 import com.allulator.shell.add.GAME_FILES
 import com.allulator.shell.game.GameSheet
+import com.allulator.shell.game.GameStarts
 import com.allulator.shell.game.RemoveSheet
 import com.allulator.shell.home.HomeActions
+import com.allulator.shell.home.HomeFocus
 import com.allulator.shell.home.HomeScreen
 import com.allulator.shell.settings.PadTestScreen
 import com.allulator.shell.settings.PageTitle
 import com.allulator.shell.settings.ReadingScreen
 import com.allulator.shell.settings.SOUNDS
+import com.allulator.shell.settings.TURNS
 import com.allulator.shell.settings.SettingsActions
 import com.allulator.shell.settings.SettingsPage
 import com.allulator.shell.settings.SettingsScreen
@@ -80,9 +86,14 @@ import com.allulator.shell.settings.openButtons
 import com.allulator.shell.settings.openSettings
 import com.allulator.shell.start.AgreementPoints
 import com.allulator.shell.start.AgreementScreen
+import com.allulator.shell.start.Opening
+import com.allulator.shell.start.OpeningTime
 import com.allulator.shell.start.SetupScreen
 import com.allulator.shell.start.SetupState
+import com.allulator.ui.Accent
 import com.allulator.ui.AccentPicker
+import com.allulator.ui.Colours
+import com.allulator.ui.ThemeChoice
 import com.allulator.ui.AllulatorTheme
 import com.allulator.ui.Cue
 import com.allulator.ui.LocalSounds
@@ -103,14 +114,23 @@ import com.allulator.shell.ui.stepsHeard
 import java.io.File
 import kotlinx.coroutines.delay
 
-/** The whole app: the agreement, the setup, then Home with its screens and sheets above it. Its English reads left to right on every phone. */
+/** The whole app: the opening, the agreement, the setup, then Home with its screens and sheets above it. Its English reads left to right on every phone. */
 @Composable
 fun AllulatorUi(model: Model, refuse: () -> Unit) = AllulatorTheme(model.prefs.theme, model.prefs.accent) { CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr, LocalSounds provides model.sounds) {
-    Box(Modifier.fillMaxSize().stepsHeard(model.sounds).background(MaterialTheme.colorScheme.background)) {
-        when {
-            !model.agreed -> AgreementScreen(model::agree, refuse)
-            model.setup != SetupState.Done -> SetupScreen(model.setup, { model.act(ALL_FILES) }, model::prepare, model::ready)
-            else -> Main(model)
+    Box(Modifier.fillMaxSize().stepsHeard(model.sounds, on = !model.opening).background(MaterialTheme.colorScheme.background)) {
+        // The library is read while the app opens. What shows it is drawn when the logo stands still, so that it comes up smoothly
+        var drawn by remember { mutableStateOf(!model.opening) }
+        if (!model.opening) drawn = true
+        val front = !model.opening
+        Box(Modifier.fillMaxSize()) {
+            if (drawn) when {
+                !model.agreed -> AgreementScreen(model::agree, refuse, front)
+                model.setup != SetupState.Done -> SetupScreen(model.setup, { model.act(ALL_FILES) }, model::prepare, model::ready, front)
+                else -> Main(model, front)
+            }
+        }
+        AnimatedVisibility(model.opening, enter = EnterTransition.None, exit = fadeOut(tween(OpeningTime.FADE)), label = "opening") {
+            Opening(model.prefs.accent, settled = { drawn = true }, done = model::opened)
         }
     }
 } }
@@ -123,19 +143,31 @@ private val ALL_FILES = ActivityAction { a ->
 }
 
 @Composable
-private fun Main(model: Model) {
+private fun Main(model: Model, opened: Boolean) {
     val app = LocalContext.current.applicationContext as Application
     val covered = model.over != null || model.work != null
-    LaunchedEffect(Unit) { model.homeDrawn() }
     LaunchedEffect(model.anyBusy) { while (model.anyBusy) { delay(3000); model.refresh() } }
 
-    Box(Modifier.fillMaxSize().layer(front = !covered && model.screens.isEmpty())) {
+    val home = remember { HomeFocus() }
+    val front = opened && !covered && model.screens.isEmpty()
+    Box(Modifier.fillMaxSize().layer(front, home.games)) {
         HomeScreen(
             model.games, model.prefs.homeView, model.prefs.lastFocused,
             HomeActions(
                 play = model::play, more = { model.show(Over.OfGame(it.ref.uid), Cue.SHEET) }, add = model::addGame, settings = { model.openSettings(app) },
                 focused = { model.prefs.lastFocused = it.ref.uid },
+                extra = { key ->
+                    fun colour(by: Int) = model.choose(Accent.entries[(model.prefs.accent.ordinal + by).mod(Accent.entries.size)])
+                    when (key) {
+                        Key.ButtonL1 -> colour(-1)
+                        Key.ButtonR1 -> colour(1)
+                        Key.ButtonX -> model.nextSounds()
+                        Key.ButtonStart -> model.openAgain()
+                    }
+                    true
+                },
             ),
+            home = home, front = front,
         )
     }
     Box(Modifier.fillMaxSize()) {
@@ -146,13 +178,18 @@ private fun Main(model: Model) {
         ) { screen ->
             if (screen != null) {
                 BackHandler { model.back() }
-                Box(Modifier.fillMaxSize().layer(front = !covered && screen === model.screens.lastOrNull())) { Above(model, app, screen) }
+                Box(Modifier.fillMaxSize().layer(front = opened && !covered && screen === model.screens.lastOrNull())) { Above(model, app, screen) }
             }
         }
     }
     MessageLine(model)   // under the sheets: it must not hide their buttons
     model.over?.let { OverSheet(model, it) }
     model.work?.let { ProgressSheet(it.title, it.text, it.percent, it.stopping, it::cancel) }
+    var last by remember { mutableStateOf(model.leavingFor) }
+    model.leavingFor?.let { last = it }
+    AnimatedVisibility(model.leavingFor != null, enter = fadeIn(tween(300)), exit = fadeOut(tween(300)), label = "game starts") {
+        last?.let { GameStarts(it, model::left) }
+    }
 }
 
 @Composable
@@ -186,6 +223,18 @@ private class PageActions(private val model: Model, private val page: SettingsPa
     override fun back() { model.back() }
     override fun of(engine: GameEngine?) = object : RowActions {
         override fun change(set: () -> Unit) = model.change(page, engine, set)
+        override val colours get() = if (engine != null) null else Colours(model.prefs.accent) { accent, step ->
+            if (step == 0) model.choose(accent) else model.choose(accent, Cue.MOVE, step.toFloat())
+        }
+        override fun turn(setting: Setting.Choice, by: Int): Boolean {
+            // only how Allulator looks and sounds: a game's own settings are not changed in passing
+            if (engine != null || setting.key !in TURNS) return false
+            val options = setting.options
+            val next = options[(options.indexOfFirst { it.value == setting.value } + by).mod(options.size)].value
+            model.change(page, null) { setting.set.set(next) }
+            if (setting.key != SOUNDS) model.sounds.play(when (next) { ThemeChoice.LIGHT.name -> Cue.ON; ThemeChoice.DARK.name -> Cue.OFF; else -> Cue.SELECT })
+            return true
+        }
         override fun choose(setting: Setting.Choice) {
             model.show(Over.Options(setting) { value -> model.change(page, engine) { setting.set.set(value) } })
         }
@@ -231,7 +280,7 @@ private fun OverSheet(model: Model, over: Over) {
         }
         is Over.Choose -> Sheet(over.title, leave) {
             SheetTitle(over.title)
-            over.options.forEach { o -> Button({ close(); model.launch(o.run) }, Modifier.fillMaxWidth()) { Text(o.label) } }
+            over.options.forEach { o -> Button({ close(); model.launch(over.game, o.run) }, Modifier.fillMaxWidth()) { Text(o.label) } }
         }
         is Over.Pick -> FoundSheet(over.found, leave, model::add)
         is Over.Type -> TypeSheet(over, leave) { chosen(); over.then(it) }
@@ -249,7 +298,7 @@ private fun OverSheet(model: Model, over: Over) {
 @Composable
 private fun ColoursSheet(model: Model, close: () -> Unit) = Sheet("Icon and colour", close) {
     SheetTitle("Icon and colour")
-    AccentPicker(model.prefs.accent, model::choose)   // it stays open: the app changes behind it
+    AccentPicker(model.prefs.accent, { model.choose(it) })   // it stays open: the app changes behind it
     SheetText("The icon on the home screen changes when you leave Allulator.")
 }
 
@@ -272,6 +321,9 @@ private fun TypeSheet(over: Over.Type, close: () -> Unit, save: (String) -> Unit
     }
 }
 
+/** A line that is read at a glance goes sooner. */
+private const val SHORT = 40
+
 @Composable
 private fun MessageLine(model: Model) {
     val message = model.message
@@ -279,11 +331,12 @@ private fun MessageLine(model: Model) {
     LaunchedEffect(message) {
         if (message == null) return@LaunchedEffect
         last = message
-        delay(4500)
+        delay(if (message.length <= SHORT) 2600 else 4500)
         if (model.message == message) model.message = null
     }
-    Box(Modifier.fillMaxSize().safeDrawingPadding().padding(Space.l).padding(bottom = 72.dp), Alignment.BottomCenter) {
-        AnimatedVisibility(message != null, enter = fadeIn(Motion.fade()), exit = fadeOut(Motion.fade())) {
+    BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().padding(Space.l), Alignment.BottomCenter) {
+        val above = if (maxWidth <= 460.dp) 72.dp else 2.dp   // the gear and the plus are beside it on a wide screen
+        AnimatedVisibility(message != null, Modifier.padding(bottom = above), enter = fadeIn(Motion.fade()), exit = fadeOut(Motion.fade())) {
             Surface(shape = Radius.cover, color = MaterialTheme.colorScheme.inverseSurface, shadowElevation = 6.dp) {
                 Text(
                     message ?: last, Modifier.widthIn(max = 520.dp).padding(horizontal = Space.l, vertical = Space.m).semantics { liveRegion = LiveRegionMode.Polite },

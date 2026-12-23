@@ -43,7 +43,7 @@ final class Sundial extends View {
     static TextView tag(Context c, String edition) {
         TextView v = GameActivity.overlayText(c, Gravity.TOP | Gravity.CENTER_HORIZONTAL, 1);
         v.setTypeface(Typeface.DEFAULT_BOLD);
-        String name = c.getString(R.string.settings_banana_native_version, BuildConfig.VERSION_NAME);
+        String name = NxLibrary.app(c);   // Allulator: the app's own name and version
         SpannableString text = new SpannableString(name + "  │  " + edition);
         text.setSpan(new ForegroundColorSpan(GOLD), name.length(), text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         v.setText(text);

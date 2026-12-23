@@ -637,6 +637,7 @@ final class Job {
         switch (r) {
             case "user": return "by you";
             case "battery": return "battery below 20 %: plug in the charger to go on";
+            case "game": return "while a game is played";   // Allulator
             case "thermal": return "the phone reports it is too hot: it goes on when it has cooled";
             case "timeout": return "Android's daily limit for background work: open the app and tap Resume";
             case "refused": return "Android did not let it start in the background: open the app and tap Resume";

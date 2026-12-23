@@ -379,6 +379,10 @@ public class WinHandler {
         }
     }
 
+    // Allulator: a PlayStation controller on the cable has a finer vibration than Android's
+    if (deviceId != null && com.allulator.core.PadFeel.rumble(deviceId, Math.min(1f, strong / 65535f), Math.min(1f, weak / 65535f), Math.max(1, durationMs)))
+        return;
+
     if (deviceId != null && deviceId.equals(OSC_DEVICE_ID)) {
         vibrator = (Vibrator) activity.getSystemService(Context.VIBRATOR_SERVICE);
     } else if (deviceId != null) {
@@ -610,9 +614,18 @@ public void setVibrationEnabledForSlot(int slot, boolean enabled) {
 
     }
 
+    /** Allulator: whether somebody holds this controller. The sticks of one that lies on the table tremble a little and say so all the time. */
+    static boolean inUse(GamepadState s) {
+        if (s.buttons != 0 || s.triggerL > 0.3f || s.triggerR > 0.3f) return true;
+        for (boolean way : s.dpad) if (way) return true;
+        return Math.max(Math.max(Math.abs(s.thumbLX), Math.abs(s.thumbLY)), Math.max(Math.abs(s.thumbRX), Math.abs(s.thumbRY))) > 0.4f;
+    }
+
     public void sendGamepadState(ExternalController controller) {
         if (controller == null)
             return;
+        if (!deviceToSlot.containsKey(controller.getDeviceId()) && !inUse(controller.state))
+            return;   // Allulator: the first controller that is really used is player 1
 
         ControlsProfile profile = activity.getInputControlsView().getProfile();
         if (profile != null) {

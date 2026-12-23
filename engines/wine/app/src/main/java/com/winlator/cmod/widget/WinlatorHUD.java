@@ -1247,6 +1247,15 @@ public class WinlatorHUD extends View {
         }
     }
 
+    private float dock;
+
+    /** Allulator: the dock beside the picture is no place for this, it would cover the dock's title and buttons. @param dock its width, 0 without one */
+    public void keepOff(float dock) {
+        this.dock = dock;
+        float x = prefs.getFloat(KEY_X, 16f);
+        setX(dock > 0f && x < dock ? dock + 16f : x);
+    }
+
     private void savePosition() {
         prefs.edit().putFloat(KEY_X, getX()).putFloat(KEY_Y, getY()).apply();
     }
@@ -1536,7 +1545,7 @@ public class WinlatorHUD extends View {
         vertical = false;
         setScaleX(1.0f);
         setScaleY(1.0f);
-        setX(16f);
+        setX(dock + 16f);   // Allulator: beside the dock
         setY(16f);
         uiHandler.post(() -> {
             uiHandler.removeCallbacks(redrawRunnable);

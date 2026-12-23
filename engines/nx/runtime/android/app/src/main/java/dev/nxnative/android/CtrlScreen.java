@@ -97,7 +97,8 @@ final class CtrlScreen {
             if (lines.length == 0 || !lines[0].startsWith("open")) { UI.postDelayed(this, 100); return; }   // the host's close follows
             String[] h = lines[0].split("\t", -1);
             int min = num(h, 1), max = num(h, 2); boolean canEnd = num(h, 4) != 0, touch = num(h, 5) != 0;
-            hint.setText(Tx.s(R.string.game_press_lr_hint, max == 1 ? Tx.s(R.string.game_1_player) : Tx.s(R.string.game_n_players, min > 1 && min != max ? min + "–" + max : String.valueOf(max))));
+            hint.setText(max == 1 ? "This game has one player. Press A or B on the controller you want to play with."   // Allulator (pad_join.h)
+                    : Tx.s(R.string.game_press_lr_hint, Tx.s(R.string.game_n_players, min > 1 && min != max ? min + "–" + max : String.valueOf(max))));
             ok.setEnabled(canEnd); ok.setAlpha(canEnd ? 1f : 0.4f);
             touchJoin.setVisibility(touch && screen != null && !screen.gamepadConnected() ? View.VISIBLE : View.GONE);
             GameActivity a = screen;

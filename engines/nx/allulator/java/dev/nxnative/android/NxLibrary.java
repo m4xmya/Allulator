@@ -2,6 +2,7 @@ package dev.nxnative.android;
 
 import android.app.ActivityManager;
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.os.Environment;
 import android.util.Log;
 
@@ -162,12 +163,13 @@ final class NxLibrary {
             Job j = NxPrepare.running(c);
             if (NxPrepare.isFor(j, g)) {
                 String text = NxPrepare.workingText(j);
-                if (!j.redoesCode() && plays(c, g)) return new Status(GameStatus.READY, text.replace("Preparing", "Building shaders"));   // only its shaders are made again
-                return new Status(GameStatus.BUSY, text);
+                boolean code = j.redoesCode() || !plays(c, g);
+                if (!code) text = text.replace("Preparing", "Building shaders");   // only its shaders are made
+                return new Status(!code && draws(new File(g.packDir), g.titleId) ? GameStatus.READY : GameStatus.BUSY, text);
             }
             NxPrepare.Wish w = NxPrepare.wish(c, dump);
             if (w != null) {
-                if (plays(c, g)) return new Status(GameStatus.READY, "Its shaders are built later");
+                if (plays(c, g)) return new Status(GameStatus.READY, draws(new File(g.packDir), g.titleId) ? "Its shaders are built later" : DARK);
                 String hold = w.own ? NxAuto.hold(c) : null;
                 if (hold != null) return needs(hold);
                 if (!NxPrepare.held(c)) return new Status(GameStatus.BUSY, "Waiting to be prepared");
@@ -226,8 +228,10 @@ final class NxLibrary {
             default: return needs(isDump ? "Prepare it again" : "Its prepared data is for another version");
         }
         if (!hasShaders(c, pd, g.titleId)) return needs(isDump ? "Prepare it again" : "Its prepared data is for another version of Allulator");
-        return new Status(GameStatus.READY, "");
+        return new Status(GameStatus.READY, draws(pd, g.titleId) ? "" : DARK);
     }
+
+    private static final String DARK = "Black at first: its shaders are made while you play";
 
     /** A pack folder that is gone is looked for again, and an older shader library that only needs a new header gets it: once in each start of the app */
     static Game mend(Context c, Game g) {
@@ -241,9 +245,17 @@ final class NxLibrary {
         try { return Pack.read(dir); } catch (IOException e) { return null; }
     }
 
+    /**
+     * Whether there is a library the game can draw with from its first frame. Without one the shaders come a few dozen at a time while it runs, on a black screen for
+     * minutes, so it is not called ready while all of them are being built anyway
+     */
+    static boolean draws(File pd, String id) {
+        return Pack.libraryProblem(pd, id) == null || Pack.playableLibrary(pd, id) != null || Pack.legacyLibrary(pd, id) != null;
+    }
+
     /** Whether the game draws something with this pack: its own shader library, an older one, or shaders made while it runs */
     static boolean hasShaders(Context c, File pd, String id) {
-        return Pack.libraryProblem(pd, id) == null || Pack.shadersOnDemand(pd, id, Prefs.layerEnv(c, id)) || Pack.playableLibrary(pd, id) != null || Pack.legacyLibrary(pd, id) != null;
+        return draws(pd, id) || Pack.shadersOnDemand(pd, id, Prefs.layerEnv(c, id));
     }
 
     /** Whether it can be started as it is, a preparation of its shaders aside */
@@ -274,6 +286,27 @@ final class NxLibrary {
         ActivityManager am = c.getSystemService(ActivityManager.class);
         List<ActivityManager.RunningAppProcessInfo> l = am == null ? null : am.getRunningAppProcesses();
         if (l != null) for (ActivityManager.RunningAppProcessInfo p : l) if (p.processName != null && p.processName.endsWith(GameActivity.PROCESS)) return true;
+        return false;
+    }
+
+    /** The app's name and version, as Android shows them */
+    static String app(Context c) {
+        PackageManager pm = c.getPackageManager();
+        String name = c.getApplicationInfo().loadLabel(pm).toString();
+        try { return name + " " + pm.getPackageInfo(c.getPackageName(), 0).versionName; } catch (PackageManager.NameNotFoundException e) { return name; }
+    }
+
+    /**
+     * Whether a game of any platform is on the screen now. One that waits behind another app does not count. The processes games run in are named
+     * for their engine and end the same way (docs/ALLULATOR_PLAN.md, "Architecture")
+     */
+    static boolean playing(Context c) {
+        ActivityManager am = c.getSystemService(ActivityManager.class);
+        List<ActivityManager.RunningAppProcessInfo> l = am == null ? null : am.getRunningAppProcesses();
+        if (l != null) for (ActivityManager.RunningAppProcessInfo p : l) {
+            boolean seen = p.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND || p.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE;
+            if (seen && p.processName != null && p.processName.startsWith(c.getPackageName() + ":") && p.processName.endsWith("_game")) return true;
+        }
         return false;
     }
 

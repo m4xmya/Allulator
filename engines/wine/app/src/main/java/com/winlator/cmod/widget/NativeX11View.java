@@ -278,6 +278,12 @@ public final class NativeX11View extends XServerRendererView implements SurfaceH
                     requested = Math.max(requested, mode.getRefreshRate());
             }
         }
+        if (requested > 0f && !frameGenRequested && display != null) {   // Allulator: no more than the limit has use for
+            Display.Mode[] modes = display.getSupportedModes();
+            float[] hertz = new float[modes.length];
+            for (int i = 0; i < modes.length; i++) hertz[i] = modes[i].getRefreshRate();
+            requested = com.winlator.cmod.WineCool.hertz(fpsLimit, hertz, requested);
+        }
         // Honor the existing High refresh rate mode setting. With it disabled,
         // leave the Surface vote to Android; virtual RandR rates stay independent.
         Surface surface = getHolder().getSurface();

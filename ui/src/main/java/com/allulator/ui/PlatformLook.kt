@@ -1,0 +1,72 @@
+package com.allulator.ui
+
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import androidx.core.graphics.PathParser
+import com.allulator.core.EngineId
+
+/** How a platform looks in Allulator: its name, its own colour and its mark. The marks are ours, no company's logo. */
+enum class PlatformLook(val label: String, val color: Int, val mark: Glyph) {
+    WINDOWS("Windows", 0xFF6CB8FF.toInt(), Glyph.WINDOW),
+    SWITCH2("Switch 2", 0xFFFF6B5E.toInt(), Glyph.HANDHELD),
+    MAC("Mac", 0xFFCBD0DC.toInt(), Glyph.LAPTOP),
+    ANDROID("Android", 0xFF7ADB95.toInt(), Glyph.PHONE),
+    ;
+
+    companion object {
+        @JvmStatic fun of(engine: EngineId): PlatformLook = when (engine) {
+            EngineId.WINDOWS -> WINDOWS
+            EngineId.SWITCH2 -> SWITCH2
+            EngineId.MACOS -> MAC
+            EngineId.ANDROID -> ANDROID
+        }
+    }
+}
+
+/**
+ * Allulator's own icons, for what is drawn on a canvas and not with Compose. On a field of 24 by 24; [lines] are drawn with a round pen
+ * that is 2 wide, [solid] is filled.
+ */
+enum class Glyph(val lines: String = "", val solid: String = "") {
+    MENU("M4 7h8.5M19.5 7h.5M4 17h.5M11.5 17h8.5M13 7a3 3 0 1 0 6 0a3 3 0 1 0-6 0M5 17a3 3 0 1 0 6 0a3 3 0 1 0-6 0"),
+    PAUSE(solid = "M7.5 5h2a1.2 1.2 0 0 1 1.2 1.2v11.6a1.2 1.2 0 0 1-1.2 1.2h-2a1.2 1.2 0 0 1-1.2-1.2v-11.6a1.2 1.2 0 0 1 1.2-1.2zM14.5 5h2a1.2 1.2 0 0 1 1.2 1.2v11.6a1.2 1.2 0 0 1-1.2 1.2h-2a1.2 1.2 0 0 1-1.2-1.2v-11.6a1.2 1.2 0 0 1 1.2-1.2z"),
+    RESUME(solid = "M7.5 6v12a1.3 1.3 0 0 0 2 1.1l9.6-6a1.3 1.3 0 0 0 0-2.2l-9.6-6a1.3 1.3 0 0 0-2 1.1z"),
+    TOUCH_ON("M7 7h10a5 5 0 0 1 5 5v2a3 3 0 0 1-5.5 1.7l-.9-1.2h-7.2l-.9 1.2a3 3 0 0 1-5.5-1.7v-2a5 5 0 0 1 5-5zM7.7 9.4v3.2M6.1 11h3.2", "M14.2 11.6a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0-2.2 0M17 9.9a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0-2.2 0"),
+    TOUCH_OFF("M10.5 7h6.5a5 5 0 0 1 5 5v2a3 3 0 0 1-2 2.8M14.5 14.5h-6.1l-.9 1.2a3 3 0 0 1-5.5-1.7v-2a5 5 0 0 1 3.6-4.8M4 4l16 16"),
+    EYE("M2.5 12c2.2-4.3 5.6-6.5 9.5-6.5s7.3 2.2 9.5 6.5c-2.2 4.3-5.6 6.5-9.5 6.5s-7.3-2.2-9.5-6.5zM9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0"),
+    EYE_OFF("M8.6 6.2c1.1-.5 2.2-.7 3.4-.7c3.9 0 7.3 2.2 9.5 6.5c-.7 1.3-1.5 2.5-2.4 3.4M15.4 17.8c-1.1.5-2.2.7-3.4.7c-3.9 0-7.3-2.2-9.5-6.5c.7-1.3 1.5-2.5 2.4-3.4M10 10a3 3 0 0 0 4 4M4 4l16 16"),
+    SIDE("M5.5 5h13a2.5 2.5 0 0 1 2.5 2.5v9a2.5 2.5 0 0 1-2.5 2.5h-13a2.5 2.5 0 0 1-2.5-2.5v-9a2.5 2.5 0 0 1 2.5-2.5zM10 5v14", "M5.5 8h2v1.6h-2zM5.5 11.2h2v1.6h-2z"),
+    BOLT(solid = "M13.2 3l-7.7 10.4h5l-1.2 7.6l8.2-10.8h-5.2z"),
+    HEAT("M9.5 13.8v-8.3a2.5 2.5 0 0 1 5 0v8.3a4 4 0 1 1-5 0z", "M10.4 17a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0"),
+    WINDOW("M5.5 4h13a2.5 2.5 0 0 1 2.5 2.5v11a2.5 2.5 0 0 1-2.5 2.5h-13a2.5 2.5 0 0 1-2.5-2.5v-11a2.5 2.5 0 0 1 2.5-2.5zM3 8.6h18M12 8.6v11.4M3 14.3h18"),
+    HANDHELD("M7.4 5h-1.4a4 4 0 0 0-4 4v6a4 4 0 0 0 4 4h1.4zM16.6 5h1.4a4 4 0 0 1 4 4v6a4 4 0 0 1-4 4h-1.4zM10 6h4M10 18h4", "M3.7 9.4a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0-2.2 0M18.1 14.6a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0-2.2 0"),
+    LAPTOP("M6.5 5h11a2 2 0 0 1 2 2v8.2h-15v-8.2a2 2 0 0 1 2-2zM2.5 19h19"),
+    PHONE("M8.5 3h7a2.5 2.5 0 0 1 2.5 2.5v13a2.5 2.5 0 0 1-2.5 2.5h-7a2.5 2.5 0 0 1-2.5-2.5v-13a2.5 2.5 0 0 1 2.5-2.5zM10.8 17.8h2.4"),
+    ;
+
+    private val linePath: Path? by lazy { lines.takeIf { it.isNotEmpty() }?.let(PathParser::createPathFromPathData) }
+    private val solidPath: Path? by lazy { solid.takeIf { it.isNotEmpty() }?.let(PathParser::createPathFromPathData) }
+
+    /** Draws it in the square of [size] around ([cx], [cy]). [pen] is changed. */
+    fun draw(c: Canvas, cx: Float, cy: Float, size: Float, color: Int, pen: Paint) {
+        val k = size / FIELD
+        c.save()
+        c.translate(cx - size / 2f, cy - size / 2f)
+        c.scale(k, k)
+        pen.reset()
+        pen.isAntiAlias = true
+        pen.color = color
+        solidPath?.let { c.drawPath(it, pen) }
+        linePath?.let {
+            pen.style = Paint.Style.STROKE
+            pen.strokeWidth = 2f
+            pen.strokeCap = Paint.Cap.ROUND
+            pen.strokeJoin = Paint.Join.ROUND
+            c.drawPath(it, pen)
+        }
+        c.restore()
+    }
+
+    private companion object { const val FIELD = 24f }
+}

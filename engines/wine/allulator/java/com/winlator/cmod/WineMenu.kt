@@ -18,6 +18,7 @@ import com.allulator.core.Option
 import com.allulator.core.Pads
 import com.allulator.core.Setting
 import com.allulator.core.SettingsSection
+import com.allulator.core.SharedDefaults
 import com.allulator.core.TaskResult
 import com.allulator.core.Topic
 import com.allulator.ui.GameMenu
@@ -204,8 +205,8 @@ internal class WineMenu private constructor(private val game: XServerDisplayActi
                 game.setAspectFrameMode(v.toInt())   // a stretched picture gets its shape back
                 saveShape()
             },
-            limit { picture?.setFpsLimit(it) },
-            limitOwn { picture?.setFpsLimit(it) },
+            limit { hold(it) },
+            limitOwn { hold(it) },
             action(R.id.BTItemMagnifier, "magnifier", "Magnifier", "Two buttons that make the picture larger"),
             action(R.id.BTItemPipMode, "pip", "Small window", "The game goes on in a corner of the screen"),
         )
@@ -221,6 +222,13 @@ internal class WineMenu private constructor(private val game: XServerDisplayActi
     private fun extra(key: String) = (game.shortcut?.getExtra(key)?.ifEmpty { null } ?: game.container?.getExtra(key)).orEmpty()
 
     private fun nowLimit() = if (extra("nativeFpsLimiterEnabled") == "0") 0 else extra("nativeFpsLimit").toIntOrNull() ?: 0
+
+    private fun hold(frames: Int) {
+        val picture = game.xServerView ?: return
+        picture.setFpsLimit(frames)
+        val fastest = if (SharedDefaults.maxRefresh(game)) WineCool.display(game)?.supportedModes?.maxOf { it.refreshRate } else null
+        WineCool.screen(game, WineCool.limit(picture), fastest ?: game.refreshRate)
+    }
 
     private fun setLimit(frames: Int, apply: (Int) -> Unit) {
         save("nativeFpsLimiterEnabled", null)

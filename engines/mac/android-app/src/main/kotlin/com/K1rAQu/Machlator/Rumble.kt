@@ -99,6 +99,8 @@ object Rumble {
                 if (e == null) v.cancel() else v.vibrate(e)
                 return
             }
+            // Allulator: a PlayStation controller on the cable has a finer vibration than Android's
+            if (com.allulator.core.PadFeel.rumble(p.deviceId, left / 255f, right / 255f, durationMs.coerceAtLeast(1))) return
             val parallel = CombinedVibration.startParallel()
             var any = false
             p.motors.forEachIndexed { i, id ->

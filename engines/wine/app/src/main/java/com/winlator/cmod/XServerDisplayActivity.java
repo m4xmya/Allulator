@@ -1380,7 +1380,9 @@ public class XServerDisplayActivity extends AppCompatActivity {
 
         if (exiting.get()) return;
         environment.startEnvironmentComponents();
-        GameWatch.start(this, shortcut, this::exit);   // Allulator
+        GameWatch.start(this, shortcut, this::exit, taskAffinityMask & 0xffff,   // Allulator
+                () -> WineCool.limit(xServerView),
+                () -> aspectFrameView == null ? 0 : aspectFrameView.framesSoFar());
 
         winHandler.start();
 
@@ -1557,6 +1559,8 @@ public class XServerDisplayActivity extends AppCompatActivity {
 
         aspectFrameView = new AspectFrameView(this);
         aspectFrameView.setVisibility(View.GONE);
+        aspectFrameView.setGameTitle(shortcut != null ? WineLibrary.INSTANCE.title(shortcut) : "Windows");
+        if (shortcut != null) aspectFrameView.setGameIcon(shortcut.iconFile);
         rootView.addView(aspectFrameView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -2099,6 +2103,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
             xServerView.setTranslationX(0f);
             if (touchpadView != null) touchpadView.setDockShiftX(0);
             if (aspectFrameView != null) aspectFrameView.setPictureRect(0f, 0f, outerW, outerH);
+            keepHudOff(0);
             return;
         }
 
@@ -2114,6 +2119,12 @@ public class XServerDisplayActivity extends AppCompatActivity {
         if (aspectFrameView != null) {
             aspectFrameView.setPictureRect(vt.viewOffsetX + shiftX, vt.viewOffsetY, vt.viewWidth, vt.viewHeight);
         }
+        keepHudOff(shiftX > 0 ? vt.viewOffsetX + shiftX : 0);
+    }
+
+    private void keepHudOff(int dock) {
+        if (modernHud != null) modernHud.keepOff(dock);
+        if (classicHud != null) classicHud.setTranslationX(dock);
     }
 
     private int activeSidebarItemId = R.id.BTItemFPS;
@@ -2381,6 +2392,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
             renderer.setFrameRating(classicHud);
             classicHud.enableByUser();
         }
+        updateAspectFrameLayout();
     }
 
     private void bindModernHudCheckboxes(CheckBox cbFps, CheckBox cbGpu, CheckBox cbCpuRam,

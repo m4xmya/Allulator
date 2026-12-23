@@ -17,7 +17,11 @@ import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -57,7 +61,7 @@ class LookAndSoundTest : ScreenTest() {
     private val win = FakeEngine(EngineId.WINDOWS, ".exe", "Hollow Harbor", "Night Ferry", "Orbit")
     private val heard = mutableListOf<Cue>()
     private var pan = 0f
-    private val recorder = object : Sounds { override fun play(cue: Cue, pan: Float) { heard += cue; this@LookAndSoundTest.pan = pan } }
+    private val recorder = object : Sounds { override fun play(cue: Cue, pan: Float, rate: Float) { heard += cue; this@LookAndSoundTest.pan = pan } }
 
     private fun open(view: HomeView = HomeView.GRID, controller: Boolean = false, before: (Model) -> Unit = {}): Model {
         AppPrefs(app).run { agreement = AGREEMENT_VERSION; homeView = view }
@@ -166,7 +170,8 @@ class LookAndSoundTest : ScreenTest() {
         val model = open()
         compose.runOnIdle { model.openSettings(app) }
         compose.onNodeWithText("Bone").assertIsDisplayed()
-        tap("Icon and colour")
+        compose.onNodeWithText("Icon and colour").performTouchInput { click(androidx.compose.ui.geometry.Offset(40f, 40f)) }   // beside the icons in it
+        compose.waitForIdle()
         picture("colours_bone")
         assertEquals(listOf(Cue.SELECT), sound { tap("Ice") })
         assertEquals(Over.Colours, model.over)   // it stays open: the app changes behind it
@@ -176,6 +181,92 @@ class LookAndSoundTest : ScreenTest() {
         assertEquals(Accent.ICE, AppPrefs(app).accent)
         assertEquals(listOf(Cue.BACK), sound { compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() } })
         compose.onNodeWithText("Ice").assertIsDisplayed()   // the row says it
+    }
+
+    private fun focused() = compose.onAllNodes(isFocused()).fetchSemanticsNodes().single().config.let { c -> c.getOrNull(SemanticsProperties.Text)?.joinToString(" ") ?: c.getOrNull(SemanticsProperties.ContentDescription)?.joinToString(" ") ?: "" }
+
+    /** As the design has it: the six icons, the theme and the sounds change on their own rows, with left and right. */
+    @Test fun leftAndRightChangeTheLook() {
+        val model = open(controller = true)
+        compose.runOnIdle { model.openSettings(app) }
+        compose.waitForIdle()
+        assertEquals("Icon and colour Bone", focused())
+        assertEquals(listOf(Cue.EDGE), sound { press(Key.DirectionLeft) })
+        assertEquals(-1f, pan)
+        assertEquals(listOf(Cue.MOVE), sound { press(Key.DirectionRight) })
+        assertEquals("Icon and colour Orange", focused())
+        assertEquals(Accent.ORANGE, model.prefs.accent)
+        picture("settings_row_orange")
+        press(Key.DirectionDown)
+        assertEquals("Theme Dark", focused())
+        assertEquals(listOf(Cue.ON), sound { press(Key.DirectionRight) })
+        assertEquals("Theme Light", focused())
+        picture("settings_row_orange_light")
+        assertEquals(listOf(Cue.OFF), sound { press(Key.DirectionLeft) })
+        press(Key.DirectionDown)
+        assertEquals(emptyList<Cue>(), sound { press(Key.DirectionRight) })   // the player answers in the new set
+        assertEquals("GLASS", model.prefs.sounds.name)
+        press(Key.DirectionDown)
+        assertEquals(listOf(Cue.MOVE), sound { press(Key.DirectionLeft) })
+        assertEquals(70, model.prefs.loud)
+        // the way down has an end, and it is heard
+        repeat(30) { press(Key.DirectionDown) }
+        assertEquals(listOf(Cue.EDGE), sound { press(Key.DirectionDown) })
+    }
+
+    @Test fun aTapOnAnIconInTheRowTakesIt() {
+        val model = open()
+        compose.runOnIdle { model.openSettings(app) }
+        assertEquals(listOf(Cue.SELECT), sound { compose.onNodeWithContentDescription("Lime").performClick() })
+        assertEquals(Accent.LIME, model.prefs.accent)
+        assertNull(model.over)
+    }
+
+    @Test @Config(qualifiers = PHONE_WIDE) fun theButtonsThatOnlyHomeHas() {
+        val model = open(HomeView.CAROUSEL, controller = true)
+        assertEquals(listOf(Cue.SELECT), sound { press(Key.ButtonR1) }); assertEquals(Accent.ORANGE, model.prefs.accent)
+        press(Key.ButtonL1)
+        assertEquals(listOf(Cue.SELECT), sound { press(Key.ButtonL1) }); assertEquals(Accent.RED, model.prefs.accent)
+        press(Key.ButtonX); assertEquals("GLASS", model.prefs.sounds.name)
+        press(Key.ButtonX); press(Key.ButtonX); assertEquals("WOOD", model.prefs.sounds.name)
+        assertEquals(listOf(Cue.BOOT), sound { press(Key.ButtonStart) })
+        assertTrue(!model.opening)
+        assertEquals(listOf(Cue.MOVE), sound { press(Key.DirectionRight) })   // Home has the focus again
+    }
+
+    @Test @Config(qualifiers = PHONE_WIDE) fun aGamesSheetWithAController() {
+        val model = open(HomeView.CAROUSEL, controller = true)
+        assertEquals(listOf(Cue.SHEET), sound { press(Key.ButtonY) })
+        assertEquals("Play", focused())
+        picture("sheet_play")
+        assertEquals(listOf(Cue.EDGE), sound { press(Key.DirectionUp) })
+        assertEquals(listOf(Cue.MOVE), sound { press(Key.DirectionDown) })
+        picture("sheet_line")
+        repeat(8) { press(Key.DirectionDown) }
+        assertEquals("Remove from library", focused())
+        assertEquals(listOf(Cue.EDGE), sound { press(Key.DirectionDown) })
+        assertEquals(listOf(Cue.BACK), sound { press(Key.ButtonY) })   // Y opened it, Y closes it
+        assertNull(model.over)
+        assertEquals("start", win.log.lastOrNull { it.startsWith("start ") } ?: "start")
+    }
+
+    /** The cover comes up while the game's window is on its way, and Home is there when the person comes back. */
+    @Test @Config(qualifiers = PHONE_WIDE) fun theCoverComesUpWhenAGameStarts() {
+        val model = open(HomeView.CAROUSEL, controller = true)
+        compose.mainClock.autoAdvance = false
+        compose.onRoot().performKeyInput { pressKey(Key.ButtonA) }
+        compose.mainClock.advanceTimeBy(150)
+        assertEquals("start Hollow Harbor", win.log.last())   // the game does not wait for it
+        assertEquals("Hollow Harbor", model.leavingFor!!.ref.title)
+        picture("game_starts_1")
+        compose.mainClock.advanceTimeBy(900)
+        picture("game_starts_2")
+        compose.runOnUiThread { model.prepare() }   // back from the game
+        compose.mainClock.advanceTimeBy(500)
+        assertNull(model.leavingFor)
+        picture("game_starts_3")
+        compose.mainClock.autoAdvance = true
+        assertEquals(listOf(Cue.MOVE), sound { press(Key.DirectionRight) })
     }
 
     @Test fun aNewSetOfSoundsAnswersItself() {
@@ -211,7 +302,7 @@ class LookAndSoundTest : ScreenTest() {
                     AllulatorTheme(if (dark) ThemeChoice.DARK else ThemeChoice.LIGHT, accent) {
                         Row(Modifier.fillMaxWidth().weight(1f)) {
                             Box(Modifier.weight(1f)) { HomeScreen(games, HomeView.CAROUSEL, "", nothing) }
-                            Box(Modifier.weight(1f)) { com.allulator.shell.settings.SettingsScreen(page, NoActions) }
+                            Box(Modifier.weight(1f)) { com.allulator.shell.settings.SettingsScreen(page, NoActions(accent)) }
                         }
                     }
                 }
@@ -233,8 +324,14 @@ class LookAndSoundTest : ScreenTest() {
         override fun open(page: com.allulator.core.Setting.Page) = Unit
     }
 
-    private object NoActions : com.allulator.shell.settings.SettingsActions {
+    /** Allulator's own rows: the one with the icons in it too. */
+    private class OwnRows(private val accent: Accent) : com.allulator.ui.RowActions by NoRows {
+        override val colours get() = com.allulator.ui.Colours(accent) { _, _ -> }
+        override fun turn(setting: com.allulator.core.Setting.Choice, by: Int) = false
+    }
+
+    private class NoActions(private val accent: Accent) : com.allulator.shell.settings.SettingsActions {
         override fun back() = Unit
-        override fun of(engine: com.allulator.core.GameEngine?) = NoRows
+        override fun of(engine: com.allulator.core.GameEngine?) = OwnRows(accent)
     }
 }

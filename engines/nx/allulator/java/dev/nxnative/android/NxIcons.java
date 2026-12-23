@@ -105,10 +105,15 @@ final class NxIcons {
     }
 
     private static byte[] read(Context c, Game g) throws IOException {
-        File dump = new File(g.gameDir), control = Edition.control(c, g);
-        if (control == null && Nup.isNup(dump)) return Nup.peek(dump).gameMeta().icon;
-        if (control == null) control = DumpLayout.controlDir(dump);
-        Nacp.Control k = control == null ? null : Nacp.read(control, Nacp.phoneLanguage());
+        File dump = new File(g.gameDir);
+        int program = Edition.metadataProgram(g, Edition.on(c, g.titleId));
+        String language = Nacp.phoneLanguage();
+        if (Nup.isNup(dump)) {   // as GameMeta: a .nup, an .nsp or an .nx
+            Nup archive = Nup.peek(dump);
+            return archive.nx == null ? archive.gameMeta().icon : NxGameMeta.read(archive, program, language).icon;
+        }
+        File control = Edition.controlDir(dump, program);
+        Nacp.Control k = control == null ? null : Nacp.read(control, language);
         return k == null ? null : k.icon;
     }
 

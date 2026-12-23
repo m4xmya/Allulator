@@ -5,6 +5,7 @@
 //                     switches read at use), then bumps vka_env_gen: every VKA_ENV call site reads its switch again on its next call. "env KEY=" clears an override
 //                     (the switch reads as unset). Switches that need a restart are named in the log line (g_restart)
 //   "capture <n>"     the next n frames, one log line each: draws, skipped draws, render passes, full barriers, clears / copies, submissions, recording ms, GPU ms
+//   "framecapture <path>"   the next frame written to a capture file for nxreplay, as DM_NVN_CAPTURE (vka_capture.c; once a run)
 //   "screenshot [p]"  the next presented game frame (the window texture, before the present's scaling) as a PNG, by default ctl-shot-<frame>.png beside the control file
 //   "stats"           log lines now: the last 60 frames' averages, the frame rate, placed memory, pipelines, the switches set live, and the images by content and by why they stay
 // Every answer is a log line starting "[vk] ctl:" (android/tools/nxctl.sh waits for them)
@@ -60,15 +61,15 @@ double vka_env_slow(vka_envc *c, const char *key, double def) {
 }
 
 // Switches read once (at start, or when a device object is made): a live change is logged as taking effect at the next start
-static const char *const g_restart[] = {"DM_VK_VALIDATE", "DM_VK_HOSTMEM", "DM_VK_OBJCOUNT", "DM_VK_DRIVER", "DM_VK_HOOKDIR", "DM_VK_PLACED", "DM_VK_PREFAULT", "DM_VK_PCACHE", "DM_VK_GUEST_FPCR", "DM_VK_SHLIB", "DM_VK_SHLIB_CHECK", "DM_VK_GS_CLAIM", "DM_VK_GS_FILL", "DM_VK_SUBGROUP_PIN", "DM_VK_GPL", "DM_VK_MESH", "DM_VK_SUBGROUP_GS", "DM_VK_SHUFFLE_LDS", "DM_VK_ONE_LANE", "DM_VK_ONE_LANE_BASE", "DM_VK_ADPF", "DM_VK_ADPF_PIPELINE", "DM_VK_NANSCAN",
+static const char *const g_restart[] = {"DM_VK_VRS", "DM_VK_VALIDATE", "DM_VK_HOSTMEM", "DM_VK_OBJCOUNT", "DM_VK_DRIVER", "DM_VK_HOOKDIR", "DM_VK_PLACED", "DM_VK_PREFAULT", "DM_VK_PCACHE", "DM_VK_GUEST_FPCR", "DM_VK_GUEST_MAILBOX", "DM_VK_SHLIB", "DM_VK_SHLIB_CHECK", "DM_VK_SUB_SLOTS", "DM_VK_KILL_DEMOTE", "DM_VK_GS_CLAIM", "DM_VK_GS_FILL", "DM_VK_SUBGROUP_PIN", "DM_VK_GPL", "DM_VK_MESH", "DM_VK_SUBGROUP_GS", "DM_VK_SHUFFLE_LDS", "DM_VK_HALF_BCAST", "DM_VK_ONE_LANE", "DM_VK_ONE_LANE_BASE", "DM_VK_ADPF", "DM_VK_ADPF_PIPELINE", "DM_VK_NANSCAN",
                                         "DM_VK_NANSCAN_STEP", "DM_VK_NANSCAN_DRAWS", "DM_VK_NANSCAN_SERIAL", "DM_VK_NANSCAN_FS", "DM_VK_WORKER",
-                                        "DM_VK_WORKER_FRAMES", "DM_VK_TEST_HANG", "DM_LSFG_DLL", "DM_FPS", "NXHOST_VK_SELFTEST", "DM_CTL", "DM_VK_PREWARM", "DM_VK_PREWARM_MAX", "DM_VK_PREWARM_FILE", "DM_VK_LC_GLOBAL",
-                                        "DM_ER_SHADER_MATH", "DM_VK_PSO_ASYNC", "DM_VK_SPV_OVERRIDE", "DM_VK_TL_HOST", NULL};
+                                        "DM_VK_WORKER_FRAMES", "DM_VK_TEST_HANG", "DM_LSFG_DLL", "DM_FPS", "NXHOST_VK_SELFTEST", "DM_CTL", "DM_VK_PREWARM", "DM_VK_PREWARM_MAX", "DM_VK_PREWARM_FILE", "DM_VK_PREWARM_ORDER", "DM_VK_PREWARM_HEAVY_LANES", "DM_VK_LC_GLOBAL",
+                                        "DM_ER_SHADER_MATH", "DM_VK_SUBMIT_DEPTH", "DM_VK_PSO_ASYNC", "DM_VK_SPV_OVERRIDE", "DM_VK_TL_HOST", "DM_VK_XFB", "DM_VK_KGSL_PERF", "DM_VK_ZSHARE_LINEAR", NULL};
 // Switches the replay reads again after a change (VKA_ENV, or at use); a table, so the log line can say which kind a key is
-static const char *const g_live[] = {"DM_VK_DRAW", "DM_VK_STATS", "DM_VK_HANG_S", "DM_VK_HANG_EXIT", "DM_VK_FRAME_RATE", "DM_VK_FRAME_RATE_HOLD", "DM_VK_PCACHE_SAVE_S", "DM_VK_GPL_GIVEUP", "DM_VK_GPL_PROBE", "DM_VK_PREWARM_KEEP", "DM_VK_PRETRANSFORM", "DM_VK_FSR", "DM_VK_FSR_SHARP", "DM_VK_TEX_TRACK",
+static const char *const g_live[] = {"DM_VK_DRAW", "DM_VK_VRS_COARSE", "DM_VK_VRS_RATE", "DM_VK_VRS_PASSES", "DM_VK_STATS", "DM_VK_HANG_S", "DM_VK_HANG_EXIT", "DM_VK_FRAME_RATE", "DM_VK_FRAME_RATE_HOLD", "DM_VK_PCACHE_SAVE_S", "DM_VK_PCACHE_SAVE_SLOW_S", "DM_VK_PSO_WAIT_MS", "DM_VK_PSO_WAIT_FRAME_MS", "DM_VK_CS_WAIT_MS", "DM_VK_GPL_GIVEUP", "DM_VK_GPL_PROBE", "DM_VK_PREWARM_KEEP", "DM_VK_PRETRANSFORM", "DM_VK_FSR", "DM_VK_FSR_SHARP", "DM_VK_TEX_TRACK",
                                      "DM_ER_ENC_PARK", "DM_ER_LOAD_FLOOR", "DM_ER_MASK_SPLIT", "DM_ER_PASS_PLAN", "DM_VK_CHUNK_PASS",
-                                     "DM_VK_CHUNK", "DM_VK_SUBMIT_DEPTH", "DM_VK_PASS_CLEARS", "DM_VK_PASS_KEEP", "DM_VK_DYN_FILTER", "DM_VK_PROF", "DM_VK_ROWS", "DM_VK_SYNCLOG", "DM_VK_UBWC", "DM_VK_IMG_UPGRADE", "DM_VK_DONE_LAST", "DM_VK_AFF_REPLAY", "DM_VK_AFF_ALL",
-                                     "DM_VK_NANSCAN_DUMP", "DM_VK_TEX_STATS", "DM_VK_TEX_STATS_LINES", "DM_VK_TEX_STATS_DRAWS", "DM_VK_TEX_STATS_TABLE", "DM_VK_RT_LOG", "DM_VK_RT_LOG_LINES", "DM_VK_VB_FILTER", "DM_VK_ENC_BATCH", "DM_VK_ENC_SPIN", "DM_VK_BAR_KEEP", "DM_VK_DRV_MEMO", "DM_VK_PUSH_DELTA", "DM_VK_UPLOAD_MT", "DM_VK_UPLOAD_MT_MIN",
+                                     "DM_VK_CHUNK", "DM_VK_PASS_CLEARS", "DM_VK_DS_CLEAR_PASS", "DM_VK_PASS_KEEP", "DM_VK_DYN_FILTER", "DM_VK_PROF", "DM_VK_ROWS", "DM_VK_SYNCLOG", "DM_VK_UBWC", "DM_VK_IMG_UPGRADE", "DM_VK_DONE_LAST", "DM_VK_AFF_REPLAY", "DM_VK_AFF_ALL",
+                                     "DM_VK_NANSCAN_DUMP", "DM_VK_TEX_STATS", "DM_VK_TEX_STATS_LINES", "DM_VK_TEX_STATS_DRAWS", "DM_VK_TEX_STATS_TABLE", "DM_VK_RT_LOG", "DM_VK_RT_LOG_LINES", "DM_VK_VB_FILTER", "DM_VK_ENC_BATCH", "DM_VK_ENC_SPIN", "DM_VK_BAR_KEEP", "DM_VK_BAR_SCOPED", "DM_VK_UB_DEFER_OUTSIDE", "DM_VK_DRV_MEMO", "DM_VK_PUSH_DELTA", "DM_VK_UPLOAD_MT", "DM_VK_UPLOAD_MT_MIN",
                                      "DM_LSFG", "DM_LSFG_MULT", "DM_LSFG_TARGET", "DM_LSFG_FLOW", "DM_VK_DISPATCH_ORDER",
                                      "DM_VK_NDSR", "DM_VK_NDSR_SHARP", "DM_VK_NDSR_INPUT", "DM_VK_PRESENT_NEAREST", "DM_VK_PRESENT_SCALE", NULL};   // (the Upscaler: the in-game panel sends the first, second and fourth; Screen scaling the last)
 static int in(const char *const *t, const char *k) { for (; *t; t++) if (!strcmp(*t, k)) return 1; return 0; }
@@ -113,7 +114,7 @@ void vka_ctl_sub(void) {   // mtl_sub_begin: the submit lock is held, no submiss
 }
 
 // ---------- Frame statistics: capture and stats ----------
-extern uint64_t vka_n_rp, vka_n_bar;   // vka_draw.c, vka_tex.c
+extern uint64_t vka_n_rp, vka_n_bar, vka_n_sbar;   // vka_draw.c, vka_tex.c
 void vka_exec_counts(uint64_t *ops, uint64_t *subs, uint64_t *rec_ns);   // vka_exec.c
 double mtl_gpu_ms(uint64_t f);
 void vka_exec_begin_parts(uint64_t *slot, uint64_t *join);
@@ -125,7 +126,7 @@ static frec g_rec[NREC];
 static _Atomic long g_capture; static uint64_t g_cap_from, g_cap_to; static _Atomic int g_stats;
 static void snap(frec *r, uint64_t f) {
     r->frame = f; r->t = now_ns(); uint64_t pipes; vka_draw_stats(&r->draws, &r->skipped, &r->disp, &pipes);
-    r->rp = vka_n_rp; r->bar = vka_n_bar; vka_exec_counts(&r->ops, &r->subs, &r->rec_ns);
+    r->rp = vka_n_rp; r->bar = vka_n_bar + vka_n_sbar; vka_exec_counts(&r->ops, &r->subs, &r->rec_ns);
     // These counters describe overlapping thread intervals. Do not sum them.
     uint64_t calls, held[4];
     vka_exec_begin_parts(&r->slot, &r->join);
@@ -294,6 +295,7 @@ void vka_ctl_frame(uint64_t f) {
 static pthread_mutex_t g_smu = PTHREAD_MUTEX_INITIALIZER;
 static char g_shot_path[1024]; static _Atomic int g_shot_want;
 static VkBuffer g_sbuf; static VkDeviceMemory g_smem; static void *g_smap; static VkDeviceSize g_ssize;
+int vka_present_origin_ll(void);   // vka_present.c: the presented frame is stored bottom-up
 static struct { int on, w, h, fmt, flip; uint64_t frame; } g_rec_shot;
 static char g_ctl_dir[1024];
 static void ctl_dir(void) {
@@ -340,7 +342,7 @@ void vka_ctl_shot_record(VkCommandBuffer cb, vka_img *im, VkFormat fmt, int cx, 
     vk.vkCmdCopyImageToBuffer(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, g_sbuf, 1, &r);
     VkMemoryBarrier mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, .dstAccessMask = VK_ACCESS_HOST_READ_BIT};
     vk.vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
-    g_rec_shot.on = 1; g_rec_shot.w = cw; g_rec_shot.h = ch; g_rec_shot.fmt = fmt; g_rec_shot.flip = vka_origin_ll(); g_rec_shot.frame = vka_frame();
+    g_rec_shot.on = 1; g_rec_shot.w = cw; g_rec_shot.h = ch; g_rec_shot.fmt = fmt; g_rec_shot.flip = vka_present_origin_ll(); g_rec_shot.frame = vka_frame();
 }
 typedef struct { uint8_t *rgb; int w, h; char path[1100]; uint64_t frame; } shot_job;
 static void put32(uint8_t *p, uint32_t v) { p[0] = v >> 24; p[1] = v >> 16; p[2] = v >> 8; p[3] = v; }
@@ -453,6 +455,10 @@ int dm_gfx_ctl(const char *line) {   // the control thread (hle_hid.c ctl_main):
         long n = line[7] ? atol(line + 8) : 60; if (n <= 0) n = 60; if (n > NREC - 16) n = NREC - 16;
         if (g_cap_from) { VLOG("ctl: capture: one is running (frames %llu-%llu)", (unsigned long long)g_cap_from, (unsigned long long)(g_cap_to - 1)); return 1; }
         atomic_store(&g_capture, n); VLOG("ctl: capture of the next %ld frames queued", n); return 1;
+    }
+    if (!strncmp(line, "framecapture ", 13)) {   // the next frame captured into the path (vka_capture.c vka_capture_arm; replayed by nxreplay)
+        int vka_capture_arm(const char *path); const char *p = line + 13; while (*p == ' ') p++;
+        if (!vka_capture_arm(p)) VLOG("ctl: framecapture: one was asked already this run, or no path"); return 1;
     }
     if (!strncmp(line, "screenshot", 10) && (!line[10] || line[10] == ' ')) {
         const char *p = line[10] ? line + 11 : ""; while (*p == ' ') p++;

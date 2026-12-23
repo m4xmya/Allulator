@@ -2,6 +2,13 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+
+// Match an image-array index loaded from a fixed byte offset of a compute uniform slot exposed as an SSBO.
+// When scalar is set, replace a proven single-element access with a scalar descriptor.
+int vka_spv_uniform_image(uint32_t *w, size_t nw, unsigned image_binding, unsigned driver_binding,
+                          unsigned buffer_binding, unsigned driver_row, unsigned align, unsigned count, int scalar, unsigned *offset);
+// Mark dynamic reads of sampled-image/sampler arrays of set 0 selected by binding_bits.
+uint32_t *vka_spv_sampled_nonuniform(const uint32_t *w, size_t nw, uint64_t binding_bits, size_t *out_nw);
 // The vertex module w (nw words) with the vec4 float Input variables at the locations of umask retyped as uvec4 and those of smask as ivec4, every load of them bit-cast back
 // to float: the shader then sees the integer register bits Maxwell's fetch gives an integer format. A malloc'd copy (*out_nw words), or NULL with the reason in err
 uint32_t *vka_spv_vin_retype(const uint32_t *w, size_t nw, uint32_t umask, uint32_t smask, size_t *out_nw, char *err, size_t errn);
@@ -16,6 +23,9 @@ int vka_spv_gs_claim(const uint32_t *w, size_t nw, uint32_t binding, uint32_t **
 // A pixel shader's float colour outputs at the locations of umask / smask as unsigned / signed integers of their bits (each store bit-cast), for integer attachments: malloc'd
 // (*out_nw words), NULL with the reason in err (vka_spvpatch.c)
 uint32_t *vka_spv_fout_retype(const uint32_t *w, size_t nw, uint32_t umask, uint32_t smask, size_t *out_nw, char *err, size_t errn);
+// A pixel shader whose colour outputs are exactly locations 0 and 1 with output 1 moved to Location 0 Index 1, the second blend source of a pipeline whose target 0 blends with
+// a SRC1 factor (dual-source blending, DMSH_VK_MOD_DUAL): malloc'd (*out_nw words), NULL with the reason in err (vka_spvpatch.c)
+uint32_t *vka_spv_dual_source(const uint32_t *w, size_t nw, size_t *out_nw, char *err, size_t errn);
 // A compute-like module's specialization constants made plain constants, SpecId spec_id taking value, when it reads a subgroup lane built-in (Qualcomm's driver reads the
 // lane as 0 in such a module that has any specialization constant): malloc'd (*out_nw words), NULL when there is nothing to do or it cannot (vka_spvpatch.c)
 uint32_t *vka_spv_spec_freeze(const uint32_t *w, size_t nw, uint32_t spec_id, uint32_t value, size_t *out_nw);
@@ -34,6 +44,8 @@ uint32_t *vka_spv_gs_fill(const uint32_t *w, size_t nw, size_t *out_nw, char *er
 // A pixel shader's float colour outputs written as 0 where the value is NaN or infinite (the profile's fs_nan_zero; vka_spvpatch.c). A malloc'd copy (*out_nw words, *sites
 // the stores rewritten); NULL with err empty: no such store; NULL with the reason in err: an output used in a way this does not rewrite
 uint32_t *vka_spv_fout_finite(const uint32_t *w, size_t nw, size_t *out_nw, int *sites, char *err, size_t errn);
+// True when the sole compute entry point immediately returns.
+int vka_spv_compute_empty(const uint32_t *w, size_t nw);
 // A pixel shader's colour outputs: the components each location's stores can write (bit c of comp[loc]), for the colour write mask: 0, or -1 when the module is not read
 int vka_spv_fout_comps(const uint32_t *w, size_t nw, uint8_t comp[8]);
 // Texture-use feedback for the texture pool (vka_spvpatch.c vka_spv_pool_fb): before each read of the pool (a one-index access chain into the sampled-image array at set
@@ -49,3 +61,32 @@ uint32_t *vka_spv_pool_fb(const uint32_t *w, size_t nw, uint32_t set, uint32_t t
 // L < 16 moves to nibble L of map, or with nibble 0xf becomes a Private (0, 0, 0, 1). A malloc'd copy (*out_nw words; *moved / *consts the original locations of each kind);
 // NULL with err empty when nothing changes, NULL with the reason in err when it cannot be made
 uint32_t *vka_spv_input_remap(const uint32_t *w, size_t nw, uint64_t map, size_t *out_nw, uint32_t *moved, uint32_t *consts, char *err, size_t errn);
+// A module whose only 64-bit integers make physical-storage-buffer pointers from two 32-bit words, rewritten without them for a device that has no shaderInt64 (SPIR-V 1.5:
+// OpBitcast from the vector to the pointer). NULL with *changed 0: nothing to do or not this case (the module as it is)
+uint32_t *vka_spv_no_int64(const uint32_t *w, size_t nw, size_t *out_nw, int *changed, char *err, size_t errn);
+int vka_spv_declares_int64(const uint32_t *w, size_t nw);   // 1 = the module declares the Int64 capability
+
+// preserve the rounding of arithmetic feeding a translated FragDepth store. NULL if no decorations are needed.
+uint32_t *vka_spv_precise_depth(const uint32_t *words, size_t count, size_t *out_count);
+// A pixel shader's subgroup shuffles within the reader's quad read through quad operations, in which helper invocations take part (vka_spvpatch.c vka_spv_quad_shuffle):
+// a malloc'd copy (*out_nw words, *changed 1); NULL with err empty when there is nothing to do, NULL with the reason in err when it cannot be made
+uint32_t *vka_spv_quad_shuffle(const uint32_t *w, size_t nw, size_t *out_nw, int *changed, char *err, size_t errn);
+// A pixel shader's early discards ahead of implicit derivatives (an OpKill block of a selection whose other branch reaches them) made demotions to a helper invocation, which
+// stays in its quad for the survivors' derivatives as Metal's discard_fragment does (vka_spvpatch.c vka_spv_kill_demote): a malloc'd copy (*out_nw words, *changed the sites
+// rewritten); NULL with err empty when there is nothing to do, NULL with the reason in err when the module cannot be read. Idempotent
+uint32_t *vka_spv_kill_demote(const uint32_t *w, size_t nw, size_t *out_nw, int *changed, char *err, size_t errn);
+
+// Shuffles of lane k of the reader's 32-lane half ((SubgroupLocalInvocationId & ~31) | k, k < 32) as constant-lane broadcasts and a select, for subgroup size
+// sg_size 32, 64 or 128 (vka_spvpatch.c vka_spv_half_bcast): a malloc'd copy (*out_nw words, *rewritten the shuffles rewritten); NULL with err empty when there is
+// nothing to do, NULL with the reason in err when it cannot be made
+uint32_t *vka_spv_half_bcast(const uint32_t *w, size_t nw, uint32_t sg_size, size_t *out_nw, int *rewritten, char *err, size_t errn);
+// The subgroup size vka_spv_half_bcast is to rewrite a compute module for, when the size its pipeline runs at is guaranteed (vka_spvpatch.c vka_half_bcast_size), from
+// plain values (no Vulkan header; vka_memu.c checks the bits against it): 0 with the reason in *why when it is not, or the device cannot run the broadcasts
+enum { VKA_HB_BALLOT_BIT = 0x8, VKA_HB_COMPUTE_BIT = 0x20 };   // VK_SUBGROUP_FEATURE_BALLOT_BIT (OpGroupNonUniformBroadcast is in that class), VK_SHADER_STAGE_COMPUTE_BIT
+typedef struct {
+    int entry_subgroup;       // the compute form's entry has DMSH_VK_F_SUBGROUP: its pipeline then requires the stage's pin (vka_pso.c cs_build)
+    uint32_t pin;             // the compute stage's pin, vka_shader_sg_pin(DMSH_VK_STAGE_CS), 0 = none
+    uint32_t size, min, max;  // the device's subgroupSize, minSubgroupSize, maxSubgroupSize (V.subgroup_size, subgroup_min, subgroup_max)
+    uint32_t ops, stages;     // subgroupSupportedOperations, subgroupSupportedStages (V.subgroup_ops, subgroup_stages)
+} vka_half_bcast_in;
+uint32_t vka_half_bcast_size(const vka_half_bcast_in *in, const char **why);

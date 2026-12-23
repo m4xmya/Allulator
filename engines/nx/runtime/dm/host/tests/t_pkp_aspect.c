@@ -1,7 +1,8 @@
 // Camera callback regression checks: opt-in/build gates, horizontal reach,
 // copied render cameras, orthographic exclusion, repeated projection builds,
-// Screen shape (PR #412) UI squeeze/text/pane rules, and DM_PATCH_VARIANT=43
-// B-1/H-1/H-2/T95 dispatch matrix.
+// Screen shape (PR #412) UI squeeze/text/pane rules, DM_PATCH_VARIANT=43
+// B-1/H-1/H-2/T95 dispatch matrix, DM_PATCH_VARIANT=43 on a main without the variant (falls back to Screen shape),
+// and 3.0.0's own places (PKP_BUILDS).
 #include "../android/pkp_aspect.c"
 #include "../android/pkp_ui43.c"
 #include <assert.h>
@@ -386,6 +387,63 @@ static void check_variant(int which) {
     }
 }
 
+// 3.0.0 (main 24b7f279..., update v720896): its own places from PKP_BUILDS. 36: variant 43 with the fitw cut at +0x9d5644 into the
+// cave at +0x288f600 is active (4:3 world camera) and T95 answers the caller at +0x2401b84 only, not 2.0.1's +0x22bba04.
+// 37: 2.0.1's cut place on 3.0.0 main is not the variant: Screen shape fallback, the camera untouched without a picture aspect.
+static void check_v300(int which) {
+    _Alignas(16) unsigned char camera[384] = {0}, before[384];
+    uint64_t a = (uintptr_t)camera;
+    unsetenv("DM_VK_PICTURE_ASPECT");
+    g_nmod = 1;
+    strcpy(g_mod[0].name, "main");
+    strcpy(g_mod[0].build_id, "24b7f2793553d9d274609fdd0db4b90f");
+    uint8_t *img = calloc(1, 0x2890000);
+    assert(img != NULL);
+    uint32_t fitw = which == 36 ? 0x9d5644u : 0x9131a8u, cave = which == 36 ? 0x288f600u : 0x2749480u;
+    uint32_t branch = 0x14000000u | (((cave - fitw) / 4) & 0x3ffffffu);
+    memcpy(img + 0x9d5644, which == 36 ? &branch : &(uint32_t){0x6e0c0400u}, 4);
+    if (which == 37) memcpy(img + 0x9131a8, &branch, 4);
+    g_mod[0].base = img;
+    g_mod[0].text_end = 0x288f600;
+    setenv("DM_PATCH_VARIANT", "43", 1);
+    setenv("DM_PKP_ASPECT", "1.109756", 1);
+    float original_fov = (float)(45.0 / 57.29577951308232);
+    wrf(a + CAM_FOV, original_fov);
+    wrf(a + CAM_ASPECT, (float)K169);
+    projection(camera);
+    memcpy(before, camera, sizeof camera);
+    submit(camera);
+    build(camera);
+    projection(camera);
+    done(camera);
+    if (which == 37) {
+        assert(!memcmp(before, camera, sizeof camera));
+        assert(!is_variant_43());
+        free(img);
+        return;
+    }
+    assert(is_variant_43());
+    double expected = 2.0 * atan(tan(original_fov * 0.5) * K169 / (4.0 / 3.0));
+    assert(fabs(rdf(a + CAM_FOV) - expected) < 1e-6);
+
+    _Alignas(16) unsigned char portrait[384] = {0};
+    uint64_t p = (uintptr_t)portrait;
+    uint64_t caller[2] = {0, (uint64_t)(uintptr_t)img + 0x2401b84u};
+    uint64_t cur[2] = {(uintptr_t)caller, 0};
+    uint32_t fov_t95 = 0x3dfa35ddu;
+    memcpy(portrait + CAM_FOV, &fov_t95, 4);
+    wrf(p + CAM_ASPECT, 1.0f);
+    projection(portrait);
+    float p0 = rdf(p + CAM_PROJ);
+    done_param(portrait, 0, (uintptr_t)cur);
+    assert(fabsf(rdf(p + CAM_PROJ) - p0 / 0.75f) < 1e-4f);
+    caller[1] = (uint64_t)(uintptr_t)img + 0x22bba04u;   // 2.0.1's caller is not 3.0.0's
+    projection(portrait);
+    done_param(portrait, 0, (uintptr_t)cur);
+    assert(fabsf(rdf(p + CAM_PROJ) - p0) < 1e-5f);
+    free(img);
+}
+
 static void check_screen_shape(int which) {
     _Alignas(16) unsigned char camera[384] = {0}, ui_cam[384] = {0}, ortho_cam[384] = {0};
     uint64_t a = (uintptr_t)camera, u = (uintptr_t)ui_cam, o = (uintptr_t)ortho_cam;
@@ -569,14 +627,137 @@ static void check_screen_shape(int which) {
     }
 }
 
+// DM_PATCH_VARIANT=43 with a main that does not hold the variant (the loader left stock main: no <pack>/43/, or main without the cut): Screen shape at
+// DM_VK_PICTURE_ASPECT, not the 16:9 picture squeezed into the 4:3 box with nothing corrected. Each case is its own process (config_init runs once).
+static void fb_world(void *camera, double want_aspect) {   // the world camera is corrected for the picture's shape
+    uint64_t a = (uintptr_t)camera;
+    float original_fov = (float)(45.0 / 57.29577951308232);
+    wrf(a + CAM_FOV, original_fov);
+    wrf(a + CAM_ASPECT, (float)K169);
+    projection(camera);
+    submit(camera);
+    build(camera);
+    projection(camera);
+    done(camera);
+    double expected = want_aspect > 0 ? 2.0 * atan(tan(original_fov * 0.5) * K169 / want_aspect) : original_fov;
+    assert(fabs(rdf(a + CAM_FOV) - expected) < 1e-6);
+}
+
+static void fb_masks(int widened) {   // gates 30|6 and 30|7: the event masks widen by (16/9)/(4/3) = 4/3, or stay
+    float x0 = widened ? 551.681f : 651.681f, x1 = widened ? 1351.681f : 1251.681f;
+    float mask_rect[4] = {651.681f, 445.084f, 1251.681f, 1045.084f};
+    uint64_t mr[31] = {0};
+    mr[1] = (uintptr_t)mask_rect;
+    callbacks[OBS_PKP_PROJ_DONE](mr, 6);
+    assert(fabsf(mask_rect[0] - x0) < 1e-3f && fabsf(mask_rect[2] - x1) < 1e-3f);
+    assert(mask_rect[1] == 445.084f && mask_rect[3] == 1045.084f);
+    _Alignas(16) unsigned char entry[0x70];
+    init_mask_entry(entry, 1, 0x918000u);   // a qualifying alpha mask
+    float alpha_rect[4] = {651.681f, 445.084f, 1251.681f, 1045.084f};
+    uint64_t ar[31] = {0};
+    ar[1] = (uintptr_t)alpha_rect;
+    ar[19] = (uintptr_t)entry;
+    callbacks[OBS_PKP_PROJ_DONE](ar, 7);
+    assert(fabsf(alpha_rect[0] - x0) < 1e-3f && fabsf(alpha_rect[2] - x1) < 1e-3f);
+    assert(alpha_rect[1] == 445.084f && alpha_rect[3] == 1045.084f);
+    init_mask_entry(entry, 0, 0x90800u);   // a full-screen fade: never widened
+    float fade_rect[4] = {0.0f, 0.0f, 1920.0f, 1080.0f};
+    ar[1] = (uintptr_t)fade_rect;
+    callbacks[OBS_PKP_PROJ_DONE](ar, 7);
+    assert(fade_rect[0] == 0.0f && fade_rect[1] == 0.0f && fade_rect[2] == 1920.0f && fade_rect[3] == 1080.0f);
+}
+
+static void check_fallback(int which) {
+    _Alignas(16) unsigned char camera[384] = {0}, ui_cam[384] = {0}, ortho_cam[384] = {0}, before[384];
+    _Alignas(16) unsigned char so[0x40] = {0}, pane[0x160] = {0};
+    uint64_t u = (uintptr_t)ui_cam, o = (uintptr_t)ortho_cam;
+    unsetenv("DM_PKP_ASPECT");
+    unsetenv("DM_PKP_UI");
+    unsetenv("DM_PKP_CROP");
+    setenv("DM_PATCH_VARIANT", "43", 1);
+    setenv("DM_VK_PICTURE_ASPECT", "4:3", 1);
+    g_nmod = 1;
+    strcpy(g_mod[0].name, "main");
+    strcpy(g_mod[0].build_id, "76a489f3bd3642fa5e18bd83d32c98ba");
+    uint8_t *img = NULL;
+    if (which != 25 && which != 26) img = alloc_main_image(0x6e0c0400u);   // stock main: the original word at +0x9131a8
+
+    if (which == 23) {
+        // stock main + variant 43 asked for + Screen shape 4:3: not the variant, the camera corrected for 4:3, the Screen shape UI gates 30|1..3 on, the variant's 30|4..5 off
+        fb_world(camera, 4.0 / 3.0);
+        assert(!is_variant_43() && fabs(aspect() - 4.0 / 3.0) < 1e-9);
+        float original_fov = (float)(45.0 / 57.29577951308232);
+        wrf(u + CAM_FOV, original_fov);
+        wrf(u + CAM_ASPECT, (float)K169);
+        wrf(u + 320, 0.1f);
+        wrf(u + 324, 20000.0f);
+        projection(ui_cam);
+        float p11_ui = rdf(u + CAM_PROJ + 20), p00_ui = rdf(u + CAM_PROJ);
+        done(ui_cam);   // 30|0..: a perspective UI camera gets P11 *= 0.75
+        assert(fabsf(rdf(u + CAM_PROJ + 20) - p11_ui * 0.75f) < 1e-5f && fabsf(rdf(u + CAM_PROJ) - p00_ui) < 1e-5f);
+        uint32_t ortho = 1;
+        memcpy(ortho_cam + CAM_FLAGS, &ortho, 4);
+        wrf(o + CAM_ASPECT, (float)K169);
+        wrf(o + CAM_PROJ, 2.0f / 1920.0f);
+        wrf(o + CAM_PROJ + 20, -2.0f / 1080.0f);
+        done_param(ortho_cam, 1, 0);   // 30|1: an orthographic UI camera gets P11 *= 0.75
+        assert(fabsf(rdf(o + CAM_PROJ + 20) - (-2.0f / 1080.0f) * 0.75f) < 1e-6f);
+        uint64_t r[31] = {0};
+        r[0] = (uintptr_t)so;
+        r[1] = (uintptr_t)pane;
+        callbacks[OBS_PKP_PROJ_DONE](r, 4);   // 30|4: the variant's UI rules, a no-op here
+        assert(fabsf(rdf((uintptr_t)so + 0x1c)) < 1e-6f);
+    } else if (which == 24) {
+        // the same fallback: gates 30|6 and 30|7 widen the event masks by 4/3 (a qualifying alpha mask yes, a full-screen fade no)
+        fb_world(camera, 4.0 / 3.0);
+        fb_masks(1);
+    } else if (which == 25 || which == 26) {
+        // main image unavailable (no base), or truncated before the cut: the variant cannot be told, so Screen shape follows the picture, with the masks
+        if (which == 26) { img = alloc_main_image(0x6e0c0400u); g_mod[0].text_end = 0x9131a8; }
+        else g_mod[0].base = NULL;
+        fb_world(camera, 4.0 / 3.0);
+        assert(!is_variant_43());
+        fb_masks(1);
+    } else if (which == 27) {
+        // DM_PKP_ASPECT stays ignored while DM_PATCH_VARIANT=43 is set: the picture's own shape wins
+        setenv("DM_PKP_ASPECT", "1.109756", 1);
+        fb_world(camera, 4.0 / 3.0);
+        assert(fabs(aspect() - 4.0 / 3.0) < 1e-9);
+    } else if (which == 28) {
+        // another variant still turns the correction off, DM_VK_PICTURE_ASPECT or not
+        setenv("DM_PATCH_VARIANT", "other", 1);
+        float original_fov = (float)(45.0 / 57.29577951308232);
+        wrf(CAM_FOV + (uintptr_t)camera, original_fov);
+        wrf(CAM_ASPECT + (uintptr_t)camera, (float)K169);
+        projection(camera);
+        memcpy(before, camera, sizeof camera);
+        submit(camera);
+        build(camera);
+        done(camera);
+        assert(!memcmp(before, camera, sizeof camera) && aspect() == 0);
+        fb_masks(0);
+    } else {
+        // no destination to fall back to (a picture of 16:9 or wider, malformed (trailing text, a sign), or unset): nothing is corrected, as before, and no Screen shape is claimed
+        static const char *bad[] = {"16:9", "21:9", "banana", "4:0", "4:3x", "-4:-3", NULL};
+        const char *v = bad[which - 29];
+        if (v) setenv("DM_VK_PICTURE_ASPECT", v, 1); else unsetenv("DM_VK_PICTURE_ASPECT");
+        fb_world(camera, 0);
+        assert(aspect() == 0 && !is_variant_43());
+        fb_masks(0);
+    }
+    free(img);
+}
+
 int main(void) {
-    for (int i = 0; i < 23; i++) {
+    for (int i = 0; i < 38; i++) {
         pid_t child = fork();
         assert(child >= 0);
         if (!child) {
             if (i < 14) check(i);
             else if (i < 19) check_variant(i);
-            else check_screen_shape(i);
+            else if (i < 23) check_screen_shape(i);
+            else if (i < 36) check_fallback(i);
+            else check_v300(i);
             _exit(0);
         }
         int status;
@@ -586,6 +767,6 @@ int main(void) {
             return 1;
         }
     }
-    puts("pkp aspect: 23 opt-in, build, camera, Screen shape, variant 43 and T95 cases passed");
+    puts("pkp aspect: 38 opt-in, build, camera, Screen shape, variant 43, T95, variant-fallback and 3.0.0 cases passed");
     return 0;
 }

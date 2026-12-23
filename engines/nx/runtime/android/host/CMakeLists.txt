@@ -2,8 +2,7 @@
 # Configure with the NDK's toolchain file and a game profile (there is no default game, as in dm/host/Makefile):
 #   cmake -S android/host -B <build> -G Ninja -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=33 -DGAME=<title ID>
 #   cmake --build <build>
-# The launcher APK builds one host per game instead: -DNX_GAMES=<title ID>,<title ID>,… makes libnxhost_<title ID>.so for each (the same sources, each with its own
-# profile header), and no plain nxhost or nxreplay (android/app/src/main/cpp/CMakeLists.txt links a libnxlaunch_<title ID>.so to each)
+# For the APK, NX_GAMES selects the profile catalog embedded in the single libnxhost.so.
 # The Apple-only sources are left out. NVN replays on Vulkan (dm/gfx/vk_android); audio output, AAC, H.264 and input are Android implementations (dm/host/android,
 # dm/host/plat/movie_avc_android.c). The rest of their entry points come from dm/gfx/nvn/android_stub.c, which logs [RED] lines (what the Vulkan replay does not do yet,
 # Vulkan and OpenGL games on Metal).
@@ -16,7 +15,7 @@ endif()
 if(NX_GAMES)
   string(REPLACE "," ";" NX_GAME_LIST "${NX_GAMES}")
 elseif(NOT GAME)
-  message(FATAL_ERROR "GAME is not set: -DGAME=<base game title ID> (the profiles are in dm/games), or -DNX_GAMES=<title ID>,… for one host per game")
+  message(FATAL_ERROR "GAME is not set: -DGAME=<base game title ID> (the profiles are in dm/games), or -DNX_GAMES=<title ID>,… for the APK catalog")
 endif()
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
@@ -27,6 +26,11 @@ set(HOST ${ROOT}/dm/host)
 set(GFX ${ROOT}/dm/gfx)
 set(TP ${ROOT}/dm/third_party)
 set(GEN ${CMAKE_CURRENT_BINARY_DIR}/gen)
+
+# Compile the GSR2 conversion shader with the same NDK used to build the host.
+file(GLOB NDK_SHADER_TOOLS LIST_DIRECTORIES true "${CMAKE_ANDROID_NDK}/shader-tools/*")
+find_program(NX_GLSLC glslc PATHS ${NDK_SHADER_TOOLS} NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH REQUIRED)
+include(${GFX}/vk_android/gsr2/convert_shader.cmake)
 
 # Mach-O assembly → ELF assembly (macho_asm_to_elf.py), so the Apple sources stay as they are
 set(ASM_IN ${HOST}/entry.S ${GFX}/nvn/nvn_entry.S ${GFX}/nvn/nvn_thunks.S)
@@ -43,7 +47,10 @@ endforeach()
 # The host: every C file of dm/host but the Apple-only ones (the same wildcard as the Makefile, so a new hle_*.c needs no change here)
 file(GLOB HOST_C CONFIGURE_DEPENDS ${HOST}/*.c)
 list(REMOVE_ITEM HOST_C ${HOST}/hle_movie_avc.c)   # VideoToolbox: dm/host/plat/movie_avc_android.c stands in
-list(APPEND HOST_C ${HOST}/plat/plat_android.c ${HOST}/plat/movie_avc_android.c ${HOST}/plat/front_android.c)
+list(APPEND HOST_C ${HOST}/plat/plat_android.c ${HOST}/plat/movie_avc_android.c ${HOST}/plat/movie_vpx_android.c ${HOST}/plat/front_android.c)
+# The in-host online services (dm/host/online, hle_online.c): inert unless DM_ONLINE_HOSTS is set
+file(GLOB ONLINE_C CONFIGURE_DEPENDS ${HOST}/online/*.c)
+list(APPEND HOST_C ${ONLINE_C})
 # Local wireless (nn::ldn) over IP: pokopia-native's portable co-op module, wired by dm/host/hle_coop.c and inert unless DM_COOP is set. The module is a pinned
 # third-party source the tree vendors separately (dm/third_party/pokopia-coop by default; -DNX_COOP_VENDOR_DIR=<dir> builds against a copy elsewhere). Where it is absent
 # the host builds as before: NX_COOP_VENDOR=0, dm_coop_node() is NULL and every hook keeps its offline answer
@@ -73,7 +80,7 @@ list(APPEND HOST_C ${HOST_ANDROID_C})
 # dm/gfx without Metal: the NVN front (hle_nvn.c and its C helpers), nn::vi, nvdrv, the CPU texture code; android_stub.c answers for nvn_mtl.m, hle_vk.m, hle_gl.m and the other .m files
 file(GLOB GFX_C CONFIGURE_DEPENDS ${GFX}/*.c ${GFX}/nvn/*.c ${GFX}/tex/*.c ${GFX}/vk_android/*.c)   # vk_android: the NVN → Vulkan replay
 # Lossless Scaling frame generation (dm/gfx/vk_android/lsfg, ported from Eden): GPL-3.0-or-later, so a libnxhost.so built with it (the default) is GPL-3.0-or-later as a whole
-# (android/README.md, android/NOTICE.md). -DNX_LSFG=OFF (Gradle -PnxLsfg=false) leaves it out: the rest of nxnative is MIT, and vka_framegen.c then reports "not in this build"
+# (android/README.md, android/NOTICE.md). -DNX_LSFG=OFF (Gradle -PnxLsfg=false) leaves it out: the rest of nxnative is MIT, and vka_framegen.c then still has Native FG (its own MIT pacer, vka_fgnpace.h) and reports LSFG as "not in this build"
 option(NX_LSFG "Lossless Scaling frame generation (GPL-3.0-or-later)" ON)
 if(NX_LSFG)
   enable_language(CXX)
@@ -98,6 +105,8 @@ target_compile_options(vpx PRIVATE -O2 -w)
 add_library(zstddec STATIC ${TP}/zstd/zstddeclib.c)
 target_compile_options(zstddec PRIVATE -O2 -w -fvisibility=hidden)
 
+include(${CMAKE_CURRENT_LIST_DIR}/OnlineDeps.cmake)
+
 # dav1d (AV1 movies, dm/third_party/dav1d): C sources and per-bit-depth wrappers
 file(GLOB DAV1D_C CONFIGURE_DEPENDS ${TP}/dav1d/src/*.c ${TP}/dav1d/config/tmpl/*.c)
 list(FILTER DAV1D_C EXCLUDE REGEX "_tmpl\\.c$")
@@ -111,22 +120,29 @@ target_include_directories(dav1d PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/dav1d_confi
 target_compile_options(dav1d PRIVATE -O2 -w -fvisibility=hidden)
 target_compile_definitions(dav1d PRIVATE _GNU_SOURCE)
 
-# One host: target <tgt> with the profile of <game> compiled in. The game profile header, as dm/host/Makefile makes it (game.py header), goes into gen/<game>
+# The standalone build uses game.py directly. The APK collects those profiles into a runtime table.
 function(nxhost_add tgt game)
   set(GAME_H ${GEN}/${game}/game_profile.h)
-  add_custom_command(OUTPUT ${GAME_H}
-    COMMAND ${Python3_EXECUTABLE} ${ROOT}/dm/games/game.py header ${game} ${GAME_H}
-    DEPENDS ${ROOT}/dm/games/${game}/game.tsv ${ROOT}/dm/games/game.py
-    COMMENT "game profile ${game}")
-  # The profile's prewarm seed list (vk_prewarm.bin, when it has one) as bytes for the Vulkan replay (vka_pso.c pw_load; dm/gfx/vk_android/vka_pwlist.h). A target that runs at
-  # every build (a seed file added after CMake configured would not be seen by a DEPENDS list); game.py writes the header only when it changes
-  set(SEED_H ${GEN}/${game}/vk_prewarm_seed.h)
-  add_custom_target(${tgt}_seed COMMAND ${Python3_EXECUTABLE} ${ROOT}/dm/games/game.py seed ${game} ${SEED_H} BYPRODUCTS ${SEED_H} COMMENT "prewarm seed ${game}")
+  if(NX_GAMES)
+    set(SEED_H ${GEN}/catalog/vk_prewarm_seed.h)
+    add_custom_target(${tgt}_seed COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/catalog.py "${NX_GAMES}" ${GEN}/catalog
+        BYPRODUCTS ${GAME_H} ${SEED_H} ${GEN}/catalog/catalog.inc VERBATIM)
+    list(APPEND HOST_C ${CMAKE_CURRENT_SOURCE_DIR}/catalog.c)
+  else()
+    add_custom_command(OUTPUT ${GAME_H}
+      COMMAND ${Python3_EXECUTABLE} ${ROOT}/dm/games/game.py header ${game} ${GAME_H}
+      DEPENDS ${ROOT}/dm/games/${game}/game.tsv ${ROOT}/dm/games/game.py
+      COMMENT "game profile ${game}")
+    # The profile's prewarm seed list (vk_prewarm.bin, when it has one) as bytes for the Vulkan replay (vka_pso.c pw_load; dm/gfx/vk_android/vka_pwlist.h). A target that runs at
+    # every build (a seed file added after CMake configured would not be seen by a DEPENDS list); game.py writes the header only when it changes
+    set(SEED_H ${GEN}/${game}/vk_prewarm_seed.h)
+    add_custom_target(${tgt}_seed COMMAND ${Python3_EXECUTABLE} ${ROOT}/dm/games/game.py seed ${game} ${SEED_H} BYPRODUCTS ${SEED_H} COMMENT "prewarm seed ${game}")
+  endif()
   add_library(${tgt} SHARED ${HOST_C} ${GFX_C} ${ASM_OUT} ${GAME_H} ${SEED_H})
-  add_dependencies(${tgt} ${tgt}_seed)
-  target_include_directories(${tgt} PRIVATE ${GEN}/${game} ${GFX}/nvn/include ${TP}/vulkan-headers/include ${TP}/libvpx ${TP}/libvpx/config ${TP}/dav1d/include ${TP}/stb_vorbis ${HOST} ${NX_COOP_VENDOR_DIR})
+  add_dependencies(${tgt} ${tgt}_seed nx_gsr2_convert)
+  target_include_directories(${tgt} PRIVATE ${GEN} ${GEN}/${game} ${GFX}/nvn/include ${TP}/vulkan-headers/include ${TP}/libvpx ${TP}/libvpx/config ${TP}/dav1d/include ${TP}/stb_vorbis ${HOST} ${NX_COOP_VENDOR_DIR})
   # DM_NUP_ZSTD: compressed files of a NUP container are decompressed with zstddec (dm/host/nup_image.h)
-  target_compile_definitions(${tgt} PRIVATE _GNU_SOURCE DM_NUP_ZSTD NX_COOP_VENDOR=${NX_COOP_VENDOR} $<$<BOOL:${NX_LSFG}>:NX_LSFG>)
+  target_compile_definitions(${tgt} PRIVATE _GNU_SOURCE DM_NUP_ZSTD NX_ONLINE=1 NX_COOP_VENDOR=${NX_COOP_VENDOR} $<$<BOOL:${NX_LSFG}>:NX_LSFG>)
   # As the Mac host (-O1 -g -Wall -Wno-unused-function). Hidden visibility: the assembly reaches C symbols with adrp, which a shared library allows only for symbols it binds itself
   # -Wno-format: the host prints uint64_t with %ll* (unsigned long long on Darwin, unsigned long on Linux: the same 64 bits)
   target_compile_options(${tgt} PRIVATE -O1 -g -Wall -Wno-unused-function -Wno-format -fvisibility=hidden)
@@ -139,16 +155,11 @@ function(nxhost_add tgt game)
   if(NX_LSFG)
     target_link_libraries(${tgt} PRIVATE zerofg)
   endif()
-  target_link_libraries(${tgt} PRIVATE vpx dav1d zstddec aaudio mediandk android log m dl z)   # libvulkan.so is opened at run time (vka_dev.c)
+  target_link_libraries(${tgt} PRIVATE vpx dav1d zstddec mbedtls nghttp2 aaudio mediandk android log m dl z)   # libvulkan.so is opened at run time (vka_dev.c)
 endfunction()
 
 if(NX_GAMES)
-  foreach(g ${NX_GAME_LIST})
-    if(NOT g MATCHES "^[0-9A-F]+$" OR NOT EXISTS ${ROOT}/dm/games/${g}/game.tsv)
-      message(FATAL_ERROR "NX_GAMES: ${g} is not a profile in dm/games")
-    endif()
-    nxhost_add(nxhost_${g} ${g})
-  endforeach()
+  nxhost_add(nxhost catalog)
 else()
   nxhost_add(nxhost ${GAME})
 endif()

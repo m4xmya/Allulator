@@ -10,8 +10,8 @@
 
 static void *(*jobs[32])(void *);
 static void *args[32];
-static int njobs, sleeps, observed_signal;
-static uint64_t clock_ns;
+static int njobs, observed_signal;
+static uint64_t clock_ns, job_start;
 typedef struct { uint32_t wh, rh; } test_event;
 static test_event *observe;
 static void destroy_event(test_event *ev);
@@ -24,11 +24,13 @@ static int test_sleep(const struct timespec *ts, struct timespec *left) {
     (void)left;
     // Bound an old worker that incorrectly follows a replacement event: inspect
     // its first tick, then destroy the replacement so even that worker can exit.
-    if (sleeps++ && observe && observe->wh) {
+    // A fallback tick may use several fractional sleeps before its deadline.
+    const uint64_t period = 1000000000ull / 60;
+    if (clock_ns - job_start >= period && observe && observe->wh) {
         pthread_mutex_lock(&G); observed_signal |= ((event_t *)h_get(observe->wh, O_EVENT_W))->signaled; pthread_mutex_unlock(&G);
         destroy_event(observe);
     }
-    assert(sleeps < 4);
+    assert(clock_ns - job_start < 3 * period);
     clock_ns += (uint64_t)ts->tv_sec * 1000000000ull + ts->tv_nsec;
     return 0;
 }
@@ -51,7 +53,7 @@ pthread_key_t g_key18;
 void dm_audren_dump(void) {}   // hle_thread.c declares it weak; Apple's linker needs a definition
 void crash_thread_init(void) {}
 void guest_thread_init(void) {}
-void guest_thread_set_id(uint64_t id) { (void)id; }
+void guest_thread_set_handle(uint32_t handle) { (void)handle; }
 void guest_gate_stack(int own_stack) { (void)own_stack; }
 void dm_thread_enter(uint64_t entry, uint64_t arg, uint64_t sp) { (void)entry; (void)arg; (void)sp; abort(); }
 uint64_t now_ns(void) { return clock_ns; }
@@ -87,7 +89,7 @@ static int signalled(test_event *ev) {
 }
 static void run_job(int i) {
     void *guest = pthread_getspecific(g_keythr); pthread_setspecific(g_keythr, NULL);
-    sleeps = 0; jobs[i](args[i]);
+    job_start = clock_ns; jobs[i](args[i]);
     pthread_setspecific(g_keythr, guest);
 }
 static void duplicate(void) {
@@ -139,6 +141,21 @@ static void copied_read_end(void) {
     uint64_t r[32] = {copy}; assert(svc_thread(0x16, r) && !r[0]);
     pthread_mutex_lock(&G); assert(!h_peek(copy, O_EVENT_R)); pthread_mutex_unlock(&G);
 }
+static void transfer_memory_handles(void) {
+    uint32_t handle = hle_new_transfer_memory((hle_transfer_memory){0x4000, 0x1000, 0});
+    uint32_t other = hle_new_transfer_memory((hle_transfer_memory){0x8000, 0x2000, 1});
+    uint32_t event = hle_new_event(NULL);
+    hle_transfer_memory memory;
+    assert(handle && other && event && handle != other && other != event && handle != event);
+    assert(!hle_get_transfer_memory(event, &memory));
+    assert(hle_get_transfer_memory(handle, &memory) && memory.address == 0x4000 && memory.size == 0x1000 && memory.owner_perm == 0);
+    uint64_t regs[32] = {handle};
+    assert(svc_thread(0x16, regs) && !regs[0]);
+    assert(!hle_get_transfer_memory(handle, &memory));
+    assert(hle_get_transfer_memory(other, &memory) && memory.address == 0x8000 && memory.size == 0x2000 && memory.owner_perm == 1);
+    regs[0] = other; assert(svc_thread(0x16, regs) && !regs[0]);
+    regs[0] = event; assert(svc_thread(0x16, regs) && !regs[0]);
+}
 // Resolve exactly the SDK imports the service watcher calls, through the host's normal force-hook table.
 static void *purchase_hook(const char *name) {
     extern const struct mach_header_64 _mh_execute_header;
@@ -184,8 +201,8 @@ static void purchased_event(void) {
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     struct rlimit lim = {0, 0}; setrlimit(RLIMIT_CORE, &lim);
-    void (*tests[])(void) = {duplicate, capacity, reuse, rebind, host_signal, copied_read_end, purchased_event};
-    const char *names[] = {"duplicate vi registration", "rapid vi event replacement", "storage and handle reuse by another service", "vi rebind at reused storage", "host skip and guest lazy binding", "copied read end of a bound event", "offline purchased-item watcher"};
+    void (*tests[])(void) = {duplicate, capacity, reuse, rebind, host_signal, copied_read_end, purchased_event, transfer_memory_handles};
+    const char *names[] = {"duplicate vi registration", "rapid vi event replacement", "storage and handle reuse by another service", "vi rebind at reused storage", "host skip and guest lazy binding", "copied read end of a bound event", "offline purchased-item watcher", "typed transfer-memory handles"};
     int failed = 0;
     for (unsigned i = 0; i < sizeof tests / sizeof *tests; i++) {
         pid_t pid = fork(); assert(pid >= 0);

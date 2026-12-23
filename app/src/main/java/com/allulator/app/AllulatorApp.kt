@@ -84,6 +84,7 @@ object Processes {
         "nx_game" to setOf(Engine.NX),           // nx GameActivity
         "mac_game" to emptySet(),                // Machlator GameActivity, GameKeepAliveService: Machlator has no Application
         "pack" to setOf(Engine.NX),              // nx PackService, LayerService
+        "pack_decoder" to setOf(Engine.NX),      // nx PackDecoderService: a game's own code that unpacks its files, apart from the rest
         "selftest" to setOf(Engine.NX),
         "readiness" to setOf(Engine.NX),
     )

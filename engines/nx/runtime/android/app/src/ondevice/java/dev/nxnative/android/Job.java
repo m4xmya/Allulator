@@ -22,7 +22,7 @@ import java.util.Locale;
  * <pre>
  * { "format": 1, "title_id", "name", "version", "dump", "work", "pack": the pack folder the job writes,
  *   "apk": { "engine", "dmsh_chain", "dmsh_vk_chain", "xlate_source", "version_code" }: what the outputs depend on (a change restarts the translation),
- *   "state": "pending" | "running" | "paused" | "done" | "failed", "reason": why paused (user, battery, thermal, timeout) or "", "error": why failed,
+ *   "state": "pending" | "queued" | "running" | "paused" | "done" | "failed", "reason": why paused (user, battery, thermal, timeout, game) or "", "error": why failed,
  *   "step": the current step, "steps": { "&lt;step&gt;": { "state": "pending" | "running" | "done", "done", "total", "stage" } }, "code_only": true for a job with no shader translation (create / adopt codeOnly), "redo_code": an adopted job that rewrites the code (adopt; redoesCode), "updated": ms }
  * </pre>
  * A "running" job whose service is gone (the process was killed, the phone rebooted) is resumed by the service (START_STICKY) or the launcher's Resume.
@@ -80,7 +80,7 @@ final class Job {
         for (String s : STEPS) steps.put(s, new JSONObject().put("state", "pending").put("done", 0).put("total", 0).put("stage", ""));
         o.put("steps", steps);
         Job j = new Job(fileOf(r.work), o);
-        if (codeOnly && !ShaderLibs.requiresPreparation(r.titleId)) j.codeOnly(true);
+        if ((codeOnly && !ShaderLibs.requiresPreparation(r.titleId)) || ShaderLibs.noShaderStep(r.titleId)) j.codeOnly(true);   // a game with no NVN shaders has no shaders step (ShaderLibs.noShaderStep)
         return j;
     }
 
@@ -92,6 +92,7 @@ final class Job {
     static Job adopt(DumpCheck.Result r, File packDir, boolean code, boolean shaders) throws JSONException {
         if (ShaderLibs.requiresPreparation(r.titleId) && !shaders)
             shaders = Pack.libraryProblem(packDir, r.titleId) != null;
+        if (ShaderLibs.noShaderStep(r.titleId)) shaders = false;   // nothing to split or translate: the code alone (ShaderLibs.noShaderStep)
         Job j = create(r, packDir);
         boolean fake = "fake".equals(BuildConfig.NX_PACK_ENGINE);
         boolean ready = !code && !shaders;
@@ -114,7 +115,10 @@ final class Job {
         try {
             JSONObject o = new JSONObject(new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8));
             if (o.optInt("format") != FORMAT) throw new IOException(f + ": job format " + o.optInt("format") + ", this app writes " + FORMAT);
-            return new Job(f, o);
+            Job j = new Job(f, o);
+            // A job of a game with no NVN shaders that an older app made with the shader steps (its split stopped: the profile has no shader_groups) goes on with the code only
+            if (!j.codeOnly() && !"done".equals(j.state()) && ShaderLibs.noShaderStep(j.titleId())) j.codeOnly(true);
+            return j;
         } catch (JSONException e) {
             throw new IOException(f + ": " + e.getMessage());
         }
@@ -338,6 +342,8 @@ final class Job {
         JSONObject j = steps == null ? null : steps.optJSONObject(s);
         return j != null ? j : new JSONObject();
     }
+
+    synchronized int unfinishedStarts(String s) { return step(s).optInt("starts", 0); }
 
     synchronized String stepState(String s) { return step(s).optString("state", "pending"); }
 
@@ -622,6 +628,7 @@ final class Job {
         switch (s) {
             case "done": return codeOnly() ? PrepareText.READY_CODE_ONLY() : Tx.s(R.string.prepare_ready_to_play_2);
             case "failed": return PrepareText.failedText(stepText(current()), error(), o.has("fix"));
+            case "queued": return Tx.s(R.string.prepare_added_to_queue);
             case "pending": return "Not started yet.";
             case "paused": return "Paused: " + reasonText(reason()) + ". " + stepText() + "." + (reasonDetail().isEmpty() ? "" : "\n" + capital(reasonDetail()) + ".")
                     + (canGoOn() && serviceAlive ? Tx.s(R.string.prepare_nif_the_phone_is_not) : "");
@@ -636,8 +643,8 @@ final class Job {
     static String reasonText(String r) {
         switch (r) {
             case "user": return "by you";
+            case "game": return "while a game is played";   // Allulator: PackService waits and goes on by itself
             case "battery": return "battery below 20 %: plug in the charger to go on";
-            case "game": return "while a game is played";   // Allulator
             case "thermal": return "the phone reports it is too hot: it goes on when it has cooled";
             case "timeout": return "Android's daily limit for background work: open the app and tap Resume";
             case "refused": return "Android did not let it start in the background: open the app and tap Resume";

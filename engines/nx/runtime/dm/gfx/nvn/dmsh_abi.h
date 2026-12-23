@@ -25,7 +25,8 @@
 #define DMSH_C0_SSBO_SLOTS 16            // storage buffer slots of a stage's table
 #define DMSH_C0_SSBO_VS 0x110            // vertex stage storage buffer table: slot r at 0x110 + 0x10 r
 #define DMSH_C0_SSBO_CS 0x310            // compute stage storage buffer table
-#define DMSH_C0_SSBO_GS 0x410            // geometry stage storage buffer table (NieR:Automata); the hull and domain stages' bases were never seen
+#define DMSH_C0_SSBO_DS 0x310            // domain (tessellation evaluation) stage storage buffer table (ELDEN RING Tarnished Edition: c0 0x310..0x340; fits the 0x100/stage Maxwell stride VS 0x110 / (HS 0x210) / DS 0x310 / GS 0x410 / PS 0x510, matching CS intentionally since each stage has its own c0); the hull stage's base was never seen
+#define DMSH_C0_SSBO_GS 0x410            // geometry stage storage buffer table (NieR:Automata)
 #define DMSH_C0_SSBO_PS 0x510            // pixel stage storage buffer table
 #define DMSH_C0_SSBO_TS 0x670            // NVN2 task stage storage buffer table (Mario Kart World 1.8.0's task programs read 0x670 / 0x680; after azmasm/switch2mac, MIT)
 #define DMSH_C0_SSBO_MS 0x770            // NVN2 mesh stage storage buffer table (its mesh programs read 0x770 .. 0x7b0)
@@ -74,7 +75,7 @@
 // holding an address by a binary search over the table's starts and accesses the address plus the pool's delta through a physical storage buffer pointer
 #define DMSH_GMEM_MAP_CB_SLOT 0xFF
 #define DMSH_GMEM_MAP_ENTRIES 8192       // entries of the table (GlobalToStorage.GmemMapLog2 = 13), sorted by start: entry 0 is empty (start 0, end 0) and unused entries start at ~0
-#define DMSH_GMEM_MAP_ENTRY 32           // bytes of an entry: start, end (exclusive) and delta (the pool's Metal GPU address minus its guest address), 64 bits each, then a 32-bit lookup hint and 4 bytes of padding
+#define DMSH_GMEM_MAP_ENTRY 32           // bytes of an entry: start, end (exclusive) and delta (the pool's Metal GPU address minus its guest address), 64 bits each, then a 32-bit lookup hint and the byte span if the range fits in one 4 GiB window (0 otherwise; never read in entry 0)
 #define DMSH_GMEM_HINT_SHIFT 21          // the hint in entry (chunk & (entries - 1)) names the entry that holds all of this 2 MiB guest chunk: chunk in the high bits, entry index in the low 13, 0 = none. Tagged, so a colliding chunk searches
 // Where such a store or atomic lands is known only when the GPU runs it, so each one also sets the bit of its table entry in a write log, reserved under the same slot at offset 1
 // (Ryujinx GlobalToStorage.GmemLogCbOffset): a bitmap of the entries of the table bound beside it, bit i in 32-bit word i / 32. The host learns the pools from it

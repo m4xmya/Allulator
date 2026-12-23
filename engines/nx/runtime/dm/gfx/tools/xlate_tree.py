@@ -4,26 +4,33 @@
 # the repository root, in sorted order. dmsh_xlate_android/build.sh embeds it in libdmsh_xlate.so (resource "tree", printed by --tree-sha); vk_android_build.py
 # refuses a translator library whose digest is not this tree's. The program form's check is the lock's dll fingerprints (tool_lock); the library form has no dlls,
 # and its embedded Program.cs digest (--source-sha) alone let a library built before a Ryujinx change pass (found 2026-11-03: a Mac library from before the
-# Ampere tensor fix made 28 compute shaders differ). Not a DMSH_CHAIN file: it changes no translation.
+# Ampere tensor fix made 28 compute shaders differ). --source-sha now covers dm/third_party/ryujinx as well (dmsh_chain.xlate_source_sha, upstream nxnative f856c78d);
+# this digest also covers the library's own files in dmsh_xlate_android/. Not a DMSH_CHAIN file: it changes no translation.
 # The APK build checks the same before it packs a stage's library (android/app/build.gradle nxPackXlateCheck, --check-lib): the library is arm64 Android code that
 # cannot run on the build machine, but NativeAOT keeps its managed resources verbatim, so the tree digest ("tree": 16 hex digits and a newline) and Program.cs
 # ("src0") are in its bytes. An APK built from a stage made before a translator change failed every phone's shaders step at that check (2026-11-10).
 # Usage: xlate_tree.py   print the digest (16 hex digits)
 #        xlate_tree.py --check-lib <libdmsh_xlate.so>   exit 1 with [RED] lines when the library was not built from this tree (or the lock is not this tree's)
+#        xlate_tree.py --check-archive <tools.zip>   verify the translator inputs and lock packaged for Android
 import hashlib, os, re, sys
+from pathlib import Path, PurePosixPath
+from tempfile import TemporaryDirectory
+from zipfile import BadZipFile, ZipFile
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.normpath(os.path.join(HERE, '../../..'))
 DIRS = ['dm/gfx/tools/dmsh_xlate_android', 'dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader', 'dm/third_party/ryujinx/src/Ryujinx.Common',
         'dm/third_party/ryujinx/src/Spv.Generator']
-FILES = ['dm/gfx/tools/dmsh_xlate/Program.cs', 'dm/gfx/tools/dmsh_xlate/dmsh_xlate.csproj']
+# The central package versions and build properties affect NativeAOT even when no C# file changes.
+FILES = ['dm/gfx/tools/dmsh_xlate/Program.cs', 'dm/gfx/tools/dmsh_xlate/dmsh_xlate.csproj',
+         'dm/third_party/ryujinx/Directory.Build.props', 'dm/third_party/ryujinx/Directory.Packages.props']
 
 
-def files():
+def files(repo=REPO):
     out = list(FILES)
     for d in DIRS:
-        for root, dirs, names in os.walk(os.path.join(REPO, d)):
+        for root, dirs, names in os.walk(os.path.join(repo, d)):
             dirs[:] = sorted(x for x in dirs if x not in ('bin', 'obj'))
-            out += [os.path.relpath(os.path.join(root, n), REPO).replace(os.sep, '/') for n in names if n.endswith(('.cs', '.csproj'))]
+            out += [os.path.relpath(os.path.join(root, n), repo).replace(os.sep, '/') for n in names if n.endswith(('.cs', '.csproj'))]
     return sorted(out)
 
 
@@ -60,8 +67,37 @@ def check_lib(path):
         bad.append(f'{path}: its embedded dmsh_xlate/Program.cs is not this tree\'s')
     with open(dmsh_chain.LOCK) as f: lock = dict(l.rstrip('\n').split('\t', 1) for l in f if '\t' in l and not l.startswith('#'))
     if lock.get('xlate_source') != dmsh_chain.xlate_source_sha():
-        bad.append(f'{dmsh_chain.LOCK}: xlate_source {lock.get("xlate_source")}, this tree\'s Program.cs is {dmsh_chain.xlate_source_sha()}')
+        bad.append(f'{dmsh_chain.LOCK}: xlate_source {lock.get("xlate_source")}, this tree\'s translator sources are {dmsh_chain.xlate_source_sha()}')
     return bad
+
+
+def check_archive(path):
+    """Use the same source discovery as Prepare on the files shipped in the APK."""
+    import dmsh_chain
+
+    repo = Path(REPO)
+    lock = 'dm/gfx/tools/dmsh_chain.lock'
+    tools = {'dm/gfx/tools/' + name for name in ('dmsh_chain.py', 'xlate_tree.py', 'vk_android_build.py')}
+    source = lambda root: {p.relative_to(root).as_posix() for p in dmsh_chain.xlate_source_files(root / 'dm/gfx')}
+    expected = set(files()) | source(repo) | tools | {lock}
+    prefixes = ('dm/third_party/ryujinx/', 'dm/gfx/tools/dmsh_xlate_android/')
+    with ZipFile(path) as archive, TemporaryDirectory(prefix='nxpack-tools-') as tmp:
+        root = Path(tmp)
+        seen = set()
+        for member in archive.infolist():
+            name = member.filename
+            if member.is_dir() or (name not in expected and not name.startswith(prefixes)):
+                continue
+            if name in seen or '..' in PurePosixPath(name).parts or '\\' in name:
+                return [f'invalid or duplicate entry: {name}']
+            seen.add(name)
+            archive.extract(member, root)
+        packaged = set(files(str(root))) | source(root) | (seen & (tools | {lock}))
+        bad = [f'missing translator input: {name}' for name in sorted(expected - seen)]
+        bad += [f'unexpected translator input: {name}' for name in sorted(packaged - expected)]
+        bad += [f'translator input differs from checkout: {name}' for name in sorted(expected & seen)
+                if open_bytes(root / name) != open_bytes(repo / name)]
+        return bad
 
 
 if __name__ == '__main__':
@@ -71,5 +107,10 @@ if __name__ == '__main__':
         bad = check_lib(a[1])
         if bad: sys.exit('\n'.join(f'[RED] stale translator library: {b}' for b in bad) + f'\n[RED] {FIX}')
         print(f'{a[1]}: tree {sha()}')
-    elif a: sys.exit('usage: xlate_tree.py [--check-lib <libdmsh_xlate.so>]')
+    elif len(a) == 2 and a[0] == '--check-archive':
+        try: bad = check_archive(a[1])
+        except (OSError, BadZipFile) as e: sys.exit(f'[RED] {a[1]}: {e}')
+        if bad: sys.exit('\n'.join(f'[RED] {a[1]}: {b}' for b in bad))
+        print(f'{a[1]}: translator inputs and lock match the checkout')
+    elif a: sys.exit('usage: xlate_tree.py [--check-lib <libdmsh_xlate.so> | --check-archive <tools.zip>]')
     else: print(sha())

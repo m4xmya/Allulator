@@ -26,7 +26,7 @@ static void *page_map(void) {
     return p;
 }
 
-// Lookup cache (find_span): adjacent pools can share a host page after rounding, and only the protected one gets a generation on the write fault. Warming the other
+// Lookup cache (find_span): adjacent pools can share a host page after rounding, and both ranges get a generation on the write fault. Warming the other
 // range must not change which range a later lookup selects. GUEST: a quarter host page (the guest's 4 KB on the Mac's 16 KB pages; 1 KB on 4 KB pages)
 enum { PROBE = 16 };
 enum { ENDS_SOONER, STARTS_LATER };
@@ -49,7 +49,12 @@ static void *shared_page_cache(void *arg) {
     EXPECT("warmed a different containing range", 1, first_range != other);
     EXPECT("cached lookup still sees the write", 1, nvn_dirty_since(first, PROBE, stamp));
     EXPECT("cached lookup keeps the first containing range", 1, nvn_dirty_span(first, PROBE) == first_range);
-    nvn_dirty_remove_range(first); nvn_dirty_remove_range(second);
+    EXPECT("the kept sibling also sees a shared-page write", 1, nvn_dirty_since_span(other, first, PROBE, stamp));
+    nvn_dirty_protect(first, PROBE);
+    stamp = nvn_dirty_now();
+    nvn_dirty_remove_range(first);
+    EXPECT("retiring one range stamps its surviving sibling", 1, nvn_dirty_since_span(other, first, PROBE, stamp));
+    nvn_dirty_remove_range(second);
     munmap(m, 4 * pg);
     return NULL;
 }
@@ -87,7 +92,39 @@ static void cache_slot_reuse(void) {
     munmap(m, 4 * pg);
 }
 
-int main(void) {    crash_install();
+static void range_generations(void) {
+    size_t pg = (size_t)sysconf(_SC_PAGESIZE), len = 128 * pg;
+    uint8_t *m = mmap(NULL, 2 * len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (m == MAP_FAILED) exit(2);
+    nvn_dirty_add_range(m, len);
+    nvn_dirty_add_range(m + len, len);
+    const void *span = nvn_dirty_span(m, len);
+    // Leave a gap so fault_run cannot release both ends in a single protection run.
+    nvn_dirty_protect(m, pg);
+    nvn_dirty_protect(m + len - pg, pg);
+    nvn_dirty_protect(m + len, len);
+    uint64_t stamp = nvn_dirty_now();
+    ((volatile uint8_t *)m)[len] = 1;
+    size_t lo, hi;
+    EXPECT("other range leaves span clean", 0, nvn_dirty_since_span(span, m, len, stamp));
+    EXPECT("other range leaves bounds clean", 0, nvn_dirty_bounds_since(span, m, len, stamp, &lo, &hi));
+    ((volatile uint8_t *)m)[len - 1] = 2;
+    EXPECT("last page is dirty", 1, nvn_dirty_since_span(span, m, len, stamp));
+    EXPECT("first page is still clean", 0, nvn_dirty_since_span(span, m, pg, stamp));
+    EXPECT("last page in bounds", 1, nvn_dirty_bounds_since(span, m, len, stamp, &lo, &hi));
+    EXPECT("end of range", len, hi);
+    stamp = nvn_dirty_now();
+    nvn_dirty_remove_range(m);
+    nvn_dirty_add_range(m, len);
+    EXPECT("registration after stamp", 1, nvn_dirty_since_span(span, m, len, stamp));
+    nvn_dirty_remove_range(m);
+    nvn_dirty_remove_range(m + len);
+    munmap(m, 2 * len);
+}
+
+int main(void) {
+    crash_install();
+    range_generations();
 
     for (int i = 0; i < 65; i++) {
         void *p = page_map();
@@ -157,8 +194,8 @@ int main(void) {    crash_install();
     size_t pg = (size_t)getpagesize();
     uint8_t *blk = mmap(NULL, 4 * pg, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
     if (blk == MAP_FAILED) { perror("mmap"); exit(2); }
-    uint8_t *pa = blk, *pb = blk + pg - 0x1000;           // pool A covers the start of page 0, pool B starts in the last 4 KB of page 0
-    size_t na = pg - 0x1000, nb = 2 * pg, tex = pg + 0x800;   // the texture in B spans the shared page and the next one
+    uint8_t *pa = blk, *pb = blk + pg - pg / 4;           // pool A covers the start of page 0, pool B starts in the last quarter of page 0
+    size_t na = pg - pg / 4, nb = 2 * pg, tex = pg + 0x800;   // the texture in B spans the shared page and the next one
     nvn_dirty_add_range(pa, na);
     nvn_dirty_add_range(pb, nb);
     EXPECT("texture in the later of two page-sharing pools is tracked", 1, nvn_dirty_tracked(pb, tex));

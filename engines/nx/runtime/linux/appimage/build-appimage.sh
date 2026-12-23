@@ -8,7 +8,7 @@ APPIMAGETOOL_VERSION=1.9.1
 APPIMAGETOOL_SHA256=ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
 RUNTIME_VERSION=20251108   # (github.com/AppImage/type2-runtime: runtime-aarch64)
 RUNTIME_SHA256=00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444
-FONTTOOLS_VERSION=4.67.0   # (as .github/requirements/lint.txt; a wheel, not hash-checked)
+FONTTOOLS_VERSION=4.69.1   # (as .github/requirements/lint.txt; a wheel, not hash-checked)
 set -e
 ROOT=$(cd "$(dirname "$0")/../.." && pwd); HERE="$ROOT/linux/appimage"; OUT="$ROOT/linux/build/appimage"; APPDIR="$OUT/AppDir"; TOOLS="$OUT/tools"
 IDS="$*"
@@ -31,7 +31,7 @@ cp "$ROOT/linux/README.md" "$APPDIR/README.md"
 mkdir -p "$APPDIR/usr/share/banananative"; cp "$ROOT/linux/tools/banananative-governor" "$ROOT/linux/tools/install-governor-helper.sh" "$APPDIR/usr/share/banananative/"
 # the source it was built from, for the launcher's "Prepare a game" (it downloads that exact tree for the packer): NX_SOURCE_URL is a repository on
 # git.eden-emu.dev (Forgejo: <url>/archive/<commit>.tar.gz) that has the commit
-printf 'commit %s\nurl %s\nversion %s\nchain %s\nabi %s\n' "$(git -C "$ROOT" rev-parse HEAD)" "${NX_SOURCE_URL:-https://git.eden-emu.dev/moceure/BananaNative}" "$VER" \
+printf 'commit %s\nurl %s\nversion %s\nchain %s\nabi %s\n' "$(git -C "$ROOT" rev-parse HEAD)" "${NX_SOURCE_URL:-https://git.eden-emu.dev/Wick3dPhant0m/BananaNative}" "$VER" \
   "$(sed -n 's/^#define DMSH_VK_CHAIN "\([0-9a-f]*\)".*/\1/p' "$ROOT/dm/gfx/nvn/dmsh_chain_vk.h")" \
   "$(sed -n 's/^#define DMSH_VK_ABI "\([0-9a-f]*\)".*/\1/p' "$ROOT/dm/gfx/nvn/dmsh_chain_vk.h")" > "$APPDIR/usr/share/banananative/source"
 # the known transitions of the shader library (android/SHADERS.md, "Known transitions"), as the APK carries its chain's rows: the launcher shows a pack whose

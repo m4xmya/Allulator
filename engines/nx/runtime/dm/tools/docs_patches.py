@@ -6,7 +6,7 @@
 # FRAME_STEP function against a recording context (no game files). Run it after changing a patch file, a build-keyed host table or a profile key; --check only reports whether the page is
 # current (dm/tools/tests/test_docs.py runs it).
 # Usage: docs_patches.py [--check]
-import importlib.util, re, subprocess, sys, pathlib, types
+import importlib.util, inspect, re, subprocess, sys, pathlib, types
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / 'dm/tools')); sys.path.insert(0, str(REPO / 'dm/games'))
@@ -19,7 +19,7 @@ HOST_EXT = ('.c', '.m', '.mm', '.h', '.inc', '.swift')
 # What a build-keyed host table does (the table's name in the source; a row of another table is listed under its own name)
 TABLES = {'k_locks': 'engine frame limit set to fps_target', 'k_ue': "Unreal's allocator on a host malloc zone", 'k_nier_dr': 'frame interval and dynamic-resolution floor'}
 # Profile keys that are not behaviour switches: per-game data or controls, not something the host does differently
-NOT_SWITCHES = {'pad_layout', 'depth_mode', 'mem_used', 'sys_resource', 'fastboot_env', 'devtools', 'romfs_substitute'}   # fastboot_env: a test-run preset (DM_FASTBOOT), not a change to how the game runs
+NOT_SWITCHES = {'pad_layout', 'depth_mode', 'mem_used', 'sys_resource', 'core_mask', 'fastboot_env', 'devtools', 'romfs_substitute', 'shader_versions', 'shader_covers'}   # fastboot_env: a test-run preset (DM_FASTBOOT), not a change to how the game runs
 
 # ---- Binding: what a patch's correctness is anchored to, from the loosest (GitHub issue #635). A patch is at its goal when its binding is the loosest it could have; the gap between the two
 # is the work list. A patch file's BINDING is a list of {'what', 'now', 'goal', 'purpose', 'why'} with an optional 'blocked' (why the gap cannot close yet) or 'kept' (why it stays
@@ -68,6 +68,12 @@ def payoff(gap):   # the Gaps order: open gaps, then blocked, kept and unreviewe
 
 # The host's build-keyed rows: (table, the start of the row's label ('' = any), main build ('' = any), entry); the first that fits classifies a row
 HOST_BINDING = [
+    ('', '', 'ae47a0f46afa8322153bc8541855a908', {'what': "ELDEN RING Tarnished Edition output size, 3D scale, quality rows, graphics pool split, menu quality change and three crash guards", 'now': 'build', 'goal': 'game', 'purpose': 'rendering',
+     'why': "the settings are the game's own tables and selector, and the guards (cutscene skip, missing shadow resource, malformed binding) stand at fixed addresses of this build; every site's original words are compared first",
+     'blocked': 'one build on hand'}),
+    ('', '', 'b1f12fd919eae86ab8a978317677e64b', {'what': "Z-A's local Mystery Gift login completion", 'now': 'build', 'goal': 'game', 'purpose': 'runtime',
+     'why': "the game's own request runs a publisher login before BCAT and the state and success branch are fixed for this build",
+     'checked': 'original words and completion branch in Z-A 2.0.2; gameplay verification open'}),
     ('', '', 'e0f3ccfaf50065ae4ea01eb5aeb13b1a', {'what': 'Ocarina of Time camera and 2D layer aspect callback, and foliage distance and fog callbacks, in main v131072', 'now': 'build', 'goal': 'game', 'purpose': 'rendering',
      'why': "the aspect callback reads sead's PerspectiveProjection fields, the same in every title of this engine, but its eight gates (five cameras, the HUD canvas, the movie viewport and the save picture) are fixed addresses of this build; the foliage callback's six gates are loads of the foliage update of this build, the fog callback's two gates the scene manager's loads of its sky in this build",
      'blocked': 'one build on hand; the projection reads are plain sead code a function fingerprint could find'}),
@@ -77,14 +83,20 @@ HOST_BINDING = [
     ('', '', '250a510a934129cb38e930c9a29082b6', {'what': 'Mario Tennis Fever scene size callback (Phone 540p), frame skip callback and camera and 2D layer aspect callback in nro0 1.1.1', 'now': 'build', 'goal': 'game', 'purpose': 'rendering',
      'why': "the size callback writes the scene's size record the game's own size function fills, the frame skip callback the game's draw flag after reading its job table, and the aspect callback the camera aspect its display layout setter stores, the fovy its projection builders load and the layout projection its setup copies; all are layouts of this build at fixed gate addresses (the two nn::ui2d sites are SDK code)",
      'blocked': 'one build on hand; the join of the size function (the 4/5 and 2/3 multiplies after GetCurrentGraphicsScale) and the layout setter (its two aspect stores into the camera array) could be found by function fingerprint'}),
-    ('', '', 'd00e4f399e411d0613aa8d26b1c02fef', {'what': 'Mario Kart World camera and 2D layer aspect callback in main 1.8.0', 'now': 'build', 'goal': 'game', 'purpose': 'rendering',
-     'why': "the callback reads sead's PerspectiveProjection fields and nn::ui2d's DrawInfo matrix, the same in every title of this engine, but its five gates (two camera aspect stores, two projection getter calls and one rows read) are fixed addresses of this build",
-     'blocked': 'one build on hand; the aspect stores and the getter calls could be found by function fingerprint'}),
-    ('', '', '76a489f3bd3642fa5e18bd83d32c98ba', {'what': 'Pokopia camera aspect hooks in main v2.0.1', 'now': 'build',
-     'goal': 'game', 'purpose': 'rendering',
-     'checked': 'main 76a489f3bd3642fa5e18bd83d32c98ba (Fold 7 observation, 2026-11-11)',
-     'why': 'camera layout/offsets are specific to this exact game build',
-     'blocked': 'future game builds require exact offset and original-word validation'}),
+    ('', '', '39adb54619956c8e93d3a37777f32ece', {'what': 'DRAGON BALL FighterZ window, camera and UI picture-shape callback in main 1.33', 'now': 'build', 'goal': 'engine', 'purpose': 'rendering',
+     'why': "the callback writes the width r.SetRes's sink just parsed and the view info's aspect fields at fixed offsets, and its two gates sit at fixed addresses of this build; the UI part keys on Slate's vertex shaders, not on the build",
+     'blocked': "one build on hand; the sink and CalculateProjectionMatrixGivenView are plain Unreal Engine 4 code a function fingerprint could find in other Unreal Engine 4 games"}),
+    *[('', '', build, {'what': f'Mario Kart World camera and 2D layer aspect callback in main {version}', 'now': 'build', 'goal': 'game', 'purpose': 'rendering',
+       'why': "the callback reads sead's PerspectiveProjection fields and nn::ui2d's DrawInfo matrix through five gates at verified addresses in each build",
+       'blocked': 'the aspect stores and the projection getter calls could be found by function fingerprint'})
+      for build, version in (('d00e4f399e411d0613aa8d26b1c02fef', '1.8.0'), ('f5d2aabbe31e639e38132f8d23aa5e3d', '1.9.0'))],
+    *[('', '', build, {'what': f'Pokopia camera aspect hooks in main {version}', 'now': 'build',
+       'goal': 'game', 'purpose': 'rendering',
+       'checked': checked,
+       'why': 'camera layout/offsets, the 4:3 fitw branch and its cave, and the T95 return address are specific to each game build (pkp_aspect.c PKP_BUILDS)',
+       'blocked': 'future game builds require exact offset and original-word validation'})
+      for build, version, checked in (('76a489f3bd3642fa5e18bd83d32c98ba', 'v2.0.1', 'main 76a489f3bd3642fa5e18bd83d32c98ba (Fold 7 observation, 2026-11-11)'),
+                                      ('24b7f2793553d9d274609fdd0db4b90f', 'v3.0.0', 'main 24b7f2793553d9d274609fdd0db4b90f (places ported by surrounding code, original words checked, 2026-12-11)'))],
     ('k_locks', 'Unity', '', {'what': "Unity's Application.targetFrameRate at a fixed address", 'now': 'build', 'goal': 'engine', 'purpose': 'frame rate',
      'why': 'an IL2CPP player registers the setter by its icall name, so the field can be found in any Unity game; whether to raise it stays the profile\'s'}),
     ('k_locks', 'RE Engine', '', {'what': "RE Engine's frame limit at a fixed pointer", 'now': 'build', 'goal': 'engine', 'purpose': 'frame rate',
@@ -93,8 +105,6 @@ HOST_BINDING = [
      'why': "the studio's engine, which its other games ship", 'blocked': 'one game on that engine here'}),
     ('k_locks', 'Criterion', '', {'what': "Criterion's 60 fps mode, frame ticks and game step at fixed addresses", 'now': 'build', 'goal': 'engine', 'purpose': 'frame rate',
      'why': "the studio's engine, which its other games ship", 'blocked': 'one game on that engine here'}),
-    ('k_locks', 'FIFA', '', {'what': "Frostbite's frame regulator at a fixed pointer", 'now': 'build', 'goal': 'engine', 'purpose': 'frame rate',
-     'why': "engine code other Frostbite games ship (the simulation's own rate is already set by name)", 'blocked': 'one Frostbite game here'}),
     ('k_locks', 'sead', '', {'what': "sead's dynamic interval controller floor behind a fixed global (the app object's framework)", 'now': 'build', 'goal': 'engine', 'purpose': 'frame rate',
      'why': "sead's game framework code that other Nintendo EPD games ship: the rewriter now finds the controller by its code (nso_code.py sead_find) and its gate hands the host the controller's address, which the floor could take instead of the fixed chain"}),
     ('k_locks', 'Grezzo frame controller', '', {'what': "Grezzo's frame controller least and most extra vsyncs behind a fixed global (Link's Awakening)", 'now': 'build', 'goal': 'game', 'purpose': 'frame rate',
@@ -104,6 +114,9 @@ HOST_BINDING = [
     ('k_locks', 'Grezzo frame governor', '', {'what': "Grezzo's frame governor enable and last-frame-slow bytes at a fixed address (Echoes of Wisdom)", 'now': 'build', 'goal': 'game', 'purpose': 'frame rate',
      'checked': 'main 9f221e1afa65ba54 (1.1.0), where the row was found',
      'why': "the game's own frame governor, rewritten since Link's Awakening (no least and most bytes): the game manager is a static object the frame task's code names, which a function fingerprint could find",
+     'blocked': 'one build on hand'}),
+    ('', '', 'd93b70bcb9347c11c815f29b6f18bda0', {'what': 'Xenoblade Chronicles 3 - Nintendo Switch 2 Edition docked spatial-ratio index and render factor (DM_DOCKED_SR_IDX, DM_DOCKED_RENDER_PCT; the window_table quality rows send them) in main v786432', 'now': 'build', 'goal': 'game', 'purpose': 'rendering',
+     'why': "the game's fixed docked index 7 sits in three movz words and a DRS-level table, and its render factor 1/3 in two words before its store, at addresses of this build (docked_sr.h DSR_ROWS), checked word by word before any write",
      'blocked': 'one build on hand'}),
     ('k_locks', 'Persona 5 Royal', '', {'what': "Persona 5 Royal's present interval at the end of a fixed pointer chain", 'now': 'build', 'goal': 'game', 'purpose': 'frame rate',
      'checked': 'main d4b150b29a931cd3 (1.0.2): the chain is that of a community cheat for this build, its first pointer lies in bss; the code that makes the chain was not found',
@@ -135,6 +148,10 @@ DEFAULT_SOON = 'a default for every game after `regress.py check` on the games'
 SWITCH_BINDING = [
     ('render_cond', '', {'what': 'NVN conditional rendering', 'now': 'game', 'goal': 'host', 'purpose': 'rendering',
      'why': f'what the GPU does; off by default only because other games drew everything before: {DEFAULT_SOON}'}),
+    ('vrs_passes', '', {'what': 'the passes a coarser fragment shading rate may take (the Lighter shading option)', 'now': 'game', 'goal': 'game', 'purpose': 'frame rate',
+     'why': "which passes vary slowly enough to shade per 2x2 pixels is a look the player chooses, per game: the profile names them, the option turns the rate on"}),
+    ('turnip_env', '', {'what': "Mesa's own variables for Turnip (TU_DEBUG=sysmem)", 'now': 'game', 'goal': 'game', 'purpose': 'frame rate',
+     'why': "a driver limit measured per game: Turnip picks GMEM or sysmem per pass by memory traffic alone, and Vulkan gives the host no say in it; a driver that weighed the binning pass's vertex work would make it unneeded"}),
     ('gpu_timestamps', '', {'what': 'timestamp reports per segment', 'now': 'game', 'goal': 'host', 'purpose': 'rendering', 'why': f'what hardware records: {DEFAULT_SOON}'}),
     ('draw_barriers', '', {'what': 'draw passes ordered by the game\'s own barriers', 'now': 'game', 'goal': 'host', 'purpose': 'frame rate', 'why': f'what NVN specifies: {DEFAULT_SOON}'}),
     ('android_window', '1920x1080', {'what': "the Android launcher's default Game resolution, the launcher's own default written out", 'now': 'game', 'goal': 'game', 'purpose': 'rendering',
@@ -143,6 +160,14 @@ SWITCH_BINDING = [
      'why': "a game with graphics_scale rows whose start is not Phone 1080p keeps that start as its default (Mario Tennis Fever: console scale 1, 2048x1152), so adding the rows changes no player's picture"}),
     ('android_window', '', {'what': "the Android launcher's default Game resolution", 'now': 'game', 'goal': 'host', 'purpose': 'frame rate',
      'why': "a workaround while the game's upscaler is too slow on Adreno with Turnip at 1080p: the faster upscaler makes it unneeded"}),
+    ('res_choice', '', {'what': "the Game resolution choices a res_levels game offers and what each gives", 'now': 'game', 'goal': 'game', 'purpose': 'rendering',
+     'why': "a cap only lowers the game's own level lists, so which of the launcher's sizes give the same result follows from the game's levels and the mode the host reports"}),
+    ('mem_fileback', '', {'what': 'shader-code pools not file-backed by default', 'now': 'game', 'goal': 'host', 'purpose': 'frame rate',
+     'why': "a game that makes and finalizes shader-code pools all the time reads each back from flash at its placement (DRAGON BALL FighterZ: 10-34 ms frames); a host that kept short-lived pools anonymous by their lifetime would need no key"}),
+    ('pool_giveback', '', {'what': "finalized pools given back on a worker thread", 'now': 'game', 'goal': 'host', 'purpose': 'frame rate',
+     'why': "what the game's thread should not wait for (DRAGON BALL FighterZ: 8-19 ms per give-back on its render thread; Ocarina of Time: the wait opened the frame's gate early); off by default until more games are checked with it"}),
+    ('acquire_wait', '', {'what': "the window acquire waits for its slot itself, its sync standing for the image's own present", 'now': 'game', 'goal': 'host', 'purpose': 'frame rate',
+     'why': "the host's acquire before #642, for a game that waits only on the GPU (Xenoblade Chronicles X: the deferred wait let its thread run a frame ahead, and the next present's fence that closes the race this opened cost it 2-7 fps); a host that bounded such a game's run-ahead without the next present's fence would need no key"}),
     ('mem_map_limit', '', {'what': 'MapPhysicalMemory limited to the application pool', 'now': 'game', 'goal': 'host', 'purpose': 'memory',
      'why': "Horizon's limit, on for every game; `off` only for a profile whose pool is too small (Switch 1 games, not supported)"}),
     ('alloc_big_align', '', {'what': "StandardAllocator blocks of 64 KB and more aligned to 64 KB", 'now': 'game', 'goal': 'host', 'purpose': 'memory',
@@ -158,22 +183,30 @@ SWITCH_BINDING = [
     ('tex_copy_staging', '', {'what': "one call site's buffer → texture copies keep their source bytes at recording (hle_nvn.c copy_keep)", 'now': 'build', 'goal': 'host', 'purpose': 'rendering',
      'why': "the game reuses its staging block as soon as it has recorded the copy, counting on the GPU to run it right after the submit; keeping every CPU-sourced copy's bytes "
             "would need GPU-write tracking to tell them from copies of what the GPU wrote earlier in the submission, and running each submission's copies as it is submitted would serve every game"}),
+    ('place_coalesce_pct', '', {'what': 'contiguous placed segments joined from a smaller share of the memory-map limit (or always)', 'now': 'game', 'goal': 'host', 'purpose': 'frame rate',
+     'why': "a join costs a copy on the replay thread (Kirby's stutters) and saves the give-back and placing again of pools a game remakes on the same storage (Orbitals); the host does not yet tell the two apart"}),
+    ('place_part_mb', '', {'what': 'memory pools placed by parts from a smaller size on every device', 'now': 'game', 'goal': 'host', 'purpose': 'memory',
+     'why': "less placed memory for a game that keeps much of its data in pools placed whole; each part placed costs time on the asking thread, so a size for every game once that cost is measured on the other games"}),
     ('low_ram_place_part_mb', '', {'what': 'memory pools placed by parts from a smaller size on a device of 12 GB or less', 'now': 'game', 'goal': 'host', 'purpose': 'memory',
      'why': "less placed memory where RAM is short; a size for every game once the part size's cost is measured on the other games"}),
     ('low_ram_img_cache_max_mb', '', {'what': "a ceiling on the texture cache's limit on a device of 12 GB or less", 'now': 'game', 'goal': 'game', 'purpose': 'memory',
      'why': "the most image memory the game's scenes need, measured on the game; the measured limit still acts below it"}),
     ('low_ram_app_pool_mb', '', {'what': 'a smaller memory total reported to the game on a device of 12 GB or less, the pool unchanged', 'now': 'game', 'goal': 'game', 'purpose': 'memory',
      'why': "the total the game's SDK sizes its cache of freed pages from, measured on the game; the pool and the map limit stay the profile's"}),
+    ('low_ram_addr_noplace', 'on', {'what': "memory pools placed by parts left unplaced for the pool's own address on a device of 12 GB or less", 'now': 'game', 'goal': 'host', 'purpose': 'memory',
+     'why': "texture heaps the game takes the address of hold placed memory only where their buffers and textures lie; the rule for every game once the per-part placement's cost and raw reads into unplaced parts are checked on other games"}),
     ('tex_soft', '', {'what': 'large block-compressed textures kept without their finest level', 'now': 'game', 'goal': 'game', 'purpose': 'memory',
      'why': 'a loss of detail chosen for a game that does not fit a device otherwise'}),
-    ('pool_giveback', '', {'what': 'finalized pools given back on a worker thread', 'now': 'game', 'goal': 'host', 'purpose': 'frame rate',
-     'why': "what the game's thread should not wait for (Ocarina of Time: the wait opened the frame's gate early); off by default until more games are checked with it"}),
     ('fs_nan_zero', '', {'what': "named pixel shaders' NaN / infinite colour outputs written as 0", 'now': 'game', 'goal': 'game', 'purpose': 'rendering',
      'why': "the shader's own code divides by a sum that is 0 for some of the game's constants; which shaders do is read from them one by one"}),
     ('occlusion_split_every', '', {'what': 'the Qualcomm occlusion split closes the depth pass at only every n-th report', 'now': 'game', 'goal': 'host', 'purpose': 'frame rate',
      'why': 'every 3rd keeps the geometry on an Adreno 830 at a fraction of the store / reload rounds; the number was measured on this game, and the cause it works around is open'}),
     ('occlusion_split_pass', 'on', {'what': 'split Qualcomm depth passes after counted occlusion queries', 'now': 'game', 'goal': 'host', 'purpose': 'rendering',
      'why': 'separate passes restore disappearing cave geometry on Qualcomm 891.14. The exact interaction between the queries and the depth attachment remains open'}),
+    ('occlusion_split_every', '', {'what': 'the Qualcomm occlusion split closes the depth pass at only every n-th report', 'now': 'game', 'goal': 'host', 'purpose': 'frame rate',
+     'why': 'every 3rd keeps the geometry in play on an Adreno 830 at a fraction of the store / reload rounds (every 4th still drops single distant objects for a frame); the number was measured on this game, and the cause it works around is open'}),
+    ('occlusion_stop', 'on', {'what': 'occlusion counting stops at a report until the next reset', 'now': 'game', 'goal': 'host', 'purpose': 'frame rate',
+     'why': 'measured on this game only (about 220 queries a frame fewer, the passes after its occlusion pass 0.8 ms faster); a game that reads a running count across reports is detected and counting goes on for it, but other games are not measured yet'}),
     ('event_wait', 'off', {'what': 'GPU event and sync waits across queues passed on the Vulkan replay', 'now': 'game', 'goal': 'host', 'purpose': 'frame rate',
      'why': 'parked waits cost this game a third of its frame rate and lose the device on Turnip V39; waits that cost no extra submissions would let every game keep them'}),
     ('tex_dyn_slots', '', {'what': "buffer-texture handles indexed through c2's tables", 'now': 'game', 'goal': 'host', 'purpose': 'shaders',
@@ -191,6 +224,8 @@ SWITCH_BINDING = [
      'why': "what the regions after it need, measured by the NSP script's region check, or 1 GB from its heap check; the host's cap is the default"}),
     ('shader_key_skip', '', {'what': 'control-section bytes left out of shader keys', 'now': 'game', 'goal': 'game', 'purpose': 'shaders',
      'why': "the engine shares one control section among shaders; leaving GLSLC's compile information out of every game's keys would change every shader key"}),
+    ('ue_lod_scale', '', {'what': "Unreal's static mesh LOD distance scale", 'now': 'game', 'goal': 'game', 'purpose': 'frame rate',
+     'why': "a trade the game's own settings make on other hardware (its scalability levels): how much geometry a phone's GPU front end can take is per game and per scene"}),
     ('ue_texture_pool', '', {'what': "Unreal's texture streaming pool", 'now': 'game', 'goal': 'game', 'purpose': 'memory', 'why': "the game's own budget, raised to its Windows value"}),
     ('snowdrop_pools', '', {'what': "Snowdrop's three page pools' address ranges", 'now': 'game', 'goal': 'game', 'purpose': 'address space',
      'why': "the rewriter finds the allocator in any build (snowdrop_pools.py); the sizes are measured against each game's regions, and the cause, an iPhone's address space, is a platform limit"}),
@@ -201,25 +236,35 @@ SWITCH_BINDING = [
     ('ue_fps_cvar', '', {'what': "the game's own Unreal frame-limit variable", 'now': 'game', 'goal': 'game', 'purpose': 'frame rate', 'why': "the game's own variable, which its settings apply to t.MaxFPS; the rewriter finds it by name (ue_cvar.py)"}),
     ('languages', '', {'what': "the languages the game ships: another language becomes the nearest it has", 'now': 'game', 'goal': 'host', 'purpose': 'runtime',
      'why': "a console gives a game a language of its control data (NACP), which a .nup does not carry: the list comes from the package's own data when the control data can be read (a phone's Thai reached a game that has none)"}),
+    ('dlss_input_range', '', {'what': 'an input range from the DLSS optimal settings instead of the optimal size alone', 'now': 'game', 'goal': 'host', 'purpose': 'rendering',
+     'why': "the real NVN2 driver's range is not known: a game whose render size differs from the optimal one (Xenoblade Chronicles 3 evaluates only inside the range) needs one; a range for every DLSS game once the others are checked for reading the bounds"}),
     ('perf_mode', '', {'what': 'Boost whatever the operation mode', 'now': 'game', 'goal': 'game', 'purpose': 'runtime', 'why': 'a combination a Switch 1 never reports: a choice per game'}),
     ('window_fn', '', {'what': "the window size's two getter functions, set at load (DM_WINDOW_SIZE, the Android launcher's Game resolution)", 'now': 'build', 'goal': 'game', 'purpose': 'rendering',
      'why': "the game's own constant window size, at fixed offsets per main build; a function fingerprint (two leaf functions returning the size, found from their callers) could carry it over the game's updates"}),
-    ('shape_table', '', {'what': "a native-aspect variant's seven shape-dependent words, written at load for the picture's shape from 1:1 to 16:9 (DM_VK_PICTURE_ASPECT, the Android launcher's Aspect ratio › Screen shape)", 'now': 'build', 'goal': 'game', 'purpose': 'rendering',
-     'why': "the words are where this build's variant (patches.py _SHAPE_WORDS) reads its values: fixed offsets per main build, checked to hold their 4:3 values before they are written"}),
+    ('shape_table', '', {'what': "a native-aspect variant's seven shape-dependent words, written at load for the picture's shape: 1:1 to 16:9 for a tall variant (4:3), 16:9 to 4:1 for a wide one (21:9) (DM_VK_PICTURE_ASPECT, the Android launcher's Aspect ratio › Screen shape)", 'now': 'build', 'goal': 'game', 'purpose': 'rendering',
+     'why': "the words are where this build's variant (patches.py _SHAPE_WORDS) reads its values: fixed offsets per main build, checked to hold their 4:3 (tall) or 21:9 (wide) values before they are written"}),
     ('fps_decouple', '', {'what': "sead's frame-rate controller at the measured rate, and a frame limit with presentation on the host's tick (the Android launcher), for a game whose speed follows that rate (sead); or late frames' presents skipped through a frame-counting game's own draw flag (skip)", 'now': 'game', 'goal': 'game', 'purpose': 'frame rate',
      'why': "whether the game steps its world by the rate sead's controller hands it is the game's own (Ocarina of Time's framework turns it back into a present interval): the rewriter finds the controller in any main (nso_code.py sead_find) but gates it only for a profile with this key; skip's gates are a build's OBS rows, taken only with the key"}),
     ('fps_steps', '', {'what': "the framework's fixed steps per frame (its mode and step count), written for the frame rate cap: 30 and 20 fps at full game speed", 'now': 'build', 'goal': 'engine', 'purpose': 'frame rate',
      'why': "the framework at a fixed global per main build; a fingerprint of its frame function (the step pick from the mode, then the update loop over the count and the present interval set to it) could find it in the game's updates"}),
     ('fps_half_draw', '', {'what': "the engine's draw-every-other-step flag, set for a frame rate cap of 30: 60 steps a second, 30 frames drawn, at full game speed", 'now': 'build', 'goal': 'engine', 'purpose': 'frame rate',
      'why': "a flag byte at a fixed offset per build of the module that holds it; a fingerprint of the frame-start function (the draw flag set from the frame counter's low bit when the flag is on) could find it in the game's updates"}),
+    ('fps_vmode', '', {'what': "the game's frame interval and 60 fps mode, written for the frame rate cap and the frame limit: its own 30 fps form at full game speed, and the pair it asked for last given back (its setters' gates)", 'now': 'build', 'goal': 'game', 'purpose': 'frame rate',
+     'why': "the pair at fixed globals per main build, set by two of the game's own setters whose stores carry the build's OBS rows; the setters are short leaf functions a function match could find in another build of the game"}),
     ('drs_ctl', '', {'what': "the dynamic resolution's range steered while the game runs (DM_DRS, the Android launcher's Dynamic resolution)", 'now': 'build', 'goal': 'engine', 'purpose': 'rendering',
      'why': "four places in sead / agl's MaintainGpuPercentage controller, at fixed offsets per main build (each checked for its instruction); a fingerprint of the controller could find them in other games on that engine"}),
     ('res_levels', '', {'what': "the dynamic resolution's level lists, lowered at load to fit DM_WINDOW_SIZE (the Android launcher's Game resolution)", 'now': 'build', 'goal': 'engine', 'purpose': 'rendering',
      'why': "KTGL's size table and level lists, at fixed offsets per main build; a fingerprint of the controller that picks the list (oe::GetOperationMode, oe::GetCurrentGraphicsScale, the 34-level table) could find them in other KTGL games"}),
+    ('window_row', '', {'what': "the frame size the game reads from its read-only data, set at load to a size no larger than the largest its modes use (DM_WINDOW_SIZE, the Android launcher's Game resolution)", 'now': 'build', 'goal': 'game', 'purpose': 'rendering',
+     'why': "the game's own size table, at a fixed offset per main build and checked by its value at load; the table's sizes could be searched for in another build of the game", 'blocked': 'one build on hand'}),
+    ('window_scene', '', {'what': "the 3D scene's part of the frame (1/n on each axis): the Android launcher lists Game resolution's choices by the scene's size", 'now': 'game', 'goal': 'game', 'purpose': 'rendering',
+     'why': "the game renders its scene at a fixed part of the frame window_row sets, measured on the game (the upscaler network's input against its output rectangle)"}),
     ('graphics_scale', '', {'what': "the Switch 2 graphics scale and operation mode for each Game resolution choice (DM_GRAPHICS_SCALE, DM_OPMODE; the Android launcher)", 'now': 'game', 'goal': 'game', 'purpose': 'rendering',
      'why': "the game sizes its 3D scenes by the graphics scale, not by its window; which crop each scale gives was measured on the game"}),
     ('render_cfg', '', {'what': "the output and render size written into every render configuration (DM_WINDOW_SIZE, DM_RENDER_PCT; hle_render.c)", 'now': 'build', 'goal': 'engine', 'purpose': 'rendering',
      'why': "the game's table of render configurations, at a fixed offset per main build (the build, the heap and the game's own sizes checked before each write); a fingerprint of the selector that reads it could find it in other builds"}),
+    ('window_table', '', {'what': "the window table entry the game starts with, written with crop = Resolution / the docked ratio of the Upscaling quality (DM_WINDOW_SIZE, DM_DOCKED_SR_IDX, DM_GFX_QUALITY, DM_WINDOW_DISPLAY; loader.c)", 'now': 'build', 'goal': 'engine', 'purpose': 'rendering',
+     'why': "the game's static table of window sizes and the word after its DLSS ratio fetch, at fixed offsets per main build (the build, the table's values and the words checked before any write); a fingerprint of the crop pick that reads the table could find them in other builds"}),
     ('render_quality', '', {'what': "the performance mode and the display's largest buffer each graphics quality answers (DM_GFX_QUALITY)", 'now': 'game', 'goal': 'game', 'purpose': 'rendering',
      'why': "which render configuration family the game picks for each answer was read in the game's selector"}),
     ('rt_pool', '', {'what': "the render target pool sized at load for the starting render setting (at least the first larger size on a device of more than 12 GB), and render_cfg's max_render raised with it (DM_RT_POOL_MB; loader.c)", 'now': 'build', 'goal': 'engine', 'purpose': 'memory',
@@ -232,6 +277,9 @@ SWITCH_BINDING = [
     ('jit_route', '', {'what': 'a route for the nn::jit capture', 'now': 'game', 'goal': 'game', 'purpose': 'runtime', 'why': "the game's own menus, for the image an iPhone serves"}),
     ('jit_out_code', '', {'what': 'where a nn::jit output lists the code it made', 'now': 'game', 'goal': 'game', 'purpose': 'runtime', 'why': "the layout of the game's own output buffer, for the image an iPhone serves"}),
     ('op_mode', '', {'what': 'the operation mode at start', 'now': 'game', 'goal': 'game', 'purpose': 'runtime', 'why': "the game's controls (handheld: the touch screen instead of a gyro pointer)"}),
+    ('guest_vk', '', {'what': "the guest Vulkan layer's fixes for a game that renders with Vulkan itself, on where the profile names them", 'now': 'game', 'goal': 'host', 'purpose': 'rendering',
+     'why': "each makes the game's Vulkan valid on the phone's driver or saves driver work, but was run on one game only",
+     'kept': 'per game until the other games that render with Vulkan themselves (Super Mario 3D All-Stars, Super Mario Galaxy 1 and 2, Hades) are run with them on the phone'}),
 ]
 
 
@@ -273,14 +321,17 @@ OTHER_BASE = 0x8000000   # where the dry run puts a MATCH_FRAME_STEP rule's othe
                           # within a b's reach (128 MB) of a main's sites below it and of up to six other functions above
 
 
+OTHER_STEP = 0x1000000
+
+
 def frame_step_sites(fn, base=0, others=(), found=None):   # (offset, reason) of each site a FRAME_STEP function (or a MATCH_FRAME_STEP stub, its function at base) writes, whether it marks a
     pos, puts = [0x6000000], []                    # render-scale stub, the sites in each of the rule's other functions ({label: [(offset, reason)]}) and the capabilities it declares
     def emit(w): pos[0] += 4
-    at = {label: OTHER_BASE + i * 0x1000000 for i, label in enumerate(others)}
+    at = {label: OTHER_BASE + i * OTHER_STEP for i, label in enumerate(others)}
     ctx = types.SimpleNamespace(here=lambda: pos[0], emit=emit, site=lambda off, orig: None, put=lambda off, words, why: puts.append((off, why)), state=0x9000000, render_scale=0, step_max=0, base=base,
                                 others=at, found=found, capabilities=set(), fps_ready=False, address=lambda off, lo_off=None: 0, build_id=None, counter=lambda reg, off: None)
     fn(ctx)
-    in_others = {label: sorted((off - a, why) for off, why in puts if a <= off < a + 0x1000000) for label, a in at.items()}
+    in_others = {label: sorted((off - a, why) for off, why in puts if a <= off < a + OTHER_STEP) for label, a in at.items()}
     return sorted((off, why) for off, why in puts if off < OTHER_BASE), ctx.render_scale, in_others, sorted(ctx.capabilities)
 
 
@@ -294,7 +345,7 @@ def host_rows(builds):   # {build ID: [(file, line, what)]}: rows and checks of 
     out = {}
     for p in host_files():
         table = None
-        for n, line in enumerate(p.read_text(errors='replace').split('\n'), 1):
+        for n, line in enumerate(p.read_text(encoding='utf-8', errors='replace').split('\n'), 1):
             m = re.search(r'\b(k_\w+)\s*\[\]\s*=', line)
             if m: table = m.group(1)
             if line.lstrip().startswith('}'): table = None
@@ -312,7 +363,7 @@ def host_rows(builds):   # {build ID: [(file, line, what)]}: rows and checks of 
 def shader_rules():   # (file, line, comment) of translator rules keyed by a shader's code hash (64-hex literals in the C# tools)
     out = []
     for p in sorted((REPO / 'dm/gfx/tools').rglob('*.cs')):
-        lines = p.read_text(errors='replace').split('\n')
+        lines = p.read_text(encoding='utf-8', errors='replace').split('\n')
         for n, line in enumerate(lines, 1):
             if not re.search(r'"[0-9A-Fa-f]{64}"', line): continue
             k = n - 1
@@ -328,7 +379,7 @@ def shader_rules():   # (file, line, comment) of translator rules keyed by a sha
 
 
 def switches(gs):   # [(key, value, [games])] of every profile key set away from its default in game.py
-    src = (REPO / 'dm/games/game.py').read_text(); src = src[src.find('def header('):]; src = re.split(r'\n(?=\S)', src)[0]   # the keys the host's header takes (to the next top-level line)
+    src = '\n'.join(inspect.getsource(f) for f in (game.header, getattr(game, 'header_one', None)) if f)   # the keys the host's header takes (header, and header_one where game.py splits it out)
     defaults = {}
     for k, d in re.findall(r'g\.(?:get|words)\(\s*[\'"](\w+)[\'"]\s*,\s*[\'"]([^\'"]*)[\'"]\s*\)', src): defaults.setdefault(k, d)
     out = {}
@@ -356,7 +407,7 @@ def page():
     gs.sort(key=lambda g: name(g).casefold()); builds = build_rows(gs); host = host_rows(builds)
     files = {p.parent.name: p for p in sorted((REPO / 'dm/games').glob('*/patches.py'))}
     mods = {gid: load(p, n) for n, (gid, p) in enumerate(files.items())}
-    sdk = load(SDK, 'sdk'); sdk_text = SDK.read_text()
+    sdk = load(SDK, 'sdk'); sdk_text = SDK.read_text(encoding='utf-8')
     host_games = {}
     for bid, rows in host.items():
         for g, _, _ in builds.get(bid, []): host_games.setdefault(g.id, set()).add(bid)
@@ -377,7 +428,7 @@ def page():
     for g in gs:
         m = mods.get(g.id)
         if not m and g.id not in host_games: continue
-        text = files[g.id].read_text() if m else ''
+        text = files[g.id].read_text(encoding='utf-8') if m else ''
         cuts, obs, fs, st, mc, mfs, mst, caps = (getattr(m, k, {}) for k in ('CUTS', 'OBS', 'FRAME_STEP', 'STUBS', 'MATCH_CUTS', 'MATCH_FRAME_STEP', 'MATCH_STUBS', 'CAPABILITIES'))
         bids = list(dict.fromkeys([*cuts, *obs, *fs, *st, *caps, *sorted(host_games.get(g.id, ()))]))
         n_fs = 0; lines = [f'### {name(g)}', '', f'{note(g)}, `{g.id}`' + (f', {link(files[g.id])}' if m else '') + '.', '']
@@ -414,9 +465,18 @@ def page():
         for module, rules in mfs.items():
             for i, r in enumerate(rules):
                 if 'calls' in r:   # anchored: its sites on the reviewed builds
-                    got = [frame_step_sites(r['stub'], found=f) for f in r['reviewed']]; n_fs += len(got[0][0]) * (i == 0); caps_a = got[0][3]
+                    got = [frame_step_sites(r['stub'], others=r.get('others', ()), found=f) for f in r['reviewed']]
+                    n_fs += (len(got[0][0]) + sum(map(len, got[0][2].values()))) * (i == 0); caps_a = sorted({cap for variant in got for cap in variant[3]})
+                    def _fmt_anchored(g):
+                        head = ', '.join(f'`+{off:#x}`' for off, _ in g[0]) + ' in it'
+                        tail = '; '.join(
+                            f'{label}' + (' from the anchor' if any(off < 0 for off, _ in sites) else '') + ': '
+                            + ', '.join(f'`{off:+#x}`' for off, _ in sites) for label, sites in g[2].items() if sites
+                        )
+                        return f'{head} ({tail})' if tail else head
+                    shown = list(dict.fromkeys(_fmt_anchored(g) for g in got))
                     lines.append(f'- **anchored frame step** (`{module}` of builds without FRAME_STEP): {r["name"]}: the one function that calls `{r["calls"]}`, its sites checked in each build\'s code; '
-                                 + 'on the reviewed builds ' + '; '.join(', '.join(f'`+{off:#x}`' for off, _ in g[0]) for g in got) + ' in it'
+                                 + 'on the reviewed builds ' + '; '.join(shown)
                                  + (f'; launcher capabilities: {", ".join(caps_a)}' if caps_a else ''))
                     continue
                 sites, _, in_others, fs_caps = frame_step_sites(r['stub'], others=r.get('others', {})); n_fs += (len(sites) + sum(map(len, in_others.values()))) * (i == 0)
@@ -471,12 +531,13 @@ def page():
         sdk_lines.append(f'- **sdk** {short(bid)} ({link(SDK, lineno(sdk_text, repr(bid)))}): ' + (', '.join(shipped) if shipped else 'no profile registers this build: see the comment above it'))
         for off, ob, nb, why in cuts: sdk_lines.append(f'  - cut `+{off:#x}`: {why}')
     rule_lines, comment = [], ''
+    sdk_kinds = {'node': 'node area 1 GB → 62 MB', 'align': 'regions of 4 MB and more aligned to 2 MB, as SDK 20', 'vamm': sdk.old_vamm, 'place': sdk.placement}
     block = sdk_text[sdk_text.find("MATCH_CUTS = {'sdk'"):]
     for line in block.split('\n')[1:]:
         s = line.strip()
         if s.startswith('#'): comment = (comment + ' ' if comment else '') + s.lstrip('# ')
-        elif s.startswith(('node(', 'align(')):
-            rule_lines.append(f'- {"node area 1 GB → 62 MB" if s.startswith("node(") else "regions of 4 MB and more aligned to 2 MB, as SDK 20"}: {comment}'); comment = ''
+        elif kind := sdk_kinds.get(s.partition('(')[0]):
+            rule_lines.append(f'- {kind}: {comment}'); comment = ''
         elif s.startswith(']}'): break
     n_rules = sum(len(v) for v in getattr(sdk, 'MATCH_CUTS', {}).values())
     assert len(rule_lines) == n_rules, f'sdk_patches.py MATCH_CUTS: {len(rule_lines)} commented rules of {n_rules}'
@@ -515,7 +576,7 @@ def page():
          *[f'- **{arrow(e)}**, {e["purpose"]}, {status(e)}, {checked(e)}: {e["what"]}. {reason(e)}' for e in sdk_bind], '',
          *sdk_lines, '',
          '### SDK-wide function-matched rules', '',
-         'Applied to the `sdk` of any build without CUTS, found by function fingerprint ([function-matched cuts](../reference/rewriter.md#function-matched-cuts-for-unregistered-builds)):', '',
+         'Applied to the `sdk` of any build without CUTS, located by instruction structure or reviewed loop bytes ([function-matched cuts](../reference/rewriter.md#function-matched-cuts-for-unregistered-builds)):', '',
          *rule_lines, '',
          *(['## Host rows of builds no profile registers', '', 'Dead code unless such a build is run; a candidate for removal, or for a build row in its profile.', '', *orphans, ''] if orphans else []),
          '## Translator rules keyed by a shader\'s code', '',
@@ -536,8 +597,8 @@ def slug(h):
 if __name__ == '__main__':
     text = page()
     if '--check' in sys.argv[1:]:
-        if OUT.read_text() != text: sys.exit(f'{rel(OUT)} is out of date: run dm/tools/docs_patches.py')
+        if OUT.read_bytes() != text.encode('utf-8'): sys.exit(f'{rel(OUT)} is out of date: run dm/tools/docs_patches.py')
         print(f'{rel(OUT)} is current')
     else:
-        OUT.write_text(text)
+        OUT.write_bytes(text.encode('utf-8'))
         print(f'{rel(OUT)}: {text.count("### ")} games')

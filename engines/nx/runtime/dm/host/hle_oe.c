@@ -6,10 +6,18 @@
 
 // The operation mode is runtime state (the front end can change it: iOS overheat downgrade switches to handheld): the single source is here, taken once from DM_OPMODE at startup, the environment variable is not read again afterwards
 #include <stdatomic.h>
+#include <unistd.h>
+// A game whose main build matched its window_table row, with the table on (loader.c), takes it from the Graphics quality instead (DM_GFX_QUALITY: quality console,
+// performance handheld) unless DM_OPMODE is set
 static _Atomic int g_opmode = -1;
+__attribute__((weak)) int dm_window_table_opmode(void) { return -1; }   // loader.c; the weak default is for builds without it (the unit tests that include this file)
 int dm_opmode(void) {
     int m = g_opmode;
-    if (m < 0) { const char *e = getenv("DM_OPMODE"); int v = e ? atoi(e) : DM_GAME_OPMODE; int exp = -1; atomic_compare_exchange_strong(&g_opmode, &exp, v); m = g_opmode; }
+    if (m < 0) {
+        const char *e = getenv("DM_OPMODE"); int wt = e ? -1 : dm_window_table_opmode(), v = e ? atoi(e) : wt >= 0 ? wt : DM_GAME_OPMODE;
+        int exp = -1; atomic_compare_exchange_strong(&g_opmode, &exp, v); m = g_opmode;
+        if (wt >= 0) LOG("oe: operation mode %d (%s, the Graphics quality: DM_GFX_QUALITY)", v, v ? "console" : "handheld");
+    }
     return m;
 }
 // ---------- System notification queue (AppletMessage): front end state changes → fetched by the game every frame with TryPopNotificationMessage ----------
@@ -79,8 +87,11 @@ static void focus_sync(int applets) {   // applets: +1 an applet opens, -1 one c
     LOG("oe focus state → %d%s", s, applets > 0 ? " (library applet open)" : applets < 0 ? " (library applet closed)" : "");
     if (focus_notifies()) mq_push(MSG_FOCUS);
 }
-void dm_applet_enter(const char *name) { LOG("oe library applet: %s", name); focus_sync(1); }
-void dm_applet_leave(void) { focus_sync(-1); }
+// While an applet is open the game's thread waits in the stand-in (the controller join screen, the keyboard, the user picker wait for the player), so no frame is presented on
+// purpose: the stall watchdog of a test run (DM_WATCH_STALL) is held until it closes. It ended Mario Tennis Fever's run 25 s after Plus opened the join screen. The hold nests
+// (crash.c), so a pause while an applet is open does not let it go early
+void dm_applet_enter(const char *name) { LOG("oe library applet: %s", name); crash_watch_hold(1); focus_sync(1); }
+void dm_applet_leave(void) { focus_sync(-1); crash_watch_hold(0); }
 int dm_focus_now(void) { return atomic_load(&g_focus); }   // the front end's state, not an applet's: the display link follows the window
 uint64_t dm_focus_in_since(void) { return atomic_load(&g_focus_in_ns); }   // graphics layer display link watchdog: stalls are only computed while active, counted from activation (nvn_mtl.m mtl_present_wait)
 void dm_focus_set(int st) {
@@ -91,6 +102,13 @@ void dm_focus_set(int st) {
 }
 static int opmode(void) { return dm_opmode(); }
 
+// oe::Initialize is replaced by the host, so SDK wrappers must never access its
+// uncreated am ApplicationFunctions. These two only toggle Horizon's crash-report
+// service (command 90), not process signal handling. There is no such service on
+// the host; native crash diagnostics remain enabled. Found on FIFA 23, SDK 13.3.5.
+HLE_FORCE("_ZN2nn2oe17EnableCrashReportEv", "Horizon crash-report service switch; no host service", void, h_oe_EnableCrashReport, void) {}
+HLE_FORCE("_ZN2nn2oe18DisableCrashReportEv", "Horizon crash-report service switch; no host service", void, h_oe_DisableCrashReport, void) {}
+
 // The SDK's backlight calls dereference am's absent CommonStateGetter.
 // The host does not control a Switch LCD; leave the host display on.
 HLE_FORCE("_ZN2nn2oe20SwitchLcdBacklightOnEv", "turn the handheld screen on (through am); the host has no Switch LCD", void, h_oe_LcdOn, void) {}
@@ -99,7 +117,7 @@ HLE_FORCE("_ZN2nn2oe21SwitchLcdBacklightOffEv", "turn the handheld screen off (t
 // Star Fox (SDK 21): the game marks the sections where it shows the player's own photographs (GameChat's camera pictures on screen); the system keeps those out of captures. No captures here
 HLE_FORCE("_ZN2nn2oe32BeginPresentPhotographedContentsEv", "photographed contents on screen: noted nowhere (no capture service)", void, h_oe_PhotoBegin, void) {}
 HLE_FORCE("_ZN2nn2oe30EndPresentPhotographedContentsEv", "photographed contents off screen", void, h_oe_PhotoEnd, void) {}
-HLE_FORCE("_ZN2nn2oe41ExitApplicationAndGoBackToInStoreDemoMenuEv", "the in-store demo's exit: the host runs no demo menu, the call is logged and ignored", void, h_oe_DemoExit, void) {
+HLE_FORCE_BIG("_ZN2nn2oe41ExitApplicationAndGoBackToInStoreDemoMenuEv", "the in-store demo's exit: the host runs no demo menu, the call is logged and ignored", void, h_oe_DemoExit, void) {   // on the big host stack, as it logs (Resident Evil 4 crashed going to Home: the log line ran a game thread off its stack)
     static int once; if (!once++) LOG("[RED] oe: ExitApplicationAndGoBackToInStoreDemoMenu called: ignored (no in-store demo menu)");
 }
 HLE_FORCE("_ZN2nn2oe17FinishStartupLogoEv", "dismiss the system boot screen (through the am application proxy); the host has no boot screen", void, h_oe_FinishLogo, void) {}   // Metroid Dread calls it at main+0xadfed0
@@ -115,16 +133,128 @@ HLE_FORCE("_ZN2nn2oe43GetUserInactivityDetectionTimeExtensionModeEv", "inactivit
 HLE_FORCE("_ZN2nn2oe15EnableRecordingEv", "video recording switch; the host has no system recording", void, h_oe_EnableRec, void) {}
 // Applet resource user ID (ARUID, the number am assigns to this process): the host has no am, and the SDK's own getter returns 0. SDK 20's OpenAudioRenderer (the CPU rendering + manual execution path, sdk+0x221730)
 //   aborts when it gets 0 (The Legend of Zelda: Breath of the Wild 1.9.0); SDK 16 did not check. Report a fixed non-zero ID, used only as an identifier
-HLE_FORCE("_ZN2nn6applet23GetAppletResourceUserIdEv", "applet resource user ID; the host returns a fixed non-zero value", uint64_t, h_applet_Aruid, void) { return 0x80; }
-// Launch parameter (present only when another program launched this one with one; returns bool): the host never passes one
-HLE_FORCE("_ZN2nn2oe21TryPopLaunchParameterEPmPvm", "launch parameter: none", unsigned, h_oe_PopLaunchParam, size_t *out, void *buf, size_t n) { (void)buf; (void)n; if (out) *out = 0; return 0; }
-// Tears of the Kingdom (SDK 20.5.22): the index of the program that launched this one in a multi-program application. The SDK asks the applet proxy, which the host never opens
-// (null read in applet::GetPreviousProgramIndex right after the window setup); -1 = launched from the home menu
-HLE_FORCE("_ZN2nn2oe23GetPreviousProgramIndexEv", "previous program index: launched from HOME, -1", int, h_oe_PrevProgram, void) { return -1; }
-// Launch another program of a multi-program application (Octopath Traveler 0 imports it); on hardware it does not return. The host has only this program: logged, and the game carries on
-HLE_FORCE("_ZN2nn2oe14ExecuteProgramEiPKvm", "launch another program of the application: the host runs only this one (logged)", void, h_oe_ExecProgram, int index, const void *param, size_t n) {
-    (void)param; LOG("[RED] oe::ExecuteProgram(%d, %zu bytes of parameters): the host runs only this program; the game carries on", index, n);
+HLE_FORCE("_ZN2nn6applet23GetAppletResourceUserIdEv", "applet resource user ID; the host returns a fixed non-zero value", uint64_t, h_applet_Aruid, void) { return DM_APPLET_RESOURCE_USER_ID; }
+// Launch parameter (present only when another program launched this one with one; returns bool): DM_LAUNCH_PARAM=<file>, the parameters oe::ExecuteProgram handed over on the way
+// here (below; the Android launcher writes the file from the record), else what the profile's launch_param describes, for a program of a multi-program application run by itself:
+// Super Mario 3D All-Stars' games quit without the launcher's language and two volumes (fields: lang8, the language code GetDesiredLanguage gives; f32:<value>; u32:<value>;
+// hex:<bytes>). Handed over once, as a popped parameter
+static uint64_t h_oe_GetLang(void);
+HLE_FORCE("_ZN2nn2oe21TryPopLaunchParameterEPmPvm", "launch parameter: what the program that started this one handed over, else the profile's launch_param; once", unsigned, h_oe_PopLaunchParam, size_t *out, uint8_t *buf, size_t n) {
+    static _Atomic int popped; if (out) *out = 0;
+    const char *f = getenv("DM_LAUNCH_PARAM");
+    if ((!(f && *f) && !*DM_GAME_LAUNCH_PARAM) || atomic_exchange(&popped, 1)) return 0;
+    if (f && *f) {
+        FILE *fp = fopen(f, "rb");
+        if (!fp) { LOG("[RED] oe::TryPopLaunchParameter: cannot open DM_LAUNCH_PARAM %s", f); return 0; }
+        size_t got = buf ? fread(buf, 1, n, fp) : 0; fclose(fp);
+        LOG("oe::TryPopLaunchParameter: %zu bytes from %s", got, f);
+        if (!got) return 0;   // started with no parameter
+        if (out) *out = got;
+        return 1;
+    }
+    uint8_t p[256]; size_t len = 0; char spec[512]; snprintf(spec, sizeof spec, "%s", DM_GAME_LAUNCH_PARAM);
+    char *save = NULL;
+    for (char *t = strtok_r(spec, " ", &save); t && len < sizeof p - 8; t = strtok_r(NULL, " ", &save)) {
+        if (!strcmp(t, "lang8")) { uint64_t v = h_oe_GetLang(); memcpy(p + len, &v, 8); len += 8; }
+        else if (!strncmp(t, "f32:", 4)) { float v = strtof(t + 4, NULL); memcpy(p + len, &v, 4); len += 4; }
+        else if (!strncmp(t, "u32:", 4)) { uint32_t u = (uint32_t)strtoul(t + 4, NULL, 0); memcpy(p + len, &u, 4); len += 4; }
+        else if (!strncmp(t, "hex:", 4)) for (const char *h = t + 4; h[0] && h[1] && len < sizeof p; h += 2) { unsigned b; if (sscanf(h, "%2x", &b) == 1) p[len++] = (uint8_t)b; }
+        else LOG("[RED] launch_param: field %s not understood", t);
+    }
+    if (len > n) len = n;
+    if (buf) memcpy(buf, p, len);
+    if (out) *out = len;
+    LOG("oe::TryPopLaunchParameter: %zu bytes from the profile (%s)", len, DM_GAME_LAUNCH_PARAM);
+    return 1;
 }
+// The SDK otherwise queries the application proxy, which the host does not open. No TensorRT runtime is provided.
+HLE_FORCE("_ZN2nn2oe19IsTensorRtSupportedEv", "TensorRT unavailable on the host", unsigned, h_oe_TensorRt, void) { return 0; }
+
+// Tears of the Kingdom (SDK 20.5.22): the index of the program that launched this one in a multi-program application. The SDK asks the applet proxy, which the host never opens
+// (null read in applet::GetPreviousProgramIndex right after the window setup); DM_PREV_PROGRAM, the program that started this one with oe::ExecuteProgram, else -1, launched from HOME
+HLE_FORCE("_ZN2nn2oe23GetPreviousProgramIndexEv", "previous program index: the program that started this one (DM_PREV_PROGRAM), else launched from HOME, -1", int, h_oe_PrevProgram, void) {
+    const char *e = getenv("DM_PREV_PROGRAM"); return e && *e ? atoi(e) : -1;
+}
+// ---------- Programs of a multi-program application (docs/reference/services.md "Multi-program applications: oe::ExecuteProgram") ----------
+// oe::ExecuteProgram ends this program and starts the named one in its place, as Horizon does. The call never returns on Horizon, and the code after it is not code to run: a trap
+// (Super Mario 3D All-Stars' launcher, main+0x10a58) or the next function (ROMANCE OF THE THREE KINGDOMS 8 REMAKE, main+0xa31914); returning ran it.
+// oe::RequestToRelaunchApplication is the same start of program 0 with no parameter and no previous program (GetPreviousProgramIndex -1, as from HOME).
+// A host built over the application's programs (game.py header_multi, DM_GAME_MULTI) has each one's profile; a host of one program can start only itself again.
+// The front end starts the next program, the host only records it: with DM_EXEC_OUT=<file> (the Android launcher for every game; the iPhone's app holding several programs, main.m)
+// the program index (4 bytes, little-endian) and the parameters go to that file, front_program_handoff tells the front end (which program, the previous one, a note; the Android
+// launcher starts the game's screen again with DM_PROGRAM, DM_LAUNCH_PARAM and DM_PREV_PROGRAM, or DM_RELAUNCH=1), and this program ends with the graceful exit. A program the
+// application lacks (Super Mario 3D All-Stars' Galaxy, 32-bit ARM, which an arm64 host cannot run): its first program starts instead, with no parameters, as after a restart from
+// HOME. Without DM_EXEC_OUT the program ends; the iPhone's app of one program asks the player to open it again (front_program_handoff)
+static const char *prog_name(int index) {   // the profile's name of a program of this host (game.py header_multi), NULL when it has no such program
+#ifdef DM_GAME_CATALOG
+    if (dm_selected->multi) return dm_catalog_program(index);
+#elif defined(DM_GAME_MULTI)
+    for (size_t i = 0; i < sizeof dm_games / sizeof *dm_games; i++) if (dm_games[i].program == index) return dm_games[i].name;
+#endif
+    (void)index; return NULL;
+}
+unsigned dm_account_pushed_users(void);
+static _Atomic unsigned g_handoff_users;
+unsigned dm_oe_handoff_users(void) { return g_handoff_users; }
+static _Atomic int g_handoff_prev = -1;   // the program the next one names as its previous (-1 for a relaunch, as from HOME), for the front end (dm_oe_handoff)
+static const char *_Atomic g_handoff_note;   // why this program hands over, when it is not the game's own call (dm_program_refuse): the front end tells the player
+void dm_oe_handoff(int *prev, const char **note) { if (prev) *prev = g_handoff_prev; if (note) *note = g_handoff_note; }
+__attribute__((weak)) void front_program_handoff(int index, const char *name) { (void)index; (void)name; }   // front.h; the iPhone's and the Android front ends have it
+static void oe_start(int index, const void *param, size_t n, int relaunch) {
+    if (relaunch) { index = 0; param = NULL; n = 0; }
+    const char *what = relaunch ? "oe::RequestToRelaunchApplication" : "oe::ExecuteProgram";
+    char hex[3 * 32 + 1] = "", call[192]; for (size_t i = 0; i < n && i < 32; i++) snprintf(hex + 3 * i, 4, " %02x", ((const uint8_t *)param)[i]);
+    if (relaunch) snprintf(call, sizeof call, "%s", what); else snprintf(call, sizeof call, "%s(%d, %zu bytes of parameters:%s)", what, index, n, hex);
+    int cur = (int)(DM_GAME_PROGRAM_ID & 0xf);   // the program index is the program ID less the application's
+#ifdef DM_GAME_CATALOG
+    int multi = dm_selected->multi;
+    int ok = multi || relaunch || index == cur, ix = multi ? (prog_name(index) ? index : 0) : cur;
+    if (multi && ix != index) { LOG("[RED] %s: missing program %d", call, index); n = 0; }
+#elif defined(DM_GAME_MULTI)
+    int ok = 1, ix = prog_name(index) ? index : 0;
+    if (ix != index) { LOG("[RED] %s: this application has no such program here; its first program starts instead", call); n = 0; }
+#else
+    int ok = relaunch || index == cur, ix = cur;   // a host of one program can start only itself again
+#endif
+    const char *rec = getenv("DM_EXEC_OUT");
+    if (rec && *rec && ok) {
+        FILE *fp = fopen(rec, "wb"); int32_t i32 = ix;
+        if (!fp || fwrite(&i32, 4, 1, fp) != 1 || (n && fwrite(param, n, 1, fp) != 1)) LOG("[RED] %s: cannot write DM_EXEC_OUT %s", call, rec);
+        if (fp) fclose(fp);
+        g_handoff_users = relaunch || ix != index || g_handoff_note ? 0 : dm_account_pushed_users();
+        g_handoff_prev = relaunch ? -1 : cur;
+        LOG("%s: program %d recorded, this program ends", call, ix);
+        front_program_handoff(ix, prog_name(ix));
+    } else if (PLAT_IOS && (relaunch || index == cur)) {   // the iPhone, an app of one program
+        LOG("[RED] %s: this program cannot start itself again here; it ends", call);
+        front_program_handoff(cur, prog_name(cur));
+    } else LOG("[RED] %s: the host has only this program; it ends", call);
+    dm_host_shutdown(what);
+    for (;;) pause();   // another thread is ending the host
+}
+void dm_oe_execute(int index, const void *param, size_t n) { oe_start(index, param, n, 0); }
+// (both on the big host stack: they log and write a file on the game's thread, whose stack may be nearly used up)
+HLE_FORCE_BIG("_ZN2nn2oe14ExecuteProgramEiPKvm", "end this program and start another of the application (the front end starts it: DM_EXEC_OUT); never returns", void, h_oe_ExecProgram, int index, const void *param, size_t n) { dm_oe_execute(index, param, n); }
+// Super Smash Bros. Ultimate 13.0.5 calls it after Options > Language > Yes ("the software will restart"), once the new language is saved. The SDK asks the am application proxy, which the
+// host never opens: applet::RequestToLaunchApplication read through the null proxy (sdk+0x804c8, SIGSEGV at address 0)
+HLE_FORCE_BIG("_ZN2nn2oe28RequestToRelaunchApplicationEv", "end this application and start it again from its first program, no launch parameter (the front end starts it: DM_EXEC_OUT); never returns", void, h_oe_Relaunch, void) { oe_start(0, NULL, 0, 1); }
+// A program this host cannot run (main.c: a game that renders with Vulkan on Android, which has no guest Vulkan yet): why goes to the log as a red line and to the front end with
+// the handoff; a program n > 0 of a multi-program application started by the front end hands over to its first program, as the game's own way back to it would (the player is
+// back in its menu and is told why), anything else ends here with die's message
+void dm_program_refuse(const char *why) {
+    LOG("[RED] %s", why);
+#ifdef DM_GAME_CATALOG
+    int secondary = dm_selected->multi && dm_selected->program;
+#elif defined(DM_GAME_MULTI)
+    int secondary = DM_GAME_PROGRAM_ID & 0xf;
+#else
+    int secondary = 0;
+#endif
+    if (secondary && getenv("DM_EXEC_OUT") && *getenv("DM_EXEC_OUT")) { g_handoff_note = why; oe_start(0, NULL, 0, 0); }
+    die("%s", why);
+}
+// The SDK 3 entry point transfers a work buffer to the am capture applet. The host has no system recorder or application proxy, so leave the caller's buffer alone.
+HLE_FORCE("_ZN2nn2oe23EnableGamePlayRecordingEPvm", "start system video recording with a work buffer; the host has no system recording", void, h_oe_EnableGameplayRec, void *work, size_t size) { (void)work; (void)size; }
 HLE_FORCE("_ZN2nn2oe16DisableRecordingEv", "video recording switch; the host has no system recording", void, h_oe_DisableRec, void) {}
 // Silence the game's sound in system video captures (through am; FINAL FANTASY RESONANCE imports both): the host records nothing
 HLE_FORCE("_ZN2nn2oe13MuteRecordingEv", "mute the sound of system video recording; the host has no system recording", void, h_oe_MuteRec, void) {}
@@ -224,11 +354,20 @@ static void oe_state_set(int m, int scale, int64_t size) {
 // gives (Original without a row); a size of 0x0 is the game's own. nxhost_graphics_mode_set keeps the size (a launcher built before the size)
 // hle_render.c: a render setting changed while the game runs; the game reads it in GetPerformanceMode, which notification 31 asks for
 void dm_oe_perfmode_notify(void) { if (g_ntf_perfmode) mq_push(MSG_PERFMODE); }
+// A window_table game (loader.c) sizes its window at load from Resolution / Upscaling quality / Graphics quality: a live scale or mode change would leave the written entry,
+// so both calls are start-only there (one line, nothing changed), only when main's build matched the row and the table is on
+static int gfx_live_refused(int scale, int m) {
+    if (dm_window_table_opmode() < 0) return 0;
+    LOG("[res] the in-game panel's graphics scale %d / operation mode %d: start-only for this game's window_table row; nothing changed", scale, m);
+    return 1;
+}
 __attribute__((visibility("default"))) void nxhost_graphics_mode_set(int scale, int m) {
+    if (gfx_live_refused(scale, m)) return;
     LOG("main: Game resolution from the launcher's in-game panel: graphics scale %d, operation mode %d (-1: the game's own)", scale, m);
     oe_state_set(m < 0 ? DM_GAME_OPMODE : m, scale < 0 ? 3 : scale, -1);
 }
 __attribute__((visibility("default"))) void nxhost_graphics_set(int scale, int m, int w, int h) {
+    if (gfx_live_refused(scale, m)) return;
     LOG("main: Game resolution from the launcher's in-game panel: graphics scale %d, operation mode %d (-1: the game's own), graphics size %dx%d", scale, m, w, h);
     oe_state_set(m < 0 ? DM_GAME_OPMODE : m, scale < 0 ? 3 : scale, w > 0 && h > 0 ? (int64_t)w << 16 | h : 0);
 }
@@ -261,14 +400,14 @@ static int gfx_size_store(int64_t v) {   // under g_state_lock (oe_state_set)
 // The frame length the game aims at (Switch 2 SDKs): oe::SetGraphicsTargetFrameRate maps up to 59 fps to mode 1, up to 119 to mode 2 and above to mode 3, SetGraphicsTargetFrameRateAuto
 // to mode 0, and both call this, which locks the gs graphics server's context and sends it the mode. The host has no graphics server (nv::InitializeGraphics), so the context is null and
 // the lock crashed: Hyrule Warriors: Age of Imprisonment sets 60 / its present interval at boot (main+0x1e5d244). The host paces by the window's present interval, so the mode is only noted
-HLE_FORCE("_ZN2nn2gs3sdk26SetGraphicsFrameLengthModeENS1_23GraphicsFrameLengthModeE", "target frame length (Switch 2, gs): noted; the host paces by the present interval",
+HLE_FORCE_BIG("_ZN2nn2gs3sdk26SetGraphicsFrameLengthModeENS1_23GraphicsFrameLengthModeE", "target frame length (Switch 2, gs): noted; the host paces by the present interval",   // on the big host stack, as it logs (Resident Evil 4 crashed going to Home: the log line ran a game thread off its stack)
           void, h_gs_FrameLength, int mode) {
     static int last = -1; if (mode != last) { LOG("gs: graphics frame length mode %d (0 auto, 1 30 fps, 2 60 fps, 3 120 fps)", mode); last = mode; }
 }
 HLE_FORCE("_ZN2nn2oe27GetDefaultDisplayResolutionEPiS1_", "default display resolution: 1920x1080 docked, 1280x720 handheld", void, h_oe_DefRes, int *w, int *h) {
     int con = opmode() == 1; if (w) *w = con ? 1920 : 1280; if (h) *h = con ? 1080 : 720;
 }
-HLE_FORCE("_ZN2nn2oe38GetDefaultDisplayResolutionChangeEventEPNS_2os11SystemEventE", "default display resolution change event: signalled when the operation mode changes",
+HLE_FORCE_BIG("_ZN2nn2oe38GetDefaultDisplayResolutionChangeEventEPNS_2os11SystemEventE", "default display resolution change event: signalled when the operation mode changes",   // on the big host stack, as it logs (Resident Evil 4 crashed going to Home: the log line ran a game thread off its stack)
           void, h_oe_DefResEv, void *ev) {
     hle_bind_system_event(ev, 0);
     int n = atomic_load(&g_defres_n);
@@ -288,7 +427,7 @@ HLE_FORCE("_ZN2nn2oe34DisableAlbumImageTakenNotificationEv", "screenshot-taken n
 // As with Disable, there is no producer: the host has no Horizon album captures.
 HLE_FORCE("_ZN2nn2oe33EnableAlbumImageTakenNotificationEv", "screenshot-taken notifications (through am); the host takes no system screenshots", void, h_oe_AlbumNotifyOn, void) {}
 HLE_FORCE("_ZN2nn2oe24IsInStoreDemoModeEnabledEv", "retail store demo mode (through am); never", unsigned, h_oe_StoreDemo, void) { return 0; }
-HLE_FORCE("_ZN2nn2oe27SetPerformanceConfigurationENS0_15PerformanceModeEi", "set the CPU/GPU clock config; the host does not scale clocks", void, h_oe_SetPerfCfg, int mode, int cfg) {
+HLE_FORCE_BIG("_ZN2nn2oe27SetPerformanceConfigurationENS0_15PerformanceModeEi", "set the CPU/GPU clock config; the host does not scale clocks", void, h_oe_SetPerfCfg, int mode, int cfg) {   // on the big host stack, as it logs (Resident Evil 4 crashed going to Home: the log line ran a game thread off its stack)
     LOG("oe::SetPerformanceConfiguration mode=%d cfg=%#x (ignored)", mode, cfg);
 }
 
@@ -327,12 +466,12 @@ static void oe_script_start(void) {
 static pthread_once_t g_oe_once = PTHREAD_ONCE_INIT;
 
 HLE_FORCE("_ZN2nn2oe20GetCurrentFocusStateEv", "foreground / background state; the front end's dm_focus_set, out of focus while a library applet is open", int, h_oe_GetFocus, void) { return atomic_load(&g_seen); }
-HLE_FORCE("_ZN2nn2oe20SetFocusHandlingModeENS0_17FocusHandlingModeE", "focus handling mode; 1 and 2 get focus notifications, 0 and 3 none (see g_focus_mode)", void, h_oe_SetFocusMode, int m) {
+HLE_FORCE_BIG("_ZN2nn2oe20SetFocusHandlingModeENS0_17FocusHandlingModeE", "focus handling mode; 1 and 2 get focus notifications, 0 and 3 none (see g_focus_mode)", void, h_oe_SetFocusMode, int m) {   // on the big host stack, as it logs (Resident Evil 4 crashed going to Home: the log line ran a game thread off its stack)
     atomic_store(&g_focus_mode, m); LOG("oe::SetFocusHandlingMode %d (%s)", m, focus_notifies() ? "focus notifications" : "suspended out of focus, no focus notifications");
 }
 
 // Notification: returns bool (w0), the host has no system notifications
-HLE_FORCE("_ZN2nn2oe25TryPopNotificationMessageEPj", "system notification queue; front end state changes are queued", unsigned, h_oe_TryPopMsg, uint32_t *msg) {
+HLE_FORCE_BIG("_ZN2nn2oe25TryPopNotificationMessageEPj", "system notification queue; front end state changes are queued", unsigned, h_oe_TryPopMsg, uint32_t *msg) {   // on the big host stack, as it logs (Resident Evil 4 crashed going to Home: the log line ran a game thread off its stack)
     pthread_once(&g_oe_once, oe_script_start);
     pthread_mutex_lock(&g_mq_lock);
     int ok = g_mqn > 0;
@@ -344,7 +483,7 @@ HLE_FORCE("_ZN2nn2oe25TryPopNotificationMessageEPj", "system notification queue;
 }
 // The blocking form (Link's Awakening pops on a thread of its own, main+0xfa1ff8): the SDK's version waits on the system event oe::Initialize would have created,
 // and the host's oe::Initialize is a no-op, so it aborted on an uninitialized event. Wait for the host queue instead, then take the message the Try path's way
-HLE_FORCE("_ZN2nn2oe22PopNotificationMessageEv", "system notification queue (blocking); waits on the host queue", uint32_t, h_oe_PopMsg, void) {
+HLE_FORCE_BIG("_ZN2nn2oe22PopNotificationMessageEv", "system notification queue (blocking); waits on the host queue", uint32_t, h_oe_PopMsg, void) {   // on the big host stack, as it logs (Resident Evil 4 crashed going to Home: the log line ran a game thread off its stack)
     pthread_once(&g_oe_once, oe_script_start);   // DM_OE_SCRIPT also for games that only pop this way (Mario Kart 8 Deluxe): the wait below reaches the Try path only once a notification is queued
     uint32_t m = 0;
     for (;;) {
@@ -441,7 +580,7 @@ static void dm_lang(char out[8]) {
     const char *e = getenv("DM_LANG");
     char asked[8];
     int ok = 1;
-    if (!e || !*e) { memset(out, 0, 8); strcpy(out, "en-US"); }
+    if (!e || !*e) { memset(out, 0, 8); memcpy(out, "en-US", sizeof "en-US"); }
     else ok = dm_lang_code(e, out);
     memcpy(asked, out, 8);
     int limited = dm_lang_limit(DM_GAME_LANGUAGES, out);
@@ -463,7 +602,7 @@ HLE_FORCE("_ZN2nn2oe18GetDesiredLanguageEv", "system language query; value from 
 
 // The console's region (Animal Crossing: New Horizons 3.0.3): the SDK asks settings::system::GetRegionCode, which reaches set:sys. A region that fits the language the game is given:
 // 0 Japan, 1 the Americas, 2 Europe, 4 Hong Kong / Taiwan / Korea (nn::settings::system::RegionCode; 3 Australia and 5 China are left out, no language points at them alone)
-HLE_FORCE("_ZN2nn2oe13GetRegionCodeEv", "console region (set:sys); from DM_LANG", int, h_oe_GetRegion, void) {
+HLE_FORCE_BIG("_ZN2nn2oe13GetRegionCodeEv", "console region (set:sys); from DM_LANG", int, h_oe_GetRegion, void) {   // on the big host stack, as it logs (Resident Evil 4 crashed going to Home: the log line ran a game thread off its stack)
     char e[8]; dm_lang(e);
     int r = !strncmp(e, "ja", 2) ? 0 : !strncmp(e, "ko", 2) || !strncmp(e, "zh", 2) ? 4 : !strcmp(e, "en-US") || !strcmp(e, "fr-CA") || !strcmp(e, "es-419") || !strcmp(e, "pt-BR") ? 1 : 2;
     static int once; if (!once++) LOG("oe::GetRegionCode: %d for language %s", r, e);

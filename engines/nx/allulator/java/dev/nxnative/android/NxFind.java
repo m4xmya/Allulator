@@ -17,7 +17,7 @@ import java.util.Locale;
 /** Which Switch 2 games a picked file or folder holds, and in plain words why one cannot be played. Never throws. */
 final class NxFind {
     static final String INCOMPLETE = "Some of this game's files are missing. Copy the whole game to the phone again.";
-    private static final String KINDS = "Allulator reads unencrypted .nsp and .nup files, and unpacked game folders.";
+    private static final String KINDS = "Allulator reads unencrypted .nsp, .nup and .nx files, and unpacked game folders.";
     /** find is one of several engines looking at the same pick: it stops looking further after this long */
     private static final long LIMIT_MS = 1500;
     private static final int MAX_GAMES = 60, MAX_FOLDERS = 200;
@@ -146,8 +146,10 @@ final class NxFind {
     private static String ownTitle(File f, String name) {
         try {
             String t;
-            if (Nup.isNup(f)) t = Nup.peek(f).gameMeta().title;
-            else {
+            if (Nup.isNup(f)) {
+                Nup n = Nup.peek(f);
+                t = n.nx == null ? n.gameMeta().title : NxGameMeta.read(n, 0, Nacp.phoneLanguage()).title;
+            } else {
                 File control = DumpLayout.controlDir(f);
                 Nacp.Control k = control == null ? null : Nacp.read(control, Nacp.phoneLanguage());
                 t = k == null ? null : k.title;

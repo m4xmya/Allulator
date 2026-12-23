@@ -12,6 +12,9 @@ contents, so equal digests mean identical files, modes and paths.
                                              recompute the lock's digests from the source
   tools/verify_vendor.py --write-lock DIR    (maintainers) rebuild the lock from local clones in DIR
 
+An engine's "merged" list names later upstream releases merged into its tree by hand (engines/PATCHES.md says how).
+Their files are not in the import commit; --upstream recomputes their digests from the source too.
+
 Later patches change files under engines/ on purpose. To see every change made to an
 engine since the import: git diff vendor-import HEAD -- engines/<name>
 """
@@ -121,6 +124,11 @@ def main():
                 good = d == e["digest"] and n == e["files"]
                 ok &= good
                 print(f"{'OK  ' if good else 'FAIL'} upstream {e['url']} @ {e['commit'][:12]}: {n} files, {d[:16]}…")
+                for i, m in enumerate(e.get("merged", [])):
+                    d, n = digest(upstream_entries(clone_at(m["url"], m["commit"], Path(tmp) / f"{name}-merged-{i}"), m["commit"], {}))
+                    good = d == m["digest"] and n == m["files"]
+                    ok &= good
+                    print(f"{'OK  ' if good else 'FAIL'} merged {m['name']} @ {m['commit'][:12]}: {n} files, {d[:16]}…")
     return 0 if ok else 1
 
 

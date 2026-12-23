@@ -19,6 +19,7 @@ void hle_signal_system_event(void *g) {
     atomic_fetch_add_explicit(&g_sig, 1, memory_order_seq_cst);
     if (atomic_load_explicit(&g_last_pull, memory_order_seq_cst)) atomic_store(&g_after_last, 1);
 }
+int hle_signal_bound_system_event(void *g) { hle_signal_system_event(g); return 1; }
 void hle_bind_system_event(void *g, int autoclear) { (void)g; (void)autoclear; }
 module_t *module_of(const void *p) { (void)p; return NULL; }   // call sites in the log: no guest modules in the unit test
 int dm_guest_as_contains(uintptr_t a) { (void)a; return 0; }   // hle_svc.c: no guest address space in the unit test, so the big-stack take-overs (Start / Stop / CloseAudioOut, hle_bigstack.c) run on the calling host stack
@@ -102,7 +103,7 @@ static int stop_pending(void) {
     h_au_InitParam(prm); if (h_au_Open(out, ev, NULL, prm)) return 1;
     aout *a = ao(out); atomic_store(&a->state, STATE_STARTED);   // deterministic callback, no backend thread
     atomic_store(&a->q_head, UINT32_MAX-2); atomic_store(&a->q_tail, UINT32_MAX-2);
-    atomic_store(&a->rel_head, UINT32_MAX-1); atomic_store(&a->rel_tail, UINT32_MAX-1);
+    atomic_store(&a->rel_head, UINT32_MAX-2); atomic_store(&a->rel_tail, UINT32_MAX-2);
     for (int i=0; i<5; i++) { buffers[i].ptr=bytes[i]; buffers[i].size=buffers[i].cap=8; if (!h_au_Append(out,&buffers[i])) return 1; }
     pull(a,played,sizeof played);   // one released buffer followed by a partly played one
     a->rel_sem=plat_sem_create(0);

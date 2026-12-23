@@ -12,21 +12,23 @@
 #define VKA_ABI_LOG_PAGES 1u   // the raw global memory write log is the page-hash set (word 0 an overflow flag, then 1 << 10 slots of guest pages, 8 probes), not the bitmap of
                                // table entries (vka_gml.h)
 
-// tbuf_ubo, a kind of binding only the libraries of "2059ca1e9d54" have: a buffer texture's handle in uniform slot reg at byte off (low 20 bits the texture ID), read as a
-// UNIFORM_TEXEL_BUFFER. It is here and not in dmsh_abi_vk.h because this tree's tools never write it, and a line there would move DMSH_VK_ABI
-#define VKA_KIND_TBUF_UBO 24
-
 // The host ABI the rows were checked against: when DMSH_VK_ABI moves, the table is not used (vka_abi_compat_of) until its rows are checked again against the new
 // headers and this line is raised (the unit test t_android_shlib fails meanwhile)
-#define VKA_ABI_COMPAT_FOR "4fbeb79f5ab7"
+#define VKA_ABI_COMPAT_FOR "33cfc5a2bc13"
 // The rows' ABIs, space-separated, in the table's order: what the launcher reads (build.gradle NX_DMSH_VK_ABI_COMPAT, ShaderLibs.playable)
-#define DMSH_VK_ABI_COMPAT "2059ca1e9d54 228b73bd10f6 674db0a4ff79"
+#define DMSH_VK_ABI_COMPAT "f0d3360606c1 7fc4672fdb74 2059ca1e9d54 4fbeb79f5ab7 228b73bd10f6 674db0a4ff79"
 
 typedef struct { const char *abi; unsigned differs; } vka_abi_compat_row;
 static const vka_abi_compat_row vka_abi_compat[] = {
-    // Banana Native's libraries (its Vulkan chains after 19662e4c4a25, 35ab6d63d120 among them): the headers differ only in the kind added
-    // (DMSH_VK_KIND_TBUF_UBO there, VKA_KIND_TBUF_UBO here), which vka_bind.c fills and vka_memu_draw.inc knows; every other convention is this host's
+    // Before domain-shader c0 storage buffer slots (dmsh_abi.h DMSH_C0_SSBO_DS): additive only; no library of that ABI uses DMSH_C0_SSBO_DS, every other convention is this host's
+    {"f0d3360606c1", 0},
+    // The previous entry format left first_store_count zero. Its compute modules keep the original stores.
+    {"7fc4672fdb74", 0},
+    // Older bindings never set the type-2 raw sampler flag. Their words keep the previous interpretation.
     {"2059ca1e9d54", 0},
+    // Before the buffer textures read through 2D slots (vk_android_spv.py row_fetch_buffers; Vulkan chains up to 19662e4c4a25): the headers differ only in the kind added
+    // (dmsh_abi_vk.h DMSH_VK_KIND_TBUF_UBO), which no library of that ABI holds; every other convention is this host's
+    {"4fbeb79f5ab7", 0},
     // Before the image handles in uniform buffers (2026-11-13; Vulkan chains up to 65883461079b): the headers differ only in the kind added (dmsh_abi_vk.h
     // DMSH_VK_KIND_IMG_UBO, dmsh_abi.h DMSH_KIND_IMG_UBO), which no library of that ABI holds; every other convention is this host's
     {"228b73bd10f6", 0},

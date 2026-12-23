@@ -43,6 +43,8 @@ No code of the game is cut, and no run-time key is set. The game asks for presen
 
 ## Android
 
+- **Resolved on 1.1.0 (Switch).** Android killed Prepare twice during the full scan after the map alone selected 1,824 files. The [file list](shader_files.tsv) from a full scan selects 3,578 of 9,386 files. The targeted scan reproduced all 27,297 shaders and 21,409 pairs and reached translation on the AYN Thor.
+
 - 2026-11-13, AYN Thor (Adreno 740), Turnip (PurpleVK 26.3.0): plays at 30 fps (GPU about 10 ms a frame), App 3.0 GiB, from Continue through Point of Arrival and the supermarket door.
 - **Resolved: crashes while loading an area.** The game overwrites hundreds of MiB of write-protected texture storage in its 1.4 GiB pool (`0x40377ec000+0x5aa00000`, placed in 16 MiB parts) when it loads an area; made writable page by page, that passed `vm.max_map_count` ([Write faults made writable page by page split GPU memory past vm.max_map_count](../../../docs/reference/memory.md#write-faults-made-writable-page-by-page-split-gpu-memory-past-vmmax_map_count-android)).
 - **Resolved: stutters at two spots of the first walk.** [Joining contiguous placed segments holds frames at the same spots](../../../docs/reference/memory.md#joining-contiguous-placed-segments-holds-frames-at-the-same-spots-android).
@@ -67,7 +69,11 @@ No code of the game is cut, and no run-time key is set. The game asks for presen
 
 ## Found on this game
 
+- [Targeted scan missed shader pairs](../../../docs/reference/packing.md#a-switch-2-editions-targeted-split-scans-every-file-its-profile-has-no-shader_filestsv-android).
+
 - [HAL's `.cmp` containers: a size-prefixed frame](../../../docs/reference/shaders.md#hals-cmp-containers-a-size-prefixed-frame).
 - [A host lock held across a same-core handoff](../../../docs/reference/threads.md#a-host-lock-held-across-a-same-core-handoff).
 - [Write faults made writable page by page split GPU memory past vm.max_map_count](../../../docs/reference/memory.md#write-faults-made-writable-page-by-page-split-gpu-memory-past-vmmax_map_count-android).
 - [Joining contiguous placed segments holds frames at the same spots](../../../docs/reference/memory.md#joining-contiguous-placed-segments-holds-frames-at-the-same-spots-android).
+- [Buffer addresses through 64-bit integers on a driver without shaderInt64](../../../docs/reference/shaders.md#buffer-addresses-through-64-bit-integers-on-a-driver-without-shaderint64-android).
+- [Joins for textures grow one segment until a join is refused](../../../docs/reference/memory.md#joins-for-textures-grow-one-segment-until-a-join-is-refused-android).

@@ -8,12 +8,15 @@ The game passes nn::ro::LoadModule the NRO's bytes; the host finds the rewritten
 Where: a loose file whose bytes at +0x10 are NRO0 (Hades and Hades II ship their EOS SDK so); the .nro files among the current files of an archive with an index (Super Smash Bros. Ultimate's data.arc,
 read by dm/gfx/tools/smash_arc.py: 98 NROs, while the NRRs of every older release also register 666 superseded copies the archive still holds, which are left out); else a scan of the
 other RomFS files for stored NROs and zstd frames that inflate to one (on data.arc: all 764 registered hashes in 7 minutes). Also the NROs a boot stub in the ExeFS beside the
-RomFS packs into its own data segment (dm/tools/boot_nro.py: Mario Tennis Fever's main), kept like any other only when an NRR registers its SHA-256. --exefs names that
+RomFS packs into its own data segment (dm/tools/boot_nro.py: Mario Tennis Fever's main), kept like any other only when an NRR registers its SHA-256. And NERD's Hagi .nrolz
+files, an NRO compressed with LZ4 (the uncompressed size as a big-endian u32, then one LZ4 block), which Hagi unpacks and loads (Super Mario 3D All-Stars' Super Mario Sunshine: its
+statically recompiled game). --exefs names that
 ExeFS when it is not the one beside the RomFS (an update without its own RomFS: pack_android.py). DM_NRO_COLLECT_J=1 scans in this process, without a pool (the phone's
 packer must not fork)."""
 import contextlib, hashlib, struct, sys
 from multiprocessing import Pool
-from romfs import os, open, mmap
+from romfs import os, open, archive_reader
+from sarc import zs_dict_id, zs_dicts
 
 ZMAGIC = b'\x28\xb5\x2f\xfd'
 
@@ -45,37 +48,82 @@ def nro_size(h):   # an NRO header's total size, or 0 when the bytes are not one
     return n if 0x40 < n < 1 << 30 else 0
 
 
-def frame(mm, p, zstd):
+def compressed_nros(romfs, want):
+    """Loose dictionary-compressed modules, identified by their registered NRR hash."""
+    dictionaries = zs_dicts(romfs, zstd_mod)
+    if not dictionaries:
+        return {}
+    zstd = zstd_mod()
+    digested = {}
+    found = {}
+    for dp, _, files in os.walk(romfs):
+        for name in sorted(files):
+            if not name.lower().endswith(('.nro.zs', '.nro.zst')):
+                continue
+            path = os.path.join(dp, name)
+            with open(path, 'rb') as f:
+                data = f.read()
+            did = zs_dict_id(data)
+            if did not in dictionaries:
+                continue
+            if did not in digested:
+                digested[did] = zstd.ZstdDict(dictionaries[did])
+            decoder = zstd.ZstdDecompressor(zstd_dict=digested[did])
+            try:
+                head = decoder.decompress(data, max_length=0x40)
+                size = nro_size(head)
+                if not size:
+                    continue
+                body = head + decoder.decompress(b'', max_length=size - len(head) + 1)
+            except zstd.ZstdError:
+                continue
+            if len(body) != size or not decoder.eof:
+                continue
+            h = hashlib.sha256(body).digest()
+            if h in want:
+                found[h] = (os.path.relpath(path, romfs), 'zstd', body)
+                if found.keys() == want.keys():
+                    return found
+    return found
+
+
+def frame(at, p, size, zstd):
     dec = zstd.ZstdDecompressor(); parts, q = [], p
-    while not dec.eof and q < len(mm) and q - p < (1 << 30):
-        parts.append(dec.decompress(mm[q:q + (8 << 20)])); q += 8 << 20
+    while not dec.eof and q < size and q - p < (1 << 30):
+        parts.append(dec.decompress(at(q, 8 << 20))); q += 8 << 20
     return b''.join(parts)
 
 
 def scan(job):
-    """NROs in [a, b) of one file: stored ones (NRO0 at +0x10) and zstd frames whose first block inflates to an NRO header. Returns [(sha256, path, offset, how, bytes)] of wanted ones"""
+    """NROs in [a, b) of one file: stored ones (NRO0 at +0x10) and zstd frames whose first block inflates to an NRO header. Returns [(sha256, path, offset, how, bytes)] of wanted ones.
+    The job reads its own range (and a frame head's reach past it), not a mapping of the whole file: a file of an NCA snapshot (.nx, nx.py) has no file to map, and its fileno() copies
+    all of it to a temporary file, which every job of the file did again (Mario Golf: Super Rush, 3.8 GB in 48 jobs, 10 at once: tens of GB of temporary files, then ENOSPC)"""
     path, a, b, want = job
     zstd = zstd_mod(); out = []
     with open(path, 'rb') as f:
-        mm = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
-        p = mm.find(b'NRO0', a, b)
+        size = f.seek(0, 2)
+        f.seek(a); buf = f.read(max(0, min(size, b + 0x48000) - a))
+        def at(off, n):   # n bytes of the file at off: from the job's range when they are in it
+            if a <= off and off + n <= a + len(buf): return buf[off - a:off - a + n]
+            f.seek(off); return f.read(n)
+        end = b - a
+        p = buf.find(b'NRO0', 0, end)
         while p != -1:
-            s = p - 0x10; n = nro_size(mm[s:s + 0x40]) if s >= 0 else 0
-            if n and s + n <= len(mm):
-                body = mm[s:s + n]; h = hashlib.sha256(body).digest()
+            s = a + p - 0x10; n = nro_size(at(s, 0x40)) if s >= 0 else 0
+            if n and s + n <= size:
+                body = at(s, n); h = hashlib.sha256(body).digest()
                 if h in want: out.append((h, path, s, 'stored', body))
-            p = mm.find(b'NRO0', p + 4, b)
-        p = mm.find(ZMAGIC, a, b)
+            p = buf.find(b'NRO0', p + 4, end)
+        p = buf.find(ZMAGIC, 0, end)
         while p != -1:
             try:
-                head = zstd.ZstdDecompressor().decompress(mm[p:p + 0x48000], max_length=0x40)
+                head = zstd.ZstdDecompressor().decompress(at(a + p, 0x48000), max_length=0x40)
                 if nro_size(head):
-                    body = frame(mm, p, zstd); h = hashlib.sha256(body).digest()
-                    if h in want: out.append((h, path, p, 'zstd', body))
+                    body = frame(at, a + p, size, zstd); h = hashlib.sha256(body).digest()
+                    if h in want: out.append((h, path, a + p, 'zstd', body))
             except Exception:
                 pass
-            p = mm.find(ZMAGIC, p + 4, b)
-        mm.close()
+            p = buf.find(ZMAGIC, p + 4, end)
     return out
 
 
@@ -126,11 +174,21 @@ def main():
     found, big, indexed = {}, [], 0
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'gfx', 'tools'))
     import smash_arc
-    for dp, _, fs in os.walk(romfs):
+    found.update(compressed_nros(romfs, want))
+    for dp, _, fs in os.walk(romfs) if found.keys() != want.keys() else ():
         for f in sorted(fs):
             p = os.path.join(dp, f); sz = os.path.getsize(p)
             if f.endswith('.nrr') or sz < 0x40: continue
             with open(p, 'rb') as fh: head = fh.read(0x40)
+            if f.lower().endswith('.nrolz'):   # NERD's Hagi: an NRO as one LZ4 block behind its big-endian uncompressed size
+                import lz4.block
+                with open(p, 'rb') as fh: raw = fh.read()
+                try: body = lz4.block.decompress(raw[4:], uncompressed_size=struct.unpack('>I', raw[:4])[0])
+                except Exception: body = b''
+                if body and nro_size(body[:0x40]) == len(body):
+                    h = hashlib.sha256(body).digest()
+                    if h in want: found[h] = (os.path.relpath(p, romfs), 'lz4', body)
+                continue
             if nro_size(head) == sz:
                 body = open(p, 'rb').read(); h = hashlib.sha256(body).digest()
                 if h in want: found[h] = (os.path.relpath(p, romfs), 'loose', body)
@@ -138,7 +196,7 @@ def main():
                 # an archive with an index (Super Smash Bros. Ultimate's data.arc): the .nro files among its current files. Its superseded copies, which every older release's NRR still
                 # registers (764 hashes in 14 NRRs, 98 current), are never loaded and are left out
                 indexed += 1; nro = smash_arc.hash40('nro')
-                with open(p, 'rb') as fh, mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ) as m:
+                with archive_reader(p) as m:
                     for e in smash_arc.files(p):
                         if e[4] != nro: continue
                         body = smash_arc.read(m, e); h = hashlib.sha256(body).digest()
@@ -177,7 +235,7 @@ def main():
     if refused: print(f'{refused} NRO(s) of an online SDK refused, not rewritten (listed as refused in nro.tsv)')
     open(os.path.join(out, 'nro.tsv'), 'w').write('# name\tsha256\tsize\tnrr\twhere\n' + '\n'.join(rows) + '\n')
     miss = [h.hex() for h in want if h not in found]
-    print(f'{len(found)} of {len(want)} registered NROs found ({sum(len(found[h][2]) for h in found) / 2**20:.1f} MB) → {out}')
+    print(f'{len(found)} of {len(want)} registered NROs found ({sum(len(found[h][2]) for h in found) / 2**20:.1f} MB) to {out}')
     if miss: print(f'[RED] {len(miss)} registered NROs not found, first {miss[0]}'); sys.exit(1)
 
 

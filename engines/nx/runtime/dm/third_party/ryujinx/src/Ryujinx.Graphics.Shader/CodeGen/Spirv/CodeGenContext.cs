@@ -34,9 +34,20 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
         public Dictionary<int, Instruction> LocalMemories { get; } = new();
         public Dictionary<int, Instruction> SharedMemories { get; } = new();
 
+        public Instruction RayQueryScene { get; set; }
+        public Instruction RayQueryVariable { get; set; }
+
         public Dictionary<SetBindingPair, SamplerType> SamplersTypes { get; } = new();
         public Dictionary<SetBindingPair, SamplerDeclaration> Samplers { get; } = new();
         public Dictionary<SetBindingPair, ImageDeclaration> Images { get; } = new();
+
+        // Indexed raster outputs use the same locations. A stage only needs one of these two interfaces.
+        // nxnative: indexed fragment inputs are always declared as individual Input vec4 variables
+        // (loc 0..15) with their SPH qualifiers and read directly (static) or via OpSwitch (dynamic),
+        // avoiding a 256-byte local array that triggers Apple AGX FB25954515 before discard_fragment.
+        public Instruction[] IndexedVaryings { get; set; }
+        public Instruction IndexedVaryingElemType { get; set; }
+        public AggregateType IndexedVaryingScalarType { get; set; }
 
         public Dictionary<IoDefinition, Instruction> Inputs { get; } = new();
         public Dictionary<IoDefinition, Instruction> Outputs { get; } = new();
@@ -169,6 +180,10 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
             List<Instruction> mainInterface = [];
 
             mainInterface.AddRange(Inputs.Values);
+            if (IndexedVaryings != null)
+            {
+                mainInterface.AddRange(IndexedVaryings);
+            }
             mainInterface.AddRange(Outputs.Values);
             mainInterface.AddRange(InputsPerPatch.Values);
             mainInterface.AddRange(OutputsPerPatch.Values);

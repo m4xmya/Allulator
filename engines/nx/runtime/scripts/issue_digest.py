@@ -8,7 +8,7 @@ Reads the public API only (no login, nothing is written to Forgejo). The logs ar
 never in this repository: digests show line numbers, and the raw log there is the place to read around one. Logs attached as .log, .txt or .zip (a bug report) are
 fetched; the launcher's own .digest.txt attachments are kept beside them; other attachments (videos, pictures) are listed, not fetched.
 Each log's digest is dm/tools/log_digest.py's (scripts/log_digest.py), with its graphics section.
-Environment: BN_FORGEJO (default https://git.eden-emu.dev), BN_FORGEJO_REPO (default moceure/BananaNative), BN_ISSUES_DIR.
+Environment: BN_FORGEJO (default https://git.eden-emu.dev), BN_FORGEJO_REPO (default Wick3dPhant0m/BananaNative), BN_ISSUES_DIR.
 Exit code: 0, 2 when an issue cannot be read."""
 import argparse
 import json
@@ -16,6 +16,7 @@ import os
 import re
 import sys
 import tempfile
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -25,15 +26,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import shader_harvest  # noqa: E402
 
 FORGEJO = os.environ.get('BN_FORGEJO', 'https://git.eden-emu.dev').rstrip('/')
-REPO = os.environ.get('BN_FORGEJO_REPO', 'moceure/BananaNative')
+REPO = os.environ.get('BN_FORGEJO_REPO', 'Wick3dPhant0m/BananaNative')
 OUT = Path(os.environ.get('BN_ISSUES_DIR') or Path(tempfile.gettempdir()) / 'bananative-issues')
 FETCH_EXT = ('.log', '.txt', '.zip')
 MAX_BYTES = 64 << 20
+MAX_PAGES = 200
 LOG_HINT = re.compile(r'^\[(nxlaunch|dm)\] ', re.M)
 UA = {'User-Agent': 'bananative-issue-digest', 'Accept': 'application/json'}
 
 
 def get(url, raw=False):
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in ('http', 'https') or not parsed.netloc:
+        raise ValueError(f'refusing non-HTTP(S) URL: {url}')
     with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=60) as r:
         data = r.read(MAX_BYTES + 1)
     if len(data) > MAX_BYTES: raise OSError(f'{url}: over {MAX_BYTES >> 20} MiB')
@@ -47,12 +52,12 @@ BOT_MARK = '<!-- bananative-issue-digest -->'   # dm/tools/issue_digest_comment.
 
 
 def comments(n):
-    out, page = [], 1
-    while True:
+    out = []
+    for page in range(1, MAX_PAGES + 1):
         batch = api(f'issues/{n}/comments?page={page}&limit=50')
         out += [c for c in batch if BOT_MARK not in (c.get('body') or '')]
         if len(batch) < 50: return out
-        page += 1
+    return out
 
 
 def safe_name(s): return re.sub(r'[^A-Za-z0-9._-]+', '_', s)[:120] or 'file'
@@ -152,15 +157,15 @@ def report(n, since=0, as_json=False):
 
 
 def open_list():
-    out, page = [], 1
-    while True:
+    out = []
+    for page in range(1, MAX_PAGES + 1):
         batch = api(f'issues?state=open&type=issues&page={page}&limit=50')
         for i in batch:
             n_logs = len(LOG_HINT.findall(i.get('body') or '')) >= 3
             att = sum(1 for a in i.get('assets') or [] if a['name'].lower().endswith(FETCH_EXT))
             out.append(f"#{i['number']:<4} {i['updated_at'][:16]} {i['comments']:>2} comments  logs: {int(n_logs) + att}+  {i['title'][:90]}")
         if len(batch) < 50: return '\n'.join(out) + '\n'
-        page += 1
+    return '\n'.join(out) + '\n'
 
 
 def main(argv=None):

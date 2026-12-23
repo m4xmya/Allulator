@@ -112,7 +112,7 @@ final class NxPrepare {
     /** One line on a job that stopped before its end */
     static String stoppedText(Job j) {
         if (j.state().equals("failed")) return "Preparing did not work";
-        if (j.state().equals("pending")) return "Prepare it first";
+        if (j.state().equals("pending") || j.state().equals("queued")) return "Prepare it first";
         return "Preparing stopped at " + percent(j) + "%";
     }
 
@@ -201,7 +201,7 @@ final class NxPrepare {
     /** True while the job in front was paused by the person or by Android: the line then waits for it, and does not start by itself */
     static boolean held(Context c) {
         Job j = current(c);
-        return j != null && running(c) == null && (j.state().equals("paused") || j.state().equals("running") || j.state().equals("pending"));
+        return j != null && running(c) == null && (j.state().equals("paused") || j.state().equals("running") || j.state().equals("pending") || j.state().equals("queued"));
     }
 
     /** Why a game that waited was not started, null when nothing went wrong */
@@ -280,6 +280,11 @@ final class NxPrepare {
     static String start(Context c, Job job) {
         Job j = named(c, job);
         Job.remember(c, j.file);
+        if (!alive(c)) try {
+            PackQueue.save(c, List.of());   // PackService keeps a line of its own: what a stopped one left in it would come first, wanted or not. The line here is the one that counts
+        } catch (IOException e) {
+            Log.w(TAG, "prepare: the old line: " + e);
+        }
         asked.put(j.file.getPath(), System.currentTimeMillis());
         try {
             c.startForegroundService(new Intent(c, PackService.class).setAction(PackService.ACTION_START).putExtra(PackService.EXTRA_JOB, j.file.getPath()));

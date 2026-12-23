@@ -4,6 +4,21 @@ Guest threads, their synchronization and how the host schedules them. Each entry
 
 ## Thread creation and cores
 
+### A worker inherits its creator's floating-point status
+
+- **Symptom:** objects stop falling in upstream Immortals Fenyx Rising when Havok workers run with flush-to-zero disabled.
+- **Cause:** Horizon copies FPCR and FPSR at `CreateThread`. A host pthread's initial floating-point state cannot represent the creator's guest state at that call.
+- **Fix:** save both values from the SVC gate frame and restore them before the worker enters guest code.
+- **Found on:** [Immortals Fenyx Rising upstream](https://github.com/seedds/nxnative/commit/b9be94f7b).
+
+### Concurrent first use of scheduler settings
+
+- **Symptom:** TSan reports races when guest threads first yield, sleep briefly, or enter rewritten spin waits together; a concurrent caller could also see `DM_YIELD_BACKOFF`'s default cap before its configured cap and start threshold were parsed.
+- **Cause:** `hle_thread.c` lazily parsed `DM_YIELD_BACKOFF`, `DM_SPIN` and `DM_SPIN_POLL` on unlocked hot paths (`yield_backoff_ns`, `dm_spin_wait`), and `yield_backoff_ns` wrote the default cap (`>= 0`) before parsing the environment string.
+- **Fix:** `yield_spin_init` reads the three settings once in `svc_thread_main_init`, before any other guest thread exists (alongside `qos_map_init` and `DM_PREEMPT`), with safe compile-time defaults on the file-scope statics. Hot-path readers drop their lazy-init branches with no per-call synchronization; defaults, parsing, logging and scheduling behavior are unchanged.
+- **Check:** `make -C dm/host/tests GAME=<id> scheduler-config` (and `scheduler-config-tsan`) runs eight simultaneous workers across `yield_backoff_ns`, `thr_yield` and `dm_spin_wait` in fresh processes for default, custom, disabled and empty environment settings; `t_pollwait` and `t_preempt` also pass.
+- **Found on:** a code audit (upstream nxnative PR #2031), with host unit tests; no game failure is known.
+
 ### Publishing a new thread's scheduler fields
 
 - **Symptom:** TSan reports `thread_main` writing `host_work` while `thr_runnable` reads it during a same-core yield (`t_notify_sched`, issue #411).
@@ -49,12 +64,52 @@ Guest threads, their synchronization and how the host schedules them. Each entry
 - **Found on:** [Monster Train 2](../../dm/games/010051701FB46000/README.md) (Unity 2022.3.54f1 on SDK 18.3.5: `main+0x3e7288` starts a thread and waits for it to signal `main+0x539cf80`). With the fix the game creates 40 threads and reaches its title.
 - **Note:** of the 20 games extracted on this machine, only this `main` imports the function.
 
+### Validating yield back-off durations
+
+- **Symptom:** invalid `DM_YIELD_BACKOFF` values can disable back-off or overflow. A requested sleep of at least one second can fail with `EINVAL`.
+- **Cause:** the host multiplied unchecked `atoll` results and passed the full duration in `timespec.tv_nsec`.
+- **Fix:** accept a complete nonnegative microsecond cap and optional threshold within the nanosecond range. Fall back to the full `250:2000` default on errors and pass normalized seconds and nanoseconds to `nanosleep`.
+- **Check:** `t_scheduler_config backoff` covers invalid settings and a 1.25 s sleep.
+- **Found on:** an [upstream code audit](https://github.com/seedds/nxnative/commit/dbfe1d814).
+
+### A thread closed before it starts ends
+
+- **Symptom:** each `CreateThread` whose handle is closed without `StartThread` leaves a host pthread (1 MB stack) waiting for ever and lowers the free thread count for good.
+- **Cause:** `CreateThread` starts the pthread at once, and it waited only for `started`. `CloseHandle` marked the object closed but did not wake it, and the object is reclaimed only once exited, which it never was; [`thr_limit_used`](#free-thread-count-svcgetinfo-type-24) counted it as alive.
+- **Fix:** as on Horizon, where closing the last handle of a thread that never ran destroys it: `CloseHandle` of an unstarted thread wakes its pthread, which leaves through `thread_exit` without entering guest code; the object is freed with its slot. A `StartThread` before the close still runs the thread. A wait that already holds the object completes as for an exit.
+- **Check:** `t_scheduler_config closed-unstarted`: 24 real `CreateThread` / `CloseHandle` pairs return the object count and `thr_limit_used` to where they were; without the fix they stay 24 higher.
+- **Found on:** a code audit, with host unit tests; no game failure is known.
+
 ### Pausing threads and reading their context for garbage collectors
 
 - **Symptom:** in garbage-collected titles (Unity / IL2CPP), live objects freed, with their finalizers releasing native resources.
 - **Cause:** the Boehm collector pauses each thread, reads its registers for roots and scans its stack. `SetThreadActivity` (0x32) and `GetThreadContext3` (0x33) were placeholders that only reported success: threads kept running and the context was empty, so roots held only in registers were missed.
 - **Fix:** both really pause and report registers (`hle_thread.c`). A thread inside an SVC counts as paused at once, with the gate frame as its context (`thr_svc_enter` / `thr_svc_leave` around every gate SVC; it waits at the SVC exit while paused). A thread in guest code gets SIGUSR2, and the handler saves the ucontext and waits there. A thread in host code is retried every 100 µs. The context is Horizon's 0x320-byte `ThreadContext`.
 - **Found on:** Unity / IL2CPP titles in general.
+
+### A pause acknowledged past its resume
+
+- **Symptom:** in an IL2CPP title, about once an hour, a crash on a thread that keeps working while the collector has the world stopped: an indirect call to a non-code address with `0x30` in the top byte (Aokana: NVorbis's `BufferedReadStream.Seek` on FMOD's stream thread).
+- **Cause:** `paused` outlived the request it acknowledged. A pause that found the thread inside an SVC set it at once, and the resume did not clear it. The thread then left the SVC by `thr_svc_leave`'s lock-free exit (no pause pending) and ran guest code with the flag still set. The next `SetThreadActivity(pause)` saw the flag, sent no SIGUSR2 and returned with the thread running; `GetThreadContext3` gave an all-zero context. The same happened when the pause was met by `thr_svc_enter` and the resume came before the SVC returned. IL2CPP's liveness pass (`Resources.UnloadUnusedAssets`) marks objects by setting bit 0 of their class word while the world is stopped, and the running thread made a virtual call through a marked word.
+- **Fix:** the resume clears `paused`, and a thread that waits for the resume in the signal handler sets it again on every wakeup, as the SVC exit already did (`hle_thread.c`). Clearing alone is not enough: a new pause can come before the woken thread has retaken `G`, SIGUSR2 is blocked inside the handler, and the requester would wait for ever.
+- **Check:** `t_pause` pauses a thread again after a resume from inside an SVC (entered from guest code and from host code), and resumes and pauses again while the handler is parked. Built for Android and run on the phone, the two SVC cases failed before the fix (the worker advanced millions of steps while reported paused, and the context was all zeros) and pass after; upstream saw the parked-handler case hang with the clearing alone.
+- **Found on:** Aokana - Four Rhythms Across the Blue (`0100990011866000`, Unity 2018.4.22f1 IL2CPP with FMOD, upstream nxnative; no profile here): three of five automated play sessions crashed at `BufferedReadStream.Seek`, each time on FMOD's stream thread, which sleeps in `SleepThread` between buffers and so was mostly paused inside an SVC.
+
+### A pause holds its target until it returns
+
+- **Symptom:** ASan reports a heap-use-after-free in `svc_thread_impl` (`SetThreadActivity`) reading `paused` or waiting on `pcv` of a thread that exited during the pause.
+- **Cause:** a pause of a thread in host code loops: it lets go of `G` to send SIGUSR2 and to wait 100 µs. The target could exit and its handle be closed meanwhile; `thread_exit` then freed the object (closed and exited), and the loop read it again.
+- **Fix:** the pause takes a reference (`thr_t.refs`) before the loop and drops it with `thr_put` after; `thread_exit` and `CloseHandle` free a closed, exited thread only when no reference is left, and the last holder frees it (`hle_thread.c`).
+- **Check:** `t_pause` exit_and_close_during_pause: a pause waits on a thread in host code, its handle is closed and it exits; the pause returns and the object is freed. Upstream found the use-after-free with ASan before the fix.
+- **Found on:** a code audit (upstream nxnative), with host unit tests; no game failure is known.
+
+### A pause before StartThread, a second pause and a resume without a pause succeeded
+
+- **Symptom:** none seen in a game. `SetThreadActivity` returned success where Horizon answers `InvalidState` (0xFA01), and a thread paused before `StartThread` ran once started while the requester believed it stopped (upstream nxnative issue #1855).
+- **Cause:** the SVC checked only the handle and the caller's own thread (returning `InvalidState` rather than `Busy`). A pause of a thread not yet started or already exited set `paused` at once (`thread_main` waits only for `started`, so the thread entered guest code with the request pending and no handler to stop it), a second pause or a resume of a thread that was not paused succeeded and changed nothing, any activity value other than 1 was treated as a resume, and concurrent `SetThreadActivity` / `GetThreadContext3` calls were not serialized across an in-flight pause wait (a concurrent resume could clear `pause_req` mid-loop and strand the pauser). Horizon's `svc::SetThreadActivity` / `svc::GetThreadContext3` reject activity values outside `{0, 1}` with `InvalidEnumValue` (0xF001) and the caller's own thread with `Busy` (0xF401); `KThread::SetActivity` / `KThread::GetThreadContext3` serialize on `m_activity_pause_lock`, accept only a Waiting or Runnable thread with no matching request pending (`InvalidState`, 0xFA01), and zero the context without failing if a paused thread has since exited.
+- **Fix:** `hle_thread.c` (SVCs 0x32 and 0x33) validates the activity enum (`R_BAD_ENUM`), answers `R_BUSY` for the caller's own thread, serializes `SetThreadActivity` and `GetThreadContext3` per target across in-flight pause waits (`act_busy` / `act_waiters` under `G`, holding a reference via `thr_t.refs`), and answers `R_BAD_STATE` without changing state for unstarted/exited threads, duplicate pauses and unpaused resumes; a pause sets `paused` at once only for a thread inside an SVC. `thread_exit` clears `svc_regs` / `ctx_ok` and broadcasts `pcv` if a pause is pending, so a thread that exits during a pause wakes the requester at once, a later pause or resume answers `R_BAD_STATE`, and `GetThreadContext3` on a paused exited thread returns a zeroed context without reading dead stack memory.
+- **Check:** `t_pause`'s `invalid_states` (self `0xF401` on both SVCs, invalid enum `0xF001`, pause/resume before `StartThread`, pause/resume/`GetThreadContext3` on exited threads, unpaused resume, duplicate pause with context preserved, duplicate resume) and `concurrent_activity_serialized` (`GetThreadContext3` and resume racing an in-flight host-code pause); all `t_pause` cases pass built for Android on the phone.
+- **Found on:** no game. IL2CPP pauses only threads attached to its runtime, which have started; a collector that pauses a thread list while another thread starts new ones would see the difference.
 
 ### SVCs leave the stack below sp untouched
 
@@ -124,6 +179,13 @@ Guest threads, their synchronization and how the host schedules them. Each entry
 - **Fix:** `GameActivity` has `taskAffinity="${applicationId}.game"` and `autoRemoveFromRecents="true"`: always its own task, never torn down by the icon (`GameReturn` brings it back), and the card goes when the screen finishes. A screen that goes for good (`RunGuard.endsProcess`: finishing, not a configuration change) ends the process as Stop does (`GameActivity.endProcess`, `state=stopped` in the exit record); Stop and `end()` finish the screen and its task (`finishAndRemoveTask`) first. A screen created for another title while a host runs shows the running game and the "stop it first" dialog (`RunGuard.otherRunning`). Home's task is left out of Recents while the game's screen shows (`GameReturn.homeInRecents`), so one card shows. Tests: `dm/tools/tests/test_android_gametask.py`.
 - **Found on:** every game (player reports; seen on the test phone with `dumpsys activity`).
 
+### Two threads of one core in a font engine
+
+- **Symptom:** Tomodachi Life: Living the Dream sometimes crashes during boot in the SDK's font metrics or glyph lookup.
+- **Cause:** NintendoWare keeps one scalable font engine per Horizon core. Two guest threads pinned to the same core can use it concurrently on the host. One can clear the font while the other reads it.
+- **Fix:** Serialize calls into the same engine and retain ownership between calls for same-core threads of equal or lower priority. The owner releases it when it blocks. The SDK still initializes and finalizes the engine, including the host work-buffer lifecycle.
+- **Found on:** [Tomodachi Life: Living the Dream](../../dm/games/010051F0207B2000/README.md).
+
 ## Synchronization and address arbitration
 
 ### `SignalToAddress` type 2 with count ≤ 0
@@ -145,6 +207,7 @@ Guest threads, their synchronization and how the host schedules them. Each entry
 - **Cause:** a memory-order race in the game's code, not a host bug. Unity 2018.4's `ThreadedStreamBuffer` (the ring buffer every Unity worker thread is fed through) wakes a sleeping side with a Dekker handshake: the reader that finds nothing sets "reader sleeping" with a store-release and loads the write position again before sleeping on its semaphore; a writer stores the write position with a store-release and then checks that flag (and the mirror pair for a writer short of space). The second access of each side is a plain `ldr`, and AArch64 lets a plain load complete before an earlier store-release is visible, so both sides can read the old value and neither signals. The Switch's Cortex-A57 allows it too, but Apple cores hit it within seconds.
 - **Fix:** a per-build cut turns each of those loads into a load-acquire (`ldar`), which a store-release before it orders after the store (eight sites in that build's `patches.py`); 14 of 14 runs boot and keep presenting.
 - **Found on:** [FINAL FANTASY CRYSTAL CHRONICLES Remastered Edition](../../dm/games/0100CE4010AAC000/README.md) 1.0.0 and 1.0.3 (Unity 2018.4.2f1, SDK 8.2.1; its `patches.py`: 1.0.0 `main+0x1e425b0` and the stream functions after it, the same sites +0x25380 in 1.0.3).
+  - Untitled Goose Game 1.1.2 (Unity 2018.4.1f1; upstream nxnative, not a profile here) stopped presenting about 17 seconds into loading, with audio still playing and the main thread and `UnityGfxDeviceWorker` both waiting on semaphores. Its writer-sleep function (`main+0x182fa50`) calls a different log helper, so the engine-wide rule in `dm/tools/engine_patches.py` (`MATCH_CUTS`) has a fourth fingerprint for it; the other three functions match at `main+0x182ed20`, `+0x182f310` and `+0x182f650`, and all eight cuts apply. Reported past loading on an M1 MacBook Air; not run on Android. [PR #3085](https://github.com/seedds/nxnative/pull/3085)
 - **Check:** another Unity title that stops this way: look for `stlr` followed by a plain `ldr` of the other word in its `ThreadedStreamBuffer` (the functions around the `AcquireSemaphore` the worker waits in).
 
 ### Trinity's rendezvous loses its release on Apple cores
@@ -171,11 +234,11 @@ Guest threads, their synchronization and how the host schedules them. Each entry
 - **Check:** `dm/tools/check_thread_cuts.py` replays the original construction, release and `removeReference` instructions with a forced late release: the original faults at the recorded null-manager load; normal release-before-rebuild succeeds; the registered cut preserves the new task. This controlled replay has no host mutex or graphics implementation in its failure path.
 - **Found on:** [The Legend of Zelda: Link's Awakening](../../dm/games/01006BB00C6F0000/README.md). How it was found is in [05](../agents/05-debugging.md#racy-crashes-load-trace-gates).
 
-### The thread ID at ThreadLocalRegion+0x110 (SDK 22)
+### The thread handle at ThreadLocalRegion+0x110 (SDK 22)
 
 - **Symptom:** `game called nn::diag abort: Result 0, call site sdk+0x153c34` during `main`'s static initialisers, `bt: sdk+0x153c34 sdk+0x137eb4 sdk+0x13dc50 sdk+0x13fa90 sdk+0xa4d64 main+0x134 run_module_inits+0xa8 guest_main+0x15c main+0xfc start+0x1a20`, and no game code on the stack at all.
-- **Cause:** those frames are `pthread_mutex_lock+0xa4`, `nn::nlibsdk::heap::TlsHeapCentral::LockMutexSlow`, `nn::nlibsdk::heap::CentralHeap::MakeCache` and `nn::mem::StandardAllocator::Allocate`, called out of `__nnmusl_init_dso`: the first heap lock of the SDK's own allocator. `pthread_mutex_lock` takes a slow path when `InternalCriticalSection::IsLockedByCurrentThread` reports the mutex is the caller's, and that check is `mrs tpidrro_el0; ldr w8,[x8,#0x110]; ldr w9,[x0]; and w9,w9,#0xbfffffff; cmp w8,w9; cset w0,eq` — **the owner is the 32-bit thread id at `ThreadLocalRegion+0x110`**, which SDK 22's `InternalCriticalSection::Enter` (`sdk+0x14b560`) writes from there. The host wrote only +0x1F8 (the thread object pointer), which is what SDK 16's mutexes compared, so +0x110 stayed 0, which is the owner word of an unlocked mutex: every unlocked mutex read as the caller's, and the abort fired on the first one.
-- **Fix:** the host stores each thread's kernel ID, the one `svcGetThreadId` answers (`thr_t` id, from 0x51 up, never 0), at `ThreadLocalRegion+0x110` as well as the thread object at +0x1F8: `guest_thread_set_id` in `thread.c`, called by `hle_thread.c` when a guest thread starts and for the main thread before any guest code runs. SDK 22 still wants +0x1F8 for the current thread: `ThreadManager::CreateThread` (`sdk+0x149a78`) and its thread init (`sdk+0x149ff0`) both `str x0,[tpidrro_el0+0x1f8]`.
+- **Cause:** those frames are `pthread_mutex_lock+0xa4`, `nn::nlibsdk::heap::TlsHeapCentral::LockMutexSlow`, `nn::nlibsdk::heap::CentralHeap::MakeCache` and `nn::mem::StandardAllocator::Allocate`, called out of `__nnmusl_init_dso`: the first heap lock of the SDK's own allocator. `pthread_mutex_lock` takes a slow path when `InternalCriticalSection::IsLockedByCurrentThread` reports the mutex is the caller's, and that check is `mrs tpidrro_el0; ldr w8,[x8,#0x110]; ldr w9,[x0]; and w9,w9,#0xbfffffff; cmp w8,w9; cset w0,eq` — **the owner is the 32-bit thread handle at `ThreadLocalRegion+0x110`**, which SDK 22's `InternalCriticalSection::Enter` (`sdk+0x14b560`) writes from there. The host wrote only +0x1F8 (the thread object pointer), which is what SDK 16's mutexes compared, so +0x110 stayed 0, which is the owner word of an unlocked mutex: every unlocked mutex read as the caller's, and the abort fired on the first one.
+- **Fix:** the host stores each thread's kernel handle (`thr_t.handle`, never 0), at `ThreadLocalRegion+0x110` as well as the thread object at +0x1F8: `guest_thread_set_handle` in `thread.c`, called by `hle_thread.c` when a guest thread starts and for the main thread before any guest code runs. SDK 22 still wants +0x1F8 for the current thread: `ThreadManager::CreateThread` (`sdk+0x149a78`) and its thread init (`sdk+0x149ff0`) both `str x0,[tpidrro_el0+0x1f8]`.
 - **Check:** during the bring-up the thread's ThreadLocalRegion showed +0x110 at 0 with +0x1F8 set; with the fix the allocator's first lock takes the fast path and the boot reaches `nnMain`.
 - **Found on:** [Well Dweller](../../dm/games/0100217023F6C000/README.md) (SDK 22.2.0). Any SDK 22+ game that locks a mutex before `nnMain` would hit this; a game whose mutexes are all taken by a thread that already owns them would not notice.
 
@@ -245,7 +308,7 @@ The yield back-off (`DM_YIELD_BACKOFF`) and the rewriter's spin waits (`patch_ns
 
 - **Symptom:** the main thread waits forever on a job's done event at boot while every worker sleeps, two of them on one event (`main+0x1426c` waiting on `Job::m_doneEvent`); 4 of 6 Mac runs.
 - **Cause:** the engine puts a job in worker k's private queue but signals one shared SDK auto-clear event. Its condition wake chooses by priority, then FIFO; it has no target-worker identity. The wrong worker checks only its own queue and sleeps again. This is a guest assumption about waiter order, exposed by host timing. Host `pick` / `wseq` agrees with Atmosphère's [condition-tree comparator](https://github.com/Atmosphere-NX/Atmosphere/blob/master/libraries/libmesosphere/include/mesosphere/kern_k_thread.hpp) and [`Signal`](https://github.com/Atmosphere-NX/Atmosphere/blob/master/libraries/libmesosphere/source/kern_k_condition_variable.cpp), including the historic 0.19.0 implementation. This describes the SDK's condition-based auto-clear event; kernel readable events instead notify all synchronization waiters. Game offsets and observations belong in its note.
-- **Fix:** the game's own wait wrapper (`main+0x12500`, `{event, pending}`) signals the event once more when it takes a nonzero pending word after waking, and nothing set it: a build cut makes the signal set it first (its `patches.py`), so a worker woken in another's place passes the wake on; 6 of 6 runs boot.
+- **Fix:** the game's own wait wrapper (`main+0x12500`, `{event, pending}`) signals the event once more when it takes a nonzero pending word after waking, and nothing set it: a function-matched stub (`MATCH_STUBS`, its `patches.py`, located via its submit caller and wait wrapper) makes the signal set it first without touching `b SignalEvent`, so a worker woken in another's place passes the wake on across updates; 6 of 6 runs boot.
 - **Found on:** [FINAL FANTASY TACTICS - The Ivalice Chronicles](../../dm/games/010038B015560000/README.md).
 - **Check:** `t_preempt` checks priority/FIFO selection and mutex reacquisition through real condition SVCs. `dm/tools/check_thread_cuts.py` runs the game's actual signal and wait wrappers with both worker arrival orders: only the original wrong-worker cases strand a job. The game's note records the Mac boot comparison with the corrected host.
 - **Note:** an unconditional `StartThread` child-entry handshake changed the timing but did not eliminate the hang and is not a kernel guarantee. The separate [same-core start handoff](#starting-a-higher-priority-thread-on-the-callers-core) applies only when priority and affinity require it.
@@ -274,3 +337,24 @@ The yield back-off (`DM_YIELD_BACKOFF`) and the rewriter's spin waits (`patch_ns
 - **Note:** on Horizon too this order comes from the time a request takes, not from a guarantee; the 200 µs is a model of that, so a starter stopped by the host for longer than that at this exact point would lose the race as before. Only file system calls are service requests here so far; another HLE that stands for a blocking request would call the same function when a game shows it needs that. Waking (not starting) a thread gets the release but no wait, so a reading thread woken for every request does not pay 200 µs each time.
 - **Check:** `make -C dm/host/tests GAME=<id> preempt` (`service_request_start`): with no request the starter is held to the worker's end and the flag stays set, as the game saw it; with one or two, in both scheduling modes, the worker sees the flag and clears it. On the game: a save, reopening the screen, loading and saving again, twelve overwrites in a row, a restart.
 - **Found on:** [Digimon Story Cyber Sleuth: Complete Edition](../../dm/games/010014E00DB56000/README.md#saves) ([issue #769](https://github.com/seedds/nxnative/issues/769)).
+
+### Fix SDK 22 thread handles and mutex arbitration
+
+- **Symptom:** SDK 22 mutexes hang or abort under contention.
+- **Cause:** The TLS region held a kernel thread ID and arbitration could wait on a lock with no owner.
+- **Fix:** Store the thread handle at +0x110 and reject missing mutex owners before parking a caller.
+- **Found on:** Upstream nxnative. [`99f66edee`](https://github.com/seedds/nxnative/commit/99f66edee) [`ac06047e6`](https://github.com/seedds/nxnative/commit/ac06047e6)
+
+### A stack spill clears an exclusive exchange's reservation
+
+- **Symptom:** Pokémon Legends: Arceus 1.1.1 can stop loading after the Arceus dialogue, with a guest thread retrying an exclusive store indefinitely.
+- **Cause:** the compiler spills the loaded register to its stack between the exclusive load and store. An intervening store in the same reservation granule clears the reservation on affected CPUs.
+- **Fix:** rewrite that four-instruction loop to an acquire-release swap, the original spill, a zero status and a no-op. Leave a candidate alone if another direct branch can enter its interior. On Android the loader verifies LSE support when the rewriter emits a swap.
+- **Found on:** [Pokémon Legends: Arceus](../../dm/games/01001F5010DFA000/README.md), upstream on iOS. The Android rewriter fixtures cover the observed instructions.
+
+### A touch aborts the game on some MediaTek devices
+
+- **Symptom:** Touching the screen aborts the game in `CheckJNI::NewStringUTF` from MediaTek's `boostfwk`.
+- **Cause:** Linux keeps at most 15 bytes of a thread name. Truncating a guest name at that limit can split a UTF-8 character. The vendor touch booster reads the thread's name from procfs and passes it to JNI.
+- **Fix:** Use printable ASCII for Android thread names, replacing runs of other bytes with an underscore. The guest thread table still retains the full name for diagnostics, and ASCII prefixes used for thread placement are preserved.
+- **Found on:** [Super Mario Odyssey](../../dm/games/0100000000010000/README.md) on an Anbernic RG557, reported in [Peanuts Native #2745](https://github.com/igawa6/peanuts-native/issues/2745).

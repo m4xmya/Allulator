@@ -52,13 +52,13 @@ class EncoderWait(unittest.TestCase):
         enum { E_WRAP = 0, E_CALL = 1, E_vkCmdPipelineBarrier, E_N };
         #define VRED(...) do { fprintf(stderr, __VA_ARGS__); abort(); } while (0)
         static void vka_perf_thread(int nice) { (void)nice; }
+        static void vka_fp_host(const char *thread) { (void)thread; }
+        static void dm_fault_explain_register(void (*callback)(void *)) { (void)callback; }
+        static void crash_note(void *addr) { (void)addr; }
         '''
         counters = src[src.index("static _Atomic uint32_t g_tail_every"):src.index("#define ENC_NAME")]
         counters += src[src.index("#define KADD("):start]
         driver = r'''
-        static void vka_fp_host(const char *tag) { (void)tag; }
-        static void crash_note(void *addr) { (void)addr; }
-        static void dm_fault_explain_register(void (*fn)(void *)) { (void)fn; }
         static uint64_t enc_cnt(void) { return mono_ns(); }
         static uint64_t expected, barriers;
 

@@ -8,6 +8,30 @@
 #include <stdatomic.h>
 #include <time.h>
 #include "lse_unaligned.h"
+#if PLAT_MAC
+#include <fcntl.h>
+#include <spawn.h>
+#include <sys/wait.h>
+extern char **environ;
+static int watch_sample(const char *path) {
+    char pids[32];
+    snprintf(pids, sizeof pids, "%d", (int)getpid());
+    posix_spawn_file_actions_t fa;
+    if (posix_spawn_file_actions_init(&fa)) return -1;
+    if (posix_spawn_file_actions_addopen(&fa, STDOUT_FILENO, "/dev/null", O_WRONLY, 0)
+            || posix_spawn_file_actions_addopen(&fa, STDERR_FILENO, "/dev/null", O_WRONLY, 0)) {
+        posix_spawn_file_actions_destroy(&fa);
+        return -1;
+    }
+    char *argv[] = {"/usr/bin/sample", pids, "1", "-f", (char *)path, NULL};
+    pid_t child = -1;
+    int rc = posix_spawn(&child, "/usr/bin/sample", &fa, NULL, argv, environ);
+    posix_spawn_file_actions_destroy(&fa);
+    if (rc) return -1;
+    int st = 0;
+    return (waitpid(child, &st, 0) < 0 || !WIFEXITED(st) || WEXITSTATUS(st) != 0) ? -1 : 0;
+}
+#endif
 
 static _Atomic uint64_t g_watch_last_ns;
 static _Atomic uint64_t g_watch_count;
@@ -32,9 +56,14 @@ void crash_watch_progress(uint32_t tick, const char *stage) {
     atomic_fetch_add(&g_watch_count, 1);
     atomic_store(&g_watch_last_ns, watch_now_ns());
 }
-// While the app is suspended (paused, in the background: nxhost_lifecycle) nothing progresses on purpose: the watchdog counts no stall then, and counts from the resume
+// While the app is suspended (paused, in the background: nxhost_lifecycle) or the game waits for the player in a system applet (the controller join screen) nothing
+// progresses on purpose: the watchdog counts no stall then, and counts from the end. A count, not a flag: a pause while the join screen is open must not end the hold
 static _Atomic int g_watch_hold;
-void crash_watch_hold(int on) { atomic_store(&g_watch_hold, on != 0); atomic_store(&g_watch_last_ns, watch_now_ns()); }
+void crash_watch_hold(int on) {
+    if (on) atomic_fetch_add(&g_watch_hold, 1);
+    else { int h = atomic_load(&g_watch_hold); while (h > 0 && !atomic_compare_exchange_weak(&g_watch_hold, &h, h - 1)) {} }
+    atomic_store(&g_watch_last_ns, watch_now_ns());
+}
 void crash_watch_frame(void) { if (atomic_load(&g_watch_pregame)) crash_watch_progress(0, "present frame"); }
 void crash_watch_pregame_done(void) { atomic_store(&g_watch_pregame, 0); }
 void crash_watch_pregame_again(void) { atomic_store(&g_watch_pregame, 1); }   // Back from a run to the front end: count progress by presented frames again (diag.c)
@@ -47,7 +76,7 @@ static void *watchdog_main(void *arg) {
         // which is misjudged on the spot as a hang and exits (accept inv_drag_out, local load 11, the watchdog thread was switched out between the two reads). Reading this way gives last ≤ now; and if the clock ever wraps around it is not judged either
         uint64_t last = atomic_load(&g_watch_last_ns), now = watch_now_ns();
         if (last > now) continue;
-        if (atomic_load(&g_watch_hold)) { atomic_store(&g_watch_last_ns, now); continue; }   // suspended: no stall (crash_watch_hold)
+        if (atomic_load(&g_watch_hold)) { atomic_store(&g_watch_last_ns, now); continue; }   // suspended, or waiting for the player: no stall (crash_watch_hold)
         // Second-scale stall (progress has stopped for more than 1 second but has not yet reached the kill threshold): do not exit, dump what each thread is waiting on. When hitting a case of "only one frame every 2 seconds", the 15-second threshold cannot catch it and the log has nothing on what it is waiting for.
         // Dump only after entering a run; at most 3 dumps per process, at least 10 seconds between two dumps (the loading screen and the pause menu also stop ticks, do not let them flood the log)
         { static int dumps; static uint64_t last_dump, dumped_for;
@@ -62,27 +91,32 @@ static void *watchdog_main(void *arg) {
             if (g_wait_dump) g_wait_dump();   // State of all blocking wait points on the graphics side (registered when nvn_mtl.m initializes)
 #if PLAT_MAC
             { const char *d = getenv("DM_WATCH_SAMPLE");   // Mac diagnostics: when stuck, sample itself for 1 second and write the thread stacks to this path
-              if (d) { char c[1200]; snprintf(c, sizeof c, "/usr/bin/sample %d 1 -f '%s' >/dev/null 2>&1", (int)getpid(), d); if (system(c)) LOG("watchdog: sampling failed"); else LOG("watchdog: thread stacks written to %s", d); } }
+              if (d) { if (watch_sample(d)) LOG("watchdog: sampling failed"); else LOG("watchdog: thread stacks written to %s", d); } }
 #endif
             _exit(128 + SIGALRM);
         }
     }
     return NULL;
 }
-void crash_off(const char *tag, uint64_t a) {   // Also used by diag.c
-#define off crash_off
-
+static void crash_off_frame(const char *tag, uint64_t a, int is_return) {
     module_t *m = module_of((void *)a);
+    // Look up the call site for host return addresses, while reporting the original address.
+    uint64_t address = is_return ? dm_return_address(a) : a;
+    uint64_t lookup = is_return && address ? address - 1 : address;
     Dl_info di;
-    if (m) fprintf(stderr, " %s%s%s+%#llx", tag, *tag ? "=" : "", m->name, a - (uint64_t)m->base);
-    else if (dladdr((void *)a, &di) && di.dli_sname) fprintf(stderr, " %s%s%s+%#lx", tag, *tag ? "=" : "", di.dli_sname, (unsigned long)(a - (uint64_t)di.dli_saddr));
+    int have = !m && dladdr((void *)lookup, &di);
+    if (m) fprintf(stderr, " %s%s%s+%#llx", tag, *tag ? "=" : "", m->name, (unsigned long long)(a - (uint64_t)m->base));
+    // iOS names the frames of its system frameworks "<redacted>": that is no symbol, so they take the file-and-offset form below (nxnative issue #3240)
+    else if (have && di.dli_sname && strcmp(di.dli_sname, "<redacted>")) fprintf(stderr, " %s%s%s+%#lx", tag, *tag ? "=" : "", di.dli_sname, (unsigned long)(address - (uint64_t)di.dli_saddr));
     // A library with no symbol there (a stripped vendor GPU driver, also one a custom-driver loader opened in a linker namespace of its own): a crash inside a driver says which library
-    else if (dladdr((void *)a, &di) && di.dli_fname && di.dli_fbase) {   // a stripped library (the host builds hidden): its file and the offset in it, for a symbolizer on the unstripped build
+    else if (have && di.dli_fname && di.dli_fbase) {   // a stripped library (the host builds hidden): its file and the offset in it, for a symbolizer on the unstripped build
         const char *s = strrchr(di.dli_fname, '/');
-        fprintf(stderr, " %s%s%#llx (%s+%#lx)", tag, *tag ? "=" : "", a, s ? s + 1 : di.dli_fname, (unsigned long)(a - (uint64_t)di.dli_fbase));
+        fprintf(stderr, " %s%s%#llx (%s+%#lx)", tag, *tag ? "=" : "", (unsigned long long)a, s ? s + 1 : di.dli_fname, (unsigned long)(address - (uint64_t)di.dli_fbase));
     }
-    else fprintf(stderr, " %s%s%#llx", tag, *tag ? "=" : "", a);
+    else fprintf(stderr, " %s%s%#llx", tag, *tag ? "=" : "", (unsigned long long)a);
 }
+void crash_off(const char *tag, uint64_t a) { crash_off_frame(tag, a, 0); }   // Also used by diag.c
+#define off crash_off
 // Frame pointer backtrace: x29 chain [fp]=previous frame's fp, [fp+8]=return address; only 8-byte aligned, monotonically increasing frames are walked.
 // Each frame is read with vm_read_overwrite, which fails instead of faulting: code built without frame pointers keeps data in x29 (STEINS;GATE RE:BOOT's main+0x38921c: x29 = 0x430),
 // and a probe's backtrace there used to crash the host
@@ -92,7 +126,7 @@ void dm_backtrace(uint64_t fp) {
         uint64_t w[2];
         if (plat_mem_read((uint64_t)fp, w, sizeof w)) break;
         uint64_t nfp = w[0], ra = w[1];
-        off("", ra);
+        crash_off_frame("", ra, 1);
         if (nfp <= fp) break;
         fp = nfp;
     }
@@ -226,10 +260,15 @@ static void on_crash(int sig, siginfo_t *si, void *uc_) {
     // one access (lse_unaligned.h; issue #343). Done again here, atomically, and the game goes on after it
     if (sig == SIGBUS && si->si_code == BUS_ADRALN) {
         uint32_t insn = 0;
-        if (!plat_mem_read(PLAT_UC_PC(uc), &insn, sizeof insn)) {
+        uint64_t addr = (uint64_t)(uintptr_t)si->si_addr, operand;
+        lse_insn decoded;
+        // An unmapped address can fault for alignment first. Use a kernel read
+        // to reject unreadable operands before emulating the instruction.
+        if (!plat_mem_read(PLAT_UC_PC(uc), &insn, sizeof insn) &&
+            lse_decode(insn, &decoded) && !plat_mem_read(addr, &operand, decoded.bytes)) {
             lse_regs r; for (int i = 0; i < 31; i++) r.x[i] = PLAT_UC_X(uc, i);
             r.x[31] = 0; r.sp = PLAT_UC_SP(uc);
-            if (lse_emulate(insn, &r, (uint64_t)(uintptr_t)si->si_addr)) {
+            if (lse_emulate(insn, &r, addr)) {
                 for (int i = 0; i < 31; i++) PLAT_UC_X(uc, i) = r.x[i];
                 PLAT_UC_PC(uc) += 4;
                 static _Atomic unsigned n_lse; unsigned n = atomic_fetch_add(&n_lse, 1);
@@ -257,7 +296,7 @@ static void on_crash(int sig, siginfo_t *si, void *uc_) {
     }
     funlockfile(stderr);
     fprintf(stderr, "[dm] CRASH sig=%d", sig);
-    off("addr", (uint64_t)si->si_addr); off("pc", PLAT_UC_PC(uc)); off("lr", PLAT_UC_LR(uc));
+    off("addr", (uint64_t)si->si_addr); off("pc", PLAT_UC_PC(uc)); crash_off_frame("lr", PLAT_UC_LR(uc), 1);
     fprintf(stderr, " sp=%#llx\n", (unsigned long long)PLAT_UC_SP(uc));
     for (int i = 0; i < 29; i++) fprintf(stderr, "x%d=%#llx%s", i, (unsigned long long)PLAT_UC_X(uc, i), i % 6 == 5 ? "\n" : " ");
     fprintf(stderr, "\n");

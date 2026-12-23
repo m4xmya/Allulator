@@ -6,6 +6,7 @@ import hashlib
 import os
 import importlib.util
 import struct
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -37,6 +38,28 @@ class Collect(unittest.TestCase):
         (self.rom / 'mod.nro').write_bytes(self.body); (self.rom / 'game.nrr').write_bytes(nrr([hashlib.sha256(self.body).digest()]))
 
     def collect(self): return pack_android.collect_nros(self.exe, self.rom, self.work, in_process=True)
+
+    def test_dictionary_compressed_module(self):
+        try:
+            from compression import zstd
+        except ImportError:
+            try:
+                from backports import zstd
+            except ImportError:
+                self.skipTest('requires Python zstd')
+        sys.path.insert(0, str(REPO / 'dm/tools/fuzz'))
+        from fuzz_shader_split import sarc
+
+        samples = [self.body + f'synthetic module {i:d} '.encode() * 20 for i in range(32)]
+        dictionary = zstd.train_dict(samples, 1024)
+        folder = self.rom / 'Pack'
+        folder.mkdir()
+        (folder / 'ZsDic.pack.zs').write_bytes(zstd.compress(sarc([(b'mod.zsdic', dictionary.dict_content)])))
+        (self.rom / 'mod.nro').unlink()
+        (self.rom / 'mod.nro.zs').write_bytes(zstd.compress(self.body, zstd_dict=dictionary))
+        got = self.collect()
+        self.assertEqual(list(got), ['nro0'])
+        self.assertEqual(got['nro0'].read_bytes(), self.body)
 
     def test_collected_once_then_reused(self):
         got = self.collect()
@@ -91,7 +114,8 @@ class Manifest(unittest.TestCase):
             pack_android.place_nros(coll, out)
             self.assertEqual((out / 'nro.tsv').read_text(), (coll / 'nro.tsv').read_text())
             self.assertEqual(pack_android.pack_nros(out), ['nro0'], 'a refused row has no files')
-            self.assertEqual(pack_android.unfinished_nros(out), ['nro0 (nro0.patched.bin and nro0.android.key missing)'])
+            self.assertEqual(pack_android.unfinished_nros(out), ['nro0 (nro0.patched.bin and nro0.fixups.tsv and nro0.gates.tsv and nro0.android.key missing)'])
+            (out / 'nro0.fixups.tsv').touch(); (out / 'nro0.gates.tsv').touch()
             (out / 'nro0.patched.bin').write_bytes(b'x'); (out / 'nro0.android.key').write_text('k\n')
             self.assertEqual(pack_android.unfinished_nros(out), [])
             pack_android.place_nros(None, out)
@@ -111,8 +135,9 @@ class Split(unittest.TestCase):
             if with_nros: (work / 'android-nro' / 'nro.tsv').write_text('# name\n'); (work / 'android-nro.key').write_text('k\n')
             seen = {}
             def run(argv, env=None, **kw): seen.update(env or {}); return mock.Mock(returncode=1)
-            a = mock.Mock(shader_python=None); g = mock.Mock(id='0400D4201C6EA000', dir=Path(d) / 'profile')
+            a = mock.Mock(shader_python=None, in_process=False, program_romfs=None); g = mock.Mock(id='0400D4201C6EA000', dir=Path(d) / 'profile')
             with mock.patch.object(pack_android, 'shader_python', return_value='py'), mock.patch.object(pack_android.subprocess, 'run', run), \
+                 mock.patch.object(pack_android, 'ue_shaders', return_value=None), \
                  mock.patch.dict(pack_android.os.environ, {}, clear=False), self.assertRaises(pack_android.Error):
                 pack_android.os.environ.pop('DM_NRO_DIR', None)
                 pack_android.split_shaders(a, g, Path(d) / 'v', work / 'android-shaders' / 'pkg', nros=pack_android.collected_nros(work))

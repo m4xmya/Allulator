@@ -49,7 +49,8 @@ HLE_FORCE("_ZN5movie9Extractor13SetDataSourceEPKc", "movie demuxer: the host doe
 // Native mutex waits use dm_host_mutex_lock: a callback can wake a higher-priority guest thread that then waits for the decoder lock held by its signaller. That thread is blocked,
 // not runnable guest work; counting it as runnable deadlocked Xenoblade Chronicles 3 at the first released output. Keep the locks across signalling for decoder/event lifetime safety.
 
-#define MD_NIN 4                 // input buffers
+#define MD_NIN 4                 // input buffers for other decoders
+#define MD_NIN_AVC 10            // AVC CPU-mode input port in NintendoSDK_movie
 #define MD_INCAP (4u << 20)      // 4 MB per input buffer (a 1080p VP9 packet is far smaller)
 #define MD_NOUT 64               // output slots, at most (a Vorbis decoder's count)
 #define MD_NOUT_AAC 32           // an AAC decoder's output slots
@@ -59,6 +60,7 @@ HLE_FORCE("_ZN5movie9Extractor13SetDataSourceEPKc", "movie demuxer: the host doe
 #define MD_STALE_NS 250000000ull // how long an input the client held across a flush stays withheld (h_movie_AcqIn)
 #define MD_FMT_NV12 4
 #define MD_FMT_ABGR 3            // 4-byte RGBA (memory order R G B A), only with the native texture mode
+#define MD_MODE_CPU 1            // the decoder copies frames into the client's CPU buffer
 #define MD_MODE_TEX 2            // native texture mode: the decoder writes frames into the client's NVN texture
 #define MD_TYPE_AVC 1
 #define MD_TYPE_VP8 2
@@ -77,12 +79,12 @@ typedef struct {
     void **evc;                                  // the client's DecoderEvents: {input, output, format, error} EventType*, read at signal time as the SDK does (md_event)
     void *ev[4];                                 // the entries that were events at registration: used when the client's entry no longer is one (by Metroid Dread's second movie its struct had been overwritten and Start crashed signalling)
     int w, h, fmt_sent, started, in_eos;          // in_eos: an end-of-stream packet was sent; no input until Flush / Stop (h_movie_AcqIn)
-    uint8_t *in[MD_NIN]; int infree[MD_NIN], ninfree;                     // queue of free input indices
-    int inown[MD_NIN]; uint64_t instale[MD_NIN];                          // inown: acquired by the client and not sent yet; instale: when a Flush / Stop found it held (the client may still send it), 0 if not
+    uint8_t *in[MD_NIN_AVC]; int infree[MD_NIN_AVC], ninfree;             // queue of free input indices
+    int inown[MD_NIN_AVC]; uint64_t instale[MD_NIN_AVC];                  // inown: acquired by the client and not sent yet; instale: when a Flush / Stop found it held (the client may still send it), 0 if not
     struct { int used, pic, cli, rnd; int64_t pts; uint32_t flags; uint8_t *frm; size_t cap, bytes; } out[MD_NOUT];   // pic: frm holds a decoded picture (audio: bytes of PCM); cli: acquired by the client and not released; rnd: written into the client's texture, waiting for the client's release (md_rendered); cap: bytes in frm
     int tex_rel;                                                          // the client released a slot written into its texture itself: rendered slots wait for its release (md_rendered)
     int outq[MD_NOUT], noutq;                                             // queue of ready output indices
-    struct { int in, off, size; int64_t pts; uint32_t flags; } pend[MD_NIN]; int npend;   // input packets waiting to be decoded (in arrival order)
+    struct { int in, off, size; int64_t pts; uint32_t flags; } pend[MD_NIN_AVC]; int npend;   // input packets waiting to be decoded (in arrival order)
     // Decoding: dmu lets only one guest thread take and decode packets at a time (packets enter libvpx in order); wmu / wcv hand one job to the host thread and wait for it
     pthread_mutex_t dmu, wmu; pthread_cond_t wcv; pthread_t wk;
     pthread_mutex_t pkm; pthread_cond_t pkc; pthread_t pk; int pk_go, pk_quit, pk_on;   // the decoder's own thread (md_pump_thread): the SDK decodes on a codec thread, not on the caller's
@@ -90,6 +92,7 @@ typedef struct {
     mavc *avc; int avc_drain; int64_t drain_pts; // H.264 (hle_movie_avc.c); avc_drain: the end-of-stream packet's output had a picture; the pictures still queued leave one per free slot, then an empty output with the
                                                  // end-of-stream flag and the packet's time (drain_pts)
     vpx_codec_ctx_t vpx; int vpx_on, red_dec, red_img;
+    int vpx_cs, vpx_full;   // the colour matrix (vpx_color_space_t) and range of the last VP8 / VP9 picture, for md_format
     uint8_t *bgra; size_t bgra_cap;              // native-texture mode: the picture with red and blue swapped, for a BGRA8 / BGRX8 client texture (md_out_tex)
     uint8_t *lb; size_t lb_cap;                  // the picture letterboxed for a native-aspect variant (md_letterbox)
     // Vorbis: the identification and setup headers from Configure's MediaData ("csd-0", "csd-1", as with Android's MediaCodec), the decoder (opened at the first packet), channels / rate, Ogg page sequence
@@ -105,6 +108,12 @@ typedef struct {
     unsigned long ncall[24];
 } mdec_t;
 
+// OMX.Nvidia.h264.decode initializes its input port with 10 buffers (NintendoSDK_movie 8.2.0 and 9.3.1).
+// With four, Shantae's extractor stops on the full video port before it can feed the audio track that advances playback.
+static int md_input_count(const mdec_t *d) {
+    return d->type == MD_TYPE_AVC && d->mode == MD_MODE_CPU ? MD_NIN_AVC : MD_NIN;
+}
+
 static struct {
     void (*signal)(void *ev);
     void (*set_data)(void *buf, void *data, size_t cap);
@@ -119,25 +128,78 @@ static struct {
     void *(*nvn_sync)(const void *buf);   // used only by the native texture mode; Engage's subsdk0 has it too, but it is not required
 } G;
 
-// A movie is playing while a video decoder hands out pictures. The frame step (hle_nvn.c fps_step_cap) then holds 30 fps, the rate the games it steps run at on the Switch:
-// their players take one picture per game frame rather than by its time. Breath of the Wild's movies (VP9 1080p, 30 fps) went at twice their speed at 60 and left their sound
-// behind (GitHub issue #636: 3,507 pictures in about 3,300 presents); Tears of the Kingdom's, from the same SDK build, had rewriter stubs at its movie start and end for this.
-// Half a second without a picture ends it (a 30 fps movie gives one every 33 ms), as does stopping or destroying the decoder
+// The movie signal of the frame step (hle_nvn.c fps_step_cap and high_cap_tick). The players of the games it steps take one picture per game frame rather than by the picture's time,
+// so the step must follow the movie's picture rate, whatever the cap: Breath of the Wild's movies (VP9 1080p, 30 pictures a second, nn::movie) went at twice their speed at 60 and left
+// their sound behind (GitHub issue #636: 3,507 pictures in about 3,300 presents); Ocarina of Time's title and opening movies (AV1, 60 a second, nn::codec in hle_codec_video.c) went at
+// half speed at a 30 fps cap (PR #2622: 2 s of movie in 4 s). Each video decoder handing out pictures has a slot with its rate, from its pictures' times; the movie's rate is the fastest
+// of the decoders that handed out a picture in the last MD_PLAYING_NS (a 30 fps movie gives one every 33 ms). Stopping or destroying a decoder ends its part at once. A decoder whose
+// times give no rate counts as its library's unknown_hz once it has handed out MD_RATE_AFTER pictures: 30 for nn::movie (the rule before rates were read), none for nn::codec.
+// Every MD_PACE_PICS pictures a decoder's line says how much of its stream it handed out in how much time: a movie at the wrong speed shows there
 #define MD_PLAYING_NS 500000000ull
-static _Atomic uint64_t g_movie_pic_ns;   // when a video decoder last handed out a picture (0 = stopped since)
-int dm_movie_playing(void) { uint64_t t = atomic_load_explicit(&g_movie_pic_ns, memory_order_relaxed); return t && now_ns() - t < MD_PLAYING_NS; }
+#define MD_SLOTS 8
+#define MD_RATE_AFTER 3
+#define MD_PACE_PICS 600
+#define MD_RATE_PICS 8   // the rate is taken over the last 8 pictures: Ocarina of Time's times are whole milliseconds, 16 and 17 apart, 63 and 59 a picture alone
+typedef struct { const void *dec; const char *lib; uint64_t ns, base_ns; int64_t ts, base_ts, win[MD_RATE_PICS]; int hz, unknown_hz, logged_hz, nwin; uint32_t n, pace_n; } md_slot;
+static md_slot g_md_slots[MD_SLOTS];
+static pthread_mutex_t g_md_slots_mu = PTHREAD_MUTEX_INITIALIZER;
+static int md_slot_hz(const md_slot *s, uint64_t now) { return !s->dec || now - s->ns >= MD_PLAYING_NS ? 0 : s->hz ? s->hz : s->n >= MD_RATE_AFTER ? s->unknown_hz : 0; }
+void dm_movie_picture(const void *dec, const char *lib, int64_t ts_ns, int unknown_hz) {
+    uint64_t now = now_ns();
+    pthread_mutex_lock(&g_md_slots_mu);
+    md_slot *s = NULL, *spare = &g_md_slots[0];   // spare: a free slot, else one whose decoder handed out nothing for MD_PLAYING_NS, else the one idle longest
+    for (int i = 0; i < MD_SLOTS && !s; i++) {
+        md_slot *e = &g_md_slots[i];
+        if (e->dec == dec) s = e;
+        else if (spare->dec && (!e->dec || e->ns < spare->ns)) spare = e;
+    }
+    if (!s) { s = spare; *s = (md_slot){ .dec = dec, .lib = lib, .unknown_hz = unknown_hz }; }
+    int64_t dt = s->n ? ts_ns - s->ts : 0;
+    if (dt > 4000000 && dt < 200000000) {   // 250 to 5 pictures a second; a seek, a loop or a pause starts the window again and leaves the rate as it was
+        if (!s->nwin) s->win[s->nwin++] = s->ts;
+        if (s->nwin == MD_RATE_PICS) memmove(s->win, s->win + 1, sizeof s->win[0] * --s->nwin);
+        s->win[s->nwin++] = ts_ns;
+        int64_t span = ts_ns - s->win[0], gaps = s->nwin - 1; s->hz = (int)((gaps * 1000000000 + span / 2) / span);
+    } else s->nwin = 0;
+    if (!s->n || dt < 0 || dt > 1000000000) { s->base_ts = ts_ns; s->base_ns = now; s->pace_n = 0; }   // the pace line counts from here
+    else if (++s->pace_n >= MD_PACE_PICS) {
+        LOG("[movie] %s decoder %p: %.2f s of pictures in %.2f s (%d pictures a second)", lib, dec, (double)(ts_ns - s->base_ts) / 1e9, (double)(now - s->base_ns) / 1e9, s->hz);
+        s->base_ts = ts_ns; s->base_ns = now; s->pace_n = 0;
+    }
+    if (s->nwin == MD_RATE_PICS && abs(s->hz - s->logged_hz) > 1) { LOG("[movie] %s decoder %p: %d pictures a second", lib, dec, s->hz); s->logged_hz = s->hz; }
+    s->ts = ts_ns; s->ns = now; s->n++;
+    pthread_mutex_unlock(&g_md_slots_mu);
+}
+void dm_movie_stopped(const void *dec) {
+    pthread_mutex_lock(&g_md_slots_mu);
+    for (int i = 0; i < MD_SLOTS; i++) if (g_md_slots[i].dec == dec) g_md_slots[i] = (md_slot){0};
+    pthread_mutex_unlock(&g_md_slots_mu);
+}
+int dm_movie_hz(void) {
+    uint64_t now = now_ns(); int hz = 0;
+    pthread_mutex_lock(&g_md_slots_mu);
+    for (int i = 0; i < MD_SLOTS; i++) { int h = md_slot_hz(&g_md_slots[i], now); if (h > hz) hz = h; }
+    pthread_mutex_unlock(&g_md_slots_mu);
+    return hz;
+}
+int dm_movie_playing(void) { return dm_movie_hz() != 0; }   // the Vulkan replay's movie texture uploads (vka_tex.c)
 static void *msym(const char *n) { void *p = guest_sym(n); if (!p) die("movie: missing SDK symbol %s", n); return p; }
+// SDK 1.3.1 exported the same getters without a const qualifier.
+static void *msym_buffer(const char *name, const char *legacy) {
+    void *p = guest_sym(name);
+    return p ? p : msym(legacy);
+}
 static void md_syms(void) {
     if (G.signal) return;
     G.set_data = msym("_ZN5movie6Buffer18SetDataAndCapacityEPvm");
     G.set_range = msym("_ZN5movie6Buffer8SetRangeEii");
-    G.data = msym("_ZNK5movie6Buffer4DataEv");
-    G.cap = msym("_ZNK5movie6Buffer8CapacityEv");
+    G.data = msym_buffer("_ZNK5movie6Buffer4DataEv", "_ZN5movie6Buffer4DataEv");
+    G.cap = msym_buffer("_ZNK5movie6Buffer8CapacityEv", "_ZN5movie6Buffer8CapacityEv");
     G.set_i32 = msym("_ZN5movie9MediaData8SetInt32EPKci");
     G.set_rect = msym("_ZN5movie9MediaData7SetRectEPKciiii");
     G.find_i32 = msym("_ZNK5movie9MediaData9FindInt32EPKcPi");
     G.find_buf = msym("_ZNK5movie9MediaData10FindBufferEPKcPPNS_6BufferE");
-    G.size = msym("_ZNK5movie6Buffer4SizeEv");
+    G.size = msym_buffer("_ZNK5movie6Buffer4SizeEv", "_ZN5movie6Buffer4SizeEv");
     G.signal = msym("_ZN2nn2os11SignalEventEPNS0_9EventTypeE");
 }
 static mdec_t *md_of(void **self) { return self ? (mdec_t *)self[1] : NULL; }
@@ -193,7 +255,12 @@ static void md_defer_body(void *arg) {
         if (k >= 0) {
             mdec_t *d = g_dfq[k].d; int e = g_dfq[k].ev;
             memmove(g_dfq + k, g_dfq + k + 1, (size_t)(--g_ndfq - k) * sizeof *g_dfq);
-            if (d->started) md_event(d, e);   // not after Stop: the game takes its events apart right after Stop (a Stop within 2 ms of a Flush let the deferred signal hit events being torn down)
+            // Stop takes these locks in the same order. An acquisition can
+            // re-arm video output after Flush has already emptied the queue.
+            dm_host_mutex_lock(&d->mu);
+            int ready = d->started && (e != 1 || d->noutq);
+            pthread_mutex_unlock(&d->mu);
+            if (ready) md_event(d, e);
             continue;
         }
         if (!next) pthread_cond_wait(&g_dfcv, &g_dfmu);
@@ -360,6 +427,7 @@ static int md_vpx(mdec_t *d, const uint8_t *p, int n, int slot) {
     while ((im = vpx_codec_get_frame(&d->vpx, &it))) last = im;
     if (!last) return 0;
     if (last->fmt != VPX_IMG_FMT_I420) { if (!d->red_img++) LOG("[RED] movie: %s picture format %#x is not I420 (4:2:0 8-bit), outputting a black frame", codec, last->fmt); return 0; }
+    d->vpx_cs = last->cs; d->vpx_full = last->range == VPX_CR_FULL_RANGE;
     if ((int)last->d_w != d->w || (int)last->d_h != d->h) { if (!d->red_img++) LOG("[RED] movie: %s picture %u×%u does not match the output %d×%d (first case), cropping / padding with black", codec, last->d_w, last->d_h, d->w, d->h); }
     int rgba = d->fmt == MD_FMT_ABGR;
     size_t need = (size_t)d->w * d->h * (rgba ? 4 : 3) / (rgba ? 1 : 2);
@@ -663,8 +731,8 @@ HLE_FORCE("_ZN5movie7DecoderC1ENS_11DecoderTypeENS_19DecoderOutputFormatENS_11De
     // audio behind the next video packet, whose clock the player follows, ran dry: 86 pictures in 25 s, a black screen with a loading icon. With 16 (or 32) all 1,960 play at 30 fps.
     // A video slot is allocated when first used, so the 8 more cost a greedy player 24 MB of NV12 at 1080p (64 MB as RGBA)
     d->nout = !audio ? MD_NOUT_VIDEO : type == MD_TYPE_AAC ? MD_NOUT_AAC : MD_NOUT;
-    for (int i = 0; i < MD_NIN; i++) { d->in[i] = malloc(MD_INCAP); d->infree[i] = i; }
-    d->ninfree = MD_NIN;
+    d->ninfree = md_input_count(d);
+    for (int i = 0; i < d->ninfree; i++) { d->in[i] = malloc(MD_INCAP); d->infree[i] = i; }
     pthread_mutex_init(&d->pkm, NULL); pthread_cond_init(&d->pkc, NULL);
     if (!audio) { if (pthread_create(&d->pk, NULL, md_pump_thread, d)) die("movie: failed to create the decoder's thread"); d->pk_on = 1; }
     pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setstacksize(&a, 1 << 20);
@@ -699,13 +767,13 @@ static void md_free(void **self) {
     // this decoder (md_defer_at), and one queued after the drop would reach the deferred thread after free(d)
     if (d->pk_on) { pthread_mutex_lock(&d->pkm); d->pk_quit = 1; pthread_cond_signal(&d->pkc); pthread_mutex_unlock(&d->pkm); pthread_join(d->pk, NULL); }
     md_defer_drop(d);
-    if (!MD_AUDIO(d)) atomic_store_explicit(&g_movie_pic_ns, 0, memory_order_relaxed);
+    if (!MD_AUDIO(d)) dm_movie_stopped(d);
     self[1] = NULL;
     LOG("[movie] decoder %p destroyed: %lu packets in, %lu frames out; decoded %llu packets, average %.2f ms per packet, longest %.2f ms", (void *)self, d->ncall[7], d->ncall[8],
         (unsigned long long)d->dec_n, d->dec_n ? d->dec_ns / 1e6 / d->dec_n : 0.0, d->dec_max / 1e6);
     dm_host_lock(&d->dmu); md_job(d, MDJ_QUIT); pthread_mutex_unlock(&d->dmu);
     pthread_join(d->wk, NULL);
-    for (int i = 0; i < MD_NIN; i++) free(d->in[i]);
+    for (int i = 0; i < md_input_count(d); i++) free(d->in[i]);
     for (int k = 0; k < MD_NOUT; k++) free(d->out[k].frm);
     free(d->bgra); free(d->lb); free(d->vhdr[0]); free(d->vhdr[1]); free(d->hold);
     pthread_mutex_destroy(&d->pkm); pthread_cond_destroy(&d->pkc);
@@ -775,8 +843,9 @@ static void md_reset(mdec_t *d, int close) {
     // Every input goes back to the free list, as with MediaCodec, but one the client holds may still be sent: Big Brain Academy: Brain vs. Brain's event thread acquires inputs while its
     // control thread flushes to loop an activity preview, and sends them after the flush (SendInputBufferForDecode claims them back). Those are withheld for a while (h_movie_AcqIn)
     uint64_t now = now_ns();
-    for (int i = 0; i < MD_NIN; i++) { d->infree[i] = i; d->instale[i] = d->inown[i] ? now : 0; d->inown[i] = 0; }
-    d->ninfree = MD_NIN; d->noutq = 0; d->npend = 0; d->avc_drain = 0; d->in_eos = 0; d->hold_n = 0; d->vb_prev = 0;
+    d->ninfree = md_input_count(d);
+    for (int i = 0; i < d->ninfree; i++) { d->infree[i] = i; d->instale[i] = d->inown[i] ? now : 0; d->inown[i] = 0; }
+    d->noutq = 0; d->npend = 0; d->avc_drain = 0; d->in_eos = 0; d->hold_n = 0; d->vb_prev = 0;
     // a flush keeps each slot's last picture: the same game reads an output it acquired before the flush right after it (a black frame in the loop otherwise)
     for (int i = 0; i < MD_NOUT; i++) { d->out[i].used = 0; d->out[i].cli = 0; d->out[i].rnd = 0; if (close) d->out[i].pic = 0; }
     pthread_mutex_unlock(&d->mu);
@@ -787,7 +856,7 @@ HLE_FORCE("_ZN5movie7Decoder4StopEv", "movie decoder stop", int, h_movie_Stop, v
     MD_TRACE(d, 3, "Stop");
     dm_host_lock(&g_dfmu); pthread_mutex_lock(&d->mu); d->started = 0; pthread_mutex_unlock(&d->mu); pthread_mutex_unlock(&g_dfmu);   // the deferred thread signals holding g_dfmu: taking it guarantees no signal afterwards
     md_defer_drop(d);
-    if (!MD_AUDIO(d)) atomic_store_explicit(&g_movie_pic_ns, 0, memory_order_relaxed);   // the movie ended: the frame step's cap need not wait out MD_PLAYING_NS
+    if (!MD_AUDIO(d)) dm_movie_stopped(d);   // the movie ended: the frame step's cap need not wait out MD_PLAYING_NS
     md_reset(d, 1); return 0;
 }
 HLE_FORCE("_ZN5movie7Decoder5ResetEv", "movie decoder reset", int, h_movie_Reset, void **self) {
@@ -799,6 +868,12 @@ HLE_FORCE("_ZN5movie7Decoder5ResetEv", "movie decoder reset", int, h_movie_Reset
 HLE_FORCE("_ZN5movie7Decoder5FlushEv", "movie decoder flush: all inputs and outputs returned", int, h_movie_Flush, void **self) {
     mdec_t *d = md_of(self); if (!d) return 0x1000;
     MD_TRACE(d, 5, "Flush"); md_defer_drop(d); md_reset(d, 0);
+    if (!MD_AUDIO(d)) {
+        // A deferred video signal admitted after the initial drop can still be
+        // running. Wait with both decoder locks released and keep new events.
+        dm_host_lock(&g_dfmu);
+        pthread_mutex_unlock(&g_dfmu);
+    }
     return 0;
 }
 HLE_FORCE("_ZN5movie7Decoder23AcquireInputBufferIndexEPiS1_", "movie decoder: acquire a free input index", int, h_movie_AcqIn, void **self, int *idx, int *left) {
@@ -829,14 +904,15 @@ HLE_FORCE("_ZN5movie7Decoder23AcquireInputBufferIndexEPiS1_", "movie decoder: ac
 }
 HLE_FORCE("_ZN5movie7Decoder14GetInputBufferEiPNS_6BufferE", "movie decoder: hand out an input buffer", int, h_movie_GetIn, void **self, int i, void *buf) {
     mdec_t *d = md_of(self); if (!d) return 0x1000;
-    if (!buf || i < 0 || i >= MD_NIN) return 0x100b;
+    if (!buf || i < 0 || i >= md_input_count(d)) return 0x100b;
     G.set_data(buf, d->in[i], MD_INCAP); G.set_range(buf, 0, (int)MD_INCAP);
     return 0;
 }
 HLE_FORCE("_ZN5movie7Decoder24SendInputBufferForDecodeEiiilj", "movie decoder: send a packet for decoding (VP8 / VP9 with libvpx, AVC with VideoToolbox)", int, h_movie_SendIn,
           void **self, int i, int off, int size, int64_t pts, uint32_t flags) {
     mdec_t *d = md_of(self); if (!d) return 0x1000;
-    if (i < 0 || i >= MD_NIN || off < 0 || size < 0 || (uint32_t)off + (uint32_t)size > MD_INCAP) return 0x100b;
+    int nin = md_input_count(d);
+    if (i < 0 || i >= nin || off < 0 || size < 0 || (uint32_t)off + (uint32_t)size > MD_INCAP) return 0x100b;
     dm_host_mutex_lock(&d->mu);
     for (int k = 0; k < d->npend; k++) if (d->pend[k].in == i) { pthread_mutex_unlock(&d->mu); if (!d->red_dec++) LOG("[RED] movie: input index %d sent twice, the second packet is dropped (first case)", i); return 0x100b; }
     // ACodec::BaseState::onInputBufferFilled takes ownership of a client buffer but keeps it once mPortEOS[input] is set; MediaCodec's queueInputBuffer still succeeds.
@@ -850,7 +926,7 @@ HLE_FORCE("_ZN5movie7Decoder24SendInputBufferForDecodeEiiilj", "movie decoder: s
         MD_TRACE(d, 7, "SendInputBufferForDecode index %d after end of stream: returned without decoding", i);
         return 0;
     }
-    if (d->npend == MD_NIN) { pthread_mutex_unlock(&d->mu); if (!d->red_dec++) LOG("[RED] movie: more packets pending than input buffers, one dropped (first case)"); return 0x100b; }
+    if (d->npend == nin) { pthread_mutex_unlock(&d->mu); if (!d->red_dec++) LOG("[RED] movie: more packets pending than input buffers, one dropped (first case)"); return 0x100b; }
     // An index the client acquired before a Flush and sends after it (Big Brain Academy: Brain vs. Brain loops its activity previews this way): the flush put it back in the free list,
     // so it is claimed from there now. Before, it could be handed out a second time, two packets shared one buffer (VideoToolbox -12909 on the overwritten one) and the fifth pending
     // packet wrote past pend[] into npend and dmu (the process died destroying dmu, 2 runs in 5)
@@ -886,7 +962,11 @@ HLE_FORCE("_ZN5movie7Decoder24AcquireOutputBufferIndexEPiPlPjS1_", "movie decode
         *idx = s; *pts = d->out[s].pts; *flags = d->out[s].flags; *left = d->noutq; d->out[s].cli = 1; r = 0;
     }
     pthread_mutex_unlock(&d->mu);
-    if (!r && !MD_AUDIO(d)) atomic_store_explicit(&g_movie_pic_ns, now_ns(), memory_order_relaxed);
+    if (!r && !MD_AUDIO(d)) {
+        dm_movie_picture(d, "nn::movie", *pts * 1000, 30);   // its times are in µs
+        // Deferred notifications coalesce. A client taking one output per event still needs a wake for the rest of the batch.
+        if (*left) md_pump_ev(d, 1);
+    }
     if (!r) MD_TRACE(d, 8, "AcquireOutputBufferIndex → index %d time %lld flags %#x left %d", *idx, (long long)*pts, *flags, *left);
     return r;
 }
@@ -902,6 +982,14 @@ static void md_format(mdec_t *d, void *md) {
     // every chroma row was read from the first one (a grey movie with vertical bands). The picture size again, as the SDK's DecoderImpl::GetOutputBufferFormatFromDecoder
     // (SDK 19 subsdk0+0x121f50) also sets it
     G.set_i32(md, "nv12-uv-stride", stride); G.set_i32(md, "nv12-width", w); G.set_i32(md, "nv12-height", h);
+    // The picture's colour space, as DecoderImpl::GetOutputBufferFormatFromDecoder (SDK 4 subsdk0+0x2d8c60) sets it: the hardware decoder's hw-buf-ColorSpace / 32 + 1, 1 to 5. Kirby Star Allies' player
+    // (main+0x1529f8) indexes its YUV → RGB matrices with it: 1 BT.601 limited range, 2 BT.601 full, 3 BT.709 limited, 4 BT.709 full, 5 BT.601 limited; anything else, an unset key too, selects an
+    // all-zero matrix, which drew its movies black. What the pictures hold: H.264 by the backend (mavc_bt709 / mavc_full: the stream's SPS, the decoder's report, undeclared BT.709 from 720 lines
+    // up; VideoToolbox's NV12 is always video range, MediaCodec's the stream's), VP8 / VP9 by libvpx's colour config, by md_rgba's rule
+    int b709, full = 0;
+    if (d->avc) { b709 = mavc_bt709(d->avc, h); full = mavc_full(d->avc); }
+    else { b709 = d->vpx_cs == VPX_CS_BT_709 || (d->vpx_cs == VPX_CS_UNKNOWN && h >= 720); full = d->vpx_full; }
+    G.set_i32(md, "nv12-colorspace", (b709 ? 3 : 1) + full);
 }
 HLE_FORCE("_ZN5movie7Decoder15GetOutputFormatEPNS_9MediaDataE", "movie decoder: output format (NV12)", int, h_movie_OutFmt, void **self, void *md) {
     mdec_t *d = md_of(self); if (!d) return 0x1000;
@@ -955,19 +1043,26 @@ static int md_rendered(mdec_t *d, int i) {
 // to the picture's 16:9 share of the height (shape x 9/16; 3/4 at 4:3), centred, black above and below, so the movie keeps its 16:9 shape with bars. The rows are picked
 // (nearest), a shrink the present's own filtering follows. DM_MOVIE_LETTERBOX=0 turns it off; without a variant or with a 16:9-or-wider picture nothing changes.
 // Also used by nn::codec's image pools (hle_codec_video.c pool_native_write: Fortune's Weave's movies)
-float md_lb_factor(void) {
-    static float f = -1;
-    if (f >= 0) return f;
-    f = 1;
+// Both factors are worked out once, together, under pthread_once: a static that said "not yet" (-1) was set to 1 before the shape was read, so a second decoder
+// thread asking meanwhile got 1 (no bars) while the first went on to 0.761905 for the same 21:9 launch. pthread_once publishes the final values to every caller
+static float g_md_lb = 1, g_md_pb = 1;
+static pthread_once_t g_md_box_once = PTHREAD_ONCE_INIT;
+static void md_box_init(void) {
     const char *v = getenv("DM_PATCH_VARIANT"), *e = getenv("DM_VK_PICTURE_ASPECT"), *off = getenv("DM_MOVIE_LETTERBOX");
-    unsigned aw, ah; char x;
+    unsigned aw, ah; char x; float lb = 1, pb = 1;
     if (v && *v && e && sscanf(e, "%u:%u%c", &aw, &ah, &x) == 2 && aw && ah && !(off && *off == '0')) {
         double a = (double)aw / ah;
-        if (a < 16.0 / 9.0 - 0.02) f = (float)(a * 9.0 / 16.0);
+        if (a < 16.0 / 9.0 - 0.02) lb = (float)(a * 9.0 / 16.0);
+        if (a > 16.0 / 9.0 + 0.02) pb = (float)(16.0 / 9.0 / a);
     }
-    if (f < 1) LOG("[movie] letterboxed to %.4f of the frame height for DM_PATCH_VARIANT=%s at %s (DM_MOVIE_LETTERBOX=0: off)", f, v, e);
-    return f;
+    if (lb < 1) LOG("[movie] letterboxed to %.4f of the frame height for DM_PATCH_VARIANT=%s at %s (DM_MOVIE_LETTERBOX=0: off)", lb, v, e);
+    if (pb < 1) LOG("[movie] pillarboxed to %.4f of the frame width for DM_PATCH_VARIANT=%s at %s (DM_MOVIE_LETTERBOX=0: off)", pb, v, e);
+    g_md_lb = lb; g_md_pb = pb;
 }
+float md_lb_factor(void) { pthread_once(&g_md_box_once, md_box_init); return g_md_lb; }
+// The same for a native-aspect variant laid out WIDER than 16:9 (Fortune's Weave's 21:9: its full-screen stretch works on x): the movie's share of the frame WIDTH, a
+// pillarbox ((16/9) / shape: 16/21 at 21:9); 1 when there is none (no variant, a shape up to 16:9, DM_MOVIE_LETTERBOX=0)
+float md_pb_factor(void) { pthread_once(&g_md_box_once, md_box_init); return g_md_pb; }
 // rows of rowb bytes each, src -> dst letterboxed by f; fill(dst row) paints a bar row
 static void md_lb_rows(uint8_t *dst, const uint8_t *src, int rows, size_t rowb, float f, void (*fill)(uint8_t *, size_t)) {
     int hc = (int)(rows * f + 0.5f), top = (rows - hc) / 2;

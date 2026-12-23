@@ -7,9 +7,11 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /** A pack folder made by scripts/pack_android.py (its pack.tsv) and what it says about a game folder. */
 final class Pack {
@@ -25,12 +27,14 @@ final class Pack {
     final List<String> builds;   // "main=<build ID>" rows: the NSO builds the code was rewritten from (PackCheck.build)
     final String packer;   // the commit of the tools that made it ("" when not recorded)
     final String madeBy;   // its made_by row: "app <version>" when this app's pack step made it, "" for a pack from other tools (or from before the row)
+    final String uiShape;   // its ui_shape row: the RomFS overlay folder with the game's widgets re-anchored for another picture shape (pack_android.py ui_overlay), "-" when its pack step could not make it, "" when none
     final Map<String, String> scenes = new LinkedHashMap<>();   // its scene_res rows: Scene resolution preset → its RomFS overlay folder in the pack (SceneRes; none from older packs)
     // A pack of program n > 0 of a dump folder (pack_android.py --program; a Switch 2 Edition's program 1, updates/<v>/program/1/): which program, its application (the save and the add-ons
     // are the application's) and each program index's RomFS (the host's DM_ROMFS_PROGRAM_<i>: 0 is the game's, the edition mounts it as "conorig"). 0 / "" / empty otherwise
     final int program;
     final String application;
     final Map<Integer, String> romfsProgram = new LinkedHashMap<>();
+    private final Set<Integer> programPacks = new LinkedHashSet<>();   // child indices published by this pack
 
     private Pack(File dir, Map<String, List<String>> rows) throws IOException {
         this.dir = dir;
@@ -56,6 +60,8 @@ final class Pack {
         packer = pk == null || pk.isEmpty() ? "" : pk.get(0);
         List<String> mb = rows.get("made_by");
         madeBy = mb == null || mb.isEmpty() ? "" : mb.get(0);
+        List<String> us = rows.get("ui_shape");
+        uiShape = us == null || us.isEmpty() ? "" : us.get(0).trim();
         for (String v : rows.getOrDefault("scene_res", List.of())) {
             String[] c = v.split("\t", 2);
             if (c.length == 2) scenes.put(c[0], c[1]);
@@ -67,23 +73,84 @@ final class Pack {
             String[] c = v.split("\t", 2);
             if (c.length == 2) romfsProgram.put(Integer.parseInt(c[0]), c[1]);
         }
+        for (String v : rows.getOrDefault("program_pack", List.of())) {
+            String[] c = v.split("\t", 2);
+            if (c.length != 2 || !c[0].matches("[1-9][0-9]{0,2}")) continue;
+            int index = Integer.parseInt(c[0]);
+            if (index <= 255 && c[1].equals("p" + index)) programPacks.add(index);
+        }
+    }
+
+    Set<Integer> siblingPrograms(int active) {
+        Set<Integer> siblings = new LinkedHashSet<>(programPacks);
+        siblings.remove(active);
+        if (active > 0) siblings.add(0);
+        return siblings;
+    }
+
+    /** The pack's UI overlay folder for this start (its ui_shape row), when the env passes a picture shape other than 16:9 (DM_VK_PICTURE_ASPECT) and the folder is there; else null */
+    static String uiOverlay(Pack pack, File packDir, List<String> env) {
+        if (pack == null || pack.uiShape.isEmpty() || pack.uiShape.equals("-")) return null;
+        boolean other = false;
+        for (String kv : env) {
+            if (!kv.startsWith("DM_VK_PICTURE_ASPECT=")) continue;
+            String[] wh = kv.substring("DM_VK_PICTURE_ASPECT=".length()).split(":");
+            try { other = wh.length == 2 && Math.abs(Double.parseDouble(wh[0]) / Double.parseDouble(wh[1]) - 16.0 / 9.0) > 0.01; } catch (NumberFormatException e) { other = false; }
+        }
+        File d = new File(packDir, pack.uiShape);
+        return other && d.isDirectory() ? d.getPath() : null;
     }
 
     /** A program pack's code: "program/&lt;n&gt;" (BuildCheck.module reads it from DumpLayout.programDir), null for the game's own (program 0) */
     String programSelector() { return program > 0 ? "program/" + program : null; }
 
-    /**
-     * A program pack's DM_ROMFS_PROGRAM_&lt;i&gt; values for a dump folder: each romfs_program row's folder (relative to the dump, as pack_android.py writes it) when
-     * it is there; empty for another pack or a .nup (which holds program 0 only)
-     */
-    Map<Integer, String> romfsProgramPaths(File game) {
+    /** Resolve explicit indexed mounts and recognize older packs of the combined Xenoblade X RomFS. */
+    Map<Integer, String> romfsProgramPaths(File game) throws IOException {
         Map<Integer, String> out = new LinkedHashMap<>();
-        if (program == 0 || Nup.isNup(game)) return out;
+        boolean archive = Nup.isNup(game);
         for (Map.Entry<Integer, String> e : romfsProgram.entrySet()) {
-            File d = new File(game, e.getValue());
-            if (d.isDirectory()) out.put(e.getKey(), d.getPath());
+            String row = e.getValue();
+            String path;
+            if (row.equals(romfsRel)) path = romfsPath(game);   // a shared RomFS follows the main row if the pack is used with another version or format
+            else if (archive) path = archiveRomfs(game, row);
+            else {
+                File d = new File(game, row);
+                path = d.isDirectory() ? d.getPath() : null;
+            }
+            if (path != null) out.put(e.getKey(), path);
+        }
+        if (program == 0 && titleId.equals("0400453019AA8001") && !romfsProgram.containsKey(0)) {
+            String path = romfsPath(game);
+            // Legacy root packs describe both programs' archives with a single main RomFS row.
+            if (path != null && hasCombinedXenobladeRomfs(path, archive)) out.put(0, path);
         }
         return out;
+    }
+
+    private static boolean hasCombinedXenobladeRomfs(String path, boolean archive) throws IOException {
+        for (String file : List.of("sts.arh", "sts.ard", "stso.arh", "stso.ard")) {
+            if (archive) {
+                Nup.At entry = Nup.at(path + "/" + file);
+                if (entry == null || entry.node == null || entry.node.dir) return false;
+            } else if (!new File(path, file).isFile()) return false;
+        }
+        return true;
+    }
+
+    /**
+     * An archive RomFS row applied to the game's file or its companion, using the row's package selector and path.
+     */
+    private static String archiveRomfs(File game, String row) {
+        Nup.Ref r;
+        try { r = Nup.parse(row); } catch (IllegalArgumentException e) { return null; }
+        if (r == null || r.selector == null) return null;
+        String s = Nup.spec(Nup.holder(game, r.selector), r.selector, r.sub.isEmpty() ? "romfs" : r.sub);
+        try {
+            Nup.At a = Nup.at(s);
+            return a != null && a.node != null && a.node.dir ? s : null;
+        } catch (IOException e) {
+            return null;
+        }
     }
 
     /** Whether this app made the pack (its made_by row), so its code can be updated without asking when only the tools changed */
@@ -124,7 +191,7 @@ final class Pack {
      * offers it. The game plays as before until the player asks
      */
     static boolean shaderUpdateAvailable(File dir, String titleId) {
-        return libraryProblem(dir, titleId) != null && playableLibrary(dir, titleId) != null && !deltaAutomatic(dir, titleId);
+        return !ShaderLibs.noShaderStep(titleId) && libraryProblem(dir, titleId) != null && playableLibrary(dir, titleId) != null && !deltaAutomatic(dir, titleId);
     }
 
     /**
@@ -133,7 +200,7 @@ final class Pack {
      */
     static boolean deltaAutomatic(File dir, String titleId) {
         Profile p = Profile.of(titleId);
-        return p != null && ShaderLibs.autoDelta(deltaShaders(dir, titleId), p.shaderTotal, playableLibrary(dir, titleId) != null || legacyLibrary(dir, titleId) != null);
+        return p != null && !p.noShaderStep && ShaderLibs.autoDelta(deltaShaders(dir, titleId), p.shaderTotal, playableLibrary(dir, titleId) != null || legacyLibrary(dir, titleId) != null);
     }
 
     /**
@@ -310,6 +377,8 @@ final class Pack {
                 Nup n = Nup.open(game);
                 if (n.base() == null && n.newest() == null && game.getName().endsWith(Nup.EXT_NSP))
                     throw new Nsp.Refused(Nsp.DLC_ONLY, game.getName() + " has neither a base package nor an update");
+                if (n.base() == null && n.newest() == null && n.nx != null)
+                    throw new Nsp.Refused(Nx.DLC_ONLY, game.getName() + " has neither a base snapshot nor an update");
                 return n.programId();
             } catch (Nsp.Refused e) {
                 throw new Nsp.Refused(e.plain, game.getName() + " cannot be used: " + e.getMessage(), e);
@@ -335,6 +404,8 @@ final class Pack {
             File d = DumpLayout.programDir(game, Profile.program(p.titleId));
             File npdm = d == null ? null : new File(d, "exefs/main.npdm");
             if (npdm != null && npdm.isFile() && programId(npdm).equals(p.titleId)) return p.titleId;
+            String s = DumpLayout.programSpec(game, Profile.program(p.titleId));   // an .nx: program n's packages, else its program<n>/ folder
+            if (s != null && programId(DumpLayout.read(s, "exefs/main.npdm"), s + "/exefs/main.npdm").equals(p.titleId)) return p.titleId;
         }
         return id;
     }
@@ -398,6 +469,13 @@ final class Pack {
             File f = romfs(game);
             return f == null ? null : f.getPath();
         }
+        if (program > 0 && Nx.isNx(game.getName())) {   // a program pack of an .nx (a Switch 2 Edition's program 1): its row's RomFS, else program n's own (DumpLayout.programSpec), as a folder's
+            String s = archiveRomfs(game, romfsRel);
+            if (s != null) return s;
+            String ps = DumpLayout.programSpec(game, program);
+            Nup.At a = ps == null ? null : Nup.at(ps + "/romfs");
+            return a != null && a.node != null && a.node.dir ? ps + "/romfs" : null;
+        }
         String sel = romfsSelector();
         File holder = Nup.holder(game, sel);   // the version may be an NSP of its own beside the game's
         Nup n = Nup.open(holder);
@@ -447,14 +525,6 @@ final class Pack {
         return false;
     }
 
-    /**
-     * The links GameActivity makes in DM_AOC_DIR (hle_fs.c aoc_dir), link name → target. A folder game: &lt;index&gt; → its DLC's RomFS folder in the game
-     * folder, for each aoc row whose folder is there (as before). A .nup game: &lt;index&gt;.nup → a .nup file (the host picks the addon package by the index,
-     * NUP.md), for each aoc row: the game's own .nup when it has that addon, else the .nup the row names (relative to the folder holding the game) when it is
-     * there and has it, else no link: the game runs without that DLC, and skipped (when not null) gets a line naming it. The game's own .nup used to be linked
-     * for a row it had no addon for (a pack made from a folder, or from another .nup with the DLC): the host reported the DLC as owned and stopped at its
-     * mount (Forgejo #30, docs/reference/packing.md)
-     */
     /** Makes a symbolic link (GameActivity: Os.symlink, its errno in the message; the JVM tests: Files.createSymbolicLink) */
     interface Linker { void link(String target, String path) throws IOException; }
 
@@ -480,6 +550,14 @@ final class Pack {
         dir.delete();
     }
 
+    /**
+     * The links GameActivity makes in DM_AOC_DIR (hle_fs.c aoc_dir), link name → target. A folder game: &lt;index&gt; → its DLC's RomFS folder in the game
+     * folder, for each aoc row whose folder is there (as before). A .nup game: &lt;index&gt;.nup → a .nup file (the host picks the addon package by the index,
+     * NUP.md), for each aoc row: the game's own .nup when it has that addon, else the .nup the row names (relative to the folder holding the game) when it is
+     * there and has it, else no link: the game runs without that DLC, and skipped (when not null) gets a line naming it. The game's own .nup used to be linked
+     * for a row it had no addon for (a pack made from a folder, or from another .nup with the DLC): the host reported the DLC as owned and stopped at its
+     * mount (Forgejo #30, docs/reference/packing.md)
+     */
     Map<String, String> aocLinks(File game) { return aocLinks(game, null); }
 
     Map<String, String> aocLinks(File game, List<String> skipped) {
@@ -505,7 +583,7 @@ final class Pack {
                     // not a .nup name: only the game's own, which has not got it
                 }
             }
-            if (target != null) out.put(e.getKey() + (target.getName().endsWith(Nup.EXT_NSP) ? Nup.EXT_NSP : Nup.EXT), target.getPath());
+            if (target != null) out.put(e.getKey() + Nup.extOf(target), target.getPath());   // <index>.nup, .nsp or .nx: the host reads the file the link names by its kind
             else if (skipped != null) skipped.add("add-on " + e.getKey() + " (pack.tsv aoc row " + e.getValue() + ") is in neither " + game.getName() + " nor the .nup the row names: the game runs without it");
         }
         if (nup) addedAfter(game, out);
@@ -528,8 +606,8 @@ final class Pack {
                 for (Nup.Pkg p : Nup.open(f).of(Nup.ADDON)) {
                     long idx = p.titleId - app - 0x1000;
                     if (idx <= 0 || idx > 2000 || p.romfsDir == Nup.NONE || aoc.containsKey((int) idx)) continue;
-                    String key = idx + (f.getName().endsWith(Nup.EXT_NSP) ? Nup.EXT_NSP : Nup.EXT);
-                    if (!out.containsKey(idx + Nup.EXT) && !out.containsKey(idx + Nup.EXT_NSP)) out.put(key, f.getPath());
+                    String key = idx + Nup.extOf(f);
+                    if (!out.containsKey(idx + Nup.EXT) && !out.containsKey(idx + Nup.EXT_NSP) && !out.containsKey(idx + Nup.EXT_NX)) out.put(key, f.getPath());
                 }
             } catch (IOException | RuntimeException e) {
                 // unreadable: not this game's add-on

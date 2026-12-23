@@ -7,11 +7,11 @@ name: lint-c
 
 on:
   pull_request:
-    paths: ['dm/host/**', 'dm/gfx/**.[chm]', 'dm/gfx/**.mm', 'dm/gfx/**.cpp', 'dm/gfx/**/Makefile', .clang-tidy, dm/tools/lint_c.py,
+    paths: ['dm/host/**', 'dm/gfx/**.[chm]', 'dm/gfx/**.mm', 'dm/gfx/**.cpp', 'dm/gfx/**/Makefile', .clang-tidy, dm/tools/lint_c.py, scripts/fetch_online_deps.py,
             dm/tools/lint_c_baseline.tsv, .github/workflows/lint-c.yml]
   push:
     branches: [main]
-    paths: ['dm/host/**', 'dm/gfx/**.[chm]', 'dm/gfx/**.mm', 'dm/gfx/**.cpp', 'dm/gfx/**/Makefile', .clang-tidy, dm/tools/lint_c.py,
+    paths: ['dm/host/**', 'dm/gfx/**.[chm]', 'dm/gfx/**.mm', 'dm/gfx/**.cpp', 'dm/gfx/**/Makefile', .clang-tidy, dm/tools/lint_c.py, scripts/fetch_online_deps.py,
             dm/tools/lint_c_baseline.tsv, .github/workflows/lint-c.yml]
   workflow_dispatch:
 
@@ -27,8 +27,8 @@ env:
   # the version it was made with; dm/tools/tests/test_lint_c.py keeps the two in step: raising LLVM means a new baseline (lint_c.py tidy --rebaseline) in the same change.
   LLVM_VERSION: 23.1.4
   LLVM_SHA256: 0f8b0db925ab54a63028d788e85b14abaa25492e9608819728c17f6786948da4
-  # The toolchain the project supports (README: Xcode 27.2) on GitHub's xcode-27 image, named by path: the SDK's headers are part of what clang-tidy reads
-  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+  # The toolchain the project supports (README: Xcode 27.3) on GitHub's xcode-27 image, named by path: the SDK's headers are part of what clang-tidy reads
+  DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
   GAME: 010015100B514000   # Super Mario Bros. Wonder: the profile header the sources are parsed with (any profile does)
 
 defaults:
@@ -47,6 +47,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+      - name: Prepare the online dependency sources
+        run: python3 scripts/fetch_online_deps.py
       - name: LLVM ${{ env.LLVM_VERSION }} (clang-tidy)
         run: |
           name="LLVM-$LLVM_VERSION-macOS-ARM64"

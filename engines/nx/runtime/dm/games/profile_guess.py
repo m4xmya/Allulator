@@ -19,8 +19,8 @@ from romfs_image import ARTIFACTS   # a dump tool's files in a RomFS folder, not
 MAGICS = [(b'UnityFS\0', 'UnityFS'), (b'UnityWeb', 'UnityWeb'), (b'UnityRaw', 'UnityRaw'), (b'BNSH', 'BNSH'), (b'BAHS', 'BAHS'), (b'SARC', 'SARC'), (b'Yaz0', 'Yaz0'),
           (bytes.fromhex('28b52ffd'), 'zstd'), (b'FRES', 'bfres'), (b'BNTX', 'BNTX'), (b'BWAV', 'BWAV'), (b'FSAR', 'BFSAR'), (b'CPK ', 'CRI CPK'), (b'CRID', 'CRI USM'),
           (b'@UTF', 'CRI UTF'), (b'AKPK', 'Wwise pck'), (b'BKHD', 'Wwise bnk'), (b'FSB5', 'FMOD'), (b'\x89PNG', 'PNG'), (b'RIFF', 'RIFF'), (b'OggS', 'Ogg'), (b'PK\x03\x04', 'zip'), (b'NSO0', 'NSO'),
-          (bytes.fromhex('03022307'), 'SPIR-V'), (b'ONEPACK\0', 'Trinity pack'), (b'ARC\0', 'MT Framework ARC'), (b'SCNE', 'Bezel Engine archive'), (b'XNB', 'XNB'), (b'pkzl', 'PlatinumGames PKZ')]
-PACKED = {'UnityFS', 'UnityWeb', 'Yaz0', 'zstd', 'BWAV', 'CRI CPK', 'CRI USM', 'Wwise pck', 'FMOD', 'PNG', 'Ogg', 'zip', 'Trinity pack', 'MT Framework ARC', 'Bezel Engine archive', 'PlatinumGames PKZ'}   # file headers of compressed / media formats (zip_store)
+          (bytes.fromhex('03022307'), 'SPIR-V'), (b'ONEPACK\0', 'Trinity pack'), (b'ARC\0', 'MT Framework ARC'), (b'SCNE', 'Bezel Engine archive'), (b'XNB', 'XNB'), (b'pkzl', 'PlatinumGames PKZ'), (b'DCX\0', 'FromSoftware DCX')]
+PACKED = {'UnityFS', 'UnityWeb', 'Yaz0', 'zstd', 'BWAV', 'CRI CPK', 'CRI USM', 'Wwise pck', 'FMOD', 'PNG', 'Ogg', 'zip', 'Trinity pack', 'MT Framework ARC', 'Bezel Engine archive', 'PlatinumGames PKZ', 'FromSoftware DCX'}   # file headers of compressed / media formats (zip_store)
 # IL2CPP by the metadata file every IL2CPP player opens: Unity 2022's main (Ace Attorney Investigations Collection) has no il2cpp_ API names, Engage's 2020.3 has both
 MARKERS = [(b'nvnBootstrapLoader', 'NVN'), (b'vkCreateInstance', 'Vulkan'), (b'eglGetProcAddress', 'EGL / OpenGL'), (b'global-metadata.dat', 'Unity IL2CPP'), (b'UnityEngine', 'Unity'),
            (b'sead::', 'Nintendo sead'), (b'agl::', 'Nintendo agl'), (b'gsys::', 'Nintendo gsys'), (b'Unreal', 'Unreal'), (b'UE4', 'Unreal 4'), (b'Havok', 'Havok'), (b'CRIWARE', 'CRIWARE'), (b'Wwise', 'Wwise'),
@@ -28,6 +28,31 @@ MARKERS = [(b'nvnBootstrapLoader', 'NVN'), (b'vkCreateInstance', 'Vulkan'), (b'e
 GLSLC_MAGIC = b'\x91\x68\x86\x19'   # GLSLC compiler outputs (shader_split.py glslc_shaders)
 GL_SRC = rb'\0#version [0-9]'      # a GLSL source string as dm/gfx/tools/gl_shaders.py takes it from main (Balatro's main has none, only glslang's messages that start with '#version:')
 GL_FILES = ('.mvgl', '.vert', '.frag')   # the RomFS files gl_shaders.py reads GLSL from
+RO_LOOKUP = '_ZN2nn2ro12LookupSymbolEPmPKc'
+VK_CREATE_NAMES = (b'\0vkCreateInstance\0', b'\0vkCreateDevice\0')
+VK_DRAW_CMDS = (b'\0vkCmdDraw\0', b'\0vkCmdDrawIndexed\0', b'\0vkCmdDrawIndirect\0', b'\0vkCmdDrawIndexedIndirect\0')
+
+
+def _vk_imports(imports):
+    return {s for s in imports if re.match(r'vk[A-Z]', s)}
+
+
+def named_vulkan(img, imports):
+    """Whether main resolves Vulkan by name rather than importing its commands statically.
+
+    Matches RenderDragon loading vkGetInstanceProcAddr through nn::ro::LookupSymbol (Minecraft), or a main that
+    imports only vkGetInstanceProcAddr and names instance/device creation, graphics pipeline creation, and a core
+    draw command (MARVEL Cosmic Invasion), while excluding unused SDL loaders (Balatro).
+    """
+    if not all(name in img for name in VK_CREATE_NAMES): return False
+    vk = _vk_imports(imports)
+    if RO_LOOKUP in imports and not vk:
+        return b'\0vkGetInstanceProcAddr\0' in img
+    return (vk == {'vkGetInstanceProcAddr'}
+            and b'\0vkCreateGraphicsPipelines\0' in img
+            and any(name in img for name in VK_DRAW_CMDS))
+
+
 APP_POOL = 0xCD500000               # the application memory pool of a 4 GB Switch (3285 MiB), what every profile but Engage's reports
 OUNCE_POOL = 0x240000000            # a Switch 2 game's (9 GB of 12 GB, not measured; Donkey Kong Bananza's heaps do not fit in a Switch 1 pool; from upstream seedds/nxnative)
 MiB = 1 << 20
@@ -53,6 +78,19 @@ def kind(m):   # a short name for what a module is: its NintendoSDK component, G
     return areas.most_common(1)[0][0] if areas else '?'
 
 
+def _read_exact(f, n):
+    """Read up to n bytes from an unbuffered binary stream, looping on short reads."""
+    if n <= 0: return b''
+    first = f.read(n)
+    if not first or len(first) == n: return first
+    out = bytearray(first)
+    while len(out) < n:
+        chunk = f.read(n - len(out))
+        if not chunk: break
+        out += chunk
+    return bytes(out)
+
+
 def romfs_files(romfs):   # (path, size, first 32 bytes) of every RomFS file: from the survey's manifest, or read from a RomFS folder
     romfs = Path(romfs)
     if romfs.is_file() and not is_image(romfs):
@@ -64,14 +102,27 @@ def romfs_files(romfs):   # (path, size, first 32 bytes) of every RomFS file: fr
         for n in names:
             if os.fsencode(n) in ARTIFACTS: continue
             p = Path(d) / n
-            with open(p, 'rb') as f: head = f.read(32)
-            yield '/' + str(p.relative_to(romfs)), p.stat().st_size, head
+            with open(p, 'rb', buffering=0) as f: head = _read_exact(f, 32)
+            yield '/' + p.relative_to(romfs).as_posix(), p.stat().st_size, head   # RomFS paths have '/', on Windows too
 
 
 def npdm(path):   # (system resource size, program ID) from main.npdm; a non-zero system resource means virtual address memory (Engage 16 MB); (0, None) without the file
     if not Path(path).exists(): return 0, None
     d = Path(path).read_bytes(); a = d.find(b'ACI0')
     return (struct.unpack_from('<I', d, 0x14)[0] if d[:4] == b'META' else 0), (struct.unpack_from('<Q', d, a + 0x10)[0] if a >= 0 else None)
+
+
+def npdm_core_mask(path):   # the cores main.npdm's thread capability allows (ACI0 kernel capabilities, the word ending in 0111: lowest core in bits 16-23, highest in 24-31); 7 without one (cores 0-2)
+    if not Path(path).exists(): return 7
+    d = Path(path).read_bytes(); a = d.find(b'ACI0')
+    if a < 0 or a + 0x38 > len(d): return 7
+    off, size = struct.unpack_from('<II', d, a + 0x30)
+    for o in range(a + off, min(a + off + size, len(d) - 3), 4):
+        w, = struct.unpack_from('<I', d, o)
+        if w & 0xF == 7:
+            lo, hi = w >> 16 & 0xFF, w >> 24 & 0xFF
+            if lo <= hi < 64: return (1 << (hi + 1)) - (1 << lo)
+    return 7
 
 
 def aarch64(path):   # main.npdm's flags (META +0xc) bit 0, Is64BitInstruction; clear = a 32-bit ARM program (Pikmin 3 Deluxe), which Apple silicon cannot run; True without the file
@@ -94,7 +145,7 @@ def facts_of(exefs, romfs):
                                  'imports': {s for s, defined, _ in syms if not defined}, 'exports': {s for s, defined, bind in syms if defined and bind in (1, 2)},
                                  'comps': {c.decode().rsplit('-', 1)[0] for c in re.findall(rb'NintendoSDK_(?!nnSdk)\w+-[0-9_]+', img)}}
         F['sdkver'] |= {v.decode() for v in re.findall(rb'(?i)NintendoSDK_nnSdk-(?:[A-Za-z]+_)?([0-9][0-9_]*)', img)}   # SDK 12 spells it NintendoSdk_, SDK 16 NintendoSDK_; Switch 2 SDKs name a variant first (nnSdk-Generic_19_3_3, as loader.c dm_sdk_major)
-        if p.name == 'sdk': F['ounce'] = b'spec: Ounce' in img   # built for the Switch 2 (loader.c dm_sdk_ounce)
+        if (p.name == 'sdk' or re.fullmatch(r'subsdk[0-9]+', p.name)) and b'spec: Ounce' in img: F['ounce'] = True   # built for the Switch 2 (loader.c dm_sdk_ounce)
         F['comps'] |= {c.decode() for c in re.findall(rb'SDK MW\+Nintendo\+([\w]+-[0-9_]+)', img)}
         for pat, name in MARKERS:
             if pat in img: F['markers'].setdefault(name, []).append(p.name)
@@ -105,6 +156,7 @@ def facts_of(exefs, romfs):
             F['main_markers'] = {name for pat, name in MARKERS if pat in img}
         m['kind'] = {'main': 'the game', 'sdk': 'nnSdk', 'rtld': 'rtld'}.get(p.name) or kind(m)
     F['sysres'], F['program'] = npdm(exefs / 'main.npdm')
+    F['core_mask'] = npdm_core_mask(exefs / 'main.npdm')
     major = {v.split('_')[0] for v in F['sdkver']}
     F['sdk'] = min((int(v) for v in major if v.isdigit()), default=0)
 
@@ -167,6 +219,8 @@ def guess(F, hooks=None):
     G['mem_reserve'] = (f'{mem[0]:#x}', mem[3]); G['mem_alias'] = (f'{mem[1]:#x}', ''); G['mem_stack'] = ('0x10000000', ''); G['app_pool'] = (f'{mem[2]:#X}'.replace('0X', '0x'), 'the sdk is built for the Switch 2 (spec: Ounce): its 9 GB pool' if F.get('ounce') else '')
     G['sys_resource'] = (f'{F["sysres"]:#x}', f'the NPDM declares {F["sysres"] // MiB} MB of system resource' + ('' if F['sysres'] else
                          ': IsVirtualAddressMemoryEnabled is false, as on Horizon (Big Brain Academy: Brain vs. Brain sets a heap only then)'))
+    if F.get('core_mask', 7) != 7:   # a game sizes per-core tables from this mask and indexes them with the core its threads ask for (The Duskbloods Network Test: cores 0-5)
+        G['core_mask'] = (f'{F["core_mask"]:#x}', 'the cores the NPDM\'s thread capability allows (GetInfo CoreMask; cores 0-2 without the key)')
 
     if F.get('main_markers', set()) & {'Unreal', 'Unreal 4'} and R['exts'].get('.pak') and 'nvnBootstrapLoader' in imp:
         G['shader_groups'] = ('ShaderArchive-Global-=global ShaderArchive-=game', 'the decoded shader code archives: the engine\'s global shaders and the game\'s material shaders')
@@ -216,13 +270,13 @@ def nro_modules(exefs, nros, modules, hooks=None):
 
 
 # ---- Shader sources: decided from the game files at every build, not kept in the profile (scripts/build_ipa_from_nsp.py; shader_split.py reads what those steps write) ----
-def shader_sources(imports, glsl_src, glslc_mods, spirv, unreal_paks, trinity_packs=0, legacy_paks=0, gl_names=0, gl_src=0, gl_files=0, oodle_pkz=0, nro_imports=frozenset(), oodle_gfpak=0, oodle_ue3=0, frostbite=False, romfs_glsl=0):
+def shader_sources(imports, glsl_src, glslc_mods, spirv, unreal_paks, trinity_packs=0, legacy_paks=0, gl_names=0, gl_src=0, gl_files=0, oodle_pkz=0, nro_imports=frozenset(), oodle_gfpak=0, oodle_ue3=0, frostbite=False, romfs_glsl=0, anvil_forges=0, oodle_dcx=0, vk_named=False):
     """{name: (value, reason)}: graphics (vulkan when main imports Vulkan functions and not nvnBootstrapLoader; gl when it imports eglCreateWindowSurface and names glShaderSource, so it compiles
     GLSL through OpenGL (gl_names: how often main has that name; Absolum imports the same EGL functions for SDL3 but renders with NVN and names no GL function); else nvn; vkGetInstanceProcAddr
     alone is SDL's Vulkan loader, which Balatro's LÖVE links and never uses), vk_capture (a Vulkan game without SPIR-V files generates its shaders at run time), gl_capture (an OpenGL game with no
     GLSL source where gl_shaders.py looks, gl_src strings in main and gl_files files in the RomFS: it puts its shaders together at run time, LÖVE from its Lua), glslc_capture (main holds GLSL sources and calls glslcCompile in a module the game loads: it compiles some shaders at run time), ue_decode (Unreal paks keep the shaders Oodle-compressed
-    in their shader code archives, which only the game's own Oodle decodes), oodle_packs (Trinity packs, oodle_pkz PlatinumGames PKZ archives, oodle_gfpak Game Freak GFPAK archives with Oodle Kraken entries, oodle_ue3 Unreal Engine 3 packages with Oodle chunks
-    or frostbite Frostbite superbundles, whose cas files are Oodle Leviathan:
+    in their shader code archives, which only the game's own Oodle decodes), oodle_packs (Trinity packs, oodle_pkz PlatinumGames PKZ archives, oodle_gfpak Game Freak GFPAK archives with Oodle Kraken entries, oodle_dcx loose FromSoftware DCX containers whose method is KRAK, oodle_ue3 Unreal Engine 3 packages with Oodle chunks
+    or frostbite Frostbite superbundles, whose cas files are Oodle Leviathan, or anvil_forges Anvil forges:
     Oodle-compressed file by file, which the shader split decodes with the game's own decoder in the Mac host's tool mode), ue_legacy (Unreal paks whose shaders are inline in the cooked packages:
     legacy paks, version 4, which the shader split reads through the game's own decoder the same way, and version 11 paks without shader code archives, Zlib, read by uepak.py itself).
     unreal_paks counts the paks with shader code archives, legacy_paks those with inline shaders (uepak.inline_shaders). Checked against every profile: Hades and Super Mario Galaxy Vulkan, Galaxy alone with no SPIR-V file, Three Houses alone compiling
@@ -231,11 +285,18 @@ def shader_sources(imports, glsl_src, glslc_mods, spirv, unreal_paks, trinity_pa
     extracted; Hades and both Galaxies import 99 or 100 Vulkan functions, Balatro only vkGetInstanceProcAddr), Balatro alone composing its GLSL.
     nro_imports: what the NROs the game loads at run time import. Portal's main is SDL with its EGL backend (it names glShaderSource for SDL's GL renderer) and renders nothing: its Source engine
     NROs draw with NVN (materialsystem.nro and video_nx.nro import nvnBootstrapLoader) and call glslcCompile; the GLSLC outputs it ships (nxcontent/nvsb in game.zip) are read by the split"""
-    vk = sum(1 for s in imports if re.match(r'vk[A-Z]', s) and s != 'vkGetInstanceProcAddr'); vulkan = bool(vk) and 'nvnBootstrapLoader' not in imports
     nro_nvn = 'nvnBootstrapLoader' in nro_imports
+    vk_imports = _vk_imports(imports)
+    vk = len(vk_imports - {'vkGetInstanceProcAddr'})
+    vk_loader = 'vkGetInstanceProcAddr' in vk_imports and spirv and 'eglCreateWindowSurface' not in imports
+    vulkan = bool(vk or ((vk_named or vk_loader) and not nro_nvn)) and 'nvnBootstrapLoader' not in imports
     gl = not vulkan and not nro_nvn and 'eglCreateWindowSurface' in imports and bool(gl_names)
     nro_glslc = not vulkan and not gl and 'glslcCompile' in nro_imports and bool(glslc_mods)
-    return {'graphics': ('vulkan', f'main imports {vk} Vulkan functions and not nvnBootstrapLoader: the host\'s Vulkan layer (dm/gfx/vk/hle_vk.m)') if vulkan else
+    vk_reason = (f'main imports {vk} Vulkan functions' if vk else
+                 'main imports vkGetInstanceProcAddr and names Vulkan render commands' if vk_named and 'vkGetInstanceProcAddr' in vk_imports else
+                 'main looks up Vulkan through nn::ro::LookupSymbol' if vk_named else
+                 f'main imports vkGetInstanceProcAddr and the RomFS holds {spirv} SPIR-V files')
+    return {'graphics': ('vulkan', vk_reason) if vulkan else
                         ('gl', 'main imports EGL and names glShaderSource: it renders with OpenGL and compiles GLSL, the host\'s GL layer (dm/gfx/gl/hle_gl.m)') if gl else
                         ('nvn', 'the NROs the game loads import nvnBootstrapLoader' if nro_nvn and 'nvnBootstrapLoader' not in imports else 'main imports nvnBootstrapLoader'),
             'vk_capture': (vulkan and not spirv, 'no SPIR-V file in the RomFS: the game generates its shaders at run time (Super Mario Galaxy), captured by booting it on the Mac'),
@@ -245,10 +306,12 @@ def shader_sources(imports, glsl_src, glslc_mods, spirv, unreal_paks, trinity_pa
                               f'the RomFS holds {romfs_glsl} GLSL source files and main calls glslcCompile in {", ".join(glslc_mods) or "no module it loads"}: shaders compiled at run time (Turrican Anthology Vol. I), captured by booting it on the Mac' if romfs_glsl and not glsl_src else
                               f'main holds {glsl_src} GLSL sources and calls glslcCompile in {", ".join(glslc_mods) or "no module it loads"}: shaders compiled at run time (Fire Emblem: Three Houses), captured by booting it on the Mac'),
             'ue_decode': (not vulkan and not gl and bool(unreal_paks), f'{unreal_paks} Unreal pak(s): the shaders are Oodle-compressed in their shader code archives (Octopath Traveler 0), decoded by booting the game on the Mac'),
-            'oodle_packs': (not vulkan and not gl and bool(trinity_packs or oodle_pkz or oodle_gfpak or oodle_ue3 or frostbite), (f'{trinity_packs} Trinity pack file(s) (ONEPACK, arc/data.trpfs: Pokémon Legends: Z-A)' if trinity_packs else
+            'oodle_packs': (not vulkan and not gl and bool(trinity_packs or oodle_pkz or oodle_gfpak or oodle_ue3 or frostbite or anvil_forges or oodle_dcx), (f'{trinity_packs} Trinity pack file(s) (ONEPACK, arc/data.trpfs: Pokémon Legends: Z-A)' if trinity_packs else
                             'Frostbite superbundles (Data/layout.toc, cas files: EA SPORTS FC 27), the shaders in their CompiledBytecode resources' if frostbite else
                             f'{oodle_pkz} PlatinumGames PKZ archive(s) with Oodle Kraken entries (Bayonetta 3)' if oodle_pkz else
                             f'{oodle_gfpak} Game Freak GFPAK archive(s) with Oodle Kraken entries (Pokémon Legends: Arceus)' if oodle_gfpak else
+                            f'{anvil_forges} Anvil forge(s) (scimitar: Immortals Fenyx Rising, Assassin\'s Creed: The Ezio Collection), the shaders in their resources' if anvil_forges else
+                            f'{oodle_dcx} FromSoftware DCX container(s) with an Oodle Kraken stream (KRAK: The Duskbloods Network Test, its material shader bundles among them)' if oodle_dcx else
                             f'{oodle_ue3} Unreal Engine 3 package(s) with Oodle-compressed chunks (Batman: Arkham Knight, its combined shader cache among them)') + ', Oodle-compressed: the shader split decodes them with the game\'s own decoder in the Mac host (dm/host/hle_oodle.c DM_OODLE_SERVE)'),
             'ue_legacy': (not vulkan and not gl and bool(legacy_paks), f'{legacy_paks} Unreal pak(s) with the shaders inline in the cooked packages (legacy, version 4, UE 4.18: DRAGON QUEST XI S, LZ5, decoded by the game\'s own decoder in the Mac host, dm/host/hle_oodle.c DM_OODLE_SERVE; '
                           'version 11 without shader code archives, UE 4.27: OCTOPATH TRAVELER II, Zlib): the shader split reads them file by file')}
@@ -267,6 +330,22 @@ def romfs_nro_imports(romfs):   # the names the loose NROs in a RomFS import (th
 UE3_TAG = bytes.fromhex('c1832a9e')   # an Unreal package's tag (shader_split.py ue3_package)
 
 
+def ue3_oodle_package(h):
+    """True when the prefix of a UE3 package (shader_split.py ue3_package) starts its first compressed chunk with an Oodle block (0x8c), for 32-bit or 64-bit chunk headers"""
+    if h[:4] != UE3_TAG or len(h) < 6 or not 0 < struct.unpack_from('<H', h, 4)[0] < 0x8000: return False
+    i = h.find(UE3_TAG, 4)
+    if i <= 0 or i + 16 > len(h): return False
+    word, fmt = (8, '<QQQ') if h[i:i + 8] == UE3_TAG + bytes(4) else (4, '<III')
+    if i + 4 * word > len(h): return False
+    bs, _, us = struct.unpack_from(fmt, h, i + word)
+    if not bs or not us: return False
+    nb = (us + bs - 1) // bs
+    off = i + 4 * word + 2 * word * nb
+    if off >= len(h): return False
+    c0, u0 = struct.unpack_from('<QQ' if word == 8 else '<II', h, i + 4 * word)
+    return c0 != u0 and h[off:off + 1] == b'\x8c'
+
+
 def build_sources(exefs, romfs, modules):
     """shader_sources from an extraction (its ExeFS and RomFS folders) and the modules the profile loads"""
     exefs = Path(exefs); main = nso(exefs / 'main')[0]
@@ -279,44 +358,57 @@ def build_sources(exefs, romfs, modules):
     if 'glslcCompile' in nro_imp:   # an NRO compiles (Portal's materialsystem.nro): the GLSLC module is one nro_modules adds to a provisional profile, so any of the ExeFS's counts
         glslc_mods = sorted({*glslc_mods, *(p.name for p in exefs.iterdir() if p.name.startswith('subsdk') and defines(p.name))}, key=load_order)
     spirv = 0
-    if any(re.match(r'vk[A-Z]', s) for s in imports):   # only a Vulkan game's RomFS is read
+    vk_named = named_vulkan(main, imports)
+    if 'nvnBootstrapLoader' not in imports and (vk_named or _vk_imports(imports)):
         spirv = sum(1 for _, _, head in romfs_files(romfs) if head.startswith(bytes.fromhex('03022307')))
     sys.path.insert(0, str(HERE.parent / 'gfx/tools')); import uepak
     trinity = 0
     for d, _, names in os.walk(romfs):
         for n in names:
             if n.endswith('.trpfs'):
-                with open(os.path.join(d, n), 'rb') as f: trinity += f.read(8) == b'ONEPACK\0'
+                with open(os.path.join(d, n), 'rb', buffering=0) as f: trinity += _read_exact(f, 8) == b'ONEPACK\0'
     gl_files = sum(1 for _, _, names in os.walk(romfs) for n in names if n.lower().endswith(GL_FILES)) if 'eglCreateWindowSurface' in imports else 0
     oodle_pkz = 0   # PlatinumGames PKZ archives whose name table (after the 0x20-byte entries) names Oodle Kraken: their entries are decoded with the game's own decoder
     for d, _, names in os.walk(romfs):
         for n in names:
             if n.endswith('.pkz'):
-                with open(os.path.join(d, n), 'rb') as f:
-                    h = f.read(0x20)
+                with open(os.path.join(d, n), 'rb', buffering=0) as f:
+                    h = _read_exact(f, 0x20)
                     if h[:4] == b'pkzl':
-                        cnt, eo, nl = struct.unpack_from('<III', h, 0x10); f.seek(eo + 0x20 * cnt); oodle_pkz += b'OodleKraken\0' in f.read(nl)
+                        cnt, eo, nl = struct.unpack_from('<III', h, 0x10); f.seek(eo + 0x20 * cnt); oodle_pkz += b'OodleKraken\0' in _read_exact(f, nl)
     oodle_gfpak = 0   # Game Freak GFPAK archives with an Oodle Kraken entry (compression 3: Pokémon Legends: Arceus; Pokémon Sword's are LZ4): decoded with the game's own decoder
     for d, _, names in os.walk(romfs):
         for n in names:
             if n.endswith('.gfpak'):
-                with open(os.path.join(d, n), 'rb') as f:
-                    h = f.read(0x20)
+                with open(os.path.join(d, n), 'rb', buffering=0) as f:
+                    h = _read_exact(f, 0x20)
                     if h[:8] == b'GFLXPACK':
-                        cnt, _, tab = struct.unpack_from('<IIQ', h, 0x10); f.seek(tab); t = f.read(0x18 * cnt)   # the file table: 0x18 bytes per file, u16 compression at +2 (shader_split.py gfpak_members)
+                        cnt, _, tab = struct.unpack_from('<IIQ', h, 0x10); f.seek(tab); t = _read_exact(f, 0x18 * cnt)   # the file table: 0x18 bytes per file, u16 compression at +2 (shader_split.py gfpak_members)
                         oodle_gfpak += any(struct.unpack_from('<H', t, 0x18 * i + 2)[0] == 3 for i in range(len(t) // 0x18))
     oodle_ue3 = 0   # Unreal Engine 3 packages (shader_split.py ue3_package) whose first compressed block, found within the first 4 KB, is an Oodle one (8C; Batman: Arkham Knight): decoded with the game's own decoder
     for d, _, names in os.walk(romfs):
         for n in names:
-            with open(os.path.join(d, n), 'rb') as f: h = f.read(0x1000)
-            if h[:4] != UE3_TAG or not 0 < struct.unpack_from('<H', h, 4)[0] < 0x8000: continue
-            i = h.find(UE3_TAG, 4)
-            if 0 < i and i + 16 <= len(h):
-                nb = (struct.unpack_from('<I', h, i + 12)[0] + max(struct.unpack_from('<I', h, i + 4)[0], 1) - 1) // max(struct.unpack_from('<I', h, i + 4)[0], 1)
-                oodle_ue3 += h[i + 16 + 8 * nb:i + 17 + 8 * nb] == b'\x8c'
+            with open(os.path.join(d, n), 'rb', buffering=0) as f: oodle_ue3 += ue3_oodle_package(_read_exact(f, 0x1000))
+    import forge
+    anvil_forges = 0   # Ubisoft Anvil / Scimitar forges ('scimitar\0'): the Oodle versions (25, 28, 31) are decoded with the game's own decoder (shader_split.py forge_jobs); the v27 reader decodes LZO1X itself
+    for d, _, names in os.walk(romfs):
+        for n in names:
+            if n.endswith('.forge'):
+                with open(os.path.join(d, n), 'rb', buffering=0) as f: head = _read_exact(f, 13)
+                if len(head) == 13 and forge.is_forge(head):
+                    version = forge.version(head)
+                    anvil_forges += version in forge.KNOWN_VERSIONS and version != forge.SCIMITAR_LZO_VERSION
+    oodle_dcx = 0   # FromSoftware's loose DCX containers whose method (+0x28) is KRAK, one Oodle Kraken stream (shader_split.py undcx): decoded with the game's own decoder
+    for d, _, names in os.walk(romfs):
+        for n in names:
+            if n.endswith('.dcx'):
+                with open(os.path.join(d, n), 'rb', buffering=0) as f: h = _read_exact(f, 0x2c)
+                oodle_dcx += h[:4] == b'DCX\0' and h[0x28:0x2c] == b'KRAK'
     import frostbite   # Frostbite's superbundles (EA SPORTS FC 27): every item of the cas files is Oodle Leviathan, decoded with the game's own decoder
-    return shader_sources(imports, glsl_src, glslc_mods, spirv, len(uepak.unreal_paks(str(romfs), inline=False)), trinity, len(uepak.unreal_paks(str(romfs), inline=True)), gl_names, gl_src, gl_files, oodle_pkz, nro_imp,
-                          oodle_gfpak=oodle_gfpak, oodle_ue3=oodle_ue3, frostbite=frostbite.is_frostbite(str(romfs)), romfs_glsl=romfs_glsl)
+    # a shader library may be in an IoStore container with no shader archive in the pak beside it.
+    ue_archives = uepak.unreal_paks(str(romfs), inline=False) or uepak.io_shader_tocs(str(romfs))
+    return shader_sources(imports, glsl_src, glslc_mods, spirv, len(ue_archives), trinity, len(uepak.unreal_paks(str(romfs), inline=True)), gl_names, gl_src, gl_files, oodle_pkz, nro_imp,
+                          oodle_gfpak=oodle_gfpak, oodle_ue3=oodle_ue3, frostbite=frostbite.is_frostbite(str(romfs)), romfs_glsl=romfs_glsl, anvil_forges=anvil_forges, oodle_dcx=oodle_dcx, vk_named=vk_named)
 
 
 def va_heap(sysres, imports):   # virtual address memory (an NPDM system resource) and a heap: the alias / heap split is a starting point the heap check corrects (Wonder, Tears of the Kingdom; Engage's pool is its own measurement)
@@ -421,8 +513,8 @@ def engine(F):   # keys that follow from the engine rather than from a general s
 
 
 def mem_used(patched, modules):
-    """mem_used from the rewritten modules (scripts/build_ipa_from_nsp.py, after the rewrite): SetHeapSize checks heap + image against the pool (hle_svc.c), the game asks for pool − used − bss,
-    so used memory must cover the image without its bss. None when the default 64 MB does (Age of Calamity: 66.6 MB of modules → 72 MB)"""
+    """Heuristic mem_used from the rewritten modules (scripts/build_ipa_from_nsp.py, after the rewrite): returns a rounded module footprint (excluding giant bss) when it exceeds
+    the 64 MB default so provisional profiles keep headroom for large binaries (Age of Calamity: 66.6 MB of modules → 72 MB). SetHeapSize now checks against used_beside_heap()."""
     total = big = 0
     for m in modules:
         hdr = dict(re.findall(r'^# (\w+)\t(\S+)', (Path(patched) / f'{m}.fixups.tsv').read_text(errors='replace'), re.M))
@@ -461,10 +553,6 @@ def heap_signals(log, g):
         # space"), so the pool stays the hardware's and the region about what a 1 GB pool gave it (pool − used), as Sonic Superstars' hand-set 1.5 GB does
         out['stdalloc_cap'] = (f'{HEAP_CHECK_STDALLOC:#x}', f'no heap set and the alias region used up to +{max(top):.2f} GB of {alias:.2f} GB in the heap check: 1 GB of address space for StandardAllocator, '
                                'so its region leaves the game room for its own, while the pool the game reads as its memory stays the hardware\'s')
-    m = re.search(r'\[mem\] SetHeapSize (0x[0-9a-f]+) \+ modules (0x[0-9a-f]+) > app pool', log)
-    if m and '[mem] heap ' not in log[m.end():]:   # the pool check failed and no SetHeapSize succeeded after it (Mario retries 2 MB smaller until one does; Age of Calamity gives up)
-        need = (int(m.group(2), 16) + 0x1FFFFF) & ~0x1FFFFF
-        if need > int(g.get('mem_used', '0x4000000'), 0): out['mem_used'] = (f'{need + 4 * MiB:#x}', f'the heap check failed for good: {need / MiB:.0f} MB of modules, more than the used memory reported')
     return out
 
 

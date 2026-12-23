@@ -202,5 +202,5 @@ internal object NxSaveSearch {
 
     /** What lies in a game or in prepared data and never in a save */
     private val GAME = setOf("exefs", "romfs", "pack.tsv")
-    private val OTHER = listOf(".nca", ".nsp", ".xci", ".nup", ".nso", ".exe", ".dll", ".lib")
+    private val OTHER = listOf(".nca", ".nsp", ".xci", ".nup", ".nx", ".nso", ".exe", ".dll", ".lib")
 }

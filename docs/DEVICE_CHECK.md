@@ -60,6 +60,19 @@ The first run of the real app on a phone. Everything here was only tested on a c
 | 35 | A Windows game with a limit of 30, ten minutes, "Fastest cores only when needed" on and off (Settings, Advanced, Processor). | The frame rate stays even. Cooler with it on, or no difference: in Stray at 30 there was none. |
 | 36 | Elden Ring, "Keep the phone cooler" off, then on (the game's settings, Resolution), ten minutes each in the same place. | Cooler with it on, and an even 30. Text and menus can still be read at 720p. |
 
+## Banana Native 0.4.0 (P59)
+
+Copy the saves out first.
+
+| # | Do | Passes when |
+|---|---|---|
+| 37 | Start a Switch 2 game that was prepared by 0.2.x, without preparing it again. | It reaches gameplay, with no black screen and no missing objects. |
+| 38 | Elden Ring: a save in the open world, a fog gate, a grace, then ten minutes. | The picture is as it was in 0.2.1: ground, water, fog and characters. As fast and not hotter. |
+| 39 | Elden Ring: Prepare again when it is offered. | It ends, and the game still starts with its saves. |
+| 40 | Ocarina of Time in Kakariko: walls and trees, and load the save three times. | Nothing flickers. The memory does not fill up. |
+| 41 | A Switch 2 game: the phone's Home button, two other apps, then back. | The same game, where it was. |
+| 42 | Prepare two games one after the other, and play a third while they are prepared. | Preparing waits during play and goes on by itself. |
+
 ## If something fails
 
 Send the number, what you saw, and right after it:

@@ -10,7 +10,7 @@ HLE_FORCE("_ZN2nn2vi10InitializeEv", "display service init; the host has no vi s
 // The Switch 2 SDKs' variant with low frame rate compensation for a variable refresh rate display: nn::vi::Initialize's work through vi2::InitializeWithVrrLfcEnabled, whose
 // VRR hooks ask the graphics system's user session, which the host never opens (Resident Evil 4 v131072, SDK 21.4.3: main+0xb180288 → sdk+0x5d8cf0, a null read in SdkMutexType::Lock;
 // Nintendo Switch 2 Welcome Tour, SDK 20.5.29, at boot). The host has no vi service and no VRR display (QueryDisplayVrrSupported below): the same as nn::vi::Initialize
-HLE_FORCE("_ZN2nn2vi27InitializeWithVrrLfcEnabledEv", "display service init with VRR low frame rate compensation; the host has no vi service and no VRR", void, h_vi_InitVrrLfc, void) {}
+HLE_FORCE("_ZN2nn2vi27InitializeWithVrrLfcEnabledEv", "display service init with VRR low frame rate compensation; the host has no vi service", void, h_vi_InitVrrLfc, void) {}
 HLE_FORCE("_ZN2nn2vi18OpenDefaultDisplayEPPNS0_7DisplayE", "open default display; the host returns a static object", Result, h_vi_OpenDisp, void **out) {
     *out = &g_display; return RES_OK;
 }
@@ -70,16 +70,53 @@ HLE_FORCE("_ZN2nn2vi20GetLatestFrameNumberEPmPKNS0_5LayerE", "the layer's latest
 // waits for every fence (FFrameEndSync), waited for ever after the opening logo: nothing was presented again (Orbitals on Android: 7 frames, then only the audio thread).
 // FrameInfo is 40 bytes, as the SDK's ListFrameHistory fills it from the compositor's records: status (2 shown with a present time, 1 queued and not shown yet), frame number (the
 // numbering of GetLatestFrameNumber), the queue tick and the present tick twice; newest first. A frame is shown once the present has handed it on (mtl_present_progress: the Metal
-// present queue, nvn_mtl.m; the Vulkan present thread, vka_present.c) and the system did not drop it; its present time is the presented time when the present reports one (Metal's
-// drawable, Vulkan's display timing), else the time it was first seen handed on. After upstream nxnative (Minecraft Dungeons II)
+// present queue, nvn_mtl.m; the Vulkan present thread, vka_present.c). Each entry carries its own frame's present ticket, the one mtl_present returned for it (dm_vi_frame_ticket);
+// a present with no window texture has none (ticket 0) and counts as handed on. A Switch's compositor shows every frame it is handed, in order, so a frame the system dropped
+// (presented time -1: the Mac never put the drawable on screen; on Android no surface, the app in the background, or an acquire that failed) still counts as shown: listed as
+// queued, the newest ones stayed so for ever when the game presented nothing more until their flip came (Orbitals on the Mac, main+0x1540460: its FFrameEndSync waited for the
+// flip of a dropped frame until Unreal aborted, "GameThread timed out waiting for …").
+// Its present time is the presented time when the present reports one (Metal's drawable; Vulkan's display timing, which reports a frame a few presents late, or without display
+// timing the time vkQueuePresentKHR returned). Else (headless, before the report arrives, or dropped), when the host pacer drives a vsync grid, it is the first tick of that grid at
+// or after both its present and the end of its GPU work, latched once reached so a frame never reverts to queued or shifts its flip tick: a game that times its frames by these flips
+// (Star Fox's throttle, docs/reference/frame-rate.md "A frame throttle steered by the layer's flips") sees a fixed vsync grid, as on the Switch, instead of the time of its own
+// first read. Without a pacer grid (DM_DETCLOCK, the Mac's display-link pacing, or unpaced presents) the time it was first seen handed on stays. After upstream nxnative
+// (Minecraft Dungeons II, Orbitals, Star Fox)
 #define VFH 8
-typedef struct { uint64_t frame, ticket, queued_ns, seen_ns; } vfh_ent;
+typedef struct { uint64_t frame, ticket, queued_ns, seen_ns, at, grid, tick, vsync_ns; uint8_t queued, enqueued; } vfh_ent;   // at, grid, tick, vsync_ns: present, pacer vsync, one vsync,
+                                                                                                                             // latched flip (now_ns clock, ns); queued: the game's present recorded it; enqueued: its ticket is known
 static vfh_ent g_vfh[VFH]; static pthread_mutex_t g_vfh_mu = PTHREAD_MUTEX_INITIALIZER;
 void mtl_present_progress(uint64_t *queued, uint64_t *done);   // nvn_mtl.m, vka_present.c
 double mtl_presented_time(uint64_t n);                         // the now_ns clock in seconds, 0 not yet, -1 dropped (nvn_mtl.m, vka_present.c)
-void dm_vi_frame_queued(uint64_t frame) {   // hle_nvn.c, at each present the game queues: frame = GetLatestFrameNumber's count with it
-    uint64_t q, d; mtl_present_progress(&q, &d); (void)d;
-    pthread_mutex_lock(&g_vfh_mu); g_vfh[frame % VFH] = (vfh_ent){frame, q, guest_ns(), 0}; pthread_mutex_unlock(&g_vfh_mu);
+int mtl_gpu_done(uint64_t f, uint64_t *t1);                    // 1 the frame's GPU work completed (its end on the now_ns clock in *t1, 0 if not known), 0 running, -1 no record (nvn_mtl.m, vka_exec.c)
+void dm_vi_frame_queued(uint64_t frame, uint64_t at, uint64_t grid, uint64_t tick) {   // hle_nvn.c, at each present the game queues: frame = GetLatestFrameNumber's count with it;
+    pthread_mutex_lock(&g_vfh_mu);                                                      // at, grid, tick: the present time, the pacer's vsync for it and one vsync (0 0 0: no pacer grid)
+    vfh_ent *e = &g_vfh[frame % VFH];
+    uint64_t tk = e->frame == frame && e->enqueued ? e->ticket : 0;
+    uint8_t enq = e->frame == frame ? e->enqueued : 0;
+    *e = (vfh_ent){frame, tk, guest_ns(), 0, at, grid, tick, 0, 1, enq};
+    pthread_mutex_unlock(&g_vfh_mu);
+}
+// The frame's present ticket (hle_nvn.c, from mtl_present's return; 0 when nothing was presented), before or after dm_vi_frame_queued: either order is kept, and a ticket for a frame
+// whose slot already holds a newer one is dropped. Upstream binds it in its asynchronous queue worker; here mtl_present reserves the ticket on the game's thread (vka_present_reserve)
+void dm_vi_frame_ticket(uint64_t frame, uint64_t ticket) {
+    pthread_mutex_lock(&g_vfh_mu);
+    vfh_ent *e = &g_vfh[frame % VFH];
+    if (e->frame == frame) { e->ticket = ticket; e->enqueued = 1; }
+    else if (e->frame < frame) *e = (vfh_ent){frame, ticket, 0, 0, 0, 0, 0, 0, 0, 1};
+    pthread_mutex_unlock(&g_vfh_mu);
+}
+// The vsync a display would show the frame at (now_ns clock): 1 with it, 0 not yet (its GPU work still running, or that vsync still to come), -1 no pacer grid. Once reached,
+// e->vsync_ns latches the flip time so later reads stay monotonic. The frame's GPU work is tagged with the frame count before its present (mtl_set_frame after each present),
+// one less than its number here
+static int vfh_vsync(vfh_ent *e, uint64_t hnow, uint64_t *at) {
+    if (e->vsync_ns) { *at = e->vsync_ns; return 1; }
+    if (!e->grid || !e->tick) return -1;
+    uint64_t ready = e->at, end = 0; int g = mtl_gpu_done(e->frame - 1, &end);
+    if (!g) return 0;
+    if (g > 0 && end > ready) ready = end;
+    uint64_t t = ready <= e->grid ? e->grid : e->grid + (ready - e->grid + e->tick - 1) / e->tick * e->tick;
+    if (t > hnow) return 0;
+    e->vsync_ns = t; *at = t; return 1;
 }
 static uint64_t vfh_ticks(uint64_t ns) { return dm_sdk_ounce() ? ns / 32 : ns * 12 / 625; }   // as guest_ticks (hle_os.c)
 HLE_FORCE("_ZN2nn2vi16ListFrameHistoryEPNS0_9FrameInfoEiPKNS0_5LayerE", "the layer's frame history: the last 8 presents, newest first, shown once the present handed them on", int, h_vi_FrameHist, void *out, int n, const void *layer) {
@@ -90,11 +127,16 @@ HLE_FORCE("_ZN2nn2vi16ListFrameHistoryEPNS0_9FrameInfoEiPKNS0_5LayerE", "the lay
     int k = 0;
     pthread_mutex_lock(&g_vfh_mu);
     for (uint64_t f = latest; f > 0 && latest - f < VFH && k < n; f--) {
-        vfh_ent *e = &g_vfh[f % VFH]; if (e->frame != f) continue;
+        vfh_ent *e = &g_vfh[f % VFH]; if (e->frame != f || !e->queued) continue;
         uint64_t *o = (uint64_t *)out + 5 * k++, shown = 0;
-        double pt = e->ticket <= d ? mtl_presented_time(e->ticket) : -1;
+        int handed = e->enqueued && e->ticket <= d;
+        double pt = handed && e->ticket ? mtl_presented_time(e->ticket) : 0;
         if (pt > 0) { uint64_t ago = hnow > (uint64_t)(pt * 1e9) ? hnow - (uint64_t)(pt * 1e9) : 0; shown = gnow > ago ? gnow - ago : 1; }
-        else if (pt == 0) { if (!e->seen_ns) e->seen_ns = gnow; shown = e->seen_ns; }
+        else if (handed) {
+            uint64_t vs; int v = vfh_vsync(e, hnow, &vs);
+            if (v > 0) { uint64_t ago = hnow > vs ? hnow - vs : 0; shown = gnow > ago ? gnow - ago : 1; }
+            else if (v < 0) { if (!e->seen_ns) e->seen_ns = gnow; shown = e->seen_ns; }
+        }
         o[0] = shown ? 2 : 1; o[1] = f; o[2] = vfh_ticks(e->queued_ns); o[3] = o[4] = shown ? vfh_ticks(shown) : 0;
     }
     pthread_mutex_unlock(&g_vfh_mu);
@@ -106,12 +148,31 @@ HLE_FORCE("_ZN2nn2vi16ListFrameHistoryEPNS0_9FrameInfoEiPKNS0_5LayerE", "the lay
 HLE_FORCE("_ZN2nn2vi32GetDefaultDisplayPanelIdentifierEPNS0_15PanelIdentifierE", "built-in panel identity; the host has no panel: all zero", Result, h_vi_PanelId, void *out) {
     memset(out, 0, 0x18); return RES_OK;
 }
+// Preserve the title's render configuration, then use the selected console tier or the existing 4K default.
+#ifndef DM_TEST_VI_RENDER
+__attribute__((weak)) int dm_render_max_res(void) { return -1; }
+#endif
+static const uint32_t vi_tiers[][2] = {{1280, 720}, {1920, 1080}, {2560, 1440}, {3840, 2160}};
+static uint32_t vi_max_tier(void) {
+    int tier = dm_render_max_res();
+    if (tier >= 0 && (unsigned)tier < sizeof vi_tiers / sizeof vi_tiers[0]) return (uint32_t)tier;
+    if (dm_opmode() != 1) return 1;
+    const char *e = getenv("DM_DISPLAY_RES");
+    if (!e || !*e || !strcmp(e, "auto")) return 3;
+    static const char *const names[] = {"720", "1080", "1440", "2160"};
+    for (uint32_t i = 0; i < sizeof names / sizeof names[0]; i++) if (!strcmp(e, names[i])) return i;
+    static atomic_int warned;
+    if (!atomic_exchange(&warned, 1)) LOG("[RED] DM_DISPLAY_RES: expected auto, 720, 1080, 1440 or 2160; using 2160p");
+    return 3;
+}
+
 // The Great Ace Attorney Chronicles (SDK 10) lists up to 10 displays before opening the default one (main+0x808f08) and does not read the list. DisplayInfo is 0x60 bytes:
 //   name[0x40], bool has a layer limit at +0x40, then u64 layer count limit, largest layer width and height. One display, "Default", as Horizon lists for an application
 HLE_FORCE("_ZN2nn2vi12ListDisplaysEPNS0_11DisplayInfoEi", "list displays; the host has one, \"Default\"", int, h_vi_ListDisp, void *out, int n) {
     if (n <= 0 || !out) return 0;
-    uint8_t *p = out; memset(p, 0, 0x60); strcpy((char *)p, "Default");
-    p[0x40] = 1; uint64_t lim[3] = {1, 1920, 1080}; memcpy(p + 0x48, lim, sizeof lim);
+    uint8_t *p = out; memset(p, 0, 0x60); memcpy(p, "Default", sizeof "Default");
+    uint32_t tier = dm_sdk_ounce() ? vi_max_tier() : 1;
+    p[0x40] = 1; uint64_t lim[3] = {1, vi_tiers[tier][0], vi_tiers[tier][1]}; memcpy(p + 0x48, lim, sizeof lim);
     return 1;
 }
 HLE_FORCE("_ZN2nn2vi12DestroyLayerEPNS0_5LayerE", "destroy layer; host static object", void, h_vi_DestroyLayer, void *layer) { (void)layer; }
@@ -120,7 +181,7 @@ HLE_FORCE("_ZN2nn2vi8FinalizeEv", "display service shutdown; the host has no vi 
 
 // ---------- Switch 2 SDKs: HDR, VRR and extended swap intervals ----------
 // The SDK's versions check the display against its own default display object and forward the layer to vi2, whose layer object the host never made (Donkey Kong Bananza: a call
-// through null from SetLayerNextHdrContentGamutMetadata, main+0x2036f4). The host's output is SDR at a fixed refresh rate: no HDR output, no VRR, and the layer metadata has
+// through null from SetLayerNextHdrContentGamutMetadata, main+0x2036f4). The host's output is SDR: no HDR output, and the layer metadata has
 // nothing to apply to. HdrOutputFormat 0 is SDR; paper white is the BT.2408 reference, 203 nits, read only when HDR is on
 HLE_FORCE("_ZN2nn2vi21QueryDisplayHdrStatusEPbPNS0_15HdrOutputFormatEPtPKNS0_7DisplayE", "display HDR status: SDR output (the host presents SDR)", Result, h_vi_HdrStatus,
           uint8_t *on, uint32_t *fmt, uint16_t *peak, const void *disp) {
@@ -130,18 +191,23 @@ HLE_FORCE("_ZN2nn2vi25QueryDisplayHdrPaperWhiteEPtPKNS0_7DisplayE", "display HDR
 // The largest buffer the display takes: BufferMaxResolution 0 is 1280x720, 1 1920x1080, 2 2560x1440, 3 3840x2160 (Fire Emblem Fortune's Weave's tables, main+0x1abc2c0 and +0x1abc050). The SDK's version
 // reads the service the host does not serve and left 0, so the game chose 720p output, its DLSS input 640x360, even docked. A Switch 2 drives a 4K TV docked and has a 1080p screen
 // A game with a render_cfg row (dm/host/hle_render.c): the level that holds the player's output, at least the graphics quality's minimum. Weak default for builds without it
-__attribute__((weak)) int dm_render_max_res(void) { return -1; }
-HLE_FORCE("_ZN2nn2vi31QueryDisplayBufferMaxResolutionEPNS0_19BufferMaxResolutionEPKNS0_7DisplayE", "the display's largest buffer: 4K in console mode, the 1080p screen in handheld mode (render_cfg: the output's)", Result, h_vi_MaxRes, uint32_t *res, const void *disp) {
-    (void)disp; int r = dm_render_max_res(); if (res) *res = r >= 0 ? (uint32_t)r : dm_opmode() == 1 ? 3 : 1; return RES_OK; }
-HLE_FORCE("_ZN2nn2vi24QueryDisplayVrrSupportedEPbPKNS0_7DisplayE", "display VRR: not supported (fixed refresh rate)", Result, h_vi_VrrSupported, uint8_t *on, const void *disp) {
+HLE_FORCE("_ZN2nn2vi31QueryDisplayBufferMaxResolutionEPNS0_19BufferMaxResolutionEPKNS0_7DisplayE", "the display's largest buffer: render_cfg, the handheld screen or the console's DM_DISPLAY_RES tier", Result, h_vi_MaxRes, uint32_t *res, const void *disp) {
+    (void)disp; if (res) *res = vi_max_tier(); return RES_OK; }
+__attribute__((weak)) int nvn_extended_pacing_available(void) { return 0; }
+__attribute__((weak)) void nvn_extended_pacing_set(int fps) { (void)fps; }
+HLE_FORCE("_ZN2nn2vi24QueryDisplayVrrSupportedEPbPKNS0_7DisplayE", "display VRR: the host has no verified panel VRR capability", Result, h_vi_VrrSupported, uint8_t *on, const void *disp) {
     (void)disp; if (on) *on = 0; return RES_OK; }
-HLE_FORCE("_ZN2nn2vi23SetDisplayVrrCapabilityEPNS0_7DisplayEb", "display VRR capability: the host has no VRR", Result, h_vi_SetVrr, void *disp, unsigned on) {
-    (void)disp; (void)on; return RES_OK; }
-// The extended swap interval asks for a presentation rate between whole vsync intervals (VRR); without VRR the swap interval NVN sets stays in effect
-HLE_FORCE("_ZN2nn2vi28SetLayerExtendedSwapIntervalEPNS0_5LayerEii", "layer extended swap interval: needs VRR, which the host has not; NVN's swap interval stays", Result, h_vi_ExtSwap,
+HLE_FORCE("_ZN2nn2vi23SetDisplayVrrCapabilityEPNS0_7DisplayEb", "display VRR capability: disabling clears the extended interval", Result, h_vi_SetVrr, void *disp, unsigned on) {
+    (void)disp; if (!(on & 0xff)) nvn_extended_pacing_set(0); return RES_OK; }
+// The extended swap interval expresses a presentation rate as (1, fps).
+HLE_FORCE("_ZN2nn2vi28SetLayerExtendedSwapIntervalEPNS0_5LayerEii", "layer extended swap interval", Result, h_vi_ExtSwap,
           void *layer, int a, int b) {
-    (void)layer; static atomic_int once; if (!atomic_exchange(&once, 1)) LOG("vi::SetLayerExtendedSwapInterval %d %d: no VRR on the host, the NVN swap interval stays", a, b); return RES_OK; }
-HLE_FORCE("_ZN2nn2vi30ClearLayerExtendedSwapIntervalEPNS0_5LayerE", "layer extended swap interval cleared", Result, h_vi_ExtSwapClear, void *layer) { (void)layer; return RES_OK; }
+    (void)layer;
+    if (a == 1 && b > 0 && b <= 120 && nvn_extended_pacing_available()) nvn_extended_pacing_set(b);
+    else nvn_extended_pacing_set(0);
+    return RES_OK; }
+HLE_FORCE("_ZN2nn2vi30ClearLayerExtendedSwapIntervalEPNS0_5LayerE", "layer extended swap interval cleared", Result, h_vi_ExtSwapClear, void *layer) {
+    (void)layer; nvn_extended_pacing_set(0); return RES_OK; }
 HLE_FORCE("_ZN2nn2vi35SetLayerNextHdrContentGamutMetadataEPNS0_5LayerENS0_15HdrContentGamutE", "layer HDR metadata: SDR output, nothing to apply", Result, h_vi_HdrGamut, void *layer, int g) {
     (void)layer; (void)g; return RES_OK; }
 HLE_FORCE("_ZN2nn2vi39SetLayerNextHdrToSdrToneMappingMetadataEPNS0_5LayerENS0_14HdrToneMappingE", "layer HDR metadata: SDR output, nothing to apply", Result, h_vi_HdrToneMap, void *layer, int m) {

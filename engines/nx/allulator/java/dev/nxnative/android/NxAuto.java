@@ -86,7 +86,7 @@ final class NxAuto {
     private static boolean cutOff(Context c, Job j) {
         if (j == null || NxLibrary.at(c, j.dump()) == null || !NxLibrary.mayRead(c, j.dump()) || !j.dump().exists()) return false;
         switch (j.state()) {
-            case "running": case "pending": return true;
+            case "running": case "pending": case "queued": return true;
             case "paused": return !j.reason().equals("user");
             default: return false;
         }

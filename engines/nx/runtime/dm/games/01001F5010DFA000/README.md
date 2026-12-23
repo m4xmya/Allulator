@@ -8,7 +8,7 @@ Update 1.1.1 (`v262144`) over the base game, SDK 11.4.0. Game Freak's engine bet
 |---|---|---|
 | 5 GB block: `mem_reserve 0x140000000`, `mem_alias 0x118000000` (4.38 GB), `sys_resource 0x1000000` | [`game.tsv`](game.tsv) | the NPDM declares 16 MB of system resource (virtual address memory); `nninitStartup` sets a 0.02 GB heap and initializes malloc's StandardAllocator over 32 GB of address space (`main+0x2779d8c`), which the host gives 4.06 GB ([StandardAllocators over 12 to 62 GB of address space](../../../docs/reference/memory.md#standardallocators-over-12-to-62-gb-of-address-space)) |
 | Node area cut and 2 MB alignment of large regions (SDK 20's) | `dm/tools/sdk_patches.py` SDK-wide rules, `sdk` build `b39add63…` (Kirby's) | without the alignment the 4.06 GB region goes to the next 1 GB boundary past the node area and does not fit ([1 GB alignment of regions of 1 GB and more](../../../docs/reference/memory.md#1-gb-alignment-of-regions-of-1-gb-and-more)) |
-| `dual_want.tsv` | profile | two post-effect pixel shaders are blended with their output 1 as the second source ([A written secondary blend source](../../../docs/reference/rendering.md#a-written-secondary-blend-source-nvn-dual-source-blending)) |
+| `dual_want.tsv` | profile | two post-effect pixel shaders are blended with their output 1 as the second source ([A written secondary blend source](../../../docs/reference/rendering.md#a-written-secondary-blend-source-nvn-dual-source-blending)); Metal only: the Android replay makes the dual-source module of every such shader ([A SRC1 blend on a pixel shader no profile list named](../../../docs/reference/shaders.md#a-src1-blend-on-a-pixel-shader-no-profile-list-named-android)) |
 | `depth_mode zero` | `game.tsv` | the game sets the near=0 depth mode, so the pipeline bases made before it runs take the `main0_z` vertex entries |
 | `pad_layout full` | `game.tsv` | the 3D gamepad layout: the camera is on the right stick |
 | The capture demo's empty result | [`patches.py`](patches.py) `MATCH_CUTS` | a workaround for a null read in the game's own code, whose cause is open: [Crash in the capture demo](#crash-in-the-capture-demo) |
@@ -43,13 +43,26 @@ Open: the cause; the crash is worked around ([GitHub issue #712](https://github.
 - RomFS 6.0 GB, 19,101 files: effects (`bin/effect`, 2.5 GB), 678 GFPAK archives under `bin/archive` (1.6 GB, every entry Oodle Kraken: [Oodle entries of GFPAK archives](../../../docs/reference/shaders.md#oodle-entries-of-gfpak-archives)), Wwise banks (`bin/sound/NX64/wwise/bank/Default.pck` is the `romfs_marker`), message tables, compiled scripts (`bin/haxe`, `.blua`), and Trinity-style model files (`.trmdl`, `.trmsh`, `.trmtr`). The game probes `arc/data.trpfd` and `arc/data.trfmd` (Trinity's pack index), which it does not ship.
 - Shaders: 12,851, by where each first appears: 11,352 in the effects' particle files (`.ptcl`), 1,386 in the loose BNSH files of `system_resource/gfx2/shader` (materials, terrain, water, grass, lighting, shadows, post effects), 73 in the GFPAKs, 40 in `main`. 6,156 pixel shaders, 5,474 of them write exactly colours 0 and 1.
 
+- **Resolved on Android.** Update 1.1.1 needed [the complete shader archive list](shader_files.tsv) to include files that supply new pairs for shaders found elsewhere. On an AYN Thor, the old targeted pass fell back to the full scan and took 247 seconds. The complete targeted scan read 1,874 of 19,095 files in 73 seconds and produced identical tables and packages for all 12,851 shaders. Peak packer RSS dropped from 3,525 MB to 1,641 MB.
+
 ## Mac routes
 
 - The work folder's `run/boot.sh <log> [secs] VAR=value…` runs `build/plahost` (a renamed copy of the host) on the NSP script's build, RomFS image and shader libraries; `run/ctl.sh` and `run/step.sh <shot> [wait] <presses…>` are Sword's (presses through `DM_CTL`, screenshots of the next frame). Run headless.
 - From a fresh save (`DM_KBD=<name>` answers the name): A at the language screen (about 70 s after start with the archive opening and the first shaders), A presses through Arceus's questions and the name, the fall through the rift, waking on the beach, Professor Laventon and the three Pokémon, then the player walks (`LUp`, `LRight`).
 - The route checked on the Mac: language, name, the opening, the beach with Laventon, Cyndaquil, Rowlet and Oshawott, and a walk through the grass toward the first marker. The game had not saved yet, so there is no reference save.
 
+## Android character rendering
+
+- **Resolved by the Vulkan transform feedback port (1.1.1, AYN Thor):** the player model was absent in the Galaxy Team quarters with all 12,851 shader modules loaded. In the same room and with the same save and shader library, Turnip v27.0.0-R3 and Qualcomm’s system driver each captured four draws of vertex shader `3374449f919e50db` into buffers with strides 12, 4 and 4 bytes, and the player model appeared at 30 fps on both drivers. See [Transform feedback captured by a vertex entry point](../../../docs/reference/rendering.md#transform-feedback-captured-by-a-vertex-entry-point).
+
+## Android command memory
+
+- **Resolved on Android (1.1.1, AYN Thor):** the Galaxy Team quarters reached the 1 GiB command-memory cap after 4,096 loans in about 57 seconds. With command-memory reclaim restored, the same room stayed at 132 segments (33 MiB) after the old crash point on Turnip v27.0.0-R3 and Qualcomm’s system driver. See [A recording that runs short before it writes into the game’s memory](../../../docs/reference/nvn-objects.md#a-recording-that-runs-short-before-it-writes-into-the-games-memory).
+
 ## Found on this game
+
+- **Resolved:** Android Prepare needs the game's Oodle decoder for 678 GFPAK archives. [The Android decoder service](../../../docs/reference/packing.md#prepare-can-open-an-archive-but-needs-the-games-decoder-android).
+- **Resolved:** Android Prepare used to repeat completed jobs during [fallback to the full scan](../../../docs/reference/packing.md#prepare-reads-every-romfs-file-to-find-the-shaders). With the old profile on the Thor, reusing 1,543 jobs cut that run from 247 to 211 seconds with identical outputs.
 
 General changes first needed here; each applies to every game:
 
@@ -57,3 +70,4 @@ General changes first needed here; each applies to every game:
 - **The node area and 32 MB region alignment cuts of `sdk` `b39add63…`, and the SDK 11.4.0 implementation of the SDK-wide alignment patch** (`sdk_patches.py` `MATCH_CUTS`; the build's row was removed on 2026-10-29, as the rules give the same cuts): [1 GB alignment of regions of 1 GB and more](../../../docs/reference/memory.md#1-gb-alignment-of-regions-of-1-gb-and-more).
 - **Dual-source blending for NVN shaders** (`dmsh_entry.py` `fs_dual`, `main0_d`, the profile's `dual_want.tsv`, `DM_NVN_DUAL_WANT`; `pso_desc` `pso_reads_src1`): [A written secondary blend source (NVN dual-source blending)](../../../docs/reference/rendering.md#a-written-secondary-blend-source-nvn-dual-source-blending).
 - **The NSP script's rewrite key always covers `sdk_patches.py`** (`patch_files`): [The packing script in detail](../../../docs/development.md#the-packing-script-in-detail).
+- **A record that does not fit claims its position for command memory reclaim** (`hle_nvn.c` `cmd_alloc`, `hostseg_take`): from 0d103787 every frame's lent command memory stayed lent, and the host stopped at the 1 GB cap at frame 2,114 on an M3 ([issue #2717](https://github.com/seedds/nxnative/issues/2717)), upstream at frame 2,117 on an M4 Pro; with the fix the lent pool stays at 132 segments (33 MB) through 20,480 loans in 6 minutes from boot (2026-11-15): [A recording that runs short before it writes into the game's memory](../../../docs/reference/nvn-objects.md#a-recording-that-runs-short-before-it-writes-into-the-games-memory).

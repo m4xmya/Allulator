@@ -6,6 +6,8 @@ The **Game** tab of a game's page holds the options that belong to that game: it
 
 Rows appear only when the game's profile has them. If this app has no profile for a game at all, its page shows only **Saves** and **Storage**, with a line saying the game is not in this build (Settings > About lists the games this build includes).
 
+For a recognized dump without a profile, **Storage > Bring-up survey** writes a report and a provisional profile beside the game files. A developer can use those files to build and test support for the title.
+
 ## Switch 2 Edition
 
 - **What it does:** shown for a game that has a Switch 2 Edition in the dump (Super Mario Bros. Wonder, `040015100B514001`). **Off:** Play starts the Switch game. **On:** Play starts the Switch 2 Edition, which has its own pack.
@@ -38,7 +40,7 @@ Ocarina of Time has these, each with a line saying what it does. They apply at t
 | **Max resolution** | Keeps the 3D scene at full size: sharper, more GPU work. Best with Resolution > Quality | turns on Texture pool ×2 with it |
 | **Texture pool ×2** | Twice the game's starting graphics memory. Max resolution needs it | |
 | **Unlocked frame rate** | Game logic follows real time, so speed holds when fps changes. Does not raise fps | |
-| **Keep cave walls (Qualcomm)** | Fixes walls and rocks that vanish on Death Mountain Trail with Qualcomm's driver. Costs GPU time on some phones, try it if you see holes. No effect on Turnip | |
+| **Keep cave walls (Qualcomm)** | Fixes walls, rocks and trees that vanish with Qualcomm's driver (Death Mountain Trail, the Deku Tree, Hyrule Field). Costs about 3 fps in the field on an Odin 3; try it if you see holes. No effect on Turnip | |
 
 Default for all: off. See the game's page in [Games](Games) for the current state.
 

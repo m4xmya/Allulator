@@ -112,3 +112,36 @@ and are not listed.
 | P43 | `nx/.../Sundial.java` | The label over a game says Allulator and its version. | It said Elden Native 0.30, which is the engine and stays named in the credits. |
 | P51 | `wine/.../winhandler/WinHandler.java` | A controller becomes a player when it is really used: a button, a trigger or a clear push of a stick. | The trembling stick of a controller on the table took player 1, and the one in the hand did nothing in the game. |
 | P51 | `wine/.../winhandler/WinHandler.java`, `nx/.../Rumble.java`, `mac/.../Rumble.kt` | A game's vibration is offered to `PadFeel` (new, in `:core`) before Android's vibrators get it. In nx each player's controller is remembered for that. | The fine vibration of a PlayStation controller on the cable is sound, and Android has no vibrator for it. |
+
+## Banana Native r0.4.0-preview in `nx/runtime` (P59)
+
+`engines/VENDOR.lock` names it under nx's `merged`. It is a three-way merge of `nx/runtime`: base Banana Native v0.3.54 (`41b24b4`), ours (Elden Native 0.30 on
+that base, with the rows above), theirs r0.4.0-preview (`3b3805f`). To see what is ours after it: `git diff --no-index <a checkout of r0.4.0-preview> engines/nx/runtime`.
+For the next release, merge again with r0.4.0-preview as the base.
+
+| File | Ours stays | Theirs replaces ours |
+|---|---|---|
+| `dm/gfx/vk_android/vka_draw.c` | Elden Ring's passes (`er_plan`, the colour count, `er_trace_images`), P45's late peek at the memory, "this draw lacks a pass" | Whether two draws have the same targets is asked by the images' serial numbers (`rt_key`). `DM_ER_RT_SERIAL`, which did this for Elden Ring, is gone. The barrier at a pass's end is theirs, narrower. |
+| `dm/gfx/vk_android/vka_tex.c` | The placeholder for a texture that is not there, the two extra ranges of the write log | The set of ranges the GPU still writes. The switch keeps its name, `DM_VK_RD_GWBOX`. |
+| `dm/gfx/vk_android/vka_pso.c`, `vka_psogate.h` | A pipeline job stays in the queue until the gate has room, and a draw that must wait for it takes it from there. One whose wait ran out counts at the gate. The cache file is written only when it changed. | How long a draw waits for its pipeline, and what a thread that waited too long does |
+| `dm/gfx/vk_android/vka_pso.c` | | A library of an older format may not draw tessellated patches in theirs. Here it may when the draw's own mode is patched in, as Elden Ring's are. |
+| `dm/gfx/vk_android/vka_exec.c` | Elden Ring's cumulative sample counter, 12 submission slots to start with (`DM_VK_SUBMIT_DEPTH`) | The slots after the start (8 to 64, `DM_VK_SUB_SLOTS`), the bookkeeping of the sample counts |
+| `dm/gfx/vk_android/vka_framegen.c`, `vka_present.c` | ZeroFG and the Hexagon path | The order of the steps, the picture without the interface, their own engine from motion vectors (`DM_FG_ENGINE=mv`) |
+| `dm/gfx/vk_android/vka_bind.c`, `vka_memu_draw.inc` | | The binding of P45 (24) under their name, and handles as the game bound them |
+| `dm/gfx/vk_android/vka_shader.c`, `vka_spvpatch.c` | Everything | |
+| `../build-standalone.py` | | The release the packer comes from is `banana-native-0.4.0-preview.apk`. |
+| `dm/gfx/nvn/hle_nvn.c` | `DM_ER_TEXTURE_CLASS`, for a test | A texture says its real storage class. Ours always said 0. |
+| `dm/games/0400F5802371E000` | Elden Ring's cheats, buttons, frame limit, memory hints | The list of its shaders (2 more). Their `fps_target 60` is not taken: it lifts the game's limit for everyone, and that is heat. `geo_pairs.tsv` held a header only and is gone. |
+| `dm/games/game.py`, `android/host/catalog.py` | `fs_nan_zero`, now also in the catalog of all games | `pool_giveback` was in both |
+| `dm/gfx/tools/shader_split.py` | `er_decode` (our `liber_dcx.so`) and the limits on sizes | The rest: their readers cover Elden Ring's archives |
+| `dm/tools/docs_patches.py`, `docs/*.tsv`, `docs/agents/game-patches.md` | Our switches and rows | Made again with their tools |
+| `android/app/build.gradle`, `android/**/CMakeLists.txt` | A library, SDK 36, NDK 28.2, CMake 3.22.1, the `libnx*` hook names (P04, P12) | One `libnxhost.so` and `libnxlaunch.so` for all games. `scripts/fetch_online_deps.py` has to run before CMake. |
+| `android/app/src/main/AndroidManifest.xml` | `:nx_game`, also for their two new screens and services, `${applicationId}.nx.logs`, nothing exported | `GameKeepAlive`, `SecondScreenActivity`. `.NxRelaunch` is Allulator's (`nx/allulator`): it starts the next program of a game of several. |
+| `AppStorage.java`, `AlbumExport.java`, `GamesFolders.java`, `ProgramSwitch.java`, `LayerService.java`, `PackQueue.java`, `PackService.java` | Folders and settings through `NxDirs` (P14), in their new code too | |
+| `PackService.java`, `Job.java` | Preparing waits while any game is on the screen and goes on by itself (P47) | The queue of games to prepare, the waits for heat and memory |
+| `GameActivity.java`, `SidePanel.java`, `HudLayout.java`, `Overlay.java`, `TouchControls.java` | The app's menu over a game (P50), our numbers over the game, now set for each game | The look of the touch buttons for each game |
+| `AdvancedSettings.java` | The settings file is opened once for the whole table, not once for each of its thousand rows. | |
+| `Lsfg.java` | ZeroFG | Frame generation set for each game, with ZeroFG as its fourth choice |
+| `MainActivity.java`, `GameSettings.java` | Our icons, no `CheatsUi` | Their new rows |
+| `Updater.java`, `UpdateCheck.java` | Off (P13b) | They read the new names of releases |
+| `Nup.java`, `AlbumFiles.java` | Both sides' checks. Pictures go to a folder called Allulator. | |

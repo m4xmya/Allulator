@@ -90,6 +90,18 @@ final class Overlay {
     /** The three choices of the "Building shaders" label (Prefs.layerLabel, LayerStatus.LABEL_*), in that order */
     static String[] labelChoices() { return Tx.arr(R.array.arr_layer_label); }
 
+    /** The overlay's settings outside the in-game panel: the main screen's dialog (titleId null: the defaults) and a game's Game settings (that game's own values) */
+    static void rows(LinearLayout box, String titleId) { HudLayout.launcherRows(box, titleId); }
+
+    /** How much the HUD shows (0 Minimal, 1 Compact, 2 Full): the game's own, else the main screen's; titleId null: the main screen's */
+    static int style(Context c, String titleId) {
+        SharedPreferences prefs = Prefs.of(c);
+        return titleId == null ? style(prefs) : Math.max(0, Math.min(2, prefs.getInt(Prefs.gameKey("hud_style", titleId), style(prefs))));
+    }
+    static void style(Context c, String titleId, int detail) {
+        if (titleId == null) style(Prefs.of(c), detail); else Prefs.of(c).edit().putInt(Prefs.gameKey("hud_style", titleId), detail).apply();
+    }
+
     // The two smaller presets have exact equivalents in the old per-item preferences.
     // Migrate once. Other combinations keep the default Full layout.
     static int style(SharedPreferences prefs) {
@@ -138,8 +150,10 @@ final class Overlay {
     private volatile long rss = -1, memTotal, memAvail;
     private volatile boolean memLow;
 
+    private final String game;   // the running game (Prefs.gameOf): its own settings, else the main screen's
     Overlay(Context c) {
         ctx = c;
+        game = Prefs.gameOf(c);
         power = c.getSystemService(PowerManager.class);
         am = c.getSystemService(ActivityManager.class);
         batMgr = c.getSystemService(BatteryManager.class);
@@ -294,6 +308,13 @@ final class Overlay {
         float[] cpuCapGHz = new float[0], cpuMaxGHz = new float[0];
     }
 
+    /** "(display at 50 Hz)" from the frame generation status when its refresh cap leaves no generated frame (vka_framegen.c: "not generating (display at 50 Hz): ..."), else null */
+    static String displayCap(String status) {
+        String k = "not generating (display at ";
+        int i = status == null ? -1 : status.indexOf(k), j = i < 0 ? -1 : status.indexOf(')', i);
+        return j < 0 ? null : status.substring(status.indexOf('(', i), j + 1);
+    }
+
     /** tick() for the left dock: the same readings (rate-limited the same way) and the temperature sensors, as numbers. Called in place of tick() while a dock is shown. */
     Snapshot snapshot(String gpuLabel, String driverLabel) {
         ticks++;
@@ -311,7 +332,7 @@ final class Overlay {
         sn.dispFps = fresh ? rate[1] : 0f;
         sn.frameMs = fresh ? rate[2] : 0f;
         sn.fgState = (int) rate[3];
-        sn.fgName = Lsfg.zero(ctx) ? "ZeroFG" : "LSFG";
+        sn.fgName = Lsfg.overlayWord(ctx, game);   // the engine that runs: ZeroFG, Native FG or LSFG
         sn.gpuMs = fresh ? rate[5] : -1f;
         sn.throttleLevel = level;
         sn.thermalStatus = thermal;
@@ -348,7 +369,7 @@ final class Overlay {
     }
 
     Sundial.Reading tick(String gpuLabel, String driverLabel) {
-        return tick(gpuLabel, driverLabel, null, style(Prefs.of(ctx)));
+        return tick(gpuLabel, driverLabel, null, style(ctx, game));
     }
 
     Sundial.Reading tick(String gpuLabel, String driverLabel, float[] external, int detail) {
@@ -366,13 +387,14 @@ final class Overlay {
         float[] rate = external == null ? this.rate : external;
         boolean fresh = external == null ? Native.fps(rate) : rate[0] > 0;
 
-        boolean generated = fresh && (rate[3] == 1 || rate[3] == 2);
+        String cap = external == null && fresh && rate[3] == 2 ? displayCap(Native.frameGenStatus()) : null;   // on, but the panel's refresh leaves no generated frame
+        boolean generated = fresh && (rate[3] == 1 || rate[3] == 2 && cap == null);
         String output = fresh ? String.format(Locale.ROOT, "%.0f", rate[generated ? 1 : 0]) : "--";
         String nativeRate = fresh ? String.format(Locale.ROOT, "%.0f native FPS",rate[0]) : null;
         String engine = null;
         if (fresh && rate[3] != 0) {
-            String name = external != null || Lsfg.zero(ctx) ? "ZeroFG" : "LSFG";
-            engine = rate[3] < 0 ? "no " + name : rate[3] == 2 ? name + " idle" : name;
+            String name = external != null ? "ZeroFG" : Lsfg.overlayWord(ctx, game);
+            engine = rate[3] < 0 ? "no " + name : cap != null ? name + " " + cap : rate[3] == 2 ? name + " idle" : name;
             if (rate[3] == 1 && rate[0] > 0 && rate[1] >= 1.5f * rate[0])
                 engine += " " + Math.round(rate[1] / rate[0]) + "×";
         }

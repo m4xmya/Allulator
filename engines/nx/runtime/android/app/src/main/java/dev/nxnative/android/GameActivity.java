@@ -8,6 +8,7 @@ import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.hardware.display.DisplayManager;
 import android.hardware.input.InputManager;
 import android.media.AudioAttributes;
 import android.media.AudioDeviceCallback;
@@ -69,6 +70,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     private Overlay.Block tagBlock, fpsBlock;   // the build tag and the items as pixels for the host's present (fpsTick)
     private String gpuLabel, driverLabel;
     private static Boolean overlayEnv;   // DM_OVERLAY in env.txt: overrides the setting for this run (static: a screen created again keeps it)
+    private static int secondScreenMode = 0;   // DM_SECOND_SCREEN in env.txt or the game's lines (Settings > Advanced, Game holds the other screen): 0 (the default) the other screen stays the system's, 1 a two-screen phone's own panel only, 2 any display (SecondScreenActivity)
     private TouchControls controls;
     private AspectFrameView aspectFrameView;
     private NxMenu menu;   // Allulator: the menu every game has, was the in-game panel (SidePanel)
@@ -79,6 +81,16 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     private final HashMap<Integer, HashSet<Integer>> gameKeys = new HashMap<>();
     private File log;
     private final Handler ui = new Handler(Looper.getMainLooper());
+    private DisplayManager motionDisplays;
+    private int motionRotation = -1;
+    private final DisplayManager.DisplayListener motionDisplayListener = new DisplayManager.DisplayListener() {
+        @Override public void onDisplayChanged(int id) {
+            Display display = getDisplay();
+            if (motionDisplays != null && display != null && display.getDisplayId() == id) syncMotionRotation(display);
+        }
+        @Override public void onDisplayAdded(int id) {}
+        @Override public void onDisplayRemoved(int id) {}
+    };
     private PadMotion padMotion;   // a gamepad's own gyroscope and accelerometer as its player's six-axis sensor (PadMotion), the phone's own sensors stay the host's
     private volatile Rumble rumble;   // the game's vibration on the controller's or the phone's vibrator
     private boolean input, started;
@@ -101,8 +113,11 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         fitOrientation();
-        setShowWhenLocked(true);
-        setTurnScreenOn(true);
+        // The game stays behind the lock screen: shown over it, after the lid closed it was drawn over the lock screen, which then had no way to the PIN prompt
+        // (found in Peanuts Native). Only a start that asks for it (--ez show_when_locked true, which MainActivity passes on) shows over it, for test runs on a phone that locks
+        boolean onLock = getIntent().getBooleanExtra("show_when_locked", false);
+        setShowWhenLocked(onLock);
+        setTurnScreenOn(onLock);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         // Allulator: after an update of the app, or when Android needed the memory, this screen can be made again without what it was opened with. A start that
         // comes with it is taken (onNewIntent); else there is no game to show
@@ -121,12 +136,13 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             otherAsked = getIntent();
             setIntent(runIntent);
         }
-        // This game's own host (libnxhost_<title ID>.so, with its profile compiled in): a game this APK has no profile for gets a sentence, not a crash
+        // Select the profile before any native calls, including display and driver setup.
         String id = String.valueOf(getIntent().getStringExtra("title_id"));
         // The run's exit record and the uncaught-exception handler (ExitWatch): first, so even a failure below reaches the launcher's notice. A new record only for a new run
         ExitWatch.game(this, id, getIntent().getStringExtra("name"), anew && !hostRunning);
+        pausePrepareIfRunning();
         try {
-            Native.load(id);
+            Native.load(id, getIntent().getIntExtra("program", 0));
         } catch (IllegalStateException e) {
             setContentView(new FrameLayout(this));
             fail(e.getMessage());
@@ -293,15 +309,15 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         v.requestLayout();
     }
 
-    private boolean buildVersionOn() { return !clean && !Boolean.FALSE.equals(overlayEnv) && Prefs.showBuildVersion(this); }
-    private boolean overlayOn() { return !clean && (overlayEnv != null ? overlayEnv : Prefs.overlay(this)); }
+    private boolean buildVersionOn() { return !clean && !Boolean.FALSE.equals(overlayEnv) && Prefs.showBuildVersion(this, titleId()); }
+    private boolean overlayOn() { return !clean && (overlayEnv != null ? overlayEnv : Prefs.overlay(this, titleId())); }
 
     private boolean logOverlayVisible() {
-        return !clean && (!drawing || failed || TouchControls.showLog(this));
+        return !clean && (!drawing || failed || TouchControls.showLog(this, titleId()));
     }
 
     /** The overlay shows the log's tail (Show startup log, the touch controls' log switch, or a failure); otherwise, until the first frame, one "starting" line */
-    private boolean fullLog() { return failed || Prefs.startupLog(this) || TouchControls.showLog(this); }
+    private boolean fullLog() { return failed || Prefs.startupLog(this) || TouchControls.showLog(this, titleId()); }
     /** The game's name for the "starting" line */
     private String bootName = "";
 
@@ -357,6 +373,114 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         ui.removeCallbacks(skipRun);
         if (!skipShown) ui.postDelayed(skipRun, 30000);
     }
+
+    /**
+     * The compiling-shaders screen (PrepareScreen): the host holds the game at its first pipeline while it makes the pipelines of earlier runs and of the game's profile
+     * (vka_pso.c, DM_VK_PREPARE), and answers Native.prepareStatus() while that hold runs past a second. Polled every 300 ms over the run's first 3 minutes until it shows,
+     * then until the hold ends; it covers the picture (the game draws nothing meanwhile), a ring and the count, the time left, and Skip, which ends the hold. Once per run
+     */
+    private static boolean prepareDone;
+    private FrameLayout prepareView;
+    private ProgressRing prepareRing;
+    private TextView prepareCount, prepareLeft;
+    private static long prepareT0;   // (the run's: a recreated screen keeps counting from the start)
+    private final Runnable prepareRun = this::prepareTick;
+    private void prepareTick() {
+        if (prepareDone || rootView == null) return;
+        int[] st = PrepareScreen.parse(Native.prepareStatus());
+        if (st != null) {
+            if (prepareView == null) prepareShow();
+            prepareRing.set(PrepareScreen.fraction(st));
+            prepareCount.setText(PrepareScreen.count(st));
+            prepareLeft.setText(PrepareScreen.left(st));
+        } else if (prepareView != null) { prepareGone(); return; }
+        else if (android.os.SystemClock.elapsedRealtime() - prepareT0 > 180000) { prepareDone = true; return; }   // no hold came: nothing to make, or a host without it
+        ui.postDelayed(prepareRun, 300);
+    }
+    private void prepareStart() {
+        ui.removeCallbacks(prepareRun);
+        if (prepareDone) return;
+        if (prepareT0 == 0) prepareT0 = android.os.SystemClock.elapsedRealtime();
+        ui.post(prepareRun);
+    }
+    private void prepareGone() {
+        prepareDone = true;
+        ui.removeCallbacks(prepareRun);
+        FrameLayout v = prepareView; prepareView = null;
+        if (v != null) v.animate().alpha(0).setDuration(400).withEndAction(() -> rootView.removeView(v)).start();
+    }
+    private void prepareShow() {
+        Native.note("compiling shaders: the screen shown (" + Native.prepareStatus() + ")");
+        float dp = getResources().getDisplayMetrics().density;
+        FrameLayout scrim = new FrameLayout(this);
+        scrim.setBackgroundColor(0xF0101010);
+        scrim.setClickable(true);   // it takes the touches the game would get (the game is held anyway)
+        android.widget.LinearLayout col = new android.widget.LinearLayout(this);
+        col.setOrientation(android.widget.LinearLayout.VERTICAL);
+        col.setGravity(Gravity.CENTER_HORIZONTAL);
+        TextView title = new TextView(this);
+        title.setText(PrepareScreen.title());
+        title.setTextColor(Color.WHITE);
+        title.setTextSize(22);
+        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        title.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        title.setGravity(Gravity.CENTER);
+        android.widget.LinearLayout.LayoutParams tlp = new android.widget.LinearLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
+        tlp.gravity = Gravity.CENTER_HORIZONTAL;   // (the column's own gravity left it at the left edge of the widest line)
+        col.addView(title, tlp);
+        prepareRing = new ProgressRing(this, Ui.col(this, R.color.bn_banana), true);
+        int rs = Math.round(112 * dp);
+        android.widget.LinearLayout.LayoutParams rlp = new android.widget.LinearLayout.LayoutParams(rs, rs);
+        rlp.topMargin = Math.round(20 * dp); rlp.bottomMargin = Math.round(16 * dp); rlp.gravity = Gravity.CENTER_HORIZONTAL;
+        col.addView(prepareRing, rlp);
+        prepareCount = new TextView(this);
+        prepareCount.setTextColor(Color.WHITE);
+        prepareCount.setTextSize(15);
+        prepareCount.setGravity(Gravity.CENTER);
+        col.addView(prepareCount);
+        prepareLeft = new TextView(this);
+        prepareLeft.setTextColor(0xB3FFFFFF);
+        prepareLeft.setTextSize(13);
+        prepareLeft.setGravity(Gravity.CENTER);
+        col.addView(prepareLeft);
+        TextView note = new TextView(this);
+        note.setText(PrepareScreen.note());
+        note.setTextColor(0x99FFFFFF);
+        note.setTextSize(12);
+        note.setGravity(Gravity.CENTER);
+        note.setMaxWidth(Math.round(420 * dp));
+        android.widget.LinearLayout.LayoutParams nlp = new android.widget.LinearLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
+        nlp.topMargin = Math.round(18 * dp);
+        col.addView(note, nlp);
+        TextView skip = new TextView(this);
+        skip.setText(PrepareScreen.skip());
+        skip.setTextColor(Color.WHITE);
+        skip.setTextSize(14);
+        int p = Math.round(10 * dp);
+        skip.setPadding(3 * p, p, 3 * p, p);
+        android.graphics.drawable.GradientDrawable sb = new android.graphics.drawable.GradientDrawable();
+        sb.setColor(0x22FFFFFF);
+        sb.setStroke(Math.round(dp), 0x66FFFFFF);
+        sb.setCornerRadius(20 * dp);
+        skip.setBackground(sb);
+        skip.setOnClickListener(v -> { Native.note("compiling shaders: skipped by the player"); Native.prepareSkip(); prepareGone(); });
+        android.widget.LinearLayout.LayoutParams slp = new android.widget.LinearLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = Math.round(24 * dp); slp.gravity = Gravity.CENTER_HORIZONTAL;
+        col.addView(skip, slp);
+        TextView skipNote = new TextView(this);
+        skipNote.setText(PrepareScreen.skipNote());
+        skipNote.setTextColor(0x80FFFFFF);
+        skipNote.setTextSize(11);
+        skipNote.setGravity(Gravity.CENTER);
+        android.widget.LinearLayout.LayoutParams klp = new android.widget.LinearLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
+        klp.topMargin = Math.round(6 * dp);
+        col.addView(skipNote, klp);
+        scrim.addView(col, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        scrim.setAlpha(0f);
+        rootView.addView(scrim, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        scrim.animate().alpha(1f).setDuration(250).start();
+        prepareView = scrim;
+    }
     /**
      * The shader layer (LayerWatch): shaders the game asked for and its prepared library lacks are built while it runs; "Building shaders (N)" is shown small and see-through at the very top middle
      * while requests are pending (Prefs.layerLabel: Off, the count alone, or the full words). One watcher; a recreated screen starts it again
@@ -371,7 +495,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     /** The library the game plays when a sample kept it (ShaderLibs.kept): the layer verifies what is played against it (LayerWatch.keep), null otherwise */
     private static java.io.File runKept;
     /** The game file and version a first start with no shader library seeds the layer from (the starter set, shader_first.tsv): null when nothing is to be seeded */
-    private static String seedDump, seedVersion;
+    private static String seedDump, seedVersion, seedPack;
     private void layerStart() {
         if (layer != null) { layer.stop(); layer = null; }
         if (!runLayer) return;   // Shaders while playing was off at the start (Game settings): the host has DM_VK_LAYER=0, nothing is requested; the in-game panel's switch is for the next start
@@ -379,7 +503,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         layer = new LayerWatch(this, titleId(), root, this::layerShow);
         layer.keep(runKept, titleId());
         layer.start();
-        if (seedDump != null) layer.seed(seedDump, seedVersion);   // a first start with no library: the starter set is built while the title loads
+        if (seedDump != null) layer.seed(seedDump, seedVersion, seedPack);   // a first start with no library: the starter set is built while the title loads
     }
     private void layerShow(String text) {
         if (rootView == null) return;
@@ -407,8 +531,13 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         String drv = SkipNotice.driverName(runDriverLine, dir -> { for (GpuDriver.Info i : GpuDriver.installed(this)) if (i.dir.getPath().equals(dir)) return i.label(); return null; });   // the run's driver, not the settings' pick
         String st = Native.skipStatus();
         Native.note("skipped work: notice shown (" + pct + " % of draws; causes: " + SkipNotice.causes(st) + "; driver: " + drv + ")");
+        notice(SkipNotice.noMesh(st) ? SkipNotice.textNoMesh(pct) : SkipNotice.missingShaders(st) ? SkipNotice.textMissingShaders(pct) : SkipNotice.text(pct));
+    }
+
+    /** A small notice at the bottom of the game's screen (skipped work, the note of a program switch): a tap dismisses it, it fades after 20 s */
+    private void notice(CharSequence text) {
         TextView h = new TextView(this);
-        h.setText(SkipNotice.noMesh(st) ? SkipNotice.textNoMesh(pct) : SkipNotice.missingShaders(st) ? SkipNotice.textMissingShaders(pct) : SkipNotice.text(pct));
+        h.setText(text);
         h.setTextColor(Color.WHITE);
         h.setTextSize(13);
         float dp = getResources().getDisplayMetrics().density;
@@ -462,9 +591,16 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     private File saveDir(File files, File game, String id) throws IOException {
         File priv = new File(files, "save/" + id);
         String chosen = Prefs.folder(this, "save_" + id);   // the user's pick (Folders…): used as it is, never migrated into or seeded (the launcher asked about copying)
-        File dir = testSave != null ? new File(testSave) : chosen != null ? new File(chosen) : defaultSave(game, id);
-        // A picked save folder that is gone is never made again here: that would start a new empty save in its place (the launcher asks: the app's save, or pick it again)
+        String sharedRoot = Prefs.savesRoot(this);
+        File dir = testSave != null ? new File(testSave) : chosen != null ? new File(chosen)
+                : sharedRoot != null ? SavesRoot.saveDir(new File(sharedRoot), id) : defaultSave(game, id);
+        // A picked save folder or shared saves folder that is gone is never made again here: that would start a new empty save in its place
         if (testSave == null && chosen != null && !dir.isDirectory()) throw new IOException(GameFile.saveGoneText(dir.getName()));
+        if (testSave == null && chosen == null && sharedRoot != null) {
+            File rootDir = new File(sharedRoot);
+            if (!rootDir.isDirectory()) throw new IOException(SavesRoot.rootGoneText(rootDir.getName()));
+            if (GameFile.saveLocked(true, rootDir.list() != null, rootDir.canWrite())) throw new IOException(GameFile.saveLockedText(rootDir.getPath()));
+        }
         // The save's lock first (kept while the game runs), then a restore (Restore saves…) or swap stopped part way is finished (SaveStore's journal, the host's
         // rules); one that cannot be finished stops the start: never a half save
         holdLock(dir);
@@ -487,6 +623,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             if (GameFile.saveLocked(dir.isDirectory(), dir.list() != null, dir.canWrite())) throw new SaveLocked(GameFile.saveLockedText(dir.getPath()));
             if (!dir.isDirectory() && !dir.mkdirs() || !dir.canWrite()) throw new IOException("cannot create " + dir);
             if (chosen != null) { saveHow = isEmpty(dir) ? "chosen, new" : "chosen"; return dir; }
+            if (sharedRoot != null) { saveHow = isEmpty(dir) ? "shared, new" : "shared"; return dir; }
             if (!isEmpty(dir)) { saveHow = "existing"; return dir; }
             if (!isEmpty(priv)) { copyTree(priv, dir); saveHow = "migrated"; return dir; }
             File seed = new File(root, "save-seed/" + id);
@@ -494,6 +631,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             return dir;
         } catch (IOException | RuntimeException e) {
             if (e instanceof SaveLocked) throw (SaveLocked) e;
+            if (chosen == null && sharedRoot != null) throw new IOException(GameFile.saveLockedText(dir.getPath()), e);
             saveNote = "save folder " + dir + " unusable (" + e.getMessage() + "), using the app's private folder";
             saveHow = isEmpty(priv) ? "new" : "existing";
             return mkdirs(priv);
@@ -547,6 +685,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     /** The DM_ switches this build reads (BuildConfig.NX_ENV_SWITCHES, from docs/env_switches.tsv) */
     static final java.util.Set<String> KNOWN_SWITCHES = new java.util.HashSet<>(java.util.Arrays.asList(BuildConfig.NX_ENV_SWITCHES.split(" ")));
     private final List<String> unknownNotes = new ArrayList<>();
+    private String unknownToast;   // the first unknown switch's line with its name, for the toast only (the log has unknownLogLine)
     private List<String> advNotes = new ArrayList<>();   // the [adv] log lines: every override in effect and where it came from (AdvancedSettings.notes)
     private String shapeNote;   // Aspect ratio › Screen shape: the window it read and the shape passed, for the log
     private int readinessEnv;   // the lines the readiness check ran with (readinessHold), for the log
@@ -574,8 +713,28 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
 
     private Profile.Render startRender;   // the render setting this run started with (settingsEnv), null for a game without a render_cfg row
     Profile.Render startRender() { return startRender; }
+    private boolean fgRestartNote;   // the upscaler was changed in the panel while Native FG ran: the panel says to restart until this run ends
+    boolean fgRestartNote() { return fgRestartNote; }
+    void fgRestartNote(boolean v) { fgRestartNote = v; }
 
-    private String settingsEnv(String id, List<String> env) {
+    /** The pack folder this run was started with (the intent's), null when it names none */
+    private File packDir() {
+        String p = getIntent().getStringExtra("pack");
+        return p == null ? null : new File(p);
+    }
+
+    /** The log line for a native-variant aspect choice the pack cannot run (Game settings › Aspect ratio): why, and what the start did instead */
+    private static String variantNote(String label, String variant, VariantState.State s, boolean shown) {
+        // one format string a case, each a log line of its own ("[nxlaunch] ...": not text for the player)
+        String f = s == VariantState.State.NONE
+                ? (shown ? "[nxlaunch] aspect ratio: %1$s native variant not made for this game build (<pack>/%2$s/ has no module), Screen shape at %1$s"
+                         : "[nxlaunch] aspect ratio: %1$s native variant not made for this game build (<pack>/%2$s/ has no module), 16:9 as shipped")
+                : (shown ? "[nxlaunch] aspect ratio: %1$s native variant missing (<pack>/%2$s/), Screen shape at %1$s"
+                         : "[nxlaunch] aspect ratio: %1$s native variant missing (<pack>/%2$s/), 16:9 as shipped");
+        return String.format(Locale.ROOT, f, label, variant);
+    }
+
+    private String settingsEnv(String id, File packDir, List<String> env) {
         if (EldenResolution.supports(id)) {
             String graphics = EldenGraphics.read(this, id);
             if (!graphics.isEmpty()) env.add("DM_ER_GRAPHICS=" + EldenGraphics.indices(graphics));
@@ -603,10 +762,20 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (prof != null) env.addAll(prof.resolutionEnv(Prefs.startWindow(this, id)));   // a Resolution preset's window, else Game resolution's (Prefs.startWindow, ResPresets)
         // Resolution, Upscaling quality and Graphics quality (a render_cfg row: Profile.renderCfg), kept as the setting this run starts with: the loader sizes the render target
         // pool for it, and the in-game panel compares a pick with it (Profile.renderRestartNote)
-        if (prof != null && prof.renderCfg()) { startRender = Prefs.render(this, prof, id); env.addAll(Profile.renderEnv(startRender)); }
+        android.graphics.Rect wb = getWindowManager().getMaximumWindowMetrics().getBounds();
+        if (prof != null && prof.wtQuality()) prof.wtDisplay(wb.width(), wb.height());   // the display-matched Resolution (Profile.wtHeights)
+        if (prof != null && prof.renderCfg()) { startRender = Prefs.render(this, prof, id); env.addAll(prof.wtQuality() ? prof.wtEnv(startRender) : Profile.renderEnv(startRender)); }
+        if (prof != null && prof.windowTable()) {   // the display's 16:9 area for the window table (loader.c window_table_apply)
+            String d = prof.windowDisplay(wb.width(), wb.height());
+            if (d != null) env.add(d);
+        }
+        {   // Time of day (the launcher's System › Time of day): the host's DM_TIME, so a game with a day/night cycle can be started at a chosen time
+            String tod = Prefs.timeOverride(this);
+            if (!tod.isEmpty()) env.add("DM_TIME=" + tod);
+        }
         if (prof != null && prof.vegetationDetail && !Prefs.fullVegetation(this, id)) env.add("DM_VK_VEGETATION=0");
         if (prof != null) env.addAll(prof.optionsEnv(optEnv -> Prefs.gameOption(this, id, optEnv)));
-        Lsfg.env(this, env);   // frame generation: the user's Lossless.dll and the settings
+        Lsfg.env(this, env, titleId());   // frame generation: the user's Lossless.dll and the game's settings (its own, else Settings')
         GameUpscaler.env(this, id, env);   // the Upscaler (Game settings, the in-game panel): the game's own upscaler and the present's scaling
         if (Prefs.drsGame(id)) { int[] drs = Prefs.DRS[Prefs.drs(this, id)]; env.add("DM_DRS=" + drs[0] + "," + drs[1]); }   // dynamic resolution range (Prefs.DRS)
         int cap = Prefs.fpsCap(this, id);   // the game's own frame rate cap (its in-game panel, its Game settings), else the main screen's (unset: the profile's fps_target)
@@ -625,7 +794,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         env.addAll(PadButtons.env(this, id));   // Allulator: Controller buttons and the dead zone (PadButtons), was the Xbox button label swap
         if (Prefs.instancedDraws(this, id)) env.add("DM_VK_INSTANCE=1");   // Game settings › Instanced draws
         if (Prefs.classicPasses(this, id)) env.add("DM_VK_CLASSIC_RP=1");   // Game settings › Classic render passes
-        if (Prefs.keepGpuUp(this, id)) env.add("DM_VK_ADPF_SPAN_ANY=1");   // Game settings › Keep GPU clock up (off: the ADPF reports keep the span only for the ADPF floor)
+        if (Prefs.keepGpuUp(this, id)) env.add("DM_VK_ADPF_SPAN_ANY=1");   // Game settings › Keep GPU clock up (off: the ADPF reports keep the span only for the ADPF floor; on a host-DCVS Adreno with the KGSL floor it is that floor alone)
         if (!Prefs.layerBuild(this, id)) env.add("DM_VK_LAYER=0");   // Game settings › Shaders while playing off: no run-time shader layer (the game then needs a library, as before)
         if (Prefs.skipLayersGame(id) && Prefs.skipLayers(this, id)) env.add("DM_VK_SKIP_FS=" + Prefs.skipLayersKeys(id));   // Game settings › Speedhack: Turn off hidden layers
         if (Prefs.fp16(this, id)) { env.add("TU_DEBUG=fp16"); env.add("FD_MESA_DEBUG=fp16"); }   // Game settings › Fast FP16 shader math
@@ -639,25 +808,33 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         String aspect = Prefs.aspect(this, id), variant = aspect == null || Profile.of(id) == null ? null : Profile.of(id).aspectVariant(aspect);
         if (variant != null && ScreenShape.CHOICE.equals(aspect)) {   // Screen shape on a native-aspect variant that follows the shape (game.tsv variant label "screen", loader.c shape_apply): the window's shape, 1:1 to 16:9
             android.graphics.Rect b = getWindowManager().getCurrentWindowMetrics().getBounds();
-            String shape = ScreenShape.tall(ScreenShape.ratio(b.width(), b.height(), orientationFixed()));
-            if (shape != null) { env.add("DM_PATCH_VARIANT=" + variant); env.add("DM_VK_PICTURE_ASPECT=" + shape); }
+            String shape = AspectHint.screenShape(Profile.of(id), b.width(), b.height(), orientationFixed());   // tall shapes only for a variant that follows the shape (AspectHint.tallOnly)
+            String[] wide = shape == null ? AspectHint.wideShape(Profile.of(id), b.width(), b.height(), orientationFixed()) : null;
+            if (wide != null) { variant = wide[0]; shape = wide[1]; }   // a window wider than 16:9: the profile's wide variant (label "21:9"), laid out for that shape
+            // the variant only when the pack holds it (VariantState: its keys and modules, the APK's profile's module list); a pack without it shows the picture at the shape when the
+            // host's own camera follows it, else as shipped: never a variant the loader would silently leave out, which the picture shape alone then squeezes
+            VariantState.State vs = VariantState.of(packDir, variant, Profile.of(id).variantModules(variant));
+            List<String> ve = shape == null ? new ArrayList<>() : VariantState.env(vs, variant, shape, Profile.of(id).cameraFollows(shape));
+            env.addAll(ve);
             shapeNote = ("[nxlaunch] aspect ratio: screen shape (native variant " + variant + "), window " + b.width() + "x" + b.height() + (orientationFixed() ? " (landscape)" : "") + (shape == null ? ": 16:9 or wider, as shipped" : " -> " + shape));
+            if (shape != null && vs != VariantState.State.READY) shapeNote = variantNote(shape, variant, vs, !ve.isEmpty()) + ", window " + b.width() + "x" + b.height();
         } else if (variant != null) {   // Game settings › Aspect ratio: the pack's native-aspect modules (<pack>/<variant>/, loader.c) and the picture shown at that aspect
-            env.add("DM_PATCH_VARIANT=" + variant);
-            env.add("DM_VK_PICTURE_ASPECT=" + aspect);
+            VariantState.State vs = VariantState.of(packDir, variant, Profile.of(id).variantModules(variant));
+            List<String> ve = VariantState.env(vs, variant, aspect, Profile.of(id).cameraFollows(aspect));
+            env.addAll(ve);
+            if (vs != VariantState.State.READY) shapeNote = variantNote(aspect, variant, vs, !ve.isEmpty());
         } else if (aspect != null && aspect.matches("[0-9]+:[0-9]+") && Profile.of(id) != null && Arrays.asList(Profile.of(id).cameraAspects.split(",")).contains(aspect)) {   // a shape the host's camera patch follows (game.tsv aspect rows): the picture at that shape, no variant
             env.add("DM_VK_PICTURE_ASPECT=" + aspect);
         } else if (ScreenShape.CHOICE.equals(aspect) && Profile.of(id) != null && !Profile.of(id).cameraAspects.isEmpty()) {   // Screen shape: the window's own shape (ScreenShape), read now, once; a 16:9-ish window passes nothing
             android.graphics.Rect b = getWindowManager().getCurrentWindowMetrics().getBounds();
-            String shape = ScreenShape.ratio(b.width(), b.height(), orientationFixed());
-            boolean tallOnly = true;   // a host that follows taller shapes only (every aspect row narrower than 16:9, Pokopia): a wider window keeps 16:9, as a variant's does
-            for (String r : Profile.of(id).cameraAspects.split(",")) if (r.trim().matches("[0-9]+:[0-9]+") && ScreenShape.tall(r.trim()) == null) tallOnly = false;   // "screen" (Screen shape only) is not a ratio
-            if (tallOnly) shape = ScreenShape.tall(shape);
+            String shape = AspectHint.screenShape(Profile.of(id), b.width(), b.height(), orientationFixed());   // a host that follows taller shapes only (every aspect row narrower than 16:9, Pokopia) keeps 16:9 on a wider window (AspectHint.tallOnly)
             if (shape != null) env.add("DM_VK_PICTURE_ASPECT=" + shape);
             shapeNote = ("[nxlaunch] aspect ratio: screen shape, window " + b.width() + "x" + b.height() + (orientationFixed() ? " (landscape)" : "") + (shape == null ? ": about 16:9, nothing passed" : " -> " + shape));
         }
         int picSize = Prefs.pictureSize(this, id);   // the in-game panel's Picture size; 100 (the default) is not passed
         if (picSize < PictureFit.SIZE_MAX) env.add("DM_VK_PICTURE_SIZE=" + picSize);
+        String vol = AppVolume.envLine(Prefs.volume(this, id));   // app-wide output gain; 100 % (full) is not passed
+        if (vol != null) env.add(vol);
         String lang = GameLanguage.env(Prefs.gameLang(this, id), GameSettings.phoneTag());   // Game settings › Game language: the phone's by default (a DM_LANG line of the user's wins)
         if (lang != null) env.add(lang);
         env.addAll(Users.env(this));   // Settings › Users: the users the game's account calls list and its user selector offers (hle_account.c), and the one it starts with
@@ -674,7 +851,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         // the game's environment as start() will set it (the launcher's settings, then the user's lines, which win), less the paths start() sets: the check makes the
         // process's first Vulkan device, and a driver reads some variables only then (FD_DEV_FEATURES, TU_DEBUG: GitHub #40)
         List<String> genv = new ArrayList<>();
-        settingsEnv(id, genv);
+        settingsEnv(id, packDir(), genv);
         genv.addAll(AdvancedSettings.lines(this, id, PROTECTED));   // Advanced rows come before env.txt's lines
         genv.addAll(quietEnv(new File(files, "env.txt")));
         genv.addAll(envLines(Prefs.gameEnv(this, id)));
@@ -839,13 +1016,87 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
 
     private Map<String, String> rFacts;
     private List<Readiness.Check> rChecks;
+    private static SaveStore.Lock bcatLock;  // released with the game process, like the save lock
+
+    /** Make a package's raw control data available to the native save services, when supplied. */
+    private File packedControl(File game, Pack pack, File temp) throws IOException {
+        if (!Nup.isNup(game)) return null;
+        String version = pack.gameVersion(game);
+        String selector = version.equals("0") ? "base" : "update/" + version;
+        for (String pick : new String[] {selector, "base"}) {
+            Nup packageFile = Nup.open(Nup.holder(game, pick));
+            Nup.Pkg entry = packageFile.find(pick);
+            if (entry == null) continue;
+            Nup.Node control = packageFile.lookup(entry, "control/control.nacp");
+            if (control == null) control = packageFile.lookup(entry, "control.nacp");
+            if (control == null || control.dir || control.size != 0x4000 || control.extentSize > 0x8000) continue;
+            File out = new File(temp, "control.nacp");
+            java.nio.file.Files.write(out.toPath(), packageFile.read(control, -1));
+            return out;
+        }
+        return null;
+    }
+
+    private boolean modShadersChecked;
+    private AlertDialog modShadersDialog;
+    private String modShaderOverlay, modShaderLibrary;
+
+    private boolean prepareModShaders(String id, File packDir) {
+        if (modShadersChecked || !"native".equals(BuildConfig.NX_PACK_ENGINE)) return false;
+        if (modShadersDialog != null) return true;
+        String overlay = ModsUi.overlay(this, id);
+        if (overlay.isEmpty()) return false;
+        File base = ShaderLibs.hostLibrary(packDir, id, BuildConfig.NX_DMSH_VK_CHAIN,
+                BuildConfig.NX_DMSH_VK_ABI, BuildConfig.NX_DMSH_VK_ABI_COMPAT);
+        if (base == null) return false;
+
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(R.string.game_mod_shaders_preparing)
+                .setMessage(R.string.game_mod_shaders_preparing_note)
+                .setNegativeButton(R.string.game_mod_shaders_play_without, (d, w) -> continueWithModShaders(null))
+                .setOnCancelListener(d -> continueWithModShaders(null)).create();
+        modShadersDialog = dialog;
+        dialog.show();
+        android.os.ResultReceiver reply = new android.os.ResultReceiver(ui) {
+            @Override protected void onReceiveResult(int code, Bundle data) {
+                if (modShadersDialog != dialog || isDestroyed() || isFinishing()) return;
+                if (code != 0) android.widget.Toast.makeText(GameActivity.this, R.string.game_mod_shaders_unavailable, android.widget.Toast.LENGTH_LONG).show();
+                modShaderOverlay = overlay;
+                continueWithModShaders(code == 0 && data != null ? data.getString(LayerService.MOD_LIBRARY) : null);
+            }
+        };
+        try {
+            startService(new Intent(this, LayerService.class)
+                    .putExtra(LayerService.EXTRA_GAME, id)
+                    .putExtra(LayerService.EXTRA_ROOT, LayerService.modCache(this, id).getPath())
+                    .putExtra(LayerService.EXTRA_MOD_BASE, base.getPath())
+                    .putExtra(LayerService.EXTRA_MOD_OVERLAYS, overlay.split(":"))
+                    .putExtra(LayerService.EXTRA_MOD_REPLY, reply));
+        } catch (IllegalStateException | SecurityException e) {
+            android.util.Log.w("nxnative", "Could not start mod shader preparation", e);
+            ui.post(() -> { if (modShadersDialog == dialog) continueWithModShaders(null); });
+        }
+        return true;
+    }
+
+    private void continueWithModShaders(String library) {
+        if (modShadersDialog == null) return;
+        modShadersDialog.dismiss();
+        modShadersDialog = null;
+        modShadersChecked = true;
+        modShaderLibrary = library;
+        if (!isDestroyed() && !isFinishing()) start();
+    }
 
     private void start() {
         String id = getIntent().getStringExtra("title_id"), name = getIntent().getStringExtra("name");
         bootName = name != null && !name.isEmpty() ? name : String.valueOf(id);
-        File game = new File(getIntent().getStringExtra("game")), packDir = new File(getIntent().getStringExtra("pack"));
+        // A program n > 0 of a game of several programs (ProgramSwitch: the game's own oe::ExecuteProgram) plays from the pack's p<n>/ folder, its own pack of that program's code
+        int program = getIntent().getIntExtra("program", 0);
+        File game = new File(getIntent().getStringExtra("game")), basePack = new File(getIntent().getStringExtra("pack"));
+        File packDir = program > 0 ? new File(basePack, "p" + program) : basePack;
         File files = NxDirs.external(GameActivity.this, null);
         try {
+            if (program > 0 && !new File(packDir, "pack.tsv").isFile()) throw new IOException("The pack has no program " + program + " (" + packDir + "): prepare the game again");
             Pack pack = Pack.read(packDir);
             // Also enforce this for shortcuts and external launches, before opening the save.
             if (ShaderLibs.requiresPreparation(id)) {
@@ -853,13 +1104,18 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
                 if (problem != null || !ShaderLibs.whole(Pack.libraryOf(packDir), id))
                     throw new IOException("Prepare the shaders in Allulator before starting the game.");
             }
+            String progId = program > 0 ? pack.titleId : id;   // that program's own title for its temporary files and shader library; the host, logs and save stay the game's
             String romfs = pack.romfsPath(game);   // a folder's RomFS folder, or <file>.nup:<selector>/romfs (NUP.md)
             if (romfs == null) throw new IOException(Nup.isNup(game) ? game.getName() + " has no " + pack.romfsSelector() + " with a RomFS" : "no RomFS in " + game);
             if (readinessHold(id)) return;   // after the pack's own checks (a missing pack says so first), before the save is locked or anything is written
+            if (program == 0 && prepareModShaders(id, packDir)) return;
             // A .nup used where it is (PickedNup): the host gets a descriptor of it, fd:<n>/<name>, wherever it would get the file's path (DM_ROMFS, the add-on links);
             // it stays open for this process's life, and the host duplicates it for each image it opens (nup_image.h)
-            int nupFd = PickedNup.is(this, game.getPath()) ? PickedNup.detachedFd(this, game) : -1;
-            if (nupFd >= 0) romfs = PickedPath.forHost(romfs, game, nupFd);
+            // A games folder's file read through the provider: its update or DLC may be a file beside it (Nup.companions), which gets a descriptor of its own
+            java.util.Map<String, Integer> nupFds = new java.util.HashMap<>();
+            if (PickedNup.is(this, game.getPath())) PickedNup.forHost(this, game.getPath(), nupFds);   // the game's own first: it says so when it cannot be opened
+            int nupFd = nupFds.getOrDefault(game.getAbsolutePath(), -1);
+            romfs = PickedNup.forHost(this, romfs, nupFds);
             // The user's lines, read first: the paths the launcher sets cannot be changed by them (guard), but the test app's env-<id>.txt may name a test save folder (one game's file only: a global DM_SAVE would point every game at one save)
             List<String> user = new ArrayList<>(guard(AdvancedSettings.lines(this, id, PROTECTED), "Advanced", false));   // Settings > Advanced and the game's Advanced switches: before env.txt, so its lines and the game's own win
             List<String> envTxt = guard(userEnv(new File(files, "env.txt")), "env.txt", false);
@@ -869,22 +1125,27 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             user.addAll(extra);   // the game's own lines (its Game settings): after env.txt, so they win for this game
             List<String[]> fromFiles = new ArrayList<>();   // for the log's [adv] lines
             for (String l : envTxt) fromFiles.add(new String[] {l, "env.txt"});
-            for (String l : extra) fromFiles.add(new String[] {l, Tx.s(R.string.game_extra_environment)});
-            advNotes = AdvancedSettings.notes(this, id, PROTECTED, fromFiles);
+            for (String l : extra) fromFiles.add(new String[] {l, "Extra environment"});   // one fixed word for the log, not the translated page name
+            advNotes = AdvancedSettings.notes(this, id, PROTECTED, KNOWN_SWITCHES, fromFiles);
             user.addAll(guard(userEnv(new File(files, "env-" + id + ".txt")), "env-" + id + ".txt", testApp()));   // and env-<title ID>.txt (adb), the same for one game
             // the save is the application's: a program pack (a Switch 2 Edition's program 1, its pack.tsv's application row) keeps the game's save, as on the console;
             // its temp, logs and host are its own. So every start of it (the card's edition switch, a frontend, a shortcut) plays the same save
             String saveId = pack.application.isEmpty() ? id : pack.application;
-            File save = saveDir(files, game, saveId), temp = mkdirs(new File(files, "temp/" + id)), root = mkdirs(new File(files, "root"));
+            File save = saveDir(files, game, saveId), temp = mkdirs(new File(files, "temp/" + progId)), root = mkdirs(new File(files, "root"));
+            File control = null;
+            try { control = packedControl(game, pack, temp); }
+            catch (IOException e) { Native.note("[RED] control.nacp could not be read: " + e.getMessage()); }
             // The DLC links live in internal app storage: the external files folder is shared storage (FUSE), which refuses symbolic links (errno not yet confirmed on a phone; a refused link is now a [RED] line), so
             // every link failed there and no game saw its DLC (docs/reference/packing.md "DLC links in shared storage"). Their targets stay where they are
-            File aoc = aocLinks(mkdirs(new File(NxDirs.files(GameActivity.this), "aoc/" + id)), game, pack, nupFd);
+            File aoc = aocLinks(mkdirs(new File(NxDirs.files(GameActivity.this), "aoc/" + id)), game, pack, nupFds);
+            File album = AlbumExport.dir(this, id);   // the host's album pictures (hle_album.c), copied into the gallery by AlbumExport
             Pack.removeDir(new File(files, "aoc/" + id));   // the folder earlier builds used (empty, or links on a device that took them)
             log = new File(LogProvider.dir(this), id + "-" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date()) + ".log");
             pruneLogs(id);
             ExitWatch.log(log);
             List<String> env = new ArrayList<>(List.of(
-                    "DM_ROMFS=" + romfs, "DM_SAVE=" + save, "DM_TEMP=" + temp, "DM_ROOT=" + root, "DM_AOC_DIR=" + aoc,
+                    "DM_ROMFS=" + romfs, "DM_SAVE=" + save, "DM_TEMP=" + temp, "DM_ROOT=" + root, "DM_AOC_DIR=" + aoc, "DM_ALBUM_DIR=" + album,
+                    "NX_HELD_SAVE_LOCK=" + android.os.Process.myPid() + ":" + SaveStore.lockFile(save),
                     "HOME=" + files, "TMPDIR=" + NxDirs.cache(GameActivity.this), "DM_BUILD_COMMIT=" + BuildConfig.NX_COMMIT,
                     "DM_CTL=" + new File(files, "ctl.txt"), "NX_EXIT_RECORD=" + ExitWatch.record(this)));   // live control lines (android/TESTING.md "Live control", android/tools/nxctl.sh); DM_CTL= in env.txt turns it off
             // Probe the real system driver first. Only Arm devices missing BC need the layer.
@@ -896,6 +1157,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
                 env.add("VKBRIDGE_BC_BATCH=0");
                 env.add("VKBRIDGE_BC_GPU_TIME=0");
             }
+            if (control != null) env.add("DM_CONTROL_NACP=" + control);
+            programEnv(id, program, env);   // DM_EXEC_OUT for every game (oe::ExecuteProgram, RequestToRelaunchApplication: ProgramSwitch), and the program this start is
             // The shader layer lives in the pack (shaders/layer, kept between runs: LayerDir); a pack folder that cannot take it leaves the host's own place, DM_TEMP/shader_layer
             layerRoot = LayerDir.resolve(packDir, temp);
             runLayer = ShaderLibs.layerCovers(id, Prefs.layerEnv(this, id));   // the switch as the host gets it (DM_VK_LAYER=0 while Shaders while playing is off or in the player's lines; a Switch 2 title only)
@@ -905,16 +1168,61 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             String layerTidy = LayerDir.tidy(layerRoot, BuildConfig.NX_DMSH_VK_CHAIN);
             if (!layerTidy.isEmpty()) unknownNotes.add("[nxlaunch] shader layer: " + layerTidy);
             // Requests the library the host plays already has (one built on a computer moved into the pack, or Prepare finished since) are not built for nothing
-            File hostLib = ShaderLibs.hostLibrary(packDir, id, BuildConfig.NX_DMSH_VK_CHAIN, BuildConfig.NX_DMSH_VK_ABI, BuildConfig.NX_DMSH_VK_ABI_COMPAT);
+            File hostLib = ShaderLibs.hostLibrary(packDir, progId, BuildConfig.NX_DMSH_VK_CHAIN, BuildConfig.NX_DMSH_VK_ABI, BuildConfig.NX_DMSH_VK_ABI_COMPAT);
             runLibrary = hostLib != null;
             runKept = hostLib != null && ShaderLibs.kept(hostLib) ? hostLib : null;
-            seedDump = runLayer && !runLibrary ? game.getPath() : null; seedVersion = pack.version;
-            int dropped = runLayer ? LayerGuard.dropCovered(layerRoot, hostLib, id) : 0;   // (layer off: no watcher and no build, the old requests are left as they are and no line claims them dropped)
+            seedDump = runLayer && !runLibrary ? game.getPath() : null; seedVersion = pack.version; seedPack = packDir.getPath();
+            int dropped = runLayer ? LayerGuard.dropCovered(layerRoot, hostLib, progId) : 0;   // (layer off: no watcher and no build, the old requests are left as they are and no line claims them dropped)
             if (dropped > 0) unknownNotes.add("[nxlaunch] shader layer: " + dropped + " requests the shader library already has are dropped");
             env.add(0, "NX_BUILD_TAG=" + Prefs.buildTag(this) + " \u00b7 signer " + Prefs.signerId(this));   // nxlaunch.c writes it as the log's first line; the signer says which key signed the APK (Signer)
-            // a program pack (a Switch 2 Edition's program 1): each program index's RomFS for the indexed MountRom (hle_fs.c DM_ROMFS_PROGRAM_<i>; 0 is the game's, "conorig")
-            for (Map.Entry<Integer, String> e : pack.romfsProgramPaths(game).entrySet())
-                env.add("DM_ROMFS_PROGRAM_" + e.getKey() + "=" + e.getValue());
+            File bcat = AppStorage.bcat(this, id);
+            if (bcatLock == null) bcatLock = SaveStore.tryLock(bcat);
+            if (bcatLock == null) throw new IOException(Tx.s(R.string.bcat_launch_busy));
+            PackZip.recover(bcat);
+            File bundledBcat = new File(packDir, "bcat");
+            addPackBcat(bundledBcat, bcat);
+            if (bcat.isDirectory()) env.add("DM_BCAT_DIR=" + bcat);
+            File hosts = new File(packDir, "online_hosts.txt");
+            File replies = new File(packDir, "online_http.tsv");
+            if (hosts.isFile() && hosts.length() <= 1024 && replies.isFile()) {
+                String names = new String(Files.readAllBytes(hosts.toPath()), StandardCharsets.US_ASCII).trim();
+                if (names.matches("[A-Za-z0-9.-]+(,[A-Za-z0-9.-]+)*")) {
+                    env.add("DM_ONLINE_HOSTS=" + names);
+                    env.add("DM_ONLINE_HTTP=" + replies.getPath());
+                }
+            }
+
+            // Only use sibling packs published by this root pack. An older Prepare can leave extra directories.
+            Pack rootPack = program == 0 ? pack : Pack.read(basePack);
+            Map<Integer, String> programRomfs = rootPack.romfsProgramPaths(game);
+            if (program > 0) {
+                programRomfs.putAll(pack.romfsProgramPaths(game));
+                if (!programRomfs.containsKey(0) && rootPack.titleId.endsWith("00"))
+                    programRomfs.put(0, rootPack.romfsPath(game));
+            }
+            long activeId = Long.parseUnsignedLong(progId, 16);
+            for (int i : rootPack.siblingPrograms(program)) {
+                File siblingDir = i == 0 ? basePack : new File(basePack, "p" + i);
+                if (!new File(siblingDir, "pack.tsv").isFile()) continue;
+                Pack sibling;
+                try { sibling = i == 0 ? rootPack : Pack.read(siblingDir); }
+                catch (IOException ignored) { continue; }
+                if (sibling.program != i || !sibling.titleId.matches("[0-9A-F]{16}")) continue;
+                long siblingId = Long.parseUnsignedLong(sibling.titleId, 16);
+                if ((siblingId & 0x00ffffffffffff00L) != (activeId & 0x00ffffffffffff00L)
+                        || (siblingId & 0xffL) != i) continue;
+                if (!programRomfs.containsKey(i)) {
+                    String path = sibling.romfsPath(game);
+                    if (path != null) programRomfs.put(i, path);
+                }
+                if (programRomfs.get(i) == null) continue;
+                File library = ShaderLibs.hostLibrary(siblingDir, sibling.titleId, BuildConfig.NX_DMSH_VK_CHAIN,
+                        BuildConfig.NX_DMSH_VK_ABI, BuildConfig.NX_DMSH_VK_ABI_COMPAT);
+                if (library != null) env.add("DM_VK_SIBLING_SHLIB_" + i + "=" + sibling.titleId + "\t" + library.getPath());
+            }
+            for (Map.Entry<Integer, String> e : programRomfs.entrySet())
+                if (e.getValue() != null)
+                    env.add("DM_ROMFS_PROGRAM_" + e.getKey() + "=" + PickedNup.forHost(this, e.getValue(), nupFds));
             try (java.io.InputStream fin = getAssets().open(GameFonts.ASSET)) {   // the shared-font stand-in (dm/third_party/fonts): the host serves it instead of the phone's own fonts; a DM_FONT_DIR line of the user's comes later and wins
                 File fontDir = new File(NxDirs.files(GameActivity.this), "fonts");
                 GameFonts.place(fontDir, GameFonts.STANDARD, Streams.readAll(fin));
@@ -924,7 +1232,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
                 GameFonts.place(new File(NxDirs.files(GameActivity.this), "fonts"), GameFonts.EXT, Streams.readAll(fin));
             } catch (java.io.FileNotFoundException e) {   // an APK built without fontTools: the host's [YELLOW] line says so
             } catch (IOException e) { unknownNotes.add("[nxlaunch] the button-icon font is not placed (" + e.getMessage() + "): button icons in game text draw as '?'"); }
-            String gpuNote = settingsEnv(id, env);
+            String gpuNote = settingsEnv(id, packDir(), env);
             cheatsEnv(id, pack, env);
             // The 3D scene (Game settings › Resolution, ResPresets; Advanced › 3D scene, SceneRes): the chosen RomFS overlay in the pack, made by the pack step from the player's files,
             // or the chosen game arguments (scene_arg); a DM_ROMFS_OVERLAY or DM_GAME_ARGS_ADD line of the user's comes later and wins
@@ -945,17 +1253,39 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
                 if (argLine != null) env.add(argLine);
                 sceneNote = SceneRes.note(scenes, sceneName, ov);
             }
-            Mods.addTo(env, ModsUi.overlay(this, id));   // the player's mods (Game settings › Mods), after the Resolution choice's overlay; a DM_ROMFS_OVERLAY line of the user's comes later and wins
+            // The UI at the picture's shape (pack_android.py ui_overlay): the game's widgets re-anchored for a shape other than 16:9, a RomFS overlay made from the player's files
+            String uiOverlay = Pack.uiOverlay(pack, packDir, env);
+            if (uiOverlay != null) Mods.addTo(env, uiOverlay);
+            String mods = ModsUi.overlay(this, id);
+            Mods.addTo(env, mods);   // the player's mods (Game settings › Mods), after the Resolution choice's overlay; a DM_ROMFS_OVERLAY line of the user's comes later and wins
             String resNote = resPresets.isEmpty() ? null   // the choice in force, for the log: which preset (or Advanced), and the window and scene it gave
                     : "[nxlaunch] resolution " + Prefs.resolutionChoice(this, id) + (Prefs.resPreset(this, id).isEmpty() ? " (nothing chosen: the earlier settings' match or the default)" : "")
                     + ": window " + Prefs.startWindow(this, id) + ", scene " + (sceneName.isEmpty() ? "the game's own palette" : sceneName);
             pinStart();   // Use fast cores (Game settings, Settings)
             skipStart();
+            prepareStart();   // the compiling-shaders screen (PrepareScreen)
             layerStart();
             // DM_TEST_CRASH (a test crash, ExitWatch): the test app only
             if (!testApp() && user.removeIf(kv -> kv.startsWith("DM_TEST_CRASH="))) unknownNotes.add("[nxlaunch] DM_TEST_CRASH not taken: the test app only");
+            for (int i = 0; i < user.size(); i++) {
+                if (user.get(i).equals("DM_VK_GUEST_CAPTURE=1")) {
+                    File capture = new File(files, "captures/" + progId + "/guest-vulkan");
+                    Files.createDirectories(capture.toPath());
+                    user.set(i, "DM_VK_GUEST_CAPTURE=" + capture.getPath());
+                }
+            }
+            if (modShaderLibrary != null && mods.equals(modShaderOverlay) &&
+                    user.stream().noneMatch(kv -> kv.startsWith("DM_ROMFS_OVERLAY=")))
+                env.add("DM_VK_MOD_SHLIB=" + modShaderLibrary);
+            int userFrom = env.size();   // the player's lines, for the log's env echo (AdvancedSettings.envEcho)
             env.addAll(user);
-            for (String k : Readiness.unknownSwitches(user, KNOWN_SWITCHES)) unknownNotes.add(Readiness.unknownLine(k, switchFrom(k, files, id), KNOWN_SWITCHES));
+            int userTo = env.size();
+            List<String> unknown = Readiness.unknownSwitches(user, KNOWN_SWITCHES);
+            for (int u = 0; u < unknown.size(); u++) {   // the log gets no key text (unknownLogLine); the toast, on the player's own screen, names the key
+                String k = unknown.get(u), from = switchFrom(k, files, id);
+                if (unknownToast == null && unknownNotes.isEmpty()) unknownToast = Readiness.unknownLine(k, from, KNOWN_SWITCHES);
+                unknownNotes.add(Readiness.unknownLogLine(k, u + 1, from, KNOWN_SWITCHES));
+            }
             boolean stretch = false;
             String testCrash = null;
             int picSize = PictureFit.SIZE_MAX;
@@ -965,6 +1295,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             for (String kv : env) {   // the last line wins, as for the host
                 if (kv.startsWith("DM_VK_DRIVER=")) runDriverLine = kv;
                 if (kv.startsWith("DM_OVERLAY=")) overlayEnv = !kv.substring(11).trim().equals("0");
+                if (kv.startsWith("DM_SECOND_SCREEN=")) { String m = kv.substring(17).trim(); secondScreenMode = m.equals("1") ? 1 : m.equals("2") ? 2 : 0; }
                 if (kv.startsWith("DM_VK_STRETCH=")) stretch = envOn(kv.substring(14));
                 if (kv.startsWith("DM_VK_PICTURE_SIZE=")) picSize = PictureFit.size((int) envNum(kv.substring(19)));
                 if (kv.startsWith("DM_VK_PICTURE_ASPECT=")) {   // w:h, as the present reads it
@@ -983,8 +1314,9 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             if (aspectFrameView != null) aspectFrameView.setMode(fm);
             controls.setAspectFrame(fm);
             String[] args = {"nxhost", packDir.getPath()};
-            int r = Native.start(args, env.toArray(new String[0]), log.getPath(), files.getPath());
-            if (r != 0) throw new IOException("the host did not start (" + r + (r == -1 ? ": a start was already tried in this process" : "") + ")");
+            int r = Native.start(args, env.toArray(new String[0]), AdvancedSettings.envEcho(this, KNOWN_SWITCHES, env, userFrom, userTo), log.getPath(), files.getPath());
+            if (r != 0) throw new IOException("the host did not start (" + r + Native.startError(r) + ")");
+            AlbumExport.watch(this, album, bootName, id);   // pictures the game saves to the console album go to the gallery (Pictures/<app>/<game>)
             // Rumble (Game settings, Settings) once the host has its environment and the log (Native.start): its DM_RUMBLE / DM_RUMBLE_GAIN are read then, and the
             // setup lines reach the game's log. Pads registered before get their vibrator now
             if (Prefs.rumble(this, id)) { rumble = new Rumble(this); if (!rumble.start()) rumble = null; else for (int p : pads) rumble.route(p); }
@@ -992,14 +1324,15 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             // Read once the game has run a while (the host finds the game's limiter after it starts); the in-game panel updates it too
             ui.postDelayed(this::noteOwnRate, 30000);
             hostRunning = true;
+            ProgramSwitch.screen = this;   // a program switch of the game goes through this screen (programHandoff)
             runIntent = new Intent(getIntent());
             if ("java".equals(testCrash)) { Native.note("[RED] DM_TEST_CRASH=java: an exception on the main thread in 10 s"); ExitWatch.testCrash(ui); }   // =native: nxlaunch.c
             if (readinessLine != null) Native.note(readinessLine + (triedAnyway ? "; the player chose Try anyway" : ""));   // the readiness check (readinessHold)
-            Native.note("[nxlaunch] game: " + game + (nupFd >= 0 ? " (.nup used where it is, descriptor " + nupFd + ")" : Nup.isNup(game) ? " (.nup)" : " (folder)") + ", DM_ROMFS " + romfs
+            Native.note("[nxlaunch] game: " + game + (nupFd >= 0 ? " (" + Nup.word(game) + " used where it is, descriptor " + nupFd + ")" : Nup.isNup(game) ? " (" + Nup.word(game) + ")" : " (folder)") + ", DM_ROMFS " + romfs
                     + ", pack " + packDir);
             Native.note("[nxlaunch] save: " + save + " (" + saveHow + ")" + (saveNote != null ? "; " + saveNote : ""));
             if (cheatNote != null) Native.note(cheatNote);
-            Native.note("nxnative " + BuildConfig.VERSION_NAME + " (" + BuildConfig.NX_COMMIT + ")" + BuildKind.logNote(Prefs.buildKind()) + ", host libnxhost_" + id + ".so; " + name + " " + id + " version " + pack.version);
+            Native.note("nxnative " + BuildConfig.VERSION_NAME + " (" + BuildConfig.NX_COMMIT + ")" + BuildKind.logNote(Prefs.buildKind()) + ", host libnxhost.so;" + " " + name + " " + id + " version " + pack.version);
             Native.note("device " + Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE + " (SDK " + Build.VERSION.SDK_INT + "), " + Build.SUPPORTED_ABIS[0]
                     + "; game " + game + "; pack " + packDir);
             if (envProblem != null) Native.note("[RED] env.txt: " + envProblem);
@@ -1007,16 +1340,18 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             for (String n : aocProblems) Native.note(n);
             if (readinessEnv > 0) Native.note("[nxlaunch] readiness check: ran with the game's " + readinessEnv + " environment lines (all but the paths), set before the GPU driver's first device");
             for (String n : unknownNotes) Native.note(n);
-            if (!unknownNotes.isEmpty()) android.widget.Toast.makeText(this, unknownNotes.get(0).replace("[RED] ", ""), android.widget.Toast.LENGTH_LONG).show();
+            if (!unknownNotes.isEmpty()) android.widget.Toast.makeText(this, (unknownToast != null ? unknownToast : unknownNotes.get(0)).replace("[RED] ", ""), android.widget.Toast.LENGTH_LONG).show();
             if (!refused.isEmpty()) {
-                String msg = "not taken: " + String.join(", ", refused) + ": the launcher sets the game's paths (DM_SAVE, DM_ROMFS, DM_TEMP, DM_ROOT, DM_AOC_DIR, DM_VK_LAYER_DIR, HOME)"
+                String msg = "not taken: " + String.join(", ", refused) + ": the launcher sets the game's paths (DM_SAVE, DM_ROMFS, DM_TEMP, DM_ROOT, DM_AOC_DIR, DM_ALBUM_DIR, DM_VK_LAYER_DIR, HOME)"
                         + (testApp() ? "; DM_SAVE is taken from env-<title ID>.txt only" : "");
                 Native.note("[RED] env: " + msg);
                 android.widget.Toast.makeText(this, Tx.s(R.string.game_environment_lines, msg), android.widget.Toast.LENGTH_LONG).show();
             }
             if (testSave != null) Native.note("[nxlaunch] test app: DM_SAVE from env-" + id + ".txt: " + testSave);
-            Native.note("frame generation: " + (Lsfg.on(this) ? "on" : "off") + "; " + Lsfg.note);
-            if (Prefs.ramSaverLevel(this, id) == 2) Native.note("RAM saver: Strong (DM_VK_RAM_SAVER=2); frame generation " + (Lsfg.on(this) ? "on" : "off"));
+            if (programNote != null) Native.note(programNote);
+            if (getIntent().getStringExtra("note") != null) notice(getIntent().getStringExtra("note"));   // why the program before could not run (ProgramSwitch): the host's note
+            Native.note("frame generation: " + (Lsfg.on(this, titleId()) ? "on, " + (Lsfg.nativeFg(this, titleId()) ? "Native FG" : "LSFG") : "off") + (Lsfg.own(this, titleId()) ? " (this game's own setting)" : " (Settings' default)") + "; " + Lsfg.note);
+            if (Prefs.ramSaverLevel(this, id) == 2) Native.note("RAM saver: Strong (DM_VK_RAM_SAVER=2); frame generation " + (Lsfg.on(this, titleId()) ? "on" : "off"));
             Native.note(gpuNote + " (picked in the launcher; a DM_VK_DRIVER line in env.txt wins, the host's [vk] driver line says which ran)");
             Native.note(Recommend.logLine(Prefs.recStates(this, id)));   // each recommended setting with its value and source (yours / recommended / default); env.txt lines come later and win
             if (resNote != null) Native.note(resNote);
@@ -1149,6 +1484,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
      */
     private void attach() {
         Native.note("the game's screen opened again; the running game carries on");
+        ProgramSwitch.screen = this;   // a program switch goes through the screen that shows
         log = null;   // the run's log is the first screen's; this one shows no log
         overlay.setVisibility(View.GONE);
         input = Native.hasInput();
@@ -1164,6 +1500,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         ui.postDelayed(this::fpsTick, 500);
         pinStart();
         skipStart();
+        prepareStart();   // the compiling-shaders screen (PrepareScreen)
         layerStart();
     }
 
@@ -1184,6 +1521,63 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         backToFrontend();
         finishAndRemoveTask();   // the game's own task (taskAffinity <application ID>.game) leaves Recents with it
         endProcess();   // now, not at onDestroy: Android may hold a finishing screen's destroy until the next one is idle
+    }
+
+    // ---- Programs of one game (ProgramSwitch): DM_EXEC_OUT for every game, and for a start the game's own oe::ExecuteProgram asked for, the program, its parameters and the one before ----
+    private String programNote;   // the log line of this start's program
+    private boolean switching;   // the host hands over to another program: it ends the process itself (its graceful exit), the screen's end does not kill it
+
+    private void programEnv(String id, int program, List<String> env) {
+        File rec = ProgramSwitch.record(this, id);
+        if (rec.isFile() && !rec.delete()) Native.note("[RED] program switch: an old " + rec + " could not be removed");
+        env.add("DM_EXEC_OUT=" + rec);
+        android.content.Intent i = getIntent();
+        if (program > 0) env.add("DM_PROGRAM=" + program);
+        String lp = i.getStringExtra("launch_param");
+        boolean relaunch = i.getBooleanExtra("relaunch", false);
+        int prev = i.getIntExtra("prev_program", -1);
+        if (relaunch) env.add("DM_RELAUNCH=1");
+        else if (i.hasExtra("prev_program") && prev >= 0) {
+            env.add("DM_PREV_PROGRAM=" + prev);
+            String users = i.getStringExtra("open_users");
+            if (users != null && users.matches("[0-9a-f]{1,2}")) env.add("DM_OPEN_USERS=" + users);
+            if (lp != null && !lp.isEmpty()) env.add("DM_LAUNCH_PARAM=" + lp);
+        }
+        if (program > 0 || i.hasExtra("prev_program") || relaunch) {
+            String note = i.getStringExtra("note");
+            programNote = "[nxlaunch] program switch: program " + program + (relaunch ? " (the game started itself again)" : i.hasExtra("prev_program") ? " started by program " + prev : "")
+                    + (lp != null && !lp.isEmpty() ? ", launch parameters " + new File(lp).length() + " bytes" : "") + (note != null ? "; the program before ended: " + note : "");
+        }
+    }
+
+    /**
+     * The host hands over to program index (ProgramSwitch.handoff, on the UI thread; the host ends when this returns): the parameters out of the host's record, the request
+     * for Home, then Home starts and this screen goes. The host's own graceful exit ends the process, so the save's commits finish; Home starts the program once it is gone
+     */
+    void programHandoff(int index, int prev, int users, String note) {
+        String id = titleId();
+        android.content.Intent i = getIntent();
+        byte[] rec = null;
+        try { rec = java.nio.file.Files.readAllBytes(ProgramSwitch.record(this, id).toPath()); }
+        catch (IOException e) { Native.note("[RED] program switch: the host's record could not be read (" + e.getMessage() + "): program " + index + " starts without parameters"); }
+        File pf = ProgramSwitch.param(this, id);
+        byte[] par = ProgramSwitch.params(rec, index);
+        try { java.nio.file.Files.write(pf.toPath(), par); }
+        catch (IOException e) { Native.note("[RED] program switch: the launch parameters could not be written (" + e.getMessage() + ")"); }
+        java.util.Map<String, String> req = new java.util.LinkedHashMap<>();
+        req.put("title_id", id); req.put("name", String.valueOf(i.getStringExtra("name"))); req.put("game", i.getStringExtra("game")); req.put("pack", i.getStringExtra("pack"));
+        req.put("program", String.valueOf(index)); req.put("prev", String.valueOf(prev)); req.put("relaunch", prev < 0 ? "1" : "0");
+        req.put("param", prev < 0 ? "" : pf.getPath()); req.put("frontend", i.getBooleanExtra("frontend", false) ? "1" : "0");
+        if (prev >= 0 && users > 0 && users < 256) req.put("open_users", Integer.toHexString(users));
+        if (note != null) req.put("note", note);
+        req.put("pid", String.valueOf(android.os.Process.myPid())); req.put("time", String.valueOf(System.currentTimeMillis()));
+        try { java.nio.file.Files.write(ProgramSwitch.request(this).toPath(), ProgramSwitch.format(req).getBytes(java.nio.charset.StandardCharsets.UTF_8)); }
+        catch (IOException e) { Native.note("[RED] program switch: the request could not be written (" + e.getMessage() + "): the game ends"); return; }
+        Native.note("[nxlaunch] program switch: program " + index + (prev < 0 ? " (relaunch)" : ", " + par.length + " bytes of launch parameters") + "; Home starts it once this process has ended");
+        ExitWatch.stopped();   // an end the game asked for: no notice
+        switching = true;
+        startActivity(new android.content.Intent(this, NxRelaunch.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(ProgramSwitch.EXTRA, true));   // Allulator: its own invisible screen; nx's Home is not in the app
+        finishAndRemoveTask();
     }
 
     /** Stop (the in-game panel): as the player asked, the game ends with its screen */
@@ -1217,8 +1611,11 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     private Runnable lsfgFollow;   // stops Lsfg.follow (frame generation's choices following the screen while the game runs)
 
     @Override protected void onDestroy() {
+        if (modShadersDialog != null) { modShadersDialog.dismiss(); modShadersDialog = null; }
+        stopFollowingMotionRotation();
         if (lsfgFollow != null) { lsfgFollow.run(); lsfgFollow = null; }
         if (layer != null) { layer.stop(); layer = null; }
+        if (isFinishing()) SecondScreenActivity.close();
         TextInput.gone(this);
         UserPicker.gone(this);
         CtrlScreen.gone(this);
@@ -1230,9 +1627,23 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             if (focus != null) audio.abandonAudioFocusRequest(focus);
             if (route != null) { audio.unregisterAudioDeviceCallback(route); route = null; }
         }
-        boolean ends = RunGuard.endsProcess(isFinishing(), isChangingConfigurations());
+        boolean ends = RunGuard.endsProcess(isFinishing(), isChangingConfigurations()) && !switching;   // a program switch: the host ends the process with its graceful exit
         super.onDestroy();
         if (ends) endProcess();
+    }
+
+    /**
+     * The other screen (SecondScreenActivity) got the focus (its start, a touch on it): the game's screen takes it back, so a controller's keys come here and the
+     * game is the top resumed activity. A start of this activity on its own display brings its task forward; onNewIntent sees no title_id and does nothing
+     */
+    void takeFocus() {
+        if (!resumedNow) return;   // paused or stopped: Home pauses the game at once and stops it about 0.5 s later, so a start here would bring it forward again
+        Display d = getDisplay();
+        if (d == null) return;
+        try {
+            startActivity(new android.content.Intent(this, GameActivity.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NO_ANIMATION),
+                    android.app.ActivityOptions.makeBasic().setLaunchDisplayId(d.getDisplayId()).toBundle());
+        } catch (RuntimeException e) { Native.note("[RED] second screen: the game's screen could not take the focus back: " + e); }
     }
 
     /** Play on another game while this one runs reaches this activity (singleTask, the same :game process): this game stays, and the user is told to stop it first */
@@ -1265,8 +1676,29 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         saveLocked = save;
     }
 
+    private static void addPackBcat(File source, File destination) throws IOException {
+        File[] entries = source.listFiles();
+        if (entries == null) return;
+        Files.createDirectories(destination.toPath());
+        for (File entry : entries) {
+            File target = new File(destination, entry.getName());
+            if (Files.isSymbolicLink(entry.toPath()) || Files.isSymbolicLink(target.toPath())) continue;
+            if (entry.isDirectory()) {
+                if (!target.exists() || target.isDirectory()) addPackBcat(entry, target);
+            } else if (entry.isFile() && !target.exists()) {
+                File temp = File.createTempFile("bcat-seed-", ".tmp", destination);
+                try {
+                    Files.copy(entry.toPath(), temp.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                    Files.move(temp.toPath(), target.toPath());
+                } finally {
+                    Files.deleteIfExists(temp.toPath());
+                }
+            }
+        }
+    }
+
     /** Environment keys only the launcher sets: a line of env.txt, env-<id>.txt or the game's own lines that names one is refused (DM_SAVE: see allowSave) */
-    static final java.util.Set<String> PROTECTED = new java.util.HashSet<>(java.util.Arrays.asList("DM_SAVE", "DM_ROMFS", "DM_TEMP", "DM_ROOT", "DM_AOC_DIR", "DM_VK_LAYER_DIR", "HOME"));
+    static final java.util.Set<String> PROTECTED = new java.util.HashSet<>(java.util.Arrays.asList("DM_SAVE", "DM_ROMFS", "DM_CONTROL_NACP", "DM_TEMP", "DM_ROOT", "DM_AOC_DIR", "DM_ALBUM_DIR", "DM_VK_LAYER_DIR", "NX_HELD_SAVE_LOCK", "HOME"));
     private final List<String> refused = new ArrayList<>();
     private String testSave;   // DM_SAVE from env-<id>.txt in the test app: a test run's own save folder (a copied seed), never the user's
 
@@ -1276,7 +1708,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         for (String kv : lines) {
             String k = kv.substring(0, kv.indexOf('=')).trim();
             if (k.equals("DM_SAVE") && allowSave) { testSave = kv.substring(kv.indexOf('=') + 1).trim(); continue; }   // taken as the save folder (locked, recovered) below
-            if (PROTECTED.contains(k)) { refused.add(k + " (" + from + ")"); continue; }
+            if (PROTECTED.contains(k) || k.startsWith("DM_VK_SIBLING_SHLIB_") || k.startsWith("DM_ROMFS_PROGRAM_")) { refused.add(k + " (" + from + ")"); continue; }
             out.add(kv);
         }
         return out;
@@ -1291,15 +1723,18 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
 
     /**
      * DM_AOC_DIR/<index> → each DLC's RomFS folder in the game folder, or DM_AOC_DIR/<index>.nup → the .nup (hle_fs.c aoc_dir; Pack.aocLinks), as symbolic links in
-     * app storage. A .nup used where it is (nupFd ≥ 0): the link's target is fd:<n>/<name>, which the host reads with readlink (nothing is at that path).
+     * app storage. A .nup used where it is (PickedNup, a games folder's file read through the provider): the link's target is fd:<n>/<name> of the file that holds
+     * the DLC (nupFds: one descriptor per file), which the host reads with readlink (nothing is at that path).
      * A link that cannot be made, or a pack.tsv aoc row whose DLC the game's folder or .nup has not got (Pack.aocLinks skipped), is a [RED] line in the run's
      * log (aocProblems): the game runs without that DLC
      */
-    private File aocLinks(File dir, File game, Pack pack, int nupFd) {
+    private File aocLinks(File dir, File game, Pack pack, Map<String, Integer> nupFds) {
         List<String> skipped = new ArrayList<>();
         Map<String, String> links = pack.aocLinks(game, skipped);
         for (String p : skipped) aocProblems.add("[RED] [nxlaunch] DLC: " + p);
-        for (String p : Pack.makeAocLinks(dir, links, t -> nupFd >= 0 ? PickedPath.forHost(t, game, nupFd) : t, (target, path) -> {
+        for (String p : Pack.makeAocLinks(dir, links, t -> {
+            try { return PickedNup.forHost(this, t, nupFds); } catch (IOException e) { aocProblems.add("[RED] [nxlaunch] DLC: " + e.getMessage()); return t; }
+        }, (target, path) -> {
             try { Os.symlink(target, path); } catch (ErrnoException e) { throw new IOException(android.system.OsConstants.errnoName(e.errno) + " (" + e.getMessage() + ")"); }
         })) aocProblems.add("[RED] [nxlaunch] DLC: " + p);
         aocLine = "[nxlaunch] DLC: " + links.size() + " link" + (links.size() == 1 ? "" : "s") + " in DM_AOC_DIR " + dir + (links.isEmpty() ? "" : " " + links.keySet());
@@ -1363,12 +1798,13 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
 
     // ---- The host's side of the Activity: input devices, audio focus and route, motion, lifecycle ----
     private void hostSetup() {
-        if (lsfgFollow == null) lsfgFollow = Lsfg.follow(this, ui);   // the screen's refresh set higher or lower while the game runs: frame generation's choices follow
+        if (lsfgFollow == null) lsfgFollow = Lsfg.follow(this, ui, titleId());   // the screen's refresh set higher or lower while the game runs: frame generation's choices follow
+        if (secondScreenMode > 0) { String n = SecondScreenActivity.open(this, secondScreenMode); if (n != null) Native.note(n); }   // a two-screen phone: the other screen is the game's too (SecondScreenActivity)
         inputManager = (InputManager) getSystemService(Context.INPUT_SERVICE);
         inputManager.registerInputDeviceListener(this, ui);
         padMotion = new PadMotion();
         order = new PadOrder(new PadOrder.Host() {
-            @Override public int add(PadOrder.Pad p) { int pl = Native.deviceAdded(p.id, p.name, false); if (pl >= 0) padConnected(p.id); return pl; }
+            @Override public int add(PadOrder.Pad p) { int pl = Native.deviceAdded(p.id, p.name, odinLabelled(p.id)); if (pl >= 0) padConnected(p.id); return pl; }
             @Override public int first(PadOrder.Pad p) {
                 int pl = Native.deviceFirst(p.id, p.name);
                 if (pl == 0 && rumble != null) rumble.reroute(pads);   // two players traded devices: each gets its device's vibrator
@@ -1380,9 +1816,14 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         java.util.List<PadOrder.Pad> now = new java.util.ArrayList<>();
         for (int id : inputManager.getInputDeviceIds()) { InputDevice d = InputDevice.getDevice(id); if (gamepadLike(d)) now.add(pad(d)); }
         order.start(now);   // best first: an external controller is player 1 before a phone's own gamepad-like device (PadOrder)
-        Native.motionRotation(getDisplay().getRotation());
-        if (resumedNow) DisplayMode.setGameState(this, !paused);
-        if (resumedNow && !paused) { Native.motionStart(); padMotion.resume(); }   // the screen was resumed before the game started (onResume then did nothing): the sensors start here
+        if (resumedNow) {
+            // onResume ran before the host started. Continue uses this state to restore InFocus.
+            Native.lifecycle(3);
+            followMotionRotation();
+            DisplayMode.setGameState(this, !paused);
+            if (!paused) { Native.motionStart(); padMotion.resume(); }
+            GameKeepAlive.ensure(this, getIntent().getStringExtra("name"));   // likewise the keep-alive (onResume)
+        } else syncMotionRotation(getDisplay());
         audio = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                 .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME).setContentType(AudioAttributes.CONTENT_TYPE_UNKNOWN).build())
@@ -1409,6 +1850,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     // ---- Paused: the game suspended while its screen shows (nxhost_lifecycle 4 / 5); on its return from the background with pause-on-return on (the game's setting, on by
     // default), and by the in-game panel's Pause. The host keeps it suspended (clock, graphics, guest threads, audio, focus Background) until unpause() ----
     private boolean paused, stopped;
+    private boolean onScreen;   // between onStart and onStop (any start, the game's or not): the other screen (SecondScreenActivity) opens only then, and gives the focus back only while resumed (resumedNow)
+    boolean onScreen() { return onScreen; }
     private TextView pausedView;
 
     private String titleId() { return String.valueOf(getIntent().getStringExtra("title_id")); }
@@ -1489,13 +1932,16 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (getRequestedOrientation() != want) setRequestedOrientation(want);
     }
     /** Whether the window asks for landscape (GameOrientation): Settings › Screen rotation Landscape, on a phone; Automatic asks for nothing */
-    private boolean orientationFixed() {
+    private boolean orientationFixed() { return fixedLandscape(this, titleId()); }
+
+    /** The same for any activity of the app (Game settings' Aspect ratio hint asks it for the window the game will have): see GameOrientation */
+    static boolean fixedLandscape(android.app.Activity a, String titleId) {
         // DeX or another external display (PR #73): the activity's own display is not the default one, so the desktop sizes the window and the monitor's orientation decides.
         // The activity's display is what counts: screen recording, casting and virtual displays appear in DisplayManager.getDisplays() and must not unlock the phone.
-        android.view.Display d = getDisplay();
+        android.view.Display d = a.getDisplay();
         if (d != null && d.getDisplayId() != android.view.Display.DEFAULT_DISPLAY) return false;
-        android.graphics.Rect b = getWindowManager().getMaximumWindowMetrics().getBounds();
-        return GameOrientation.fixedLandscape(b.width(), b.height(), getResources().getDisplayMetrics().density, Prefs.rotationAuto(this, titleId()));
+        android.graphics.Rect b = a.getWindowManager().getMaximumWindowMetrics().getBounds();
+        return GameOrientation.fixedLandscape(b.width(), b.height(), a.getResources().getDisplayMetrics().density, Prefs.rotationAuto(a, titleId));
     }
 
     /** Full screen: the status and navigation bars (and the swipe handle) are hidden, a swipe from the edge shows them for a moment; the picture also runs under a display cutout */
@@ -1518,9 +1964,51 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (hasFocus) getWindow().getDecorView().requestUnbufferedDispatch(InputDevice.SOURCE_CLASS_JOYSTICK);
     }
 
+    private static final int PICK_AMIIBO = 401;
+
+    void pickAmiibo() {
+        Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                .setType("*/*");
+        try {
+            startActivityForResult(picker, PICK_AMIIBO);
+        } catch (android.content.ActivityNotFoundException ex) {
+            Toast.makeText(this, Tx.s(R.string.game_amiibo_picker_missing), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != PICK_AMIIBO || resultCode != RESULT_OK || data == null || data.getData() == null) return;
+        android.net.Uri uri = data.getData();
+        new Thread(() -> {
+            int message = R.string.game_amiibo_bad_file;
+            try (java.io.InputStream input = getContentResolver().openInputStream(uri)) {
+                if (input != null) {
+                    byte[] tag = Streams.readUpTo(input, 4097);
+                    if (tag.length <= 4096) {
+                        int result = Native.amiiboScan(tag);
+                        if (result > 0) message = R.string.game_amiibo_scanned;
+                        else if (result == -1) message = R.string.game_amiibo_busy;
+                        else if (result == -2) message = R.string.game_amiibo_not_ready;
+                    }
+                }
+            } catch (IOException | SecurityException ex) {
+                message = R.string.game_amiibo_bad_file;
+            }
+            int text = message;
+            runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed()) Toast.makeText(this, Tx.s(text), Toast.LENGTH_LONG).show();
+            });
+        }, "amiibo-picker").start();
+    }
+
     @Override protected void onStart() {
         super.onStart();
+        onScreen = true;
         if (!started) return;
+        if (secondScreenMode > 0) { String n = SecondScreenActivity.open(this, secondScreenMode); if (n != null) Native.note(n); }   // back from the background: the other screen is the game's again
         // back from the background: stays suspended (4 before 2, so the host never lets it run in between) until the tap
         if (stopped && !paused && Prefs.pauseOnReturn(this, titleId()) && !getIntent().getBooleanExtra("no_pause", false)) {
             paused = true; Native.lifecycle(4);
@@ -1535,26 +2023,57 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         }
         Native.lifecycle(2);
     }
+    private void syncMotionRotation(Display display) {
+        if (display == null) return;
+        int rotation = display.getRotation();
+        if (rotation == motionRotation) return;
+        motionRotation = rotation;
+        Native.motionRotation(rotation);
+    }
+
+    private void followMotionRotation() {
+        // A half turn between landscape sides can leave Configuration unchanged.
+        if (motionDisplays == null) {
+            motionDisplays = getSystemService(DisplayManager.class);
+            if (motionDisplays != null) motionDisplays.registerDisplayListener(motionDisplayListener, ui);
+        }
+        syncMotionRotation(getDisplay());
+    }
+
+    private void stopFollowingMotionRotation() {
+        if (motionDisplays != null) {
+            motionDisplays.unregisterDisplayListener(motionDisplayListener);
+            motionDisplays = null;
+        }
+        motionRotation = -1;
+    }
+
     @Override protected void onResume() {
         super.onResume();
         DisplayMode.requestMaxRefresh(this);
         GameReturn.homeInRecents(this, false);   // one card in Recents while the game shows: the game's (Home puts its own back when it shows)
         if (menu != null) menu.shared();   // Allulator: the controller settings may have changed in Allulator meanwhile
         resumedNow = true;   // also before the start: start() can come after the first onResume (the readiness check), and hostSetup() then starts the sensors
+        modeKick();   // frame generation's display mode asked for again (the system may have changed the panel's mode while the game was away)
         if (!started) return;
+        GameKeepAlive.ensure(this, getIntent().getStringExtra("name"));   // while the screen shows (Android refuses it from the background); asked again at each return until it runs
         Native.lifecycle(3);
-        Native.motionRotation(getDisplay().getRotation());
+        followMotionRotation();
         DisplayMode.setGameState(this, !paused);
         if (!paused) { Native.motionStart(); if (padMotion != null) padMotion.resume(); }   // paused: the sensors stay off (they would wake the host at their rate for a frozen game); unpause starts them
     }
     private boolean resumedNow;
     @Override protected void onPause() {
         resumedNow = false;
+        stopFollowingMotionRotation();
         if (started) { DisplayMode.setGameState(this, false); Native.motionStop(); if (padMotion != null) padMotion.pause(); Native.lifecycle(0); }
         super.onPause();
     }
     @Override protected void onStop() {
+        onScreen = false;
+        ui.removeCallbacks(modeTick);
         if (started) { stopped = true; if (!isChangingConfigurations()) hostInBackground = true; Native.lifecycle(1); }
+        if (!isChangingConfigurations()) SecondScreenActivity.close();   // the game in the background (Home, the screen off): the other screen shows its home again
         super.onStop();
     }
     /** Android is short of memory: the replay gives back the scratch memory it does not use now */
@@ -1565,12 +2084,87 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     @Override public void onConfigurationChanged(Configuration c) {
         super.onConfigurationChanged(c);
         fitOrientation();   // a fold or an unfold changes the display: the other screen may want the other answer
-        if (started) Native.motionRotation(getDisplay().getRotation());
+        if (started) syncMotionRotation(getDisplay());
     }
 
-    @Override public void surfaceCreated(SurfaceHolder h) { Native.setSurface(h.getSurface()); }
+    @Override public void surfaceCreated(SurfaceHolder h) { Native.setSurface(h.getSurface()); modeKick(); }
     // The replay letterboxes the game's 16:9 picture into the window (vka_present.c); TouchControls gives the host that rectangle (nxhost_touch_layout) with its own size
-    @Override public void surfaceChanged(SurfaceHolder h, int format, int w, int ht) { Native.setSurface(h.getSurface()); }
+    @Override public void surfaceChanged(SurfaceHolder h, int format, int w, int ht) { Native.setSurface(h.getSurface()); modeKick(); }
+
+    // ---- Frame generation's display mode: while it runs, the window asks for the display mode whose refresh is its output rate (or a whole multiple of it) ----
+    // The surface's own request (vka_present.c frame_rate: ANativeWindow_setFrameRate, with CHANGE_FRAME_RATE_ALWAYS while frame generation runs) did not win everywhere:
+    // after a return from Home the panel could stay at a refresh below the window's request, and frame generation's refresh cap then made no generated frame.
+    // The window's preferredDisplayModeId is the app's request to DisplayModeDirector. Set again on each
+    // resume and new surface, checked every 2 s against the swapchain's refresh (Native.displayRate), and asked again at most MODE_TRIES times (logged); given back
+    // (0) when frame generation stops. Only while frame generation runs and DM_VK_FG_KEEP_RATE is on (the host reports no rate otherwise); no system setting is touched
+    private static final int MODE_TRIES = 3;
+    private final float[] dispRate = new float[2];
+    private int modePinned, modeTries, modeLastHz, modeWant;   // the mode this window asks for (0: none); retries since the last resume / surface / rate; the refresh last logged; the rate they are for
+    private final Runnable modeTick = this::modeTick;
+    private void modeKick() { modeTries = 0; modeLastHz = 0; ui.removeCallbacks(modeTick); ui.postDelayed(modeTick, 300); }
+    /** The supported mode at the current mode's resolution whose refresh is the lowest whole multiple (1 %) of want fps; null when none */
+    static Display.Mode modeFor(Display.Mode[] modes, Display.Mode cur, int want) {
+        Display.Mode best = null;
+        if (modes == null || cur == null || want <= 0) return null;
+        for (Display.Mode m : modes) {
+            if (m.getPhysicalWidth() != cur.getPhysicalWidth() || m.getPhysicalHeight() != cur.getPhysicalHeight() || !multipleOf(m.getRefreshRate(), want)) continue;
+            if (best == null || m.getRefreshRate() < best.getRefreshRate()) best = m;
+        }
+        return best;
+    }
+    /** hz is a whole multiple (1, 2, 3...) of fps, within 1 %: frame generation's refresh cap has room for its frames */
+    static boolean multipleOf(float hz, int fps) { float r = hz / fps; int k = Math.round(r); return k >= 1 && Math.abs(r - k) <= 0.01f * k; }
+    private void modeAsk(int id) {
+        WindowManager.LayoutParams lp = getWindow().getAttributes();
+        if (id == 0) {   // Allulator: given back means the refresh the window had before (the highest, unless the person turned that off)
+            if (lp.preferredDisplayModeId != 0) { lp.preferredDisplayModeId = 0; getWindow().setAttributes(lp); }
+            DisplayMode.requestMaxRefresh(this);
+            return;
+        }
+        if (lp.preferredDisplayModeId == id) return;
+        lp.preferredDisplayModeId = id; lp.preferredRefreshRate = 0; getWindow().setAttributes(lp);   // (DisplayMode's rate would ask for another mode)
+    }
+    private void modeTick() {
+        if (stopped) return;   // onResume / the next surface start it again
+        if (!started) { ui.postDelayed(modeTick, 2000); return; }
+        int want = Native.displayRate(dispRate) ? Math.round(dispRate[0]) : 0, hz = Math.round(dispRate[1]);
+        if (want <= 0) {   // frame generation off (or DM_VK_FG_KEEP_RATE=0): the window's mode is the system's again
+            if (modePinned != 0) { modeAsk(0); modePinned = 0; Native.note("[nxlaunch] display mode: frame generation off, the window asks for no mode"); }
+            modeWant = 0;
+            ui.postDelayed(modeTick, 2000); return;
+        }
+        if (want != modeWant) { modeWant = want; modeTries = 0; modeLastHz = 0; }   // a new rate: its own retries, and the refresh checked again
+        Display d = getDisplay();
+        Display.Mode m = d == null ? null : modeFor(d.getSupportedModes(), d.getMode(), want);
+        if (m != null && m.getModeId() != modePinned) {
+            modeAsk(m.getModeId()); modePinned = m.getModeId();
+            Native.note(String.format(Locale.ROOT, "[nxlaunch] display mode: %d (%dx%d, %.2f Hz) asked for, frame generation at %d fps; the display is at %.2f Hz, the swapchain at %d Hz",
+                    m.getModeId(), m.getPhysicalWidth(), m.getPhysicalHeight(), m.getRefreshRate(), want, d.getMode().getRefreshRate(), hz));
+        } else if (m == null && d != null && modePinned != 0) {   // no mode for the new rate: the mode asked for the rate before is given back, not kept
+            modeAsk(0); modePinned = 0; modeTries = MODE_TRIES + 1;
+            Native.note("[nxlaunch] display mode: no mode at " + want + " fps or a multiple of it at this resolution; the window asks for no mode, the display is at " + hz + " Hz");
+        } else if (m == null && modePinned == 0 && modeTries == 0) {
+            modeTries = MODE_TRIES + 1;   // nothing to ask for: once a resume / surface
+            Native.note("[nxlaunch] display mode: no mode at " + want + " fps or a multiple of it at this resolution; the display is at " + hz + " Hz");
+        }
+        if (hz > 0 && hz != modeLastHz) {
+            boolean ok = multipleOf(dispRate[1], want);
+            if (ok && modeLastHz > 0) Native.note("[nxlaunch] display mode: the swapchain is at " + hz + " Hz, frame generation at " + want + " fps has its refreshes");
+            if (!ok && modeTries < MODE_TRIES) {   // not followed (yet): asked again, mode and surface rate, up to MODE_TRIES times
+                modeTries++;
+                Native.note("[nxlaunch] display mode: the swapchain is at " + hz + " Hz under frame generation's " + want + " fps: asked again (" + modeTries + "/" + MODE_TRIES + ")");
+                if (modePinned != 0) { int id = modePinned; modeAsk(0); ui.postDelayed(() -> { if (modePinned == id && !stopped) modeAsk(id); }, 200); }
+                Native.displayRevote();
+                ui.postDelayed(modeTick, 2000); return;   // the same reading counts again after the retry
+            }
+            if (!ok && modeTries == MODE_TRIES) {
+                modeTries++;
+                Native.note("[nxlaunch] display mode: the swapchain stays at " + hz + " Hz after " + MODE_TRIES + " tries; frame generation makes no frames at this refresh");
+            }
+            modeLastHz = hz;
+        }
+        ui.postDelayed(modeTick, 2000);
+    }
     @Override public void surfaceDestroyed(SurfaceHolder h) { Native.setSurface(null); }
 
     private static boolean gamepad(int source) {
@@ -1579,7 +2173,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     }
 
     /** Gamepads and joysticks only: a keyboard with arrow keys (SOURCE_DPAD) gets a player from its first pad key, if it ever sends one (PadOrder.active) */
-    private static boolean gamepadLike(InputDevice d) {
+    static boolean gamepadLike(InputDevice d) {   // (Settings › Player 1 lists the same devices)
         return d != null && !d.isVirtual() && (d.supportsSource(InputDevice.SOURCE_GAMEPAD) || d.supportsSource(InputDevice.SOURCE_JOYSTICK));
     }
     /** What PadOrder ranks a device by: external, gamepad buttons with a stick, a vendor ID; never its name */
@@ -1588,6 +2182,12 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         boolean full = keys[0] && keys[1] && d.getMotionRange(MotionEvent.AXIS_X, InputDevice.SOURCE_JOYSTICK) != null
                 && d.getMotionRange(MotionEvent.AXIS_Y, InputDevice.SOURCE_JOYSTICK) != null;
         return new PadOrder.Pad(d.getId(), d.getDescriptor(), d.getName(), d.isExternal(), full, d.getVendorId());
+    }
+    /** AYN's built-in controller (the Thor's and the Odins' "Odin Controller") reports Nintendo's labels unless the system's Controller style is Xbox: its face buttons
+     *  then go by label, every other pad by position as before (OdinPad; Xbox button labels and Button mapping still win, input_android.c take) */
+    private static boolean odinLabelled(int id) {
+        InputDevice d = InputDevice.getDevice(id);
+        return d != null && OdinPad.labelled(d.getVendorId(), d.getProductId(), d.getName(), OdinPad.style());
     }
     /** A pad key that gives a device without a player one (the keys the host takes: gamepad buttons and the D-pad) */
     private static boolean padKey(int code) {
@@ -1623,6 +2223,9 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     }
     private void padConnected(int id) {
         if (!pads.add(id)) return;
+        InputDevice d = InputDevice.getDevice(id);
+        String key = d != null ? PadMap.deviceKey(d.getVendorId(), d.getProductId(), d.getName()) : "";
+        if (!key.isEmpty() && Prefs.hasPadMapForDevice(this, key)) Native.devicePadMap(id, Prefs.padMapForDevice(this, key));
         controls.setGamepad(true);
         if (rumble != null) rumble.route(id);
         if (padMotion != null) padMotion.attach(id);
@@ -1700,4 +2303,19 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     FrameLayout rootView() { return rootView; }
     View panelView() { return null; }   // Allulator: the menu is over the whole window
     boolean gamepadConnected() { return !pads.isEmpty(); }
+
+    /** Pause any active Prepare job (:pack) when a game starts from outside MainActivity (frontends, adb, recent tasks). */
+    private void pausePrepareIfRunning() {
+        android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+        List<android.app.ActivityManager.RunningAppProcessInfo> ps = am == null ? null : am.getRunningAppProcesses();
+        if (ps == null) return;
+        for (android.app.ActivityManager.RunningAppProcessInfo p : ps) {
+            if (!p.processName.endsWith(":pack")) continue;
+            try {
+                startService(new Intent().setComponent(new android.content.ComponentName(this, "dev.nxnative.android.PackService"))
+                        .setAction("dev.nxnative.android.pack.GAME_START").putExtra("from", "game"));
+            } catch (RuntimeException ignored) { }
+            return;
+        }
+    }
 }

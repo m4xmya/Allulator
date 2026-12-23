@@ -4,6 +4,8 @@ A Switch 2 game: update v262144 over the base game, SDK 20.5.29 built for the Sw
 
 **Status on Android:** in bring-up. The profile, its shader tables and three host answers come from upstream nxnative's pull request [#1425](https://github.com/seedds/nxnative/pull/1425) (open on 2026-11-16), where the game plays on the Mac (M1 Pro, macOS 27.2): past its intro video to the tour, its menus and exhibits, at about 60 fps. It has been packed and its Android shader library built here (below). On the phone (AYN Thor, 12 GB) it plays its intro video, then runs out of memory 11 s in; with RAM saver on it loads (current, below).
 
+On the current Android toolchain, the Thor's fresh split found all 6,766 expected shaders and strict Vulkan translation validated all 6,766. This resolves the older library's translation omissions described below. The targeted scan now reads 50 of 711 files and reproduces the full split, including its 6,102 vertex pairs. The profile also records 14 mesh pairs. Current Thor boot checks reached rendering on the system driver and Turnip, then Android reported `LOW_MEMORY` on both drivers. This also happened in the runs with RAM saver. Mouse exhibits and memory remain bring-up limitations.
+
 ## What it needs
 
 | Setting | Where | Why |
@@ -23,7 +25,7 @@ There is no game-specific patch, and only v262144's build row: the base game alo
 
 6,766 in [`shader_map.tsv`](shader_map.tsv), from upstream (BNSH / BAHS in the RomFS and `main`; 7 mesh shaders and a task shader of `forward_plus.bfsha` are read by `main`'s mesh reader). On upstream's chain `3df44a5a4e0c` (2026-11-09), 29 failed to translate: 28 on Ampere instruction `0x3ad`, which is not implemented, and one `AST` with an offset register and an address; in 9 more the translator deleted 429 bindless accesses (their results read 0). 6,102 pipeline pairs prebuild.
 
-The Android library (2026-11-16, Windows, vk chain `59e8d600c339`, from the NUP v2 set): the split finds all 6,766; the 12 variations of `gfxshaderrt/*.bnsh` in program slot 6 (ray tracing, stage byte 8) are left out (`shader_split.py` leaves such a shader out alone; before, it dropped the whole archive: the shaders.md entry "A ray tracing shader in NVN2 BNSH program slot 6 drops its whole archive", from the shader fixes pull request). 6,753 translate, into a 45.7 MB `dmsh_vk.lib` (7,515 modules, all valid for spirv-val vulkan1.3); 3.5 minutes with `J=12`. Not translated (current, open): the 7 mesh and the task program of `forward_plus.bfsha` (`mesh program without a mesh layout`: no `mesh` job for them), one hull shader (`AST` with an offset register and an address), and 4 pixel shaders whose reflection has more bindings in one stage than the range. The split also logs that 5 mesh programs' per-primitive values are not their pixel shaders' flat inputs `[36, 40]` (not looked into).
+The Android library (2026-11-16, Windows, vk chain `59e8d600c339`, from the NUP v2 set): the split finds all 6,766; the 12 variations of `gfxshaderrt/*.bnsh` in program slot 6 (ray tracing, stage byte 8) are left out (`shader_split.py` leaves such a shader out alone; before, it dropped the whole archive: the shaders.md entry "A ray tracing shader in NVN2 BNSH program slot 6 drops its whole archive", from the shader fixes pull request). 6,753 translate, into a 45.7 MB `dmsh_vk.lib` (7,515 modules, all valid for spirv-val vulkan1.3); 3.5 minutes with `J=12`. The 7 mesh and the task program of `forward_plus.bfsha` were not translated (`mesh program without a mesh layout`; resolved 2026-11-21): [`shader_facts.tsv`](shader_facts.tsv) predated the split's mesh layouts. It now has their 8 rows from this tree's split of update 262144, which finds the same 6,766 keys; the 174 map rows whose shaders that split reads from another copy are taken from it too. Not translated by that build (resolved in the current Android build): 4 pixel shaders of `bezel_pbr.bfsha` (`a10298c64adc742e`, `ed14fc9cb3dc26b0`, `4c224991581eec42`, `f3f20eed653bcb87`) whose reflection has more set-0 bindings in one stage than the range (66 to 69 of 64). The hull shader translates since then. The split also logs that 5 mesh programs' per-primitive values are not their pixel shaders' flat inputs `[36, 40]`: the pixel shaders read those two values as (0, 0, 0, 1) (open, not looked into on screen).
 
 ## Controllers
 
@@ -46,6 +48,8 @@ The exhibits use the Joy-Con 2's features: the mouse sensor, the Joy-Con 2 npad 
 
 ## Found on this game
 
+- [Targeted scan fell back on legacy mesh pairs](../../../docs/reference/packing.md#legacy-mesh-pairs-trigger-a-full-shader-scan-android).
+
 - [`vi::InitializeWithVrrLfcEnabled`](../../../docs/reference/services.md#viinitializewithvrrlfcenabled): the first crash at boot.
 - [The Joy-Con mouse sensor's newest state](../../../docs/reference/services.md#the-joy-con-mouse-sensors-newest-state): the first crash on the phone, as the game set its controller styles.
 - [Switch 2 SDK hid calls that open the hid service themselves](../../../docs/reference/services.md#switch-2-sdk-hid-calls-that-open-the-hid-service-themselves): the abort on the second phone run, in `GetMousePointerSpeedScale`.
@@ -53,4 +57,6 @@ The exhibits use the Joy-Con 2's features: the mouse sensor, the Joy-Con 2 npad 
 - [A Nintendo application's scene id](../../../docs/reference/services.md#a-nintendo-applications-scene-id): a null read as each scene module starts.
 - [Application GPU scheduling time](../../../docs/reference/services.md#application-gpu-scheduling-time): a null read after the first frame; the whole interval is the application's (upstream c3efaa90).
 - [Bezel Engine's two memory setups](../../../docs/reference/memory.md#bezel-engines-two-memory-setups): the virtual-memory path, with the Switch 2 layout.
+- [Arrays of 8,192 handles in a uniform buffer (Android)](../../../docs/reference/shaders.md#arrays-of-8192-handles-in-a-uniform-buffer-android): the visitors and the information desk drew black or not at all; every draw of 416 pixel shaders was skipped.
 - [A ray tracing shader in NVN2 BNSH program slot 6 drops its whole archive](../../../docs/reference/shaders.md#a-ray-tracing-shader-in-nvn2-bnsh-program-slot-6-drops-its-whole-archive): `libexgfx_resident.ounce.bea`'s other 1,006 shaders were left out of the split, and the pack refused to build the Android library.
+- [More set-0 bindings than a stage's range (Android)](../../../docs/reference/shaders.md#more-set-0-bindings-than-a-stages-range-android): 4 `bezel_pbr.bfsha` pixel shaders were left out of the Android library (`more than 64 bindings in one stage`).

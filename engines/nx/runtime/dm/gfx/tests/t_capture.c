@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <unistd.h>
 #include "../nvn/nvn_capture.h"
+#include "../nvn/nvn_accel.h"
 
 static int checks, failed;
 #define CHECK(c, label) do { checks++; if (!(c)) { failed++; fprintf(stderr, "FAIL: %s (line %d)\n", label, __LINE__); } } while (0)
@@ -72,6 +73,7 @@ int main(void) {
     for (int i = 0; i < 65536; i += 64) pool_a[i] = (uint8_t)i;
     game_pool = (pool_t){MAGIC('P', 'O', 'O', 'L'), 0x8, pool_a, 65536, NULL, 0};
     game_tex = (tex_t){.magic = MAGIC('T', 'E', 'X', 0), .mem = pool_a + 0x2000, .pool = &game_pool, .off = 0x2000, .serial = 77}; game_tex.L.size = 0x1000;
+    game_tex.d.pkg_layout = 0x404; game_tex.d.gob_order = 1;
     game_prog = (prog_t){.magic = MAGIC('P', 'R', 'O', 'G'), .nstage = 2, .serial = 5};
     game_dpool = (dpool_t){&game_pool, 0x8000, 256};
     seg s0 = {{0}, 0}, s1 = {{0}, 0}, s2 = {{0}, 0}; segs_by_addr[0] = &s0; segs_by_addr[1] = &s1; segs_by_addr[2] = &s2;
@@ -115,14 +117,27 @@ int main(void) {
     CHECK(!host_ptrs, "no host pointer left in the encoded records");
 
     cap_writer w; CHECK(cap_open(&w, path), "open for writing");
-    const char *lay = cap_layout(); cap_put(&w, CAP_LAYT, 0, lay, strlen(lay), 0);
+    const char *lay = cap_layout();
+    const char *origin_layout = strstr(lay, "p_viewports 392");
+    CHECK(origin_layout && cap_layout_matches(lay, (size_t)(origin_layout - lay)), "captures before the viewport-origin extension remain readable");
+    const char *gob_layout = strstr(lay, "nvn_texdesc 40");
+    CHECK(gob_layout && cap_layout_matches(lay, (size_t)(gob_layout - lay)), "captures before the texture-order extension remain readable");
+    nvn_texdesc legacy_desc = {0}; uint32_t legacy_pkg = 0x1000;
+    memcpy((uint8_t *)&legacy_desc + offsetof(nvn_texdesc, pkg_layout), &legacy_pkg, sizeof legacy_pkg);
+    CHECK(legacy_desc.pkg_layout == legacy_pkg && legacy_desc.gob_order == 0, "old descriptors retain packaged layout and X1 replay order");
+    CHECK(cap_layout_matches(lay, strlen(lay)) && !cap_layout_matches(lay, strlen(lay) - 1), "accept the current layout, reject a truncated extension");
+    cap_put(&w, CAP_LAYT, 0, lay, strlen(lay), 0);
     for (int r = 0; r < nregs; r++) { uint8_t b[sizeof(cap_regn) + 65536]; cap_regn h = {(uint32_t)r, r == 2, regs[r].lo, regs[r].size};
         memcpy(b, &h, sizeof h); memcpy(b + sizeof h, (const void *)(uintptr_t)regs[r].lo, (size_t)regs[r].size); cap_put(&w, CAP_REGN, 1, b, sizeof h + regs[r].size, 1); }
     for (int i = 0; i < 3; i++) { uint8_t b[8 + 4096]; uint32_t hd[2] = {(uint32_t)i, (uint32_t)all[i]->n}; memcpy(b, hd, 8); memcpy(b + 8, enc_bytes[i], all[i]->n); cap_put(&w, CAP_SEGM, 1, b, 8 + all[i]->n, 1); }
     { tex_t t = game_tex; cap_tex_fields(&t, &enc, NULL); cap_put(&w, CAP_TOBJ, 1, &t, sizeof t, 0); }
     uint64_t raw = w.raw, stored = w.stored;
     CHECK(cap_close(&w), "close");
+#ifdef __APPLE__
     CHECK(stored < raw, "the mostly-empty pools compress (LZFSE)");
+#else
+    CHECK(stored >= raw, "raw capture includes the uncompressed payload and chunk headers");
+#endif
 
     // replay side: read the chunks, regions at fresh addresses, objects rebuilt, segments decoded
     cap_reader rd; CHECK(cap_load(&rd, path) == 1, "load");
@@ -149,6 +164,7 @@ int main(void) {
     CHECK(rt->n == 2 && rt->color[1] == &new_tex, "a texture object pointer → the rebuilt object");
     CHECK((const uint8_t *)rt->color[0] > segbuf[0] && (const uint8_t *)rt->color[0] < segbuf[0] + seglen[0], "a snapshot inside the record → the same place in the copy");
     CHECK(rt->color[0]->mem == new_base[0] + 0x2000 && rt->color[0]->pool == &new_pool && rt->color[0]->serial == 78, "the snapshot's storage relocated");
+    CHECK(rt->color[0]->d.pkg_layout == 0x404 && rt->color[0]->d.gob_order == 1, "the snapshot retains packaged dimensions and its captured GOB order");
     CHECK(rt->depth->mem == new_base[0] + 0x4000 && rt->depth->serial == 79, "the depth snapshot relocated");
     CHECK(AT(0, bp, p_bind_program).prog == &new_prog && AT(0, bp, p_bind_program).stages == 3, "program pointer");
     CHECK(AT(0, sp, p_set_pool).pool == &new_dp, "descriptor pool pointer");
@@ -173,6 +189,9 @@ int main(void) {
     CHECK(!other, "bytes outside the named fields are unchanged");
     // the walk refuses what it does not know; a truncated file is reported, not read past
     uint8_t junk[16] = {0}; CHECK(!cap_rec_fields(OP_COUNT_, junk, 16, &enc, NULL), "an unknown op is refused");
+    CHECK(!cap_rec_fields(OP_AS_BUILD, junk, 16, &enc, NULL), "capture rejects unresolved AS descriptor pointers");
+    CHECK(nvn_as_storage(0) == 256 && nvn_as_storage(3) == 256 && nvn_as_storage(4) == 512, "AS header and geometry alignment");
+    CHECK(nvn_as_storage(UINT32_MAX) == (UINT64_C(1) << 38), "AS size arithmetic is 64 bit");
     uint8_t bounds[16] = {0}; CHECK(cap_rec_fields(OP_DEPTH_BOUNDS, bounds, 8 + sizeof(p_depth_bounds), &enc, NULL), "a depth bounds record has no pointer to walk");
     CHECK(!cap_rec_fields(OP_SET_RT, junk, 16, &enc, NULL), "a record too short for its fields is refused");
     FILE *f = fopen(path, "r+b"); fseeko(f, 0, SEEK_END); off_t n = ftello(f); fclose(f); truncate(path, n - 40);

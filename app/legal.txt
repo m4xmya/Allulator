@@ -5,7 +5,7 @@ Allulator | GNU General Public License 3.0 | LICENSE
 All projects and where they come from | Upstream addresses, commits and licences | NOTICE.md
 Winlator and Winlator Ludashi | Windows games. By brunodev85, StevenMXZ and contributors. GPL 3.0 | engines/wine/LICENSE
 Winlator Ludashi: other projects in it | Wine, Box64, FEX, DXVK, 7-Zip and more | engines/wine/THIRD_PARTY_NOTICES.txt
-Elden Native, Banana Native and nxnative | Switch 2 games. By 0xm3trix, Raphix91, seedds and contributors. MIT | engines/nx/runtime/LICENSE
+Elden Native, Banana Native and nxnative | Switch 2 games. By 0xm3trix, Raphix91, moceure, Wick3dPhant0m, seedds and contributors. MIT | engines/nx/runtime/LICENSE
 Elden Native: other projects in it | | engines/nx/runtime/android/NOTICE.md
 Machlator | Mac games. By K1rAQu and contributors. MIT | engines/mac/LICENSE
 Machlator: other projects in it | | engines/mac/THIRD_PARTY_NOTICES.md
@@ -36,5 +36,7 @@ MacNativeGames | MIT | engines/nx/runtime/dm/third_party/macnativegames/LICENSE
 Vulkan headers | Apache 2.0 or MIT | engines/nx/runtime/dm/third_party/vulkan-headers/LICENSE.md
 ZeroFG | Frame generation. Apache 2.0 | engines/nx/runtime/dm/third_party/zerofg/LICENSE
 ZeroFG: GPL parts | GPL 2.0 | engines/nx/runtime/dm/third_party/zerofg/LICENSE-GPL-2.0
+Mbed TLS and TF-PSA-Crypto | Secure connections. Apache 2.0 | engines/nx/allulator/licenses/mbedtls.txt
+nghttp2 | MIT | engines/nx/allulator/licenses/nghttp2.txt
 Zstandard | BSD | engines/nx/runtime/dm/third_party/zstd/LICENSE
 Zstandard with ZBIC | BSD | engines/nx/runtime/dm/third_party/zstd-zbic/LICENSE

@@ -350,6 +350,11 @@ final class SidePanel extends FrameLayout {
             else menuRow(R.drawable.ic_pause, Tx.s(R.string.game_pause_the_game), -1, () -> { close(); ga.pause(); });
         }
         for (int k : visibleTabs()) menuRow(TAB_ICONS[k], tabLabel(k), k, () -> showPage(k));
+        if (ga != null) {
+            int amiibo = Native.amiiboState();
+            if (amiibo > 0) menuRow(R.drawable.ic_add, Tx.s(R.string.game_amiibo_scan), -1, () -> { close(); ga.pickAmiibo(); });
+            if (amiibo > 1) menuRow(R.drawable.ic_exit, Tx.s(R.string.game_amiibo_remove), -1, () -> { close(); Native.amiiboRemove(); });
+        }
         menuRow(R.drawable.ic_exit, Tx.s(R.string.game_stop_the_game), -1, this::stopDialog);
         paintMenu();
     }
@@ -795,8 +800,12 @@ final class SidePanel extends FrameLayout {
                 int v = Prefs.FPS_CAPS[i];
                 RadioButton b = new RadioButton(act);
                 b.setId(2000 + i);
-                b.setText(v == 0 ? Tx.s(R.string.game_the_game_s_own) : Tx.s(R.string.game_n_fps, v));
-                if (v == cur || v == 0 && cur < 0) b.setChecked(true);   // a cap the launcher does not offer (40, 45 from env.txt or DM_CTL): none checked, the line below says it
+                boolean one = Prefs.ownRateCap(game(), v);   // fps_own: the game's own and its rate are one choice, Default, <fps> fps
+                b.setText(v == 0 ? one ? Tx.s(R.string.game_default_n_fps, Prefs.fpsOwn(game())) : Tx.s(R.string.game_the_game_s_own) : Tx.s(R.string.game_n_fps, v));
+                if (one && v > 0) b.setVisibility(GONE);   // kept as a child: refresh enables the choices by index
+                // A cap the launcher does not offer (40, 45 from env.txt or DM_CTL): none checked, the line below says it. The hidden row of the game's own rate is never
+                // checked: Default, <fps> fps stands for it (the RadioGroup keeps the last row checked, which would leave the visible choices unchecked)
+                if (!(one && v > 0) && (v == cur || v == 0 && (cur < 0 || Prefs.ownRateCap(game(), cur)))) b.setChecked(true);
                 caps.addView(b);
             }
             caps.setOnCheckedChangeListener((g, id) -> {
@@ -826,9 +835,16 @@ final class SidePanel extends FrameLayout {
         fpsNow = note("");
         boolean simple = Prefs.simpleRes(act, game());   // a game with Resolution presets, tester rows off: no Upscaler or Dynamic resolution here (Settings › Help › Tester settings)
         if (!simple && (Prefs.dlssGame(game()) || GameUpscaler.shown(act, game()))) {   // right under the frame rate cap: the Upscaler (the game's own upscaler and the window's scaling to the screen), for games whose network it replaces; for a game on the DLSS stand-in (no network to replace), the stand-in's modes with Motion clarity / sharpness
-            GameUpscaler.rows(act, game(), box);
+            TextView[] fgRestart = new TextView[1];   // under the Upscaler's note, once a change of the upscaler was made with Native FG running (until the game restarts)
+            GameUpscaler.rows(act, game(), box, () -> {
+                if (!(act instanceof GameActivity) || !Lsfg.nativeFgLive(act, game())) return;
+                ((GameActivity) act).fgRestartNote(true);
+                if (fgRestart[0] != null) fgRestart[0].setVisibility(VISIBLE);
+            });
             note(act instanceof GameActivity && ((GameActivity) act).live() ? Tx.s(R.string.game_applies_from_the_next_frame)
                     : Tx.s(R.string.game_applies_at_the_next_start));
+            fgRestart[0] = note(Tx.s(R.string.game_restart_for_fg_stability));
+            fgRestart[0].setVisibility(act instanceof GameActivity && ((GameActivity) act).fgRestartNote() ? VISIBLE : GONE);
             if (Prefs.dlssGame(game())) {   // a game on the DLSS stand-in: Screen scaling (the window to the screen) right under its Game upscaler, the two stages together
                 GameUpscaler.screenRows(act, game(), box);
                 note(act instanceof GameActivity && ((GameActivity) act).live() ? Tx.s(R.string.game_applies_from_the_next_frame_2)
@@ -836,35 +852,18 @@ final class SidePanel extends FrameLayout {
             }
         }
         Profile rp = Profile.of(game());
-        if (rp != null && rp.renderCfg()) renderQuality(rp);   // a render_cfg game: Upscaling quality and Graphics quality under the Upscaler (Resolution is on Display)
+        if (rp != null && rp.renderCfg() && (!rp.windowTable() || rp.wtQuality())) renderQuality(rp);   // a render_cfg game: Upscaling quality and Graphics quality under the Upscaler (Resolution is on Display)
         if (Prefs.drsGame(game()) && !simple) {
             TextView drsHead = head(Tx.s(R.string.common_dynamic_resolution));   // the render size's range (Prefs.DRS), applied at each step; the heading shows it
             box.addView(DrsSlider.view(act, Prefs.drs(act, game()), drsHead::setText, i -> { Prefs.drs(act, game(), i); Native.drsSet(Prefs.DRS[i][0], Prefs.DRS[i][1]); }));
         }
 
-        if (BuildConfig.NX_LSFG) {
-            head(Tx.s(R.string.home_frame_generation));
-            LinearLayout options = new LinearLayout(act);
-            options.setOrientation(LinearLayout.VERTICAL);
-            Runnable render = () -> {
-                options.removeAllViews();
-                lsfgNow = Lsfg.rows(act, options, "", () -> { Lsfg.push(act); refresh(); });
-            };
-            RadioGroup engines = Lsfg.engines(act, () -> {
-                Lsfg.push(act);
-                render.run();
-                refresh();
-            });
-            box.addView(engines);
-            if (!Lsfg.available(act)) {
-                engines.getChildAt(0).setEnabled(false);
-                TextView missing = new TextView(act);
-                missing.setText(Tx.s(R.string.game_lsfg_import_first));
-                missing.setTextSize(12);
-                box.addView(missing);
-            }
-            box.addView(options);
-            render.run();
+        lsfgNow = Lsfg.rows(act, box, "", () -> { Lsfg.push(act, game()); refresh(); }, game());   // the running game's own setting from now on (Settings' stays the default of the others)
+        if (BuildConfig.NX_LSFG && !Lsfg.available(act)) {
+            TextView missing = new TextView(act);
+            missing.setText(Tx.s(R.string.game_lsfg_import_first));
+            missing.setTextSize(12);
+            box.addView(missing);
         }
 
         Profile prof = Profile.of(game());
@@ -1036,10 +1035,10 @@ final class SidePanel extends FrameLayout {
         picture();
 
         head(Tx.s(R.string.settings_overlay));
-        if (act instanceof GameActivity game) {
-            var prefs = Prefs.of(act);
-            game.hud.rows(box,this,"overlay","overlay_tag",Overlay.style(prefs),
-                    index -> Overlay.style(prefs,index),game::hudOpacity,game::refreshHud);
+        if (act instanceof GameActivity game) {   // the running game's own overlay from now on
+            String id = game();
+            game.hud.rows(box,this,OwnSetting.key("overlay",id),OwnSetting.key("overlay_tag",id),Overlay.style(act,id),
+                    index -> Overlay.style(act,id,index),game::hudOpacity,game::refreshHud);
         }
     }
 
@@ -1104,15 +1103,16 @@ final class SidePanel extends FrameLayout {
         head(Tx.s(R.string.game_shaders));
         layerNow = note(((GameActivity) act).layerLine());
         note(Tx.s(R.string.game_shaders_the_game_lacks_are_3));
-        Button lab = row(ID_LABEL, Tx.s(R.string.game_building_shaders_label), Overlay.labelChoices()[Prefs.layerLabel(act)]);   // Off / the count / the words: takes effect at the label's next update
+        Button lab = row(ID_LABEL, Tx.s(R.string.game_building_shaders_label), Overlay.labelChoices()[Prefs.layerLabel(act, game())]);   // Off / the count / the words: takes effect at the label's next update
         lab.setOnClickListener(v -> padDialog(new AlertDialog.Builder(act).setTitle(Tx.s(R.string.game_building_shaders_label))
-                .setSingleChoiceItems(Overlay.labelChoices(), Prefs.layerLabel(act), (d, w) -> { Prefs.layerLabel(act, w); d.dismiss(); restyle(ID_LABEL); })
+                .setSingleChoiceItems(Overlay.labelChoices(), Prefs.layerLabel(act, game()), (d, w) -> { Prefs.layerLabel(act, game(), w); d.dismiss(); restyle(ID_LABEL); })   // the running game's own label from now on
                 .setNegativeButton(Tx.s(R.string.common_cancel), null).show()));
     }
 
-    /** General: the panel's own look, shaders, Hide everything and Pause when the game comes back */
+    /** General: volume, the panel's own look, shaders, Hide everything and Pause when the game comes back */
     private void general() {
         note(Tx.s(R.string.game_the_game_runs_on_behind));
+        volumeRow();
         panelRows();
         shaderRows();
 
@@ -1145,6 +1145,7 @@ final class SidePanel extends FrameLayout {
      */
     private void resolutionRow() {
         Profile p = Profile.of(game());
+        if (p != null && p.windowTable() && !p.wtQuality()) return;   // a window_table game without quality rows: start-only rows in Game settings only
         if (p != null && p.renderCfg()) { renderResolution(p); return; }
         if (p == null || !p.hasResolution()) return;
         head(Tx.s(R.string.render_res_title));
@@ -1153,7 +1154,7 @@ final class SidePanel extends FrameLayout {
         if (!ps.isEmpty()) {
             String rc = Prefs.resolutionChoice(act, game());
             boolean simple = Prefs.simpleRes(act, game());   // the tester rows are off (Settings › Help): the profile's choices alone
-            Button pr = row(ID_RES_PRESET, Tx.s(R.string.render_res_title), ResPresets.ADVANCED.equals(rc) && simple ? "Custom setup" : ResPresets.label(ps, rc));
+            Button pr = row(ID_RES_PRESET, Tx.s(R.string.render_res_title), ResPresets.ADVANCED.equals(rc) && simple ? Tx.s(R.string.render_res_custom_setup) : ResPresets.label(ps, rc));
             pr.setOnClickListener(v -> {
                 String recPreset = Prefs.rec(act, game(), Recommend.RES_PRESET);
                 String[] labels = new String[simple ? ps.size() : ps.size() + 1];   // the same choices and words as Game settings › Resolution
@@ -1164,13 +1165,13 @@ final class SidePanel extends FrameLayout {
                     Prefs.resPreset(act, game(), w < ps.size() ? ps.get(w).id : ResPresets.ADVANCED);   // the game's own setting: the next start takes it too
                     if (now) {
                         int[] m = p.resolutionLive(Prefs.startWindow(act, game()));
-                        if (m != null && !Native.graphicsSet(m)) Native.note("Resolution: this host cannot change the window live; it applies at the next start");
+                        if (m != null && !Native.graphicsSet(m)) Native.note(Tx.s(R.string.render_res_window_not_live));
                     }
                     d.dismiss();
                     restyle(ID_RES_PRESET);
                 }).setNegativeButton(Tx.s(R.string.common_cancel), null).show();
             });
-            note(ResPresets.NOTE + " " + Tx.s(R.string.game_kept_for_game_resolution));
+            note(ResPresets.note() + " " + Tx.s(R.string.game_kept_for_game_resolution));
             if (!ResPresets.ADVANCED.equals(rc) || simple) return;
         }
         String winTitle = ps.isEmpty() ? Tx.s(R.string.home_game_resolution) : Tx.s(R.string.game_advanced_u00b7_window);
@@ -1185,25 +1186,26 @@ final class SidePanel extends FrameLayout {
                 if (!ps.isEmpty()) Prefs.resPreset(act, game(), ResPresets.ADVANCED);   // a window chosen under Advanced keeps Advanced
                 if (now) {
                     int[] m = p.resolutionLive(Prefs.gameWindow(act, game()));
-                    if (m != null && !Native.graphicsSet(m)) Native.note("Game resolution: this host cannot change it live; it applies at the next start");
+                    if (m != null && !Native.graphicsSet(m)) Native.note(Tx.s(R.string.game_res_not_live));
                 }
                 restyle(id);
             });
             box.addView(g);
             return;
         }
-        Button r = row(ID_RES, winTitle, (Prefs.ownWindow(act, game()) ? "" : "Default · ") + Prefs.windowName(cur, false));
+        Button r = row(ID_RES, winTitle, (Prefs.ownWindow(act, game()) ? GameSettings.windowChoiceLabel(p, cur) : Tx.s(R.string.game_game_default_dot, GameSettings.windowChoiceLabel(p, cur))));
         r.setOnClickListener(v -> {
-            String[] labels = new String[Prefs.WINDOWS.length + 1];
-            labels[0] = Tx.s(R.string.game_default_value, Prefs.windowName(Prefs.defaultWindow(act, game()), false));
-            { Profile lp = Profile.of(game()); for (int li = 0; li < Prefs.WINDOWS.length; li++) labels[li + 1] = lp != null ? lp.windowLabel(Prefs.WINDOWS[li], Prefs.WINDOW_NAMES[li]) : Prefs.WINDOW_NAMES[li]; }   // a choice the game draws at another size says so (Profile.windowLabel)
-            int checked = Prefs.ownWindow(act, game()) ? 1 + Math.max(0, java.util.Arrays.asList(Prefs.WINDOWS).indexOf(cur)) : 0;
+            String[] ws = Prefs.windows(game());   // a game named by its 3D scene lists its own (Profile.sceneWindows), a res_levels game its res_choice rows, else every size
+            String[] labels = new String[ws.length + 1];
+            labels[0] = Tx.s(R.string.game_default_value, GameSettings.windowChoiceLabel(p, Prefs.defaultWindow(act, game())));
+            for (int i = 0; i < ws.length; i++) labels[i + 1] = GameSettings.windowChoiceLabel(p, ws[i]);
+            int checked = Prefs.ownWindow(act, game()) ? 1 + Math.max(0, java.util.Arrays.asList(ws).indexOf(Prefs.windowValue(game(), cur))) : 0;
             new AlertDialog.Builder(act).setTitle(winTitle).setSingleChoiceItems(labels, checked, (d, w) -> {
-                Prefs.gameWindow(act, game(), w == 0 ? null : Prefs.WINDOWS[w - 1]);   // the game's own setting: the next start takes it too
+                Prefs.gameWindow(act, game(), w == 0 ? null : ws[w - 1]);   // the game's own setting: the next start takes it too
                 if (!ps.isEmpty()) Prefs.resPreset(act, game(), ResPresets.ADVANCED);   // a window chosen under Advanced keeps Advanced
                 if (now) {
                     int[] m = p.resolutionLive(Prefs.gameWindow(act, game()));
-                    if (m != null && !Native.graphicsSet(m)) Native.note("Game resolution: this host cannot change it live; it applies at the next start");
+                    if (m != null && !Native.graphicsSet(m)) Native.note(Tx.s(R.string.game_res_not_live));
                 }
                 d.dismiss();
                 restyle(ID_RES);
@@ -1224,9 +1226,10 @@ final class SidePanel extends FrameLayout {
     private java.util.function.BiConsumer<Profile.Render, Integer> renderPick(Profile p, Profile.Render cur) {
         boolean now = act instanceof GameActivity;
         return (r, focus) -> {
-            Prefs.render(act, game(), r);
+            Prefs.render(act, game(), p.wtQuality() ? p.wtNormal(r.out, r.pct, r.quality) : r);
+            if (p.wtQuality()) { restyle(focus); return; }   // start-only (the host's window table): stored for the next start, the restart line says so
             int[] live = p.renderLive(cur, r);
-            if (now && live != null && !Native.renderSet(live[0], live[1], live[2])) Native.note("Resolution: this host cannot change it live; it applies at the next start");
+            if (now && live != null && !Native.renderSet(live[0], live[1], live[2])) Native.note(Tx.s(R.string.render_res_not_live));
             restyle(focus);
         };
     }
@@ -1235,13 +1238,14 @@ final class SidePanel extends FrameLayout {
         if (start != null && p.renderRestartNote(cur, start, null, Prefs.lowRam(act))) note(l.restartNote);
     }
     private void renderResolution(Profile p) {
+        if (p.wtQuality()) { android.graphics.Rect b = act.getWindowManager().getMaximumWindowMetrics().getBounds(); p.wtDisplay(b.width(), b.height()); }
         Profile.Render cur = Prefs.render(act, p, game());
         RenderLabels l = new RenderLabels(act);
-        String[] outs = p.renderOutputs();
+        String[] outs = p.wtQuality() ? p.wtOutputs(cur.quality) : p.renderOutputs();
         java.util.function.BiConsumer<Profile.Render, Integer> pick = renderPick(p, cur);
         head(l.resTitle);
         RadioGroup ro = new RadioGroup(act);
-        for (int i = 0; i < outs.length; i++) { RadioButton b = new RadioButton(act); b.setId(ID_RES + 1 + i); b.setText(l.out(p, outs[i])); ro.addView(b); }
+        for (int i = 0; i < outs.length; i++) { RadioButton b = new RadioButton(act); b.setId(ID_RES + 1 + i); b.setText(p.wtQuality() ? p.wtOutLabel(outs[i], cur, l.height, l.original, l.heavy) : l.out(p, outs[i])); ro.addView(b); }
         ro.check(ID_RES + 1 + Math.max(0, java.util.Arrays.asList(outs).indexOf(cur.out)));
         ro.setOnCheckedChangeListener((gr, id) -> pick.accept(new Profile.Render(outs[id - ID_RES - 1], cur.pct, cur.quality), id));
         box.addView(ro);
@@ -1253,9 +1257,26 @@ final class SidePanel extends FrameLayout {
         java.util.function.BiConsumer<Profile.Render, Integer> pick = renderPick(p, cur);
         head(l.upscaleTitle);
         RadioGroup ru = new RadioGroup(act);
-        for (int i = 0; i < Profile.RENDER_PCTS.length; i++) { RadioButton b = new RadioButton(act); b.setId(ID_RES + 20 + i); b.setText(l.pct(Profile.RENDER_PCTS[i])); ru.addView(b); }
-        ru.check(ID_RES + 20 + Math.max(0, GameSettings.indexOfPct(cur.pct)));
+        // quality rows: only the qualities valid for the Resolution, a single one shown fixed (Original, one valid ratio, handheld); others: every choice
+        int[] wq = !p.wtQuality() ? null : cur.quality ? (cur.out.equals("original") ? new int[] {cur.pct} : p.wtPcts(Integer.parseInt(cur.out.substring(cur.out.indexOf('x') + 1)), true)) : p.wtPcts(0, false);
+        if (wq != null) {   // quality rows: the slots (Profile.wtSlots, the launcher's list), checked by slot position (an older stored value reads as its slot)
+            int[] slots = p.wtSlots();
+            for (int i = 0; i < slots.length; i++) {
+                int k = slots[i]; boolean in = false; for (int v : wq) in |= v == k;
+                if (!in) continue;
+                RadioButton b = new RadioButton(act); b.setId(ID_RES + 20 + i); b.setText(p.wtPctLabel(k, cur, l.upscale, l.heavy)); b.setEnabled(wq.length > 1); ru.addView(b);
+            }
+            ru.check(ID_RES + 20 + Math.max(0, Profile.wtSlotIndex(!cur.quality && wq.length > 0 ? wq[0] : cur.pct)));   // handheld: its own, fixed
+            ru.setOnCheckedChangeListener((gr, id) -> pick.accept(new Profile.Render(cur.out, slots[id - ID_RES - 20], cur.quality), id));
+        } else {
+        for (int i = 0; i < Profile.RENDER_PCTS.length; i++) {
+            int k = Profile.RENDER_PCTS[i]; boolean in = wq == null; if (wq != null) for (int v : wq) in |= v == k;
+            if (!in) continue;
+            RadioButton b = new RadioButton(act); b.setId(ID_RES + 20 + i); b.setText(wq == null ? l.pct(k) : p.wtPctLabel(k, cur, l.upscale, l.heavy)); b.setEnabled(wq == null || wq.length > 1); ru.addView(b);
+        }
+        ru.check(ID_RES + 20 + Math.max(0, GameSettings.indexOfPct(wq != null && !cur.quality && wq.length > 0 ? wq[0] : cur.pct)));   // handheld: its own, fixed
         ru.setOnCheckedChangeListener((gr, id) -> pick.accept(new Profile.Render(cur.out, Profile.RENDER_PCTS[id - ID_RES - 20], cur.quality), id));
+        }
         box.addView(ru);
         head(l.gfxTitle);
         RadioGroup rg = new RadioGroup(act);
@@ -1311,6 +1332,15 @@ final class SidePanel extends FrameLayout {
         box.addView(af);
         note(Tx.s(R.string.game_aspect_frame_note));
         rows.position(box);
+    }
+
+    /** App-wide output gain (Prefs.volume -> Native.audioVolume), live and saved for this game. */
+    private void volumeRow() {
+        String label = Tx.s(R.string.common_volume);
+        TextView volHead = head(label);
+        box.addView(StepSlider.view(act, label, AppVolume.names(), AppVolume.stepOf(Prefs.volume(act, game())),
+                AppVolume.label(AppVolume.MIN), AppVolume.label(AppVolume.MAX), volHead::setText,
+                i -> { int pct = AppVolume.pctOfStep(i); Prefs.volume(act, game(), pct); Native.audioVolume(AppVolume.gain(pct)); }));
     }
 
     /** The panel itself: its size (width, row height) and its text size, for every game, applied at once */

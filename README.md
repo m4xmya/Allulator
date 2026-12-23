@@ -122,7 +122,7 @@ that are built in as services behind one interface. **Thank you to everyone who 
 | Games | How they run | Built on |
 |---|---|---|
 | **Windows** | Wine, with Box64 or FEX for the processor and DXVK for the graphics | [Winlator-Ludashi](https://github.com/StevenMXZ/Winlator-Ludashi), Winlator by brunodev85 |
-| **Switch 2** | Natively on the phone's ARM processor, graphics on Vulkan | [Elden Native](https://github.com/0xm3trix/elden-native), [Banana Native](https://github.com/Raphix91/BananaNative), [nxnative](https://github.com/seedds/nxnative) |
+| **Switch 2** | Natively on the phone's ARM processor, graphics on Vulkan | [Elden Native](https://github.com/0xm3trix/elden-native), [Banana Native](https://git.eden-emu.dev/Wick3dPhant0m/BananaNative), [nxnative](https://github.com/seedds/nxnative) |
 | **Mac** (Apple silicon) | A native Mach-O loader, Metal translated to Vulkan | [Machlator](https://github.com/K1rAQu/Machlator) |
 | **Android** | They are already at home: Allulator starts them and gets out of the way | |
 
@@ -135,7 +135,7 @@ shell/          every screen (Compose) and the model behind them
 ui/             the theme, the colours and sounds, the rows of settings, the one menu that is over every game
 core/           the interface an engine implements, settings as data, the library's index, controllers
 engines/wine/   Winlator-Ludashi   (vendored; our bridge is in allulator/)
-engines/nx/     Elden Native       (vendored)
+engines/nx/     Elden Native, with Banana Native 0.4.0 merged in (vendored)
 engines/mac/    Machlator          (vendored)
 tools/          checks that run in CI: the vendored code, collisions between the engines, "is this APK one app"
 docs/           the plan, the terms of use, signing, the phone check

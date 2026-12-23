@@ -21,10 +21,40 @@ def header(rows):
     """game.py header of a synthetic profile with these extra rows: (exit code, its output)"""
     with tempfile.TemporaryDirectory() as d:
         Path(d, ID).mkdir()
-        (Path(d, ID) / 'game.tsv').write_text(TSV + rows)
+        (Path(d, ID) / 'game.tsv').write_text(TSV + rows, encoding='utf-8')
         r = subprocess.run([sys.executable, str(GAME), 'header', ID, str(Path(d, ID) / 'game.h')],
                            env={**os.environ, 'DM_GAMES_DIR': d}, capture_output=True, text=True)
     return r.returncode, (r.stderr + r.stdout).strip()
+
+
+class HeaderEncoding(unittest.TestCase):
+    def test_title_is_utf8_under_legacy_locale(self):
+        title = 'Profile – with an en dash'
+        with tempfile.TemporaryDirectory() as d:
+            profile = Path(d, ID)
+            profile.mkdir()
+            (profile / 'game.tsv').write_text(TSV.replace('name\tTest', f'name\t{title}'), encoding='utf-8')
+            output = profile / 'game.h'
+            env = {**os.environ, 'DM_GAMES_DIR': d, 'PYTHONUTF8': '0',
+                   'PYTHONCOERCECLOCALE': '0', 'LC_ALL': 'C'}
+            subprocess.run([sys.executable, str(GAME), 'header', ID, str(output)], env=env, check=True)
+            self.assertIn(f'#define DM_GAME_NAME "{title}"'.encode('utf-8'), output.read_bytes())
+
+
+class OcclusionStop(unittest.TestCase):   # occlusion_stop (vka_exec.c oq_report, DM_VK_OQ_STOP's default): on / off, 0 when unset
+    def test_rows(self):
+        for rows, want in (('', '0'), ('occlusion_stop\toff\n', '0'), ('occlusion_stop\ton\n', '1')):
+            with tempfile.TemporaryDirectory() as d:
+                Path(d, ID).mkdir()
+                (Path(d, ID) / 'game.tsv').write_text(TSV + rows, encoding='utf-8')
+                r = subprocess.run([sys.executable, str(GAME), 'header', ID, str(Path(d, ID) / 'game.h')], env={**os.environ, 'DM_GAMES_DIR': d}, capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn('#define DM_GAME_OCCLUSION_STOP ' + want + '\n', (Path(d, ID) / 'game.h').read_text())
+
+    def test_rejected(self):
+        rc, out = header('occlusion_stop\t1\n')
+        self.assertNotEqual(rc, 0)
+        self.assertIn('occlusion_stop must be on or off', out)
 
 
 class PsoGPU(unittest.TestCase):
@@ -83,7 +113,7 @@ class TexCopyStaging(unittest.TestCase):   # tex_copy_staging (hle_nvn.c copy_ke
     def header_text(self, rows):
         with tempfile.TemporaryDirectory() as d:
             Path(d, ID).mkdir()
-            (Path(d, ID) / 'game.tsv').write_text(TSV + rows)
+            (Path(d, ID) / 'game.tsv').write_text(TSV + rows, encoding='utf-8')
             r = subprocess.run([sys.executable, str(GAME), 'header', ID, str(Path(d, ID) / 'game.h')], env={**os.environ, 'DM_GAMES_DIR': d}, capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
             return (Path(d, ID) / 'game.h').read_text()
@@ -118,7 +148,7 @@ class RenderCfg(unittest.TestCase):   # render_cfg + render_quality (hle_render.
     def header_text(self, rows):
         with tempfile.TemporaryDirectory() as d:
             Path(d, ID).mkdir()
-            (Path(d, ID) / 'game.tsv').write_text(TSV + rows)
+            (Path(d, ID) / 'game.tsv').write_text(TSV + rows, encoding='utf-8')
             r = subprocess.run([sys.executable, str(GAME), 'header', ID, str(Path(d, ID) / 'game.h')], env={**os.environ, 'DM_GAMES_DIR': d}, capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
             return (Path(d, ID) / 'game.h').read_text()
@@ -168,6 +198,102 @@ class RenderCfg(unittest.TestCase):   # render_cfg + render_quality (hle_render.
             self.assertIn(f': render_cfg and {k} are two levers for one setting: keep one', out, k)
 
 
+WT = ('window_table\t0123456789abcdef0123456789abcdef\t0x14eab3c\t2560x1440,3840x2160,3072x1728,2560x1440,1920x1080,1536x864,1280x720\ttop=1\tquality=2:1536x864'
+      '\tperformance=4:1280x720\tdlss=0xfbb4b0:7,3:0xfb8e84\tdefault=on\n')
+
+
+class WindowTable(unittest.TestCase):   # window_table (loader.c window_table_apply, window_table.h): the row, its checks and the keys it excludes; lines only with a row
+    def macros(self, rows):
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, ID).mkdir()
+            (Path(d, ID) / 'game.tsv').write_text(TSV + rows, encoding='utf-8')
+            r = subprocess.run([sys.executable, str(GAME), 'header', ID, str(Path(d, ID) / 'game.h')], env={**os.environ, 'DM_GAMES_DIR': d}, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return [ln for ln in (Path(d, ID) / 'game.h').read_text().splitlines() if 'WINDOW_TABLE' in ln]
+
+    def test_row(self):
+        self.assertEqual(self.macros(WT), ['#define DM_GAME_WINDOW_TABLE {{"0123456789abcdef0123456789abcdef", 0x14eab3c, 7, {2560, 3840, 3072, 2560, 1920, 1536, 1280, 0}, '
+                                           '{1440, 2160, 1728, 1440, 1080, 864, 720, 0}, 1, 2, 4, 1536, 864, 1280, 720, 0xfbb4b0, 7, 3, 0xfb8e84, 1}}', '#define DM_GAME_NWINDOW_TABLE 1'])
+        # no DLSS lever, off by default
+        self.assertIn('1280, 720, 0xfbb4b0, 7, 7, 0xfb8e84, 1}}', self.macros(WT.replace(':7,3:', ':7:'))[0])   # one index
+        self.assertIn('1280, 720, 0, 0, 0, 0, 0}}', self.macros(WT.replace('\tdlss=0xfbb4b0:7,3:0xfb8e84', '').replace('default=on', 'default=off'))[0])
+
+    def test_none(self):
+        self.assertEqual(self.macros(''), [])   # every other game's header is unchanged
+
+    def test_shipped(self):   # no in-tree profile has the row yet: every shipped game's header is unchanged
+        sys.path.insert(0, str(REPO / 'dm/games'))
+        import game
+        for p in sorted((REPO / 'dm/games').glob('*/game.tsv')):
+            self.assertEqual(game.load(p.parent.name).values('window_table'), [], p.parent.name)
+
+    def test_slot_rows(self):   # the slot form: q<idx>=<num>/<den>@<slot>, r<slot>=<idx>,…[%<pct>] (window_table.h fr, wtab_slot_pick; Profile.wtPick)
+        base = WT.replace('\tdlss=0xfbb4b0:7,3:0xfb8e84', '\tres=720,864,1080,1440,1800\tq7=6/12@67\tq3=8/12@50\tq0=10/12@40'
+                          '\tr100=7,3\tr75=7,3\tr67=3\tdisp=on')
+        rng = 'dlss_input_range\t4\t1\n'
+        self.assertIn('1280, 720, 0, 0, 0, 0, 1, 3, {{7, 6, 12, 67}, {3, 8, 12, 50}, {0, 10, 12, 40}}, 5, {720, 864, 1080, 1440, 1800}, 1, '
+                      '3, {{100, 100, 2, {7, 3, 0, 0}}, {75, 75, 2, {7, 3, 0, 0}}, {67, 67, 1, {3, 0, 0, 0}}}}}', self.macros(base + rng)[0])
+        self.assertIn('{{100, 95, 2, {7, 3, 0, 0}}', self.macros(base.replace('r100=7,3', 'r100=7,3%95') + rng)[0])   # Native at 95 % (labelled Quality 95 %)
+        self.assertIn('{{7, 6, 12, 67}, {0, 10, 12, 40}}, 2, {720, 1080}, 0}}',
+                      self.macros(WT.replace('\tdlss=0xfbb4b0:7,3:0xfb8e84', '\tres=720,1080\tq7=6/12@67\tq0=10/12@40'))[0])   # slots without r tokens
+        for bad in (base.replace('q3=8/12@50', 'q3=8/12'),             # the slot form: every q row names its slot
+                    base.replace('q3=8/12@50', 'q3=8/12@67'),          # two rows, one slot
+                    base.replace('q3=8/12@50', 'q3=8/12@0'),           # slot 1..100
+                    base.replace('r67=3', 'r67=3\tr67=7'),             # two r tokens, one slot (a repeated key)
+                    base.replace('r75=7,3', 'r75=7,7'),                # a repeated index
+                    base.replace('r75=7,3', 'r75=7,3%50'),             # pct 51..100
+                    base.replace('r75=7,3', 'r75=7,3%101'),
+                    base.replace('r75=7,3', 'r75=7,3,0,1,2'),          # up to 4 indices
+                    base.replace('r75=7,3', 'r75=a'),
+                    base.replace('q0=10/12@40', 'q0=10/12@40!'),       # no data-only suffix
+                    base.replace('\tr100=7,3', '\tr100=7,3\tr90=7\tr80=7'),   # up to 4 r tokens
+                    WT.replace('\tdefault=on', '\tr100=7\tdefault=on'),   # r tokens need quality rows
+                    base.replace('\tdisp=on', '\txx=1\tdisp=on')):   # an unknown token
+            rc, out = header(bad + rng)
+            self.assertNotEqual(rc, 0, bad)
+            self.assertIn('window_table', out, bad)
+        # a candidate the loader would admit whose index at the game's 1/3 is no valid row (no fallback): idx 4 (6/10) at 1080p, crop 3200x1800, has a pick, but at 1/3
+        # its DRS level 4 render (800) is below the DLSS range of lower divisor 2 (960)
+        rc, out = header(base.replace('r75=7,3', 'r75=4') + 'dlss_input_range\t2\t1\n')
+        self.assertNotEqual(rc, 0)
+        self.assertIn('no valid row at the game', out)
+
+    def test_quality_rows(self):
+        rows = WT.replace('\tdlss=0xfbb4b0:7,3:0xfb8e84', '\tres=720,864,1080\tq7=6/12\tq0=10/12\tdisp=on')
+        self.assertIn('1280, 720, 0, 0, 0, 0, 1, 2, {{7, 6, 12}, {0, 10, 12}}, 3, {720, 864, 1080}, 1}}', self.macros(rows)[0])
+        for bad in (rows.replace('\tres=720,864,1080', ''), rows.replace('res=720,864,1080', 'res=1080,720'), rows.replace('res=720', 'res=721'),
+                    rows.replace('q0=10/12', 'q0=12/10'), rows.replace('disp=on', 'disp=maybe'), rows.replace('\tdefault=on', '\tdlss=0xfbb4b0:7,3:0xfb8e84\tdefault=on')):
+            rc, out = header(bad)
+            self.assertNotEqual(rc, 0, bad)
+            self.assertIn('window_table', out, bad)
+
+    def test_rejected_rows(self):
+        bad = [WT.replace('0x14eab3c', '0x14eab3d'),                        # not a multiple of 4
+               WT.replace('top=1', 'top=2'),                                # the same entry as quality
+               WT.replace('top=1', 'top=0'),                                # not the largest
+               WT.replace('quality=2:1536x864', 'quality=2:1536x860'),     # not 16:9
+               WT.replace('3072x1728', '3072x1720'),                       # an entry not 16:9
+               WT.replace('default=on', 'default=yes'),
+               WT.replace('\tdefault=on', ''),
+               WT.replace('dlss=0xfbb4b0:7,3:0xfb8e84', 'dlss=0xfbb4b0:7'),          # no padding
+               WT.replace(':7,3:', ':7,32:'),                               # an index above 31
+               WT.replace(':0xfb8e84', ':0xfb8e86'),
+               WT.replace('top=1', 'top=9'),
+               WT + WT,
+               WT.replace('0123456789abcdef', 'xyz', 1)]
+        for rows in bad:
+            rc, out = header(rows)
+            self.assertNotEqual(rc, 0, rows)
+            self.assertIn('window_table', out, rows)
+
+    def test_excluded_keys(self):
+        for k, row in (('graphics_scale', 'graphics_scale\t1920x1080\t0\thandheld\n'), ('window_fn', 'window_fn\t0123456789abcdef0123456789abcdef\t0x10\t0x20\t1920x1080\n'),
+                       ('res_levels', 'res_levels\t0123456789abcdef0123456789abcdef\t0x10\t4\t0x40:4\n'), ('render_cfg', RC + RQ)):
+            rc, out = header(WT + row)
+            self.assertNotEqual(rc, 0, k)
+            self.assertIn('are two levers for one setting: keep one', out, k)
+
+
 RP = 'rt_pool\t0123456789abcdef0123456789abcdef\tmain\t0x646f88\t52a7e009\t1008\t1536=1920x1080\t2048=2560x1440\tout_h=1440\n'
 LR = 'low_ram_place_part_mb\t256\n'
 
@@ -176,7 +302,7 @@ class RtPool(unittest.TestCase):   # rt_pool (loader.c rt_pool_apply, rt_pool.h)
     def macros(self, rows):
         with tempfile.TemporaryDirectory() as d:
             Path(d, ID).mkdir()
-            (Path(d, ID) / 'game.tsv').write_text(TSV + rows)
+            (Path(d, ID) / 'game.tsv').write_text(TSV + rows, encoding='utf-8')
             r = subprocess.run([sys.executable, str(GAME), 'header', ID, str(Path(d, ID) / 'game.h')], env={**os.environ, 'DM_GAMES_DIR': d}, capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
             return [ln for ln in (Path(d, ID) / 'game.h').read_text().splitlines() if 'RT_POOL' in ln]
@@ -265,6 +391,15 @@ class LowRam(unittest.TestCase):
             self.assertNotEqual(rc, 0, rows)
             self.assertIn(msg, out, rows)
 
+    def test_addr_noplace(self):   # on / off only (vka_mem.c mtl_addr_noplace); it counts as a low-RAM key for the device line (vka_tex.c vka_low_ram)
+        self.assertEqual(self.macros('low_ram_addr_noplace\ton\n')[0], '#define DM_GAME_LOW_RAM_ADDR_NOPLACE 1')
+        self.assertEqual(self.macros('low_ram_addr_noplace\toff\n')[0], '#define DM_GAME_LOW_RAM_ADDR_NOPLACE 0')
+        self.assertNotIn('#define DM_GAME_LOW_RAM_ADDR_NOPLACE 0', self.macros(''))   # no key, no line: other games' headers unchanged
+        for rows in ('low_ram_addr_noplace\t1\n', 'low_ram_addr_noplace\tyes\n'):
+            rc, out = header(rows)
+            self.assertNotEqual(rc, 0, rows)
+            self.assertIn('low_ram_addr_noplace must be on or off', out, rows)
+
     def test_app_pool(self):   # a 9 GiB app_pool (9216 MiB), as Fire Emblem Fortune's Weave's
         big = TSV.replace('app_pool\t0x100000', 'app_pool\t0x240000000')
         self.assertEqual(self.macros('low_ram_app_pool_mb\t5632\n', big)[-1], '#define DM_GAME_LOW_RAM_APP_POOL_MB 5632')
@@ -282,6 +417,79 @@ class LowRam(unittest.TestCase):
         self.assertIn("below the profile's app_pool (1 MiB)", out)
 
 
+class FrameGen(unittest.TestCase):   # the fg_* rows (the motion-vector frame generator, vka_fgprof.c): one value a row, each checked; none of them, no lines
+    PRE, LAY = 'fg_ui_pre\t4e9941d610533734\n', 'fg_ui_layer\tc478e7c70173f0b8\n'
+
+    def text(self, rows):
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, ID).mkdir()
+            (Path(d, ID) / 'game.tsv').write_text(TSV + rows, encoding='utf-8')
+            out = Path(d, ID) / 'game.h'
+            r = subprocess.run([sys.executable, str(GAME), 'header', ID, str(out)], env={**os.environ, 'DM_GAMES_DIR': d}, capture_output=True, text=True)
+            return r.returncode, (r.stderr + r.stdout).strip(), out.read_text() if out.exists() else ''
+
+    def test_none_no_lines(self):
+        rc, out, h = self.text('')
+        self.assertEqual((rc, out), (0, ''))
+        self.assertNotIn('DM_GAME_FG_', h)
+
+    def test_valid(self):
+        rc, out, h = self.text('dlss_standin\t1\nfg_mv\ton\n' + self.PRE + self.LAY + 'fg_feature\tuiflow\nfg_feature\tuigate\nfg_feature\tcut\n'
+                               'fg_tune\tratio\t0.05\nfg_tune\tcut_mv\t0.220848056537\n')
+        self.assertEqual((rc, out), (0, ''))
+        for line in ('#define DM_GAME_FG_MV 1', '#define DM_GAME_FG_UI_PRE 0x4e9941d610533734ull', '#define DM_GAME_FG_UI_LAYER 0xc478e7c70173f0b8ull',
+                     '#define DM_GAME_FG_FEATURES 0x43', '#define DM_GAME_FG_TUNE_RATIO 0.05', '#define DM_GAME_FG_TUNE_CUT_MV 0.220848056537'):
+            self.assertIn(line, h)
+
+    def test_ui_rules(self):   # the three UI-flow rules of the motion-vector gate: bits 7, 8, 9
+        rc, out, h = self.text('dlss_standin\t1\nfg_mv\ton\n' + self.PRE + self.LAY + 'fg_feature\tuiflow\nfg_feature\tuigate\nfg_feature\tuipick\nfg_feature\tuicons\n'
+                               'fg_feature\tuismall\n')
+        self.assertEqual((rc, out), (0, ''))
+        self.assertIn('#define DM_GAME_FG_FEATURES 0x383', h)
+
+    def test_bothu_rules(self):   # the both-occluded blend (bit 13) and its one-side spill rule (bit 14); without their rows both bits are clear
+        rc, out, h = self.text('fg_feature\tbothfar\nfg_feature\tbothu\nfg_feature\tonespill\n')
+        self.assertEqual((rc, out), (0, ''))
+        self.assertIn('#define DM_GAME_FG_FEATURES 0x6010', h)
+        rc, out, h = self.text('fg_feature\tbothfar\n')
+        self.assertEqual((rc, out), (0, ''))
+        self.assertIn('#define DM_GAME_FG_FEATURES 0x10', h)
+
+    def test_fefw_profile(self):   # the game's rows are what the engine ran on before they moved out of the code
+        sys.path.insert(0, str(REPO / 'dm/games'))
+        import game
+        h = '\n'.join(game.fg_rows(game.load('04007EF01F8AE000')))
+        for line in ('DM_GAME_FG_MV 1', 'DM_GAME_FG_UI_PRE 0x4e9941d610533734ull', 'DM_GAME_FG_UI_LAYER 0xc478e7c70173f0b8ull', 'DM_GAME_FG_FEATURES 0x7fdf'):
+            self.assertIn(line, h)
+
+    def test_rejected(self):
+        for rows, msg in (('fg_mv\ton\n', 'needs dlss_standin 1'), ('fg_mv\tyes\n', 'fg_mv must be on or off'), ('fg_repeat\tx\n', 'unknown frame generation key'),
+                          (self.PRE, 'go together'), ('fg_ui_pre\t4E9941D610533734\n' + self.LAY, 'fg_ui_pre takes one fragment shader key'),
+                          (self.PRE + self.LAY + 'fg_ui_blend\ttransmittance\n', 'unknown frame generation key'), ('fg_feature\tuiflow,static\n', 'fg_feature takes one of'),
+                          ('fg_feature\tuiflow\n', 'need the UI layer'), (self.PRE + self.LAY + 'fg_feature\tuigate\n', 'uigate is a rule of uiflow'),
+                          (self.PRE + self.LAY + 'fg_feature\tuiflow\nfg_feature\tuipick\n', 'uipick is a rule of uigate'),
+                          (self.PRE + self.LAY + 'fg_feature\tuiflow\nfg_feature\tuismall\n', 'uismall is a rule of uigate'),
+                          ('fg_feature\tstaticz\n', 'staticz is a rule of static'), ('fg_feature\tstfix\n', 'stfix is a rule of static'), ('fg_feature\tonespill\n', 'onespill is a rule of bothu'), ('fg_feature\tcut\nfg_feature\tcut\n', 'cut twice'),
+                          ('fg_tune\tratio=0.05\n', 'fg_tune takes <name> <value>'), ('fg_tune\tfill\t7\n', 'fg_tune fill takes a whole number from 0 to 6'),
+                          ('fg_tune\tuisinteg\t1\n', '(0 or 2)'), ('fg_tune\ttol\t40\nfg_tune\ttol\t41\n', 'fg_tune tol twice'), ('fg_mv\ton\nfg_mv\toff\n', 'one row at most')):
+            rc, out, _ = self.text(rows)
+            self.assertNotEqual(rc, 0, rows)
+            self.assertIn(msg, out, rows)
+
+    def test_tune_canonical(self):   # the parsed value, never the row's spelling: 08 is no C literal, 010 is octal 8
+        for name, text, line in (('uisr', '08', 'UISR 8'), ('uisr', '010', 'UISR 10'), ('fill', '06', 'FILL 6'), ('uisinteg', '02', 'UISINTEG 2'),
+                                 ('tol', '040', 'TOL 40.0'), ('cut_res', '012', 'CUT_RES 12.0'), ('ratio', '00.05', 'RATIO 0.05'), ('edge', '01.50', 'EDGE 1.5')):
+            rc, out, h = self.text(f'fg_tune\t{name}\t{text}\n')
+            self.assertEqual((rc, out), (0, ''), text)
+            self.assertIn(f'#define DM_GAME_FG_TUNE_{line}\n', h, text)
+
+    def test_tune_ascii_digits(self):   # Arabic-Indic or full-width digits pass \d and float() but are no C literal
+        for name, text in (('uisr', '\u0665'), ('uisr', '\uff15'), ('tol', '4\u0660'), ('ratio', '0.\u0660\u0665')):
+            rc, out, _ = self.text(f'fg_tune\t{name}\t{text}\n')
+            self.assertNotEqual(rc, 0, text)
+            self.assertIn(f'fg_tune {name} takes', out, text)
+
+
 class SkipLayers(unittest.TestCase):   # skip_layers (DM_VK_SKIP_FS through the launcher's Speedhack): keys found to be visible elsewhere stay out
     def test_oot_castle_town_material_out(self):
         sys.path.insert(0, str(REPO / 'dm/games')); sys.path.insert(0, str(REPO / 'dm/tools'))
@@ -291,6 +499,211 @@ class SkipLayers(unittest.TestCase):   # skip_layers (DM_VK_SKIP_FS through the 
         # "Hidden layers that are not hidden everywhere")
         self.assertNotIn('5684f5e658eda176', keys)
         self.assertTrue(all(len(k) == 16 and int(k, 16) >= 0 for k in keys))
+class UeSet(unittest.TestCase):   # ue_set (hle_uecvar.c dm_ue_set_tick): rows of a name ue_cvar.py finds, a number, an optional switch; REFS marked
+    def test_rows(self):
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, ID).mkdir()
+            (Path(d, ID) / 'game.tsv').write_text(TSV + 'ue_set\tr.TranslucencyLightingVolumeDim\t16\tDM_UE_LIGHT_VOLUME_16\nue_set\tr.StaticMeshLODDistanceScale\t3.0\n')
+            r = subprocess.run([sys.executable, str(GAME), 'header', ID, str(Path(d, ID) / 'game.h')], env={**os.environ, 'DM_GAMES_DIR': d}, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn('#define DM_GAME_UE_SET {{"r.TranslucencyLightingVolumeDim", "16", "DM_UE_LIGHT_VOLUME_16", 1}, {"r.StaticMeshLODDistanceScale", "3.0", "", 0}}',
+                          (Path(d, ID) / 'game.h').read_text())
+
+    def test_without_rows(self):   # no table at all: the host's tick does nothing
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, ID).mkdir()
+            (Path(d, ID) / 'game.tsv').write_text(TSV)
+            r = subprocess.run([sys.executable, str(GAME), 'header', ID, str(Path(d, ID) / 'game.h')], env={**os.environ, 'DM_GAMES_DIR': d}, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertNotIn('DM_GAME_UE_SET', (Path(d, ID) / 'game.h').read_text())
+
+    def test_rejected(self):
+        for rows in ('ue_set\tr.Unknown\t1\n', 'ue_set\tr.StaticMeshLODDistanceScale\tthree\n', 'ue_set\tr.StaticMeshLODDistanceScale\t3.0\tlower_case\n'):
+            rc, out = header(rows)
+            self.assertNotEqual(rc, 0, rows)
+            self.assertIn('ue_set takes', out, rows)
+
+
+class ShaderCovers(unittest.TestCase):
+    BASE = ('build\tv0\t1.0.0\tmain=' + 'a' * 32 + '\n'
+            'build\tv65536\t1.1.0\tmain=' + 'b' * 32 + '\n'
+            'shader_versions\tv0\n')
+
+    def test_valid_shader_covers(self):
+        rc, out = header(self.BASE + 'shader_covers\tv65536\n')
+        self.assertEqual((rc, out), (0, ''))
+
+    def test_rejected_shader_covers(self):
+        rc, out = header(self.BASE + 'shader_covers\tv131072\n')
+        self.assertNotEqual(rc, 0)
+        self.assertIn('shader_covers names unregistered build(s): v131072', out)
+        rc, out = header(self.BASE + 'shader_covers\tv0\n')
+        self.assertNotEqual(rc, 0)
+        self.assertIn('shader_covers repeats shader_versions: v0', out)
+
+    def test_repository_profiles_shader_coverage_keys_are_valid(self):
+        sys.path.insert(0, str(REPO / 'dm/games'))
+        import game
+        for d in sorted((REPO / 'dm/games').iterdir()):
+            if not (d / 'game.tsv').is_file(): continue
+            g = game.Game(d)
+            builds, sv, cov = g.builds(), g.words('shader_versions', ''), g.words('shader_covers', '')
+            self.assertTrue(sv, f'{g.id}: missing shader_versions')
+            for v in sv:
+                self.assertIn(v, builds, f'{g.id}: shader_versions {v} is not a registered build')
+            for v in cov:
+                self.assertIn(v, builds, f'{g.id}: shader_covers {v} is not a registered build')
+                self.assertNotIn(v, sv, f'{g.id}: shader_covers repeats shader_versions {v}')
+
+
+class PlaceCoalescePct(unittest.TestCase):   # place_coalesce_pct (vka_mem.c coalesce_pressure): a percentage, -1 when unset (the host's default)
+    def test_rows(self):
+        for rows, want in (('', '-1'), ('place_coalesce_pct\t0\n', '0'), ('place_coalesce_pct\t75\n', '75')):
+            with tempfile.TemporaryDirectory() as d:
+                Path(d, ID).mkdir()
+                (Path(d, ID) / 'game.tsv').write_text(TSV + rows, encoding='utf-8')
+                r = subprocess.run([sys.executable, str(GAME), 'header', ID, str(Path(d, ID) / 'game.h')], env={**os.environ, 'DM_GAMES_DIR': d}, capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn('#define DM_GAME_PLACE_COALESCE_PCT ' + want + '\n', (Path(d, ID) / 'game.h').read_text())
+
+    def test_rejected(self):
+        for rows in ('place_coalesce_pct\t-1\n', 'place_coalesce_pct\t101\n', 'place_coalesce_pct\tmost\n'):
+            rc, out = header(rows)
+            self.assertNotEqual(rc, 0, rows)
+            self.assertIn('place_coalesce_pct must be', out, rows)
+
+
+class DlssInputRange(unittest.TestCase):   # dlss_input_range (hle_nvn.c, nvn_dlss_range.h): <lower divisor> <upper divisor>, 1 <= upper <= lower <= 16; no lines when unset
+    def test_rows(self):
+        for rows, want in (('', None), ('dlss_input_range\t3\t1\n', ('3', '1')), ('dlss_input_range\t2\t2\n', ('2', '2')), ('dlss_input_range\t16\t1\n', ('16', '1'))):
+            with tempfile.TemporaryDirectory() as d:
+                Path(d, ID).mkdir()
+                (Path(d, ID) / 'game.tsv').write_text(TSV + rows, encoding='utf-8')
+                r = subprocess.run([sys.executable, str(GAME), 'header', ID, str(Path(d, ID) / 'game.h')], env={**os.environ, 'DM_GAMES_DIR': d}, capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                h = (Path(d, ID) / 'game.h').read_text()
+                if not want:
+                    self.assertNotIn('DM_GAME_DLSS_INPUT_', h)   # no key, no lines: the host's defaults (0 0), other games' headers unchanged
+                    continue
+                self.assertIn('#define DM_GAME_DLSS_INPUT_LOWER_DIV ' + want[0] + '\n', h, rows)
+                self.assertIn('#define DM_GAME_DLSS_INPUT_UPPER_DIV ' + want[1] + '\n', h, rows)
+
+    def test_rejected(self):
+        for rows in ('dlss_input_range\t3\n', 'dlss_input_range\t1\t3\n', 'dlss_input_range\t0\t0\n', 'dlss_input_range\t17\t1\n', 'dlss_input_range\t3\t1\t1\n',
+                     'dlss_input_range\twide\n', 'dlss_input_range\t3\t-1\n'):
+            rc, out = header(rows)
+            self.assertNotEqual(rc, 0, rows)
+            self.assertIn('dlss_input_range takes', out, rows)
+
+
+class PlacePartMb(unittest.TestCase):   # place_part_mb (vka_mem.c part_min, vka_lowram.h vklr_part_mb): MiB on any device, 0 when unset
+    def test_rows(self):
+        for rows, want in (('', None), ('place_part_mb\t0\n', '0'), ('place_part_mb\t16\n', '16'), ('place_part_mb\t32\n', '32'), ('place_part_mb\t65536\n', '65536'),
+                           ('place_part_mb\t32\nlow_ram_place_part_mb\t256\n', '32')):
+            with tempfile.TemporaryDirectory() as d:
+                Path(d, ID).mkdir()
+                (Path(d, ID) / 'game.tsv').write_text(TSV + rows, encoding='utf-8')
+                r = subprocess.run([sys.executable, str(GAME), 'header', ID, str(Path(d, ID) / 'game.h')], env={**os.environ, 'DM_GAMES_DIR': d}, capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                h = (Path(d, ID) / 'game.h').read_text()
+                if want is None: self.assertNotIn('DM_GAME_PLACE_PART_MB', h)   # no key, no line (vka_mem.c: 0, not set): other games' headers unchanged
+                else: self.assertIn('#define DM_GAME_PLACE_PART_MB ' + want + '\n', h, rows)
+
+    def test_rejected(self):
+        for rows in ('place_part_mb\t8\n', 'place_part_mb\t70000\n', 'place_part_mb\t-1\n', 'place_part_mb\t0x20\n', 'place_part_mb\t32 MB\n'):
+            rc, out = header(rows)
+            self.assertNotEqual(rc, 0, rows)
+            self.assertIn('place_part_mb must be', out, rows)
+
+
+class TiledWbTarget(unittest.TestCase):   # tiled_wb_target (vka_tex.c g_twb_tgt, DM_VK_TILED_WB_TARGET's default 1): four lines only with the row
+    text = FrameGen.text
+
+    def test_rows(self):
+        rc, out, h = self.text('tiled_wb_target\t320x180\t0x25\t0x4\n')
+        self.assertEqual((rc, out), (0, ''))
+        for line in ('W 320', 'H 180', 'FORMAT 0x25', 'FLAGS 0x4'): self.assertIn(f'#define DM_GAME_TWB_TARGET_{line}\n', h)
+        rc, out, h = self.text('tiled_wb_target\t1280x720\t0x3f\t0xc\n')
+        self.assertEqual((rc, out), (0, ''))
+        self.assertIn('#define DM_GAME_TWB_TARGET_FLAGS 0xc\n', h)
+        rc, out, h = self.text('')
+        self.assertEqual((rc, out), (0, ''))
+        self.assertNotIn('DM_GAME_TWB_TARGET', h)
+        for rows in ('tiled_wb_target\t1281x180\t0x25\t0x4\n', 'tiled_wb_target\t320x721\t0x25\t0x4\n', 'tiled_wb_target\t0x180\t0x25\t0x4\n',
+                     'tiled_wb_target\t320x180\t25\t0x4\n', 'tiled_wb_target\t320x180\t0x0\t0x4\n', 'tiled_wb_target\t320x180\t0x25\n',
+                     'tiled_wb_target\t320x180\t0x25\t0x14\n', 'tiled_wb_target\t320x180\t0x25\t0x24\n', 'tiled_wb_target\t320x180\t0x25\t0x44\n',
+                     'tiled_wb_target\t320x180\t0x25\t0x4\ntiled_wb_target\t320x180\t0x25\t0x4\n'):
+            rc, out, _ = self.text(rows)
+            self.assertNotEqual(rc, 0, rows)
+            self.assertIn('tiled_wb_target: one row', out, rows)
+
+    def test_shipped(self):   # no in-tree profile has the row yet: every shipped game's header is unchanged
+        sys.path.insert(0, str(REPO / 'dm/games'))
+        import game
+        for p in sorted((REPO / 'dm/games').glob('*/game.tsv')):
+            self.assertEqual(game.twb_rows(game.load(p.parent.name)), [], p.parent.name)
+        src = (REPO / 'dm/gfx/vk_android').glob('*.c')   # one read; its default is 1 only with the row
+        reads = [l for p in src for l in p.read_text(encoding='utf-8').splitlines() if 'VKA_ENV("DM_VK_TILED_WB_TARGET"' in l]
+        self.assertEqual(len(reads), 1)
+        self.assertIn('g_twb_tgt.w ? 1 : 0)', reads[0])
+
+
+class TurnipEnv(unittest.TestCase):   # turnip_env (vka_driver.c turnip_env): Mesa variables as NAME=value words, the header's string
+    def macro(self, rows):
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, ID).mkdir()
+            (Path(d, ID) / 'game.tsv').write_text(TSV + rows, encoding='utf-8')
+            r = subprocess.run([sys.executable, str(GAME), 'header', ID, str(Path(d, ID) / 'game.h')], env={**os.environ, 'DM_GAMES_DIR': d}, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return [ln for ln in (Path(d, ID) / 'game.h').read_text().splitlines() if 'TURNIP_ENV' in ln]
+
+    def test_rows(self):
+        self.assertEqual(self.macro(''), ['#define DM_GAME_TURNIP_ENV ""'])
+        self.assertEqual(self.macro('turnip_env\tFD_DEV_FEATURES=enable_tp_ubwc_flag_hint=1\n'), ['#define DM_GAME_TURNIP_ENV "FD_DEV_FEATURES=enable_tp_ubwc_flag_hint=1"'])
+        self.assertEqual(self.macro('turnip_env\tTU_DEBUG=sysmem,nolrz  TU_AUTOTUNE_ALGO=profiled\n'), ['#define DM_GAME_TURNIP_ENV "TU_DEBUG=sysmem,nolrz TU_AUTOTUNE_ALGO=profiled"'])
+
+    def test_rejected(self):
+        for rows in ('turnip_env\tDM_VK_X=1\n', 'turnip_env\tTU_DEBUG\n', 'turnip_env\tTU_DEBUG=\n', 'turnip_env\tTU_DEBUG=a"b\n', 'turnip_env\tTU_DEBUG=a;b\n', 'turnip_env\ttu_debug=sysmem\n'):
+            rc, out = header(rows)
+            self.assertNotEqual(rc, 0, rows)
+            self.assertIn('turnip_env takes', out, rows)
+
+
+class VrsPasses(unittest.TestCase):   # vrs_passes (vka_draw.c vrs_pass): pass shapes, the header's string
+    def macro(self, rows):
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, ID).mkdir()
+            (Path(d, ID) / 'game.tsv').write_text(TSV + rows, encoding='utf-8')
+            r = subprocess.run([sys.executable, str(GAME), 'header', ID, str(Path(d, ID) / 'game.h')], env={**os.environ, 'DM_GAMES_DIR': d}, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return [ln for ln in (Path(d, ID) / 'game.h').read_text().splitlines() if 'VRS_PASSES' in ln]
+
+    def test_rows(self):
+        self.assertEqual(self.macro(''), ['#define DM_GAME_VRS_PASSES ""'])
+        self.assertEqual(self.macro('vrs_passes\tc0:97 d:130, c0:97\n'), ['#define DM_GAME_VRS_PASSES "c0:97 d:130,c0:97"'])
+        self.assertEqual(self.macro('vrs_passes\tc0:97 c1:64 c2:44 d:130\n'), ['#define DM_GAME_VRS_PASSES "c0:97 c1:64 c2:44 d:130"'])
+
+    def test_rejected(self):
+        for rows in ('vrs_passes\tc0:97;d:130\n', 'vrs_passes\tc9:97\n', 'vrs_passes\td:130 c0:97\n', 'vrs_passes\tc0:97C\n', 'vrs_passes\tlight\n'):
+            rc, out = header(rows)
+            self.assertNotEqual(rc, 0, rows)
+            self.assertIn('vrs_passes takes', out, rows)
+
+
+class UeLodScale(unittest.TestCase):   # ue_lod_scale (hle_uecvar.c dm_ue_lod_tick): a scale in [0, 16], the header's float
+    def test_rows(self):
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, ID).mkdir()
+            (Path(d, ID) / 'game.tsv').write_text(TSV + 'ue_lod_scale\t2\n')
+            r = subprocess.run([sys.executable, str(GAME), 'header', ID, str(Path(d, ID) / 'game.h')], env={**os.environ, 'DM_GAMES_DIR': d}, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn('#define DM_GAME_UE_LOD_SCALE 2.0f', (Path(d, ID) / 'game.h').read_text())
+
+    def test_rejected(self):
+        for rows in ('ue_lod_scale\t-1\n', 'ue_lod_scale\t17\n', 'ue_lod_scale\ttwo\n'):
+            rc, out = header(rows)
+            self.assertNotEqual(rc, 0, rows)
+            self.assertIn('ue_lod_scale must be', out, rows)
 
 
 if __name__ == '__main__':

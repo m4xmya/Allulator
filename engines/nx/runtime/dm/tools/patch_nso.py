@@ -9,6 +9,7 @@
 #   sub sp, sp, xN      → xN rounded up to 16 first (Apple's kernel faults on a misaligned sp, Horizon does not; site_sp_align)
 #   sub sp, sp, #imm … add sp, sp, #imm with imm not a multiple of 16 → both rounded up to 16, when nothing between them reaches past the frame (odd_sp_frames)
 #   ldxr* / ldxp → ldaxr* / ldaxp, stxr* / stxp → stlxr* / stlxp: every exclusive access gets acquire or release ordering (exclusive_order_sites; the games ran on the Switch's Cortex-A57 without it, Apple cores need it)
+#   ldaxr*; str/stur [sp|x29,#imm]; stlxr*; cbnz → swpal*; str/stur; mov Ws,wzr; nop: removes compiler stack spills from atomic-exchange loops (exclusive_swap_spill_sites; a spill in the same 64-byte ERG clears Apple Silicon's exclusive monitor)
 #   the completer of Trinity's per-frame rendezvous: dmb ish between its flag store and its load of the state word (trinity_completer_sites; exactly one such function in a module, or no change)
 #   spin wait loops     → a copy whose back-edges pass a spin gate (the host yields there; a busy poll costs nothing on the Switch, see "Spin waits")
 #   Registered cuts (CUTS of the patch files, restricted by NSO build ID, see "Registered patches"): before rewriting, the original bytes are asserted one by one and any mismatch aborts; results are listed in <name>.cuts.tsv
@@ -23,7 +24,7 @@ if capstone.cs_version()[0] != 5:   # the rewriter uses Capstone 5's names (CS_A
     sys.exit(f'[RED] Capstone {capstone.__version__} is unsupported; the rewriter requires Capstone 5.x. Run: {shlex.join([sys.executable, "-m", "pip", "install", "capstone>=5,<6"])}')
 from capstone import *
 from capstone.arm64 import ARM64_OP_IMM, ARM64_OP_MEM, ARM64_OP_REG
-import nso, nso_asm
+import mod_layout, nso, nso_asm
 from nso_asm import *   # the instruction encoders (B, ADRP, LDRX, ...), shared with the per-build patch files
 
 # The NSP script terminates a failed or cancelled rewrite with SIGTERM. Exit through the pool's context manager so it reaps the workers too.
@@ -38,11 +39,31 @@ if WORKERS < 1: sys.exit('[RED] DM_REWRITE_J must be a positive integer')
 import time
 PHASES = {'load': (0, 30), 'x18': (30, 250), 'scan': (280, 80), 'functions': (360, 125), 'sites': (485, 15), 'spin': (500, 490), 'write': (990, 10)}
 _progress_at = [0.0, -1]
+_rewrite_hold = os.environ.get('DM_REWRITE_HOLD') if os.environ.get('DM_REWRITE_IN_PROCESS') == '1' else None
+
+
+def wait_if_held():
+    if not _rewrite_hold or not os.path.isfile(_rewrite_hold):
+        return
+    ack = _rewrite_hold + '.ack'
+    try:
+        with open(ack, 'w'):
+            pass
+        while os.path.isfile(_rewrite_hold):
+            time.sleep(0.2)
+    finally:
+        try:
+            os.unlink(ack)
+        except FileNotFoundError:
+            pass
+
+
 def progress(phase, done=0, total=1):
     start, width = PHASES[phase]
     v = start + width * min(done, total) // max(total, 1)
     now = time.monotonic()
     if v == _progress_at[1] or (done and now - _progress_at[0] < 1.0): return
+    wait_if_held()
     _progress_at[:] = [now, v]
     print(f'progress {v} 1000 {phase}', flush=True)
 progress('load')
@@ -62,6 +83,11 @@ src, outdir, NAME = ARGS
 # An NSO, or an NRO (a module the game loads at run time with nn::ro, Super Smash Bros. Ultimate's fighter code), rewritten as an NSO of the same layout would be. nso.py checks the file
 # against its header before anything is allocated (a damaged module stops here with a [RED] line)
 MOD = nso.cli_read(src)
+ORIG_TEXT = bytes(MOD.image[:MOD.text_end])   # the text as the file has it, before any relayout, cut or site: <name>.changed.tsv compares against it
+# Horizon maps modules at 4 KB, the hosts' loaders seal code at 16 KB (Apple's W^X / signed __TEXT; Android's loader rounds the same way on any kernel page size): move writable data up by whole 4 KB pages when it would share the code's 16 KB page (mod_layout.py)
+try: MOD, _relayout_D, _relayout_notes = mod_layout.relayout_module(MOD)
+except mod_layout.Error as e: sys.exit(f'[RED] {NAME}: {e}')
+if _relayout_D: print(f'{NAME}: ' + '; '.join(_relayout_notes))
 bss = MOD.bss
 # Every jump between the patch area and the code is a B (±128 MB). A patch area appended after the image (with bss) cannot reach the code when it would start beyond 112 MB (leaving 16 MB for the patch area): Metroid Dread's main has about 1.8 GB of bss (the engine's static heap); Engage's main starts its patch area at about 103 MB and keeps it after the image.
 # The patch area then sits FRONT bytes before the module base (PATCH_OFF is negative), and the output file holds only text + ro + data (FILE_IMAGE_LEN) followed by the patch area; the loader supplies zero pages for bss and the key page (IMAGE_SIZE is the whole image).
@@ -79,9 +105,8 @@ BIG_TEXT = FAR and MOD.text_end + FRONT > 0x8000000 - 0x10000
 # SPLIT is also no lower than the lowest site the back area reaches with the same margin (BACK_MIN): when ro, data and bss after the text are large (Hello Kitty Party Land: 151.8 MB
 # of text, 98 MB more before BACK_OFF), a 16 MB front area would hand the back area sites more than 128 MB below it, so the front area's first pass takes the gap up to BACK_MIN instead
 TWO = BIG_TEXT and MOD.text_end > 0x8000000 - 0x10000
-# When BACK_MIN is beyond the front area's reach too (GAP: Resident Evil 4 v131072, 185 MB of text and 90 MB of ro, data and bss after it, so BACK_MIN is 148.5 MB), no split puts every site
-# in reach of its area: the front area keeps its 16 MB and its split, and the sites between the split and BACK_MIN take the back area, each branch that does not reach going through a hop
-# (reach_via(): one b in the alignment padding between two functions, within reach of both ends)
+# When BACK_MIN is beyond the front area's reach too (GAP: Resident Evil 4 v131072), branches that cannot reach their area go through a hop in function alignment padding.
+# The gap's sites are split between the two areas according to how many hop locations each area can reach. Putting them all at the back exhausts its padding on Minecraft 1.26.62.
 BACK_MIN, GAP = 0, False   # TWO: BACK_OFF (set below) less the reach, plus the margin
 if TWO:
     BACK_MIN = ((((len(MOD.image) + bss + 0x3FFF) & ~0x3FFF) + 0x8000 + 0xFFFF) & ~0xFFFF) - 0x8000000 + 0x100000
@@ -90,7 +115,6 @@ if TWO:
 elif BIG_TEXT: FRONT = int(os.environ.get('DM_PATCH_FRONT', '0'), 0) or (0x8000000 - 0x10000 - MOD.text_end) & ~0xFFFF
 SPLIT = (0x8000000 - FRONT - 0x100000 if GAP else max(0x8000000 - FRONT - 0x100000, BACK_MIN)) if TWO else None
 IMG = MOD.image
-ORIG_TEXT = bytes(IMG[:MOD.text_end])   # the text as the file has it, before any cut or site: <name>.changed.tsv compares against it
 if not FAR: IMG.extend(bytes(bss))
 TEXT_END = MOD.text_end
 RO_OFF, DATA_OFF = MOD.segments[1][0], MOD.segments[2][0]
@@ -145,13 +169,18 @@ patch_paths = {}
 for path in PATCH_FILES: patch_paths.setdefault(os.path.realpath(path), path)   # repeated roots and symlinks name the same file, not competing build claims
 PATCH_FILES = list(patch_paths.values())
 def load_patches():
-    tables, where = {'CUTS': {}, 'OBS': {}, 'FRAME_STEP': {}, 'STUBS': {}, 'MATCH_CUTS': {}, 'MATCH_FRAME_STEP': {}, 'MATCH_STUBS': {}, 'SDK_MATCH_CUTS': {}, 'CAPABILITIES': {}, 'VARIANT_CUTS': {}}, {}
+    tables, where = {'CUTS': {}, 'OBS': {}, 'FRAME_STEP': {}, 'STUBS': {}, 'MATCH_CUTS': {}, 'MATCH_FRAME_STEP': {}, 'MATCH_STUBS': {}, 'SDK_MATCH_CUTS': {}, 'CAPABILITIES': {}, 'VARIANT_CUTS': {}, 'NATIVE_UE_MALLOC': {}}, {}
     for n, path in enumerate(PATCH_FILES):
         spec = importlib.util.spec_from_file_location(f'patches_{n}', path); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
         for kind, table in tables.items():
             if kind == 'SDK_MATCH_CUTS': continue
             if kind == 'MATCH_CUTS' and os.path.basename(path) in SHARED:   # SDK-wide and engine-wide
-                for mod, rules in getattr(m, kind, {}).items(): tables['SDK_MATCH_CUTS'].setdefault(mod, []).extend(rules)
+                for mod, rules in getattr(m, kind, {}).items():
+                    # Apple packs also feed gen_embed.py, which needs two-field headers
+                    # and embeds signed, read-only text. Only Android can defer placement here.
+                    if TARGET != 'android':
+                        rules = [rule for rule in rules if not rule.get('alias_only')]
+                    tables['SDK_MATCH_CUTS'].setdefault(mod, []).extend(rules)
                 continue
             if kind in ('MATCH_CUTS', 'MATCH_FRAME_STEP', 'MATCH_STUBS'):
                 if os.path.basename(path) in SHARED: continue
@@ -173,6 +202,18 @@ def load_patches():
     return tables, where
 PATCHES, PATCH_WHERE = load_patches()
 BUILD_ID = MOD.build_id[:0x10].hex()
+# Share the unwind index and lazy text snapshot only during read-only rule selection.
+_match_module = None
+def match_input(rules):
+    global _match_module
+    if not rules: return IMG
+    if _match_module is None:
+        from nso_match import Image, MatchError
+        try: _match_module = Image(IMG, TEXT_END)
+        except MatchError: _match_module = IMG  # Preserve each rule's normal miss report.
+    return _match_module
+
+alias_only = set()
 cuts = list(PATCHES['CUTS'].get(BUILD_ID, []))
 VARIANT = os.environ.get('DM_PATCH_VARIANT', '')
 if VARIANT:   # a game variant's cuts on top of the build's own (VARIANT_CUTS); a build without that variant is rewritten as it is
@@ -183,7 +224,7 @@ if VARIANT:   # a game variant's cuts on top of the build's own (VARIANT_CUTS); 
         assert not have & {c[0] for c in vc}, f"variant {VARIANT} cuts overlap the build's own CUTS at {sorted(have & {c[0] for c in vc})}"
         cuts += vc; print(f'{NAME}: variant {VARIANT}: {len(vc)} cuts added')
 if BUILD_ID not in PATCHES['CUTS']:
-    from nso_match import resolve
+    from nso_match import resolve, sdk_rule_module
     profile = os.path.basename(os.environ.get('DM_GAME', '').rstrip('/'))
     # the repository profile's build rows (a derived profile replaces them with its own version's): the builds of this module the game was brought up on, and what they had cut
     known, rows, own = [], [], set()
@@ -198,8 +239,10 @@ if BUILD_ID not in PATCHES['CUTS']:
             if bid: own.add(bid)
             if bid and bid != BUILD_ID and PATCHES['CUTS'].get(bid): known.append((bid, c[2], len(PATCHES['CUTS'][bid])))
     outcomes, sdk_outcomes = [], []
-    cuts += resolve(IMG, TEXT_END, PATCHES['MATCH_CUTS'].get(profile, {}).get(NAME, []), outcomes=outcomes)
-    cuts += resolve(IMG, TEXT_END, PATCHES['SDK_MATCH_CUTS'].get(NAME, []), outcomes=sdk_outcomes, red=False)
+    rules = PATCHES['MATCH_CUTS'].get(profile, {}).get(NAME, [])
+    cuts += resolve(match_input(rules), TEXT_END, rules, outcomes=outcomes)
+    rules = PATCHES['SDK_MATCH_CUTS'].get(sdk_rule_module(NAME, IMG), [])
+    cuts += resolve(match_input(rules), TEXT_END, rules, outcomes=sdk_outcomes, red=False, alias_only=alias_only)
     if BUILD_ID not in own and (known or outcomes or sdk_outcomes):   # a build the game was brought up on lost nothing
         os.makedirs(outdir, exist_ok=True)
         with open(os.path.join(outdir, NAME + '.match.tsv'), 'w', encoding='utf-8', newline='\n') as f:
@@ -211,7 +254,8 @@ if BUILD_ID not in PATCHES['CUTS']:
 FS_MATCH = None
 if NAME == 'main' and BUILD_ID not in PATCHES['FRAME_STEP']:
     from nso_match import locate_stub
-    FS_MATCH = locate_stub(IMG, TEXT_END, PATCHES['MATCH_FRAME_STEP'].get(os.path.basename(os.environ.get('DM_GAME', '').rstrip('/')), {}).get(NAME, []))
+    step_rules = PATCHES['MATCH_FRAME_STEP'].get(os.path.basename(os.environ.get('DM_GAME', '').rstrip('/')), {}).get(NAME, [])
+    FS_MATCH = locate_stub(match_input(step_rules), TEXT_END, step_rules)
 # Ordinary matched stubs do not declare a frame step. Keep their FPS dependency
 # separate: finding the engine interval alone does not prove every consumer scales.
 STUB_RULES = PATCHES['MATCH_STUBS'].get(os.path.basename(os.environ.get('DM_GAME', '').rstrip('/')), {}).get(NAME, [])
@@ -220,16 +264,18 @@ NATIVE_FPS_BLOCKED = any(r.get('fps_required', False) for r in STUB_RULES)
 STUB_MATCH = None
 if STUB_RULES and BUILD_ID not in PATCHES['STUBS']:
     from nso_match import locate_stub
-    STUB_MATCH = locate_stub(IMG, TEXT_END, [{k: v for k, v in r.items() if k != 'fps_required'} for r in STUB_RULES])
+    STUB_MATCH = locate_stub(match_input(STUB_RULES), TEXT_END, [{k: v for k, v in r.items() if k != 'fps_required'} for r in STUB_RULES])
 # The frame step state page is the page after the key page. An appended patch area starts on the first 64 KB boundary after the key page, which is that page itself when the key
 # page ends on such a boundary (Hades II's v0 main): a main that gets the state page then starts its patch area 64 KB later. Nothing has been written to the patch area yet, and
 # every other module keeps its layout
 if (BUILD_ID in PATCHES['FRAME_STEP'] or FS_MATCH) and NAME == 'main' and not FAR and PATCH_OFF < KEY_PAGE_OFF + 0x4000 + 0x1000:
     PATCH_OFF += 0x10000
+_match_module = None
 for off, ob, nb, why in cuts:
     ob, nb = bytes.fromhex(ob), bytes.fromhex(nb)
     assert len(ob) == len(nb) and IMG[off:off + len(ob)] == ob, f'cut original bytes mismatch {off:#x}: {bytes(IMG[off:off + len(ob)]).hex()}'
-    IMG[off:off + len(nb)] = nb
+    # Leave placement instructions intact for older loaders and full-size alias regions.
+    if off not in alias_only: IMG[off:off + len(nb)] = nb
 # Key page indices are fixed; the key page content is written by the loader as "actual key number × 8".
 KEYS = {'K18': 508, 'KTLS': 509, 'KTLR': 510, 'KGATE': 511}
 KEY_INDEX = {k: i for i, k in enumerate(('K18', 'KTLS', 'KTLR', 'KGATE'))}
@@ -245,7 +291,10 @@ for w in ue_cvar_why:
 # ---- A target frame rate the game steps by (main: dm/tools/fps_target.py finds it by the code that reads and sets it, without a build ID) ----
 # The fixups table names the global pointer and the field (FPS_TARGET_PTR, FPS_TARGET_FIELD); the host writes the profile's fps_target there (hle_fpslock.c)
 import fps_target
-FPS_TARGET_PTR, FPS_TARGET_FIELD, fps_target_why = fps_target.find(bytes(IMG), TEXT_END, RO_OFF, DATA_OFF) if NAME == 'main' else (None, None, '')
+FPS_TARGET_PTR, FPS_TARGET_FIELD, fps_target_why = fps_target.find_re_engine(bytes(IMG), TEXT_END, DATA_OFF) if NAME == 'main' else (None, None, '')
+FPS_TARGET_F32 = FPS_TARGET_PTR is not None
+if NAME == 'main' and not fps_target_why:
+    FPS_TARGET_PTR, FPS_TARGET_FIELD, fps_target_why = fps_target.find(bytes(IMG), TEXT_END, RO_OFF, DATA_OFF)
 if FPS_TARGET_PTR is not None: print(f'{NAME}: {fps_target_why} (fps_target.py)')
 elif fps_target_why.startswith('[RED] '): print(f'[RED] {NAME}: {fps_target_why[6:]}: the host cannot write it')
 
@@ -254,6 +303,15 @@ import monolith_fps
 MONOLITH_INTERVAL, monolith_why = monolith_fps.find(bytes(IMG), TEXT_END, RO_OFF, DATA_OFF) if NAME == 'main' else (None, '')
 if MONOLITH_INTERVAL is not None: print(f'{NAME}: {monolith_why} (monolith_fps.py)')
 elif monolith_why.startswith('[RED] '): print(f'[RED] {NAME}: {monolith_why[6:]}: the host cannot write it')
+
+# ---- FromSoftware's CSFlipper target frame-time table (main: fps_target.py finds it by its CSFlipper::Execute readers, without a build ID) ----
+# The fixups table names the table and its slot count (FROMSOFT_FLIPPER_TABLE, FROMSOFT_FLIPPER_COUNT); the host writes the frame time of the profile's fps_target there (hle_fpslock.c).
+# Not on a main with a frame step (FRAME_STEP or MATCH_FRAME_STEP: upstream's HAS_FRAME_STEP), whose stubs already pace it
+FROMSOFT_FLIPPER_TABLE, FROMSOFT_FLIPPER_COUNT, fromsoft_flipper_why = (
+    fps_target.fromsoft_flipper_table(bytes(IMG), TEXT_END, RO_OFF, DATA_OFF)
+    if NAME == 'main' and not (BUILD_ID in PATCHES['FRAME_STEP'] or FS_MATCH) else (None, 0, ''))
+if FROMSOFT_FLIPPER_TABLE is not None: print(f'{NAME}: {fromsoft_flipper_why} (fps_target.py)')
+elif fromsoft_flipper_why.startswith('[RED] '): print(f'[RED] {NAME}: {fromsoft_flipper_why[6:]}: the host cannot write it')
 
 # ---- Unreal's fixed frame rate (main: dm/tools/ue_fixed_rate.py finds UEngine::FixedFrameRate and bUseFixedFrameRate by their reflection entries and GEngine where the engine is made, without a build ID) ----
 # The fixups table names GEngine's offset, the property's and the flag's (UE_FIXED_RATE_PTR, UE_FIXED_RATE_FIELD, UE_FIXED_RATE_FLAG); the host writes the profile's fps_target there while the flag is set (hle_fpslock.c)
@@ -273,7 +331,11 @@ if '[RED] ' in unity_why: print(f'[RED] {NAME}: {unity_why}: the host cannot wri
 # Its constructor reserves 37 GB of address space for its pools. Its calls are cut, and observation gate OBS_UE_MALLOC goes on each (below), where x0 holds the object: the host gives
 # the object its own allocator's vtable there (dm/host/hle_uemalloc.c), whose place and slot layout the fixups table names (UE_MALLOC_VT, UE_MALLOC_SLOT)
 import ue_malloc
-UE_CALLS, UE_VT, UE_SLOT, ue_why = ue_malloc.find(bytes(IMG), TEXT_END, RO_OFF, DATA_OFF)
+if TARGET in PATCHES['NATIVE_UE_MALLOC'].get(BUILD_ID, ()):
+    UE_CALLS, UE_VT, UE_SLOT, UE_PUBLISH, ue_why = [], None, None, None, ''
+    print(f'{NAME}: using the original Unreal FMallocBinned3')
+else:
+    UE_CALLS, UE_VT, UE_SLOT, UE_PUBLISH, ue_why = ue_malloc.find_with_publication(bytes(IMG), TEXT_END, RO_OFF, DATA_OFF, len(MOD.image) + bss)
 for _c in UE_CALLS or ():
     cuts.append((_c, bytes(IMG[_c:_c + 4]).hex(), struct.pack('<I', NOP).hex(), f'{ue_why}: the constructor call → nop, gate OBS_UE_MALLOC on it (ue_malloc.py)'))
     struct.pack_into('<I', IMG, _c, NOP)
@@ -343,6 +405,16 @@ OBS_MTF_SKIP = 39   # dm/host/dm.h
 if any(oid & 0xff == OBS_MTF_SKIP for _, oid, _, _ in PATCHES['OBS'].get(BUILD_ID, [])):
     assert ['skip'] in profile_rows('fps_decouple'), f'{NAME} {BUILD_ID}: OBS rows for the draw flag (OBS_MTF_SKIP), but the profile has no fps_decouple skip'
     print(f'{NAME}: frame skip through the game\'s draw flag (the build\'s OBS rows, fps_decouple skip)')
+
+# ---- A frame interval with a mode (a build's OBS rows of kinds OBS_FPS_VMODE_IV and OBS_FPS_VMODE_MODE in its profile's patches.py: the stores of the game's two setters) ----
+# The host takes the pair the game asks for from them (hle_fpslock.c vmode_gate) for the profile's fps_vmode row of this build. Gates without that row are refused, and so is one
+# setter's gate without the other's: the host would not see what the game sets through the ungated one (a row without both gates leaves the cap to the game, with a red line)
+OBS_FPS_VMODE_IV, OBS_FPS_VMODE_MODE = 42, 43   # dm/host/dm.h
+_vm_kinds = {oid & 0xff for _, oid, _, _ in PATCHES['OBS'].get(BUILD_ID, [])} & {OBS_FPS_VMODE_IV, OBS_FPS_VMODE_MODE}
+if _vm_kinds:
+    assert any(r and r[0] == BUILD_ID for r in profile_rows('fps_vmode')), f'{NAME} {BUILD_ID}: OBS rows for the frame interval and mode setters (OBS_FPS_VMODE_IV / _MODE), but the profile has no fps_vmode row for this build'
+    assert _vm_kinds == {OBS_FPS_VMODE_IV, OBS_FPS_VMODE_MODE}, f'{NAME} {BUILD_ID}: OBS rows for only one of the frame interval and mode setters: both setters need a gate (OBS_FPS_VMODE_IV and OBS_FPS_VMODE_MODE)'
+    print(f"{NAME}: the frame interval and 60 fps mode setters gated (the build's OBS rows, fps_vmode)")
 
 # ---- Unreal's NVN dynamic buffers (main: dm/tools/ue_ring.py finds the load of their copy count, without a build ID) ----
 # Each write lock moves to the next copy with no fence, and a ring of 3 can come round to a copy that queued draws still read: one more copy widens the margin (a workaround: GitHub issue #1040)
@@ -689,10 +761,10 @@ def site_gate(ins, kind, arg):
     emit(BX(here(), ins.address + 4))
     return start
 
-def site_obs(off, oid, word):
+def site_obs(off, oid, word, replay=None):
     """Observation gate: original entry instruction → enter the host gate (arg = observation number) → restore x29/x30 → execute the original instruction → jump back to off+4.
         The first half of the gate block is word-for-word isomorphic with site_gate; dm_gate saves x0–x28 and the flags in its frame and restores them, so a register keeps its value unless the callback writes it
-        (OBS_STDALLOC_INIT's x2, OBS_UE_REGION's size). Any instruction that can be relocated takes one"""
+        (OBS_STDALLOC_INIT's x2, OBS_UE_REGION's size). A cut call can supply its own replay in place of its original instruction."""
     ins = dis(word, off)
     assert ins.mnemonic not in ('adr', 'adrp', 'b', 'bl', 'br', 'blr', 'ret', 'cbz', 'cbnz', 'tbz', 'tbnz') and not ins.mnemonic.startswith('b.') \
         and not (ins.mnemonic.startswith('ldr') and '[' not in ins.op_str) and not has18(ins), f'observation gate original instruction cannot be relocated {off:#x} {ins.mnemonic} {ins.op_str}'
@@ -702,18 +774,59 @@ def site_obs(off, oid, word):
     emit(BLR(30))
     ret = here()
     emit(LDP_POST(29, 30, 31, 16))
-    emit(word)
+    if replay is None: emit(word)
+    else: replay()
     emit(BX(here(), off + 4))
     gates.append((ret, 'obs', oid, off))
     return start
 
+def emit_ue_malloc_publication():
+    # The skipped BL may clobber x16/x17. Publish the host-initialized object in x0, then the address of its slot through the guest's relocated GOT entry.
+    allocator, got = UE_PUBLISH
+    emit(ADRP(16, here(), allocator)); emit(STRX(0, 16, (allocator & 0xfff) // 8))
+    emit(ADDI(16, 16, allocator & 0xfff))
+    emit(ADRP(17, here(), got)); emit(LDRX(17, 17, (got & 0xfff) // 8))
+    emit(STRX(16, 17))
+
 # ---- Exclusive windows ----
 EXCL_LD = ('ldxr', 'ldaxr', 'ldxp', 'ldaxp', 'ldxrb', 'ldaxrb', 'ldxrh', 'ldaxrh')
 EXCL_ST = ('stxr', 'stlxr', 'stxp', 'stlxp', 'stxrb', 'stlxrb', 'stxrh', 'stlxrh')
+
+def split_window(insl, i, by_addr):
+    """An exclusive load that reaches its store-exclusive through an unconditional branch over an unrelated block (Plants vs. Zombies: Battle for Neighborville main+0x4e9064:
+    ldxp x18,x17,[x12]; cmp; b.ne; cmp; b.ne; b 0x4e9094, separated from 0x4e9094: add; stxp; cbnz by a loop-exit block ending in ret). Returns (head, tail) or None."""
+    k = i + 1
+    while k < len(insl) and k - i < 16:
+        if insl[k].address != insl[k - 1].address + 4: return None
+        m = insl[k].mnemonic
+        if m == 'b':
+            tgt = insl[k].operands[-1].imm
+            pos = by_addr.get(tgt)
+            if pos is None or pos == 0 or pos == k + 1 or i <= pos <= k: return None
+            if insl[pos - 1].address + 4 != insl[pos].address or insl[pos - 1].mnemonic not in ('b', 'ret', 'br', 'udf', 'brk', 'hlt'): return None
+            j = pos
+            while j < len(insl) and (k - i + 1) + (j - pos) < 16:
+                if j > pos and insl[j].address != insl[j - 1].address + 4: return None
+                mj = insl[j].mnemonic
+                if mj in EXCL_ST:
+                    if j + 1 < len(insl) and insl[j + 1].address == insl[j].address + 4 and insl[j + 1].mnemonic in ('cbz', 'cbnz'): j += 1
+                    seg1, seg2 = insl[i:k + 1], insl[pos:j + 1]
+                    return None if {x.address for x in seg1} & {x.address for x in seg2} else (seg1, seg2)
+                if mj in EXCL_LD or mj in ('b', 'ret', 'bl', 'br', 'blr', 'udf', 'brk', 'hlt', 'svc'): return None
+                j += 1
+            return None
+        if m in EXCL_ST or m in EXCL_LD or m in ('clrex', 'ret', 'bl', 'br', 'blr', 'udf', 'brk', 'hlt', 'svc'): return None
+        k += 1
+    return None
+
 def find_windows(insl):
-    out = []
+    out, splits, by_addr = [], [], None
     for i, ins in enumerate(insl):
         if ins.mnemonic not in EXCL_LD: continue
+        if by_addr is None: by_addr = {x.address: idx for idx, x in enumerate(insl)}
+        if (sp := split_window(insl, i, by_addr)) is not None:
+            if any(has18(x) for seg in sp for x in seg): splits.append(sp)
+            continue
         j = i
         while j < len(insl) and insl[j].mnemonic not in EXCL_ST: j += 1
         if j >= len(insl) or j - i >= 16: continue
@@ -723,7 +836,7 @@ def find_windows(insl):
         if j + 1 < len(insl) and insl[j + 1].mnemonic in ('cbz', 'cbnz'): j += 1
         seg = insl[i:j + 1]
         if any(has18(x) for x in seg): out.append(seg)
-    return out
+    return out, splits
 
 def window_adrp(x, S, pc):
     """An adrp inside a window, copied to pc: the same page from the copy's address (x18 as its stand-in S). Pikmin 4 1.1.1 main+0x43da140 (Unreal Engine 4.26.2): ldaxr x9,[x9]; cmp; b.ne;
@@ -796,7 +909,8 @@ def retry_block(insl, k, wseg):
     where 0x181fc is the stxr w17,w18,[x10] of the window 0x181ec..0x18200, whose failed stxr branches back to 0x18598 (same shape at 0x185e8 → 0x18244).
     Returns (the retry block, the window from that store on), or None"""
     t = insl[k].operands[-1].imm
-    tail = [y for y in wseg if y.address >= t]
+    idx = next((p for p, y in enumerate(wseg) if y.address == t), None)
+    tail = wseg[idx:] if idx is not None else []
     if not tail or tail[0].mnemonic not in EXCL_ST: return None
     for p in range(k - 1, max(-1, k - 8), -1):
         q = insl[p]
@@ -816,28 +930,31 @@ def site_retry_window(parts):
     start = here()
     emit(STP(S, T, 31, -16)); emit_tp(T); emit_slot_addr(T, S, 'K18'); emit(LDRX(S, T))
     pos, at = {}, here()
-    for seg, _ in parts:
+    for seg, ft in parts:
         for x in seg: pos[x.address] = at; at += 4
-        at += 16
+        if ft is not None: at += 16
     exits, ex_targets = at, []
     for seg, ft in parts:
         for x in seg:
             w = struct.unpack('<I', x.bytes)[0]
             if has18(x): w = subst(x, S)
             m, pc = x.mnemonic, here()
-            if m in ('cbz', 'cbnz', 'tbz', 'tbnz') or m.startswith('b.'):
+            if m in ('b', 'cbz', 'cbnz', 'tbz', 'tbnz') or m.startswith('b.'):
                 tgt = x.operands[-1].imm
+                if m == 'b': assert tgt in pos, f'branch leaves split window {x.address:x}'
                 if tgt not in pos and tgt not in ex_targets: ex_targets.append(tgt)
                 newt = pos[tgt] if tgt in pos else exits + 16 * ex_targets.index(tgt)
                 off = (newt - pc) >> 2
-                if m in ('tbz', 'tbnz'): w = (w & 0xFFF8001F) | ((off & 0x3FFF) << 5)
+                if m == 'b': w = B(pc, newt)
+                elif m in ('tbz', 'tbnz'): w = (w & 0xFFF8001F) | ((off & 0x3FFF) << 5)
                 else: w = (w & 0xFF00001F) | ((off & 0x7FFFF) << 5)
                 dd = dis(w, pc); assert dd.operands[-1].imm == newt and dd.mnemonic == m
             elif m == 'adrp': w = window_adrp(x, S, pc)
             else:
                 assert m not in ('adr', 'adrp', 'b', 'bl', 'br', 'blr', 'ret') and not (m == 'ldr' and '[' not in x.op_str), hex(x.address)
             emit(w)
-        emit(STRX(S, T)); emit(LDP(S, T, 31, -16)); emit(BX(here(), ft)); emit(NOP)
+        if ft is not None:
+            emit(STRX(S, T)); emit(LDP(S, T, 31, -16)); emit(BX(here(), ft)); emit(NOP)
     for t in ex_targets:
         emit(STRX(S, T)); emit(LDP(S, T, 31, -16)); emit(BX(here(), t)); emit(NOP)
     return start
@@ -931,6 +1048,51 @@ ORDERED = set(exclusive_order_sites(IMG, CODE_RANGES))   # changed_runs leaves t
 for o in ORDERED:
     struct.pack_into('<I', IMG, o, struct.unpack_from('<I', IMG, o)[0] | 0x8000)   # ldxr → ldaxr, stxr → stlxr, ldxp → ldaxp, stxp → stlxp
 if ORDERED: stats['exclusive_ordered'] = len(ORDERED)
+def exclusive_swap_spill_sites(img, ranges):
+    """(offset, swpal, store, mov_zero) of 4-instruction atomic-exchange loops with a frame-local stack spill between ldaxr* and stlxr*:
+      L: ldaxr[b|h] Rt, [Rn]
+         str/stur   Rt, [sp|x29, #imm]   (non-writeback spill of Rt)
+         stlxr[b|h] Ws, Rv, [Rn]         (same width and Rn)
+         cbnz       Ws/Xs, L
+    Armv8 forbids stores between Load-Exclusive and Store-Exclusive (B2.9.5). On Apple Silicon the exclusive reservation granule is 64 bytes: when [Rn] is a stack-local
+    atomic and the spill slot lies in the same 64-byte line, the spill clears the local monitor and stlxr fails forever (Pokémon Legends: Arceus 1.1.1 main+0x1e916b8,
+    sp+0xa0 vs sp+0xc8, permanent stall after the Arceus dialogue on iOS where sp % 64 == 0x30). Lowered in place to ARMv8.1-A LSE (swpal[b|h]; <spill>; mov Ws, wzr; nop).
+    Candidates whose interior words (+4, +8, +12) are targeted by a direct branch in ranges are left alone."""
+    cands = []
+    for s, e in ranges:
+        for m in re.finditer(rb'[\x08\x48\x88\xC8]', img[s:e]):
+            o = s + m.start() - 3
+            if o & 3 or o < s or o + 16 > e: continue
+            w0, w1, w2, w3 = struct.unpack_from('<4I', img, o)
+            if w0 & 0x3FFFFC00 != 0x085FFC00: continue                                     # ldaxr[b|h] Rt, [Rn]
+            sz, rn, rt = w0 >> 30 & 3, w0 >> 5 & 31, w0 & 31
+            if rt == 31 or rt == rn: continue
+            if w1 & 0x3FC00000 != 0x39000000 and w1 & 0x3FE00C00 != 0x38000000: continue   # str[b|h] unsigned imm or stur[b|h] unscaled (no writeback)
+            rb = w1 >> 5 & 31
+            if rb not in (29, 31) or rb == rt or (w1 & 31) != rt: continue                             # frame-local spill of Rt through x29 or sp
+            if w2 & 0x3FE0FC00 != 0x0800FC00 or (w2 >> 30 & 3) != sz: continue             # stlxr[b|h] Ws, Rv, [Rn] of the same width
+            ws, rn2, rv = w2 >> 16 & 31, w2 >> 5 & 31, w2 & 31
+            if rn2 != rn or ws == 31 or ws == rn or ws == rv or ws == rb or rv == rt: continue
+            if 18 in (rn, rt, rv, ws): continue                                            # Capstone 5 regs_access omits Rs/Rt on swpal
+            if w3 & 0x7FFFFFFF != (0x35FFFFA0 | ws): continue                              # cbnz Ws/Xs, #-12 (back to L)
+            swpal = sz << 30 | 0x38E08000 | rv << 16 | rn << 5 | rt                        # swpal[b|h] Rv, Rt, [Rn]
+            cands.append((o, swpal, w1, 0x2A1F03E0 | ws))                                  # mov Ws, wzr
+    if not cands: return []
+    mids = {o + k for o, _, _, _ in cands for k in (4, 8, 12)}
+    hit = set()
+    for s, e in ranges:
+        for at in range(s, e, 4):
+            w = struct.unpack_from('<I', img, at)[0]; t = w >> 24
+            if t == 0x54 and not w & 0x10 or t & 0x7E == 0x34: d = (w >> 5) & 0x7FFFF; d -= (d & 0x40000) << 1
+            elif t & 0x7E == 0x36: d = (w >> 5) & 0x3FFF; d -= (d & 0x2000) << 1
+            elif t & 0x7C == 0x14: d = w & 0x3FFFFFF; d -= (d & 0x2000000) << 1
+            else: continue
+            dest = at + 4 * d
+            if dest in mids: hit.add(dest)
+    return [c for c in cands if not any(c[0] + k in hit for k in (4, 8, 12))]
+for o, swpal, st, clr in exclusive_swap_spill_sites(IMG, CODE_RANGES):
+    struct.pack_into('<4I', IMG, o, swpal, st, clr, 0xD503201F)   # swpal[b|h]; <spill>; mov Ws, wzr; nop
+    stat('exclusive_swap_spill')
 def odd_sp_frames(img, ranges, md):
     """(sub offset, add offset, size) of stack frames whose size is not a multiple of 16: sub sp, sp, #imm, then within 64 instructions add sp, sp, #imm with the same imm. Horizon leaves stack
     alignment checking off for user code, Apple's kernel does not, so the first sp-based access in such a frame faults (SIGBUS, addr=0). Civilization VII's main has four hand-written blocks
@@ -1006,11 +1168,12 @@ if len(trinity) > 1: print(f'[RED] {NAME}: {len(trinity)} functions have the sha
 elif trinity:
     trinity_completer_barrier(IMG, trinity[0])
     stat('trinity_completer')
-md_lite = Cs(CS_ARCH_ARM64, CS_MODE_ARM)   # no details: the x18 scan reads only the operand text
 R18 = re.compile(r'\b[xw]18\b')
 def x18_words(lo, hi):
     """offsets in [lo, hi) of the instructions whose operands name x18 / w18 (as has18). Decoded 16 KB at a time without details, going on after a word capstone cannot decode:
     a third of the time of decoding one word at a time with details (Paper Mario: The Thousand-Year Door main, 437 sites in 300,000 words either way)"""
+    # Independent handles let the Windows scan call the native decoder concurrently.
+    md_lite = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
     out, a = set(), lo
     while a < hi:
         end = min(hi, a + 0x4000); last = a - 4
@@ -1046,7 +1209,17 @@ def in_parallel(fn, jobs, phase=None):
     try:
         with multiprocessing.get_context('fork').Pool(min(WORKERS, len(jobs)), initializer=worker_signals) as pool:
             signal.pthread_sigmask(signal.SIG_SETMASK, mask)   # a SIGTERM that came meanwhile acts here, inside the with, which reaps the workers
-            try: results = pool.starmap(fn, jobs)
+            try:
+                # Pool replaces a dead worker but cannot recover the input that worker had already taken.
+                workers = tuple(pool._pool)
+                pending = pool.starmap_async(fn, jobs)
+                while True:
+                    try:
+                        results = pending.get(timeout=0.25)
+                        break
+                    except multiprocessing.TimeoutError:
+                        if dead := next((worker for worker in workers if worker.exitcode is not None), None):
+                            sys.exit(f'[RED] {NAME}: rewrite worker exited with code {dead.exitcode} during {phase or "the rewrite"}')
             finally: signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
             pool.close(); pool.join()   # finished: the workers leave by the pool's own sentinels, so a finished rewrite sends no SIGTERM
             return results
@@ -1061,6 +1234,13 @@ def find_x18_words():
         for lo in range(start, end, 0x100000):
             pieces.append((lo, min(lo + 0x100000, end)))
     words = set()
+    if os.name == 'nt' and WORKERS > 1 and len(pieces) > 1:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=min(WORKERS, len(pieces))) as pool:
+            for i, found in enumerate(pool.map(x18_words, (a for a, _ in pieces), (b for _, b in pieces)), 1):
+                words.update(found)
+                progress('x18', i, len(pieces))
+        return words
     for found in in_parallel(x18_words, pieces, 'x18'):
         words |= found
     return words
@@ -1105,7 +1285,7 @@ def func_of(a):
     i = bisect.bisect_right(starts, a) - 1
     if i >= 0: return (starts[i], starts[i + 1] if i + 1 < len(starts) else TEXT_END)
     return (max((e for s, e in DATA_BLOCKS if e <= a), default=0), starts[0]) if starts else (a, a + 4)
-done = set(); windows = []; jumps = {}; tabjumps = {}; tailcalls = set(); retries = []
+done = set(); windows = []; split_windows = []; jumps = {}; tabjumps = {}; tailcalls = set(); retries = []
 def tail_call_at_end(insl, j):
     """The br x18 is an indirect tail call, not a jump table: the last write of x18 before it is a plain pointer load and the br ends the function. Ace Attorney Investigations Collection
     (Unity 2022.3 IL2CPP) main+0x1d271bc: ldr x18,[x0,#0x18]; ...; ldr x16,[sp]; ...; br x18, a thunk that moves stack arguments and jumps to the method pointer at +0x18"""
@@ -1272,7 +1452,7 @@ def pieces(fa, fb):
     b = [0] + cuts + [n]
     return [(fa + 4 * p, fa + 4 * q) for p, q in zip(b, b[1:])], far
 funcs = sorted({func_of(a) for a, (k, _) in kinds.items() if k == 'x18'})
-far_into, rmid_all, newly_accepted = [], set(), set()
+far_into, rmid_all, newly_accepted, split_mid = [], set(), set(), set()
 if any(fb - fa > BIG_FN for fa, fb in funcs):
     sites18 = sorted(a for a, (k, _) in kinds.items() if k == 'x18'); split = []
     for fa, fb in funcs:
@@ -1345,6 +1525,40 @@ def half_pads(fa, fb, insl, at, base):
     tgt, _ = table_at(fa, fb, insl, at)
     if not tgt or any(t < base or (t - base) % 4 for t in tgt): return None
     return max(t - base for t in tgt) // 4 + 1
+def masked_table(insl, j, fa, fb):
+    """An offset table whose bound is checked on a masked copy of the index and whose index is masked again from the source (DRAGON BALL FighterZ main+0x252b78,
+    Unreal Engine 4 on SDK 4.5: and w18,w8,#0xffff; cmp w18,#0x10; b.hi L; and x18,x8,#0xffff; ldrsw x18,[x14,x18,lsl #2]; add x18,x18,x14; br x18). jump_solver
+    keeps the bound on w18 only, so the re-masked x18 reads as 65,536 entries. → the targets, or None: the same register and mask on both, the b.hi right after the
+    cmp, the table base an adrp + add in the 16 instructions before, every target an instruction of [fa, fb)"""
+    ctx = insl[max(0, j - 16):j]
+    if len(ctx) < 4: return None
+    ld, ad = ctx[-2], ctx[-1]
+    m = re.fullmatch(r'x18, \[(x\d+), x18, lsl #2\]', ld.op_str) if ld.mnemonic == 'ldrsw' else None
+    if not m or ad.mnemonic != 'add' or ad.op_str != f'x18, x18, {m[1]}': return None
+    tb_reg = m[1]
+    mk = next((p for p in reversed(ctx[:-2]) if p.mnemonic == 'and' and p.op_str.startswith('x18, x')), None)
+    mm = re.fullmatch(r'x18, x(\d+), #(0x[0-9a-f]+|\d+)', mk.op_str) if mk else None
+    if not mm: return None
+    src, mask = mm[1], int(mm[2], 0)
+    k = ctx.index(mk); n = None
+    for a, b, c in zip(ctx[:k], ctx[1:k], ctx[2:k]):
+        ma = re.fullmatch(r'(w\d+), w(\d+), #(0x[0-9a-f]+|\d+)', a.op_str) if a.mnemonic == 'and' else None
+        if not ma or ma[2] != src or int(ma[3], 0) != mask: continue
+        mc = re.fullmatch(rf'{ma[1]}, #(0x[0-9a-f]+|\d+)', b.op_str) if b.mnemonic == 'cmp' else None
+        if mc and c.mnemonic == 'b.hi': n = int(mc[1], 0) + 1
+    if not n or n > 4096: return None
+    page = lo = None
+    for p in reversed(ctx[:-2]):
+        if lo is None and p.mnemonic == 'add' and p.op_str.startswith(f'{tb_reg}, {tb_reg}, #'): lo = p.operands[2].imm
+        elif lo is not None and p.mnemonic == 'adrp' and p.op_str.startswith(f'{tb_reg}, '): page = p.operands[1].imm; break
+    if page is None: return None
+    tb = page + lo
+    if tb < 0 or tb + 4 * n > len(IMG): return None
+    tgt = [tb + struct.unpack_from('<i', IMG, tb + 4 * i)[0] for i in range(n)]
+    at = {p.address for p in insl}
+    if not all(fa <= t < fb and t in at for t in tgt): return None
+    print(f'jump table {insl[j].address:x}: {n} entries from a masked index (masked_table)')
+    return tgt
 selects = {}
 function_ends = dict(nso_code.fde_ranges(IMG))
 progress('functions')
@@ -1352,10 +1566,18 @@ for n_fn, (fa, fb) in enumerate(funcs):
     progress('functions', n_fn, len(funcs))
     insl = disasm_fn(fa, fb)
     by_address = None
-    ws = find_windows(insl)
+    ws, sps = find_windows(insl)
     for wseg in ws:
         windows.append(wseg); done |= {x.address for x in wseg}
         if any(x.mnemonic == 'b' for x in wseg): newly_accepted.add(wseg[0].address)
+    for seg1, seg2 in sps:
+        both = seg1 + seg2
+        assert not any(x.address in done for x in both), f'split window overlaps a window {seg1[0].address:x}'
+        ws.append(both)
+        split_windows.append((seg1, seg2))
+        retries.append([(seg1, None), (seg2, seg2[-1].address + 4)])
+        done |= {x.address for x in both}
+        split_mid |= {x.address for x in both[1:]}
     for j, ins in enumerate(insl):
         if ins.mnemonic == 'csel' and fa in function_ends and ins.address < function_ends[fa] <= fb and ins.address not in done:
             if args := select_x18(ins):
@@ -1380,6 +1602,7 @@ for n_fn, (fa, fb) in enumerate(funcs):
             if not (base and width):
                 if (far := jump_bytes_far(insl, j, lambda b, fa=fa, fb=fb, insl=insl, at=ins.address: half_pads(fa, fb, insl, at, b))): jumps[ins.address] = far; continue   # a byte or halfword table keeps its pads wherever its add is
                 tgt, why = table_at(fa, fb, insl, ins.address)
+                if not tgt: tgt = masked_table(insl, j, fa, fb) or tgt
                 if not tgt and tail_call(insl, j): tailcalls.add(ins.address); continue
                 assert tgt, f'jump table {ins.address:x}: {why}'
                 tabjumps[ins.address] = tgt; continue
@@ -1412,7 +1635,7 @@ for n_fn, (fa, fb) in enumerate(funcs):
         if fa <= a_ < fb: assert not any(t in inwin and t not in heads for t in tgt), f'jump table target into window {a_:x}'
     rmid_all |= rmid
 if far_into:   # functions analysed in pieces (pieces above): their far b / bl, and every jump table's targets (a cut may follow a br x18), may not land inside a window or a retry block
-    win_mid = {x.address for wseg in windows for x in wseg[1:]}
+    win_mid = {x.address for wseg in windows for x in wseg[1:]} | split_mid
     for at, to in far_into: assert to not in win_mid and to not in rmid_all, f'far branch into a window or retry block {at:x}'
     for at, tgt in tabjumps.items(): assert not any(t in win_mid or t in rmid_all for t in tgt), f'jump table target into a window or retry block {at:x}'
 
@@ -1420,7 +1643,7 @@ if far_into:   # functions analysed in pieces (pieces above): their far b / bl, 
 for w in windows:
     if w[0].address in newly_accepted:
         assert all(b.address == a.address + 4 for a, b in zip(w, w[1:])), f'noncontiguous window {w[0].address:x}'
-new_mid = {x.address for w in windows if w[0].address in newly_accepted for x in w[1:]}
+new_mid = {x.address for w in windows if w[0].address in newly_accepted for x in w[1:]} | split_mid
 # A table's targets in another function (or piece) are entries there that its proof did not see: prove those functions again with them
 fstarts = [fa for fa, _ in funcs]
 def range_of(a):
@@ -1450,6 +1673,20 @@ if new_mid:
             else: continue
             dest = at + 4 * d
             if dest in new_mid: assert func_of(at) == func_of(dest), f'branch into window from another function {at:x}'
+
+if GAP:
+    _holes = hop_holes()
+    front_holes = bisect.bisect_right(_holes, PATCH_OFF + REACH)
+    back_holes = len(_holes) - bisect.bisect_left(_holes, BACK_MIN - 0x100000)
+    gap_sites = sorted(a for a in (
+        *(w[0].address for w in windows), *(p[0][0][0].address for p in retries),
+        *(a for a in kinds if a not in done),
+    ) if SPLIT <= a < BACK_MIN)
+    if gap_sites and front_holes:
+        toward_front = len(gap_sites) * front_holes // (front_holes + back_holes)
+        SPLIT = gap_sites[toward_front] if toward_front < len(gap_sites) else BACK_MIN
+        print(f'{NAME}: {len(gap_sites)} sites in the branch gap, split at {SPLIT:#x} ({front_holes} front and {back_holes} back padding words)', flush=True)
+
 
 def put_branch(at, to): struct.pack_into('<I', IMG, at, BX(at, to))
 for wseg in windows:
@@ -1487,12 +1724,16 @@ for n_site, a in enumerate(sorted(kinds)):
     put_branch(a, st)
 
 obs = list(PATCHES['OBS'].get(BUILD_ID, []))
+win_spans = [(wseg[0].address, wseg[-1].address + 4) for wseg in windows] + [
+    (seg[0].address, seg[-1].address + 4) for parts in split_windows for seg in parts]
+def in_windows(off): return any(lo <= off < hi for lo, hi in win_spans)
+
 for off, oid, ow, why in obs:
     w = struct.unpack_from('<I', IMG, off)[0]
     assert f'{w:08x}' == ow, f'observation gate original instruction mismatch {off:#x}: {w:08x}'
     # Any instruction site_obs can relocate: the gate frame saves x0–x28 and the flags and restores them (dm/host/entry.S), so the code around it sees its registers as they were
     # unless the callback writes one
-    assert off < TEXT_END and off not in kinds and not any(lo <= off < hi for wseg in windows for lo, hi in [(wseg[0].address, wseg[-1].address + 4)]), f'observation gate conflicts with a rewrite site {off:#x}'
+    assert off < TEXT_END and off not in kinds and not in_windows(off), f'observation gate conflicts with a rewrite site {off:#x}'
     use_area(off); put_branch(off, site_obs(off, oid, w)); stat('obs')
 
 # ---- Address regions (every module that defines the SDK's VammManager: sdk) ----
@@ -1513,7 +1754,7 @@ def region_gates():
              (got, OBS_REGION_GOT | reg << 8, f'VammManager::AllocateAddressRegion: the new region\'s address in x{reg}, stored through the out pointer'),
              (free[0], OBS_REGION_FREE, 'VammManager::FreeAddressRegion entry: the address in x1')]
     for off, _, _ in sites:
-        if off >= TEXT_END or off in kinds or any(lo <= off < hi for wseg in windows for lo, hi in [(wseg[0].address, wseg[-1].address + 4)]):
+        if off >= TEXT_END or off in kinds or in_windows(off):
             return [], f'no observation gate possible at {off:#x}'
     return [(off, oid, f'{struct.unpack_from("<I", IMG, off)[0]:08x}', why) for off, oid, why in sites], None
 region_obs, why_not = region_gates()
@@ -1528,30 +1769,32 @@ def stdalloc_gates():
     for name in ('_ZN2nn3mem17StandardAllocator10InitializeEPvm', '_ZN2nn3mem17StandardAllocator10InitializeEPvmb'):
         if name not in sym: continue
         off = sym[name][0]
-        if off >= TEXT_END or off in kinds or any(lo <= off < hi for wseg in windows for lo, hi in [(wseg[0].address, wseg[-1].address + 4)]):
+        if off >= TEXT_END or off in kinds or in_windows(off):
             print(f'{NAME}: no StandardAllocator gate at {off:#x}: a rewrite site'); continue
         out.append((off, OBS_STDALLOC_INIT, f'{struct.unpack_from("<I", IMG, off)[0]:08x}', f'StandardAllocator::Initialize(void *, size_t{", bool" if name.endswith("b") else ""}) entry: the size in x2, capped when the address in x1 is null'))
     return out
 region_obs += stdalloc_gates()
 # Unreal's FMallocBinned3 (above): the gate on each cut constructor call, a nop now; x0 is the object (the gate number's upper bits name the register, 0)
 for _c in UE_CALLS or ():
-    assert _c not in kinds and not any(lo <= _c < hi for wseg in windows for lo, hi in [(wseg[0].address, wseg[-1].address + 4)]), f'FMallocBinned3 gate conflicts with a rewrite site {_c:#x}'
+    assert _c not in kinds and not in_windows(_c), f'FMallocBinned3 gate conflicts with a rewrite site {_c:#x}'
     region_obs.append((_c, OBS_UE_MALLOC, f'{NOP:08x}', 'FMallocBinned3 constructor call (cut): the object in x0; the host puts its allocator\'s vtable in (hle_uemalloc.c)'))
 # Unreal's engine region (above): the gate on the store of its size, which the callback changes in that register and x1, the size the call asks for
 if UE_REGION is not None:
     assert UE_REGION_REG is not None, 'engine region gate has no size register'
-    assert UE_REGION not in kinds and not any(lo <= UE_REGION < hi for wseg in windows for lo, hi in [(wseg[0].address, wseg[-1].address + 4)]), f'engine region gate conflicts with a rewrite site {UE_REGION:#x}'
+    assert UE_REGION not in kinds and not in_windows(UE_REGION), f'engine region gate conflicts with a rewrite site {UE_REGION:#x}'
     region_obs.append((UE_REGION, OBS_UE_REGION | UE_REGION_REG << 8, f'{struct.unpack_from("<I", IMG, UE_REGION)[0]:08x}',
                        f'Unreal\'s engine region: its size in x{UE_REGION_REG}, stored before nninitStartup reserves it; the host gives what the alias region has room for (hle_svc.c)'))
     if UE_REGION_X1 is not None:   # the request's size set again after the store (TRIANGLE STRATEGY): mov x1, xS, so it takes what the gate gave S
-        assert UE_REGION_X1 not in kinds and not any(lo <= UE_REGION_X1 < hi for wseg in windows for lo, hi in [(wseg[0].address, wseg[-1].address + 4)]), f'engine region size conflicts with a rewrite site {UE_REGION_X1:#x}'
+        assert UE_REGION_X1 not in kinds and not in_windows(UE_REGION_X1), f'engine region size conflicts with a rewrite site {UE_REGION_X1:#x}'
         struct.pack_into('<I', IMG, UE_REGION_X1, 0xAA0003E1 | UE_REGION_REG << 16)
 # sead's frame-rate controller (above): the gate on its sdiv, the dividend, the divisor and the controller's registers in the gate number's upper bits
 if SEAD_RATE is not None:
-    assert SEAD_RATE not in kinds and not any(lo <= SEAD_RATE < hi for wseg in windows for lo, hi in [(wseg[0].address, wseg[-1].address + 4)]), f'frame-rate controller gate conflicts with a rewrite site {SEAD_RATE:#x}'
+    assert SEAD_RATE not in kinds and not in_windows(SEAD_RATE), f'frame-rate controller gate conflicts with a rewrite site {SEAD_RATE:#x}'
     region_obs.append((SEAD_RATE, OBS_SEAD_RATE | sead_param(SEAD_REGS) << 8, f'{struct.unpack_from("<I", IMG, SEAD_RATE)[0]:08x}',
                        f'sead\'s frame-rate controller: 60 / interval (w{SEAD_REGS[0]} / w{SEAD_REGS[1]}, the controller in x{SEAD_REGS[2]}); the host makes it the measured rate (hle_fpslock.c sead_rate)'))
-for off, oid, ow, why in region_obs: use_area(off); put_branch(off, site_obs(off, oid, int(ow, 16))); stat('obs')
+for off, oid, ow, why in region_obs:
+    replay = emit_ue_malloc_publication if oid == OBS_UE_MALLOC and UE_PUBLISH else None
+    use_area(off); put_branch(off, site_obs(off, oid, int(ow, 16), replay)); stat('obs')
 obs += region_obs
 
 # ---- Frame step in whole vsyncs (the mains whose patch file has FRAME_STEP: The Legend of Zelda: Tears of the Kingdom 1.4.3, Breath of the Wild 1.9.0, Hyrule Warriors: Age of Calamity 1.3.0,
@@ -1590,7 +1833,7 @@ def stub_site(off, orig, what):
     ob = bytes.fromhex(orig)
     assert IMG[off:off + len(ob)] == ob, f'{what} original bytes mismatch {off:#x}: {bytes(IMG[off:off + len(ob)]).hex()}'
     for o in range(off, off + len(ob), 4):
-        assert o not in kinds and not any(seg[0].address <= o < seg[-1].address + 4 for seg in windows), f'{what} site is a rewrite site {o:#x}'
+        assert o not in kinds and not in_windows(o), f'{what} site is a rewrite site {o:#x}'
 def stub_put(off, words, why, kind):
     old = bytes(IMG[off:off + 4 * len(words)])
     for i, w in enumerate(words): struct.pack_into('<I', IMG, off + 4 * i, w)
@@ -1612,7 +1855,11 @@ if FS_STATE_OFF:   # the build's stubs (FRAME_STEP of its patches.py), or those 
                                             state=FS_STATE_OFF, render_scale=0, step_max=0, base=FS_MATCH[1] if FS_MATCH else 0, others=FS_MATCH[2] if FS_MATCH else {},
                                             found=FS_MATCH[3] if FS_MATCH else None, capabilities=set(), address=lambda off, lo_off=None: stub_address(off, 'frame step', lo_off),
                                             counter=lambda reg, off: emit_registered_gate('cntpct', reg, off), build_id=MOD.build_id.hex(), oot_patches=0)
-    (FS_MATCH[0]['stub'] if FS_MATCH else FRAME_STEP[BUILD_ID])(fs); RENDER_SCALE = fs.render_scale; STEP_MAX = fs.step_max; FS_CAPABILITIES = fs.capabilities; OOT_PATCHES = fs.oot_patches
+    (FS_MATCH[0]['stub'] if FS_MATCH else FRAME_STEP[BUILD_ID])(fs)
+    if stats.get('frame_step'):
+        RENDER_SCALE = fs.render_scale; STEP_MAX = fs.step_max; FS_CAPABILITIES = fs.capabilities; OOT_PATCHES = fs.oot_patches
+    else:   # an all-or-nothing matched stub left everything out (a missing other): publish no state page, or the host would present at fps_target without stubs
+        FS_STATE_OFF = 0
 
 # ---- Stubs (the modules whose patch file has STUBS of their build) ----
 # A fix of the game's own code that needs more instructions than its sites hold: STUBS[build ID](ctx) in its patches.py assembles them into the patch area and branches there from
@@ -1658,6 +1905,9 @@ SPIN_PATHS, SPIN_STEPS, SPIN_STORES = 256, 4096, 4   # complete paths back to T;
 SPIN_LSE = ('ldadd', 'ldclr', 'ldeor', 'ldset', 'ldsmax', 'ldsmin', 'ldumax', 'ldumin')
 SPIN_BAD = {'bl', 'blr', 'br', 'ret', 'eret', 'svc', 'hvc', 'smc', 'brk', 'hlt', 'udf', 'mrs', 'msr', 'sys', 'sysl', 'wfe', 'wfi', 'sev', 'sevl', 'clrex', 'dc', 'ic', 'at',
             'tlbi', 'drps', 'dcps1', 'dcps2', 'dcps3', 'blraa', 'blrab', 'blraaz', 'blrabz', 'braa', 'brab', 'braaz', 'brabz', 'retaa', 'retab', 'eretaa', 'eretab'}
+# Per-head decode cache for spin_region: cleared in spin_region's finally block, so it holds at most the ~135 instructions in [T - 4, hi + 20] for the head being analysed
+# (kept across heads, one 0.5-2.6 KB capstone object per instruction passed 24 GB on EA SPORTS FC 27 1.8e's 185 MB main; the parallel search strides heads by 8 * WORKERS,
+# so cross-head reuse is effectively zero). Returned regions keep the instruction objects they need, and spin_emit decodes nothing.
 spin_dec = {}
 def spin_ins(a):
     if a not in spin_dec: spin_dec[a] = next(md.disasm(bytes(IMG[a:a + 4]), a), None)
@@ -1714,36 +1964,40 @@ def spin_lock(a):
            ld(a)xr wA,[xN]; cmp wA,#k; b.ne <the load>; st(l)xr wS,wzr,[xN]; cbnz wS,<the load>           the same without clrex
     'tst'  ldr|ldrb|ldrh wA,[xN{,#imm}]; cmp wA,#k; b.eq|b.ne <the load>                                 a test loop that only another thread ends
     The forms without clrex retry the exclusive load at once: the next exclusive load replaces the reservation the failed test left"""
-    l = [spin_ins(a + 4 * i) for i in range(6)]
-    if l[0] is None: return None
+    x0 = spin_ins(a)
+    if x0 is None: return None
     r = lambda x, i: x.reg_name(x.operands[i].reg)
     plain = lambda x, i: x.operands[i].type == ARM64_OP_MEM and not x.operands[i].mem.index and not x.operands[i].mem.disp
-    m0 = l[0].mnemonic
-    if m0 in ('ldxr', 'ldaxr') and None not in l and r(l[0], 0).startswith('w') and plain(l[0], 1):
-        base = l[0].operands[1].mem.base; bn = spin_norm(l[0].reg_name(base))
-        if (l[1].mnemonic == 'cbnz' and r(l[1], 0) == r(l[0], 0) and l[1].operands[1].imm == a
-                and l[2].mnemonic in ('stxr', 'stlxr') and plain(l[2], 2) and l[2].operands[2].mem.base == base and r(l[2], 1) not in ('wzr', 'xzr')
-                and l[3].mnemonic == 'cbnz' and r(l[3], 0) == r(l[2], 0) and l[3].operands[1].imm == a):
-            return ('acq', bn, l[:4], 0, 4, {bn, spin_norm(r(l[2], 1))}, {spin_norm(r(l[0], 0)), spin_norm(r(l[2], 0))})
-        if (l[1].mnemonic == 'cmp' and r(l[1], 0) == r(l[0], 0) and l[1].operands[1].type == ARM64_OP_IMM
-                and l[2].mnemonic == 'b.ne' and l[2].operands[0].imm == a and l[3].mnemonic in ('stxr', 'stlxr') and r(l[3], 1) == 'wzr'
-                and plain(l[3], 2) and l[3].operands[2].mem.base == base and l[4].mnemonic == 'cbnz' and r(l[4], 0) == r(l[3], 0) and l[4].operands[1].imm == a):
-            return ('rel', bn, l[:5], 0, 5, {bn}, {spin_norm(r(l[0], 0)), spin_norm(r(l[3], 0)), 'nzcv'})
-        if (l[1].mnemonic == 'cbz' and r(l[1], 0) == r(l[0], 0) and l[1].operands[1].imm == a + 16 and l[2].mnemonic == 'clrex' and l[3].mnemonic == 'b' and l[3].operands[0].imm == a
-                and l[4].mnemonic in ('stxr', 'stlxr') and plain(l[4], 2) and l[4].operands[2].mem.base == base and r(l[4], 1) not in ('wzr', 'xzr')
-                and l[5].mnemonic == 'cbnz' and r(l[5], 0) == r(l[4], 0) and l[5].operands[1].imm == a):
-            return ('acq', bn, l, 0, 6, {bn, spin_norm(r(l[4], 1))}, {spin_norm(r(l[0], 0)), spin_norm(r(l[4], 0))})
-        p = spin_ins(a - 4)
-        if (p is not None and p.mnemonic == 'clrex' and l[1].mnemonic == 'cmp' and r(l[1], 0) == r(l[0], 0) and l[1].operands[1].type == ARM64_OP_IMM
-                and l[2].mnemonic == 'b.ne' and l[2].operands[0].imm == a - 4 and l[3].mnemonic in ('stxr', 'stlxr') and r(l[3], 1) == 'wzr'
-                and plain(l[3], 2) and l[3].operands[2].mem.base == base and l[4].mnemonic == 'cbnz' and r(l[4], 0) == r(l[3], 0) and l[4].operands[1].imm == a):
-            return ('rel', bn, [p] + l[:5], 1, 5, {bn}, {spin_norm(r(l[0], 0)), spin_norm(r(l[3], 0)), 'nzcv'})
-    if m0 == 'stlr' and len(l[0].operands) == 2 and r(l[0], 0) in ('wzr', 'xzr') and plain(l[0], 1):
-        bn = spin_norm(l[0].reg_name(l[0].operands[1].mem.base)); return ('rel', bn, l[:1], 0, 1, {bn}, set())
-    if (m0 in ('ldr', 'ldrb', 'ldrh') and None not in l[:3] and len(l[0].operands) == 2 and r(l[0], 0).startswith('w') and l[0].operands[1].type == ARM64_OP_MEM
-            and not l[0].operands[1].mem.index and not l[0].writeback and l[1].mnemonic == 'cmp' and r(l[1], 0) == r(l[0], 0) and l[1].operands[1].type == ARM64_OP_IMM
-            and l[2].mnemonic in ('b.eq', 'b.ne') and l[2].operands[0].imm == a):
-        bn = spin_norm(l[0].reg_name(l[0].operands[1].mem.base)); return ('tst', bn, l[:3], 0, 3, {bn}, {spin_norm(r(l[0], 0)), 'nzcv'})
+    m0 = x0.mnemonic
+    if m0 == 'stlr' and len(x0.operands) == 2 and r(x0, 0) in ('wzr', 'xzr') and plain(x0, 1):
+        bn = spin_norm(x0.reg_name(x0.operands[1].mem.base)); return ('rel', bn, [x0], 0, 1, {bn}, set())
+    if m0 in ('ldxr', 'ldaxr') and r(x0, 0).startswith('w') and plain(x0, 1):
+        l = [x0] + [spin_ins(a + 4 * i) for i in range(1, 6)]
+        if None not in l:
+            base = l[0].operands[1].mem.base; bn = spin_norm(l[0].reg_name(base))
+            if (l[1].mnemonic == 'cbnz' and r(l[1], 0) == r(l[0], 0) and l[1].operands[1].imm == a
+                    and l[2].mnemonic in ('stxr', 'stlxr') and plain(l[2], 2) and l[2].operands[2].mem.base == base and r(l[2], 1) not in ('wzr', 'xzr')
+                    and l[3].mnemonic == 'cbnz' and r(l[3], 0) == r(l[2], 0) and l[3].operands[1].imm == a):
+                return ('acq', bn, l[:4], 0, 4, {bn, spin_norm(r(l[2], 1))}, {spin_norm(r(l[0], 0)), spin_norm(r(l[2], 0))})
+            if (l[1].mnemonic == 'cmp' and r(l[1], 0) == r(l[0], 0) and l[1].operands[1].type == ARM64_OP_IMM
+                    and l[2].mnemonic == 'b.ne' and l[2].operands[0].imm == a and l[3].mnemonic in ('stxr', 'stlxr') and r(l[3], 1) == 'wzr'
+                    and plain(l[3], 2) and l[3].operands[2].mem.base == base and l[4].mnemonic == 'cbnz' and r(l[4], 0) == r(l[3], 0) and l[4].operands[1].imm == a):
+                return ('rel', bn, l[:5], 0, 5, {bn}, {spin_norm(r(l[0], 0)), spin_norm(r(l[3], 0)), 'nzcv'})
+            if (l[1].mnemonic == 'cbz' and r(l[1], 0) == r(l[0], 0) and l[1].operands[1].imm == a + 16 and l[2].mnemonic == 'clrex' and l[3].mnemonic == 'b' and l[3].operands[0].imm == a
+                    and l[4].mnemonic in ('stxr', 'stlxr') and plain(l[4], 2) and l[4].operands[2].mem.base == base and r(l[4], 1) not in ('wzr', 'xzr')
+                    and l[5].mnemonic == 'cbnz' and r(l[5], 0) == r(l[4], 0) and l[5].operands[1].imm == a):
+                return ('acq', bn, l, 0, 6, {bn, spin_norm(r(l[4], 1))}, {spin_norm(r(l[0], 0)), spin_norm(r(l[4], 0))})
+            p = spin_ins(a - 4)
+            if (p is not None and p.mnemonic == 'clrex' and l[1].mnemonic == 'cmp' and r(l[1], 0) == r(l[0], 0) and l[1].operands[1].type == ARM64_OP_IMM
+                    and l[2].mnemonic == 'b.ne' and l[2].operands[0].imm == a - 4 and l[3].mnemonic in ('stxr', 'stlxr') and r(l[3], 1) == 'wzr'
+                    and plain(l[3], 2) and l[3].operands[2].mem.base == base and l[4].mnemonic == 'cbnz' and r(l[4], 0) == r(l[3], 0) and l[4].operands[1].imm == a):
+                return ('rel', bn, [p] + l[:5], 1, 5, {bn}, {spin_norm(r(l[0], 0)), spin_norm(r(l[3], 0)), 'nzcv'})
+    if (m0 in ('ldr', 'ldrb', 'ldrh') and len(x0.operands) == 2 and r(x0, 0).startswith('w') and x0.operands[1].type == ARM64_OP_MEM
+            and not x0.operands[1].mem.index and not x0.writeback):
+        l = [x0, spin_ins(a + 4), spin_ins(a + 8)]
+        if (None not in l and l[1].mnemonic == 'cmp' and r(l[1], 0) == r(l[0], 0) and l[1].operands[1].type == ARM64_OP_IMM
+                and l[2].mnemonic in ('b.eq', 'b.ne') and l[2].operands[0].imm == a):
+            bn = spin_norm(l[0].reg_name(l[0].operands[1].mem.base)); return ('tst', bn, l, 0, 3, {bn}, {spin_norm(r(l[0], 0)), 'nzcv'})
     return None
 def spin_store(ins):
     """str / strb / strh / stur / sturb / sturh of a w register or zr to [xN{,#imm}] (no writeback, no register offset) → (value register or None for zr, base register), or None"""
@@ -1791,22 +2045,27 @@ def spin_region(T, bes):
     A lock sequence at T is one node of a poll that it heads (its own branches back to T stay inside it); when there is no such poll, T is the head of the sequence's own retry
     loop (a lock's wait for its holder, ld(a)xr; cbnz <the load>), found as plain instructions as before the lock rules"""
     # The decode cache serves one head's searches (up to ten over the same code). Kept for every head it held a detailed capstone instruction
-    # for every word any search reached, gigabytes on a large main (Mario Kart World), and on a phone capstone ran out of memory (CS_ERR_MEM)
-    spin_dec.clear()
-    lk = spin_lock(T)
-    for head in (True, False) if lk and lk[0] in ('acq', 'rel') else (True,):
-        ban = set()
-        for _ in range(8):
-            g = spin_region1(T, bes, ban, True, head)
-            if not isinstance(g, set): break
-            ban |= g
-        old = spin_region1(T, bes, set(), False, head)   # the region without stores, which the search took before: the wider one only when it covers its back-edges
-        g = g if isinstance(g, dict) and (not old or old['valid'] <= g['valid']) else old
-        if g: break
-    return g
-def spin_region1(T, bes, ban, stores, head):
+    # for every word any search reached, gigabytes on a large main (Mario Kart World), and on a phone capstone ran out of memory (CS_ERR_MEM).
+    # It is emptied after the head (finally), so a head the quick checks below refuse decodes nothing and leaves nothing behind
     hi = max(bes)
     if any(s < hi + 4 and T < e for s, e in DATA_BLOCKS) or not spin_quick(T, hi): return None
+    spin_dec.clear()
+    try:
+        lk = spin_lock(T)
+        for head in (True, False) if lk and lk[0] in ('acq', 'rel') else (True,):
+            ban = set()
+            for _ in range(8):
+                g = spin_region1(T, bes, ban, True, head)
+                if not isinstance(g, set): break
+                ban |= g
+            old = spin_region1(T, bes, set(), False, head)   # the region without stores, which the search took before: the wider one only when it covers its back-edges
+            g = g if isinstance(g, dict) and (not old or old['valid'] <= g['valid']) else old
+            if g: break
+        return g
+    finally:
+        spin_dec.clear()
+def spin_region1(T, bes, ban, stores, head):
+    hi = max(bes)
     nodes, back, bad, inner = {}, set(), set(), set()
     todo = [T]
     while todo:
@@ -1820,8 +2079,8 @@ def spin_region1(T, bes, ban, stores, head):
             n = {'kind': 'rmw', 'base': rmw[0], 'k': rmw[1], 'ins': rmw[3], 'uses': {rmw[0]}, 'defs': rmw[2], 'succ': [a + 16]}
         elif lk:
             n = {'kind': lk[0], 'base': lk[1], 'k': {'acq': 1, 'rel': -1, 'tst': 0}[lk[0]], 'ins': lk[2], 'pre': lk[3], 'uses': lk[5], 'defs': lk[6], 'succ': [a + 4 * lk[4]]}
-        elif stores and spin_store(spin_ins(a)):
-            x = spin_ins(a); st = spin_store(x); n = {'kind': 'stc', 'st': st, 'ins': [x], 'uses': {st[1]} | ({st[0]} - {None}), 'defs': set(), 'succ': [a + 4]}
+        elif stores and (st := spin_store(x := spin_ins(a))):
+            n = {'kind': 'stc', 'st': st, 'ins': [x], 'uses': {st[1]} | ({st[0]} - {None}), 'defs': set(), 'succ': [a + 4]}
         else:
             x = spin_ins(a); k = spin_kind(x)
             if k is None: bad.add(a); continue
@@ -1937,7 +2196,13 @@ def spin_emit(g):
 spin_heads = sorted(spin_cand)
 
 def spin_heads_with_region(first, step):
-    return [T for T in spin_heads[first::step] if spin_region(T, spin_cand[T])]
+    found = []
+    for i, t in enumerate(spin_heads[first::step]):
+        if not i % 256:
+            wait_if_held()
+        if spin_region(t, spin_cand[t]):
+            found.append(t)
+    return found
 
 def find_spin_regions():
     """spin_region for every candidate head that has one, in address order. Each job takes every nth head, so the slow stretches
@@ -1947,7 +2212,13 @@ def find_spin_regions():
     heads = []
     for found in in_parallel(spin_heads_with_region, [(first, step) for first in range(step)], 'spin'):
         heads += found
-    return [spin_region(T, spin_cand[T]) for T in sorted(heads)]
+    regions = []
+    for i, t in enumerate(sorted(heads)):
+        if not i % 256:
+            wait_if_held()
+        if g := spin_region(t, spin_cand[t]):
+            regions.append(g)
+    return regions
 
 progress('spin')
 spin_regions = find_spin_regions()   # all found on the unchanged image first: emitting patches back-edges
@@ -1965,6 +2236,9 @@ if FAR:   # patch area before the base: file = text + ro + data (padded to 16K) 
     if BIG_TEXT and len(patch) > FRONT - 0x4000 and 'DM_PATCH_FRONT' not in os.environ:
         need = (len(patch) + 0x4000 + 0xFFFF) & ~0xFFFF
         print(f'{NAME}: patch area of {len(patch):#x} bytes does not fit in {FRONT:#x} before the base; rewriting again with {need:#x}', flush=True)
+        if os.environ.get('DM_REWRITE_IN_PROCESS') == '1':
+            # The embedded Android packer cannot exec a Python interpreter. Ask its caller to rerun this script.
+            sys.exit(("DM_PATCH_FRONT", need))
         if os.name == 'nt':   # Windows has no exec: os.execve starts a new process and ends this one, and the caller would take this one's exit as the rewrite's
             import subprocess; sys.exit(subprocess.call([sys.executable] + sys.argv, env=dict(os.environ, DM_PATCH_FRONT=hex(need))))
         os.execve(sys.executable, [sys.executable] + sys.argv, dict(os.environ, DM_PATCH_FRONT=hex(need)))
@@ -1978,22 +2252,32 @@ else:
     open(P('patched.bin'), 'wb').write(IMG + bytearray(PATCH_OFF - len(IMG)) + patch)
 import hashlib
 with open(os.path.join(outdir, 'build_src.sha256'), 'w', encoding='utf-8', newline='\n') as f:   # the same for every module: the rewriter and every patch file, by path from dm/tools
-    for src_ in (os.path.abspath(__file__), nso.__file__, nso_code.__file__, nso_asm.__file__, ue_cvar.__file__, ue_malloc.__file__, fps_target.__file__, monolith_fps.__file__, ue_fixed_rate.__file__, unity_fps.__file__, unity_bucket.__file__, ue_region.__file__, ue_ring.__file__, snowdrop_pools.__file__, os.path.join(os.path.dirname(ue_malloc.__file__), 'loader_census.py'), *PATCH_FILES): f.write(hashlib.sha256(open(src_, 'rb').read()).hexdigest() + f'  {os.path.relpath(os.path.abspath(src_), os.path.dirname(os.path.abspath(__file__))).replace(os.sep, "/")}\n')
+    for src_ in (os.path.abspath(__file__), nso.__file__, mod_layout.__file__, nso_code.__file__, nso_asm.__file__, ue_cvar.__file__, ue_malloc.__file__, fps_target.__file__, monolith_fps.__file__, ue_fixed_rate.__file__, unity_fps.__file__, unity_bucket.__file__, ue_region.__file__, ue_ring.__file__, snowdrop_pools.__file__, os.path.join(os.path.dirname(ue_malloc.__file__), 'loader_census.py'), *PATCH_FILES): f.write(hashlib.sha256(open(src_, 'rb').read()).hexdigest() + f'  {os.path.relpath(os.path.abspath(src_), os.path.dirname(os.path.abspath(__file__))).replace(os.sep, "/")}\n')
 with open(P('fixups.tsv'), 'w', encoding='utf-8', newline='\n') as f:
     f.write(f'# PATCH_OFF\t{PATCH_OFF:#x}\n# KEY_PAGE_OFF\t{KEY_PAGE_OFF:#x}\n# KEY_PAGE_SIZE\t0x4000\n# TEXT_END\t{TEXT_END:#x}\n# RO_OFF\t{RO_OFF:#x}\n# DATA_OFF\t{DATA_OFF:#x}\n')
+    for off, old, new, _ in cuts:
+        if off in alias_only:
+            assert len(old) == len(new) == 8
+            f.write(f'# ALIAS_CUT\t{off:#x}\t{int.from_bytes(bytes.fromhex(old), "little"):08x}\t{int.from_bytes(bytes.fromhex(new), "little"):08x}\n')
     if FAR: f.write(f'# IMAGE_SIZE\t{IMAGE_SIZE:#x}\n# FILE_IMAGE_LEN\t{FILE_IMAGE_LEN:#x}\n')   # patch area before the base (negative PATCH_OFF): whole image size, length of the image part of the file
     if TWO: f.write(f'# BACK_OFF\t{BACK_OFF:#x}\n# BACK_LEN\t{BACK_LEN:#x}\n')   # the back patch area (TWO): its offset in the image, and its length, the last bytes of the file
     for k in KEY_INDEX: f.write(f'# KEY_{k}_IDX\t{KEY_INDEX[k]}\n')
     if TARGET == 'android': f.write('# TARGET_ANDROID\t1\n')   # the slot base of Targets above: an Apple host refuses this module, an Android host every other
+    if TARGET == 'android' and stats.get('exclusive_swap_spill'): f.write('# REQUIRES_LSE\t1\n')
     if FS_STATE_OFF: f.write(f'# FPS_STATE_OFF\t{FS_STATE_OFF:#x}\n')   # frame step state page (FRAME_STEP): the loader writes the target fps there
     if OOT_PATCHES: f.write('# OOT_PATCHES\t1\n')
     if UE_CALLS: f.write(f'# UE_MALLOC_VT\t{UE_VT:#x}\n# UE_MALLOC_SLOT\t{UE_SLOT:#x}\n')   # Unreal's FMallocBinned3 (ue_malloc.py): its vtable and the slot of its name getter, which names the slot layout
     if FPS_TARGET_PTR is not None: f.write(f'# FPS_TARGET_PTR\t{FPS_TARGET_PTR:#x}\n# FPS_TARGET_FIELD\t{FPS_TARGET_FIELD:#x}\n')   # a target frame rate the game steps by (fps_target.py)
+    if FPS_TARGET_F32: f.write('# FPS_TARGET_F32\t0x1\n')
     if MONOLITH_INTERVAL is not None: f.write(f'# MONOLITH_INTERVAL\t{MONOLITH_INTERVAL:#x}\n')   # native wait and simulation interval (monolith_fps.py)
+    if FROMSOFT_FLIPPER_TABLE is not None: f.write(f'# FROMSOFT_FLIPPER_TABLE\t{FROMSOFT_FLIPPER_TABLE:#x}\n# FROMSOFT_FLIPPER_COUNT\t{FROMSOFT_FLIPPER_COUNT:#x}\n')   # FromSoftware CSFlipper frame-time table (fps_target.py)
     if NATIVE_FPS_BLOCKED: f.write('# NATIVE_FPS_BLOCKED\t0x1\n')   # a required matched timing correction was not installed
     if UE_FIXED_PTR is not None: f.write(f'# UE_FIXED_RATE_PTR\t{UE_FIXED_PTR:#x}\n# UE_FIXED_RATE_FIELD\t{UE_FIXED_FIELD:#x}\n# UE_FIXED_RATE_FLAG\t{UE_FIXED_FLAG:#x}\n')   # Unreal's GEngine, UEngine::FixedFrameRate and bUseFixedFrameRate (ue_fixed_rate.py)
     if 'target' in UNITY_FPS: f.write(f"# UNITY_TARGET_FPS\t{UNITY_FPS['target']:#x}\n")   # Unity's Application.targetFrameRate (unity_fps.py)
     if 'qs' in UNITY_FPS: f.write(''.join(f'# UNITY_QS_{k}\t{v:#x}\n' for k, v in zip(('PTR', 'IDX', 'ARR', 'SIZE', 'VSYNC'), UNITY_FPS['qs'])))   # its QualitySettings' vSyncCount (unity_fps.py)
+    if 'nvn_single_vblank' in UNITY_FPS:
+        count, period = UNITY_FPS['nvn_single_vblank']
+        f.write(f'# UNITY_NVN_COUNT\t{count:#x}\n# UNITY_NVN_PERIOD\t{period:#x}\n')
     for n, o in UE_CVARS.items(): f.write(f'# UE_CVAR:{n}\t{o:#x}\n')   # Unreal console variables (ue_cvar.py): the TAutoConsoleVariable registered under each name
     if RENDER_SCALE:   # a render-scale stub reads state +0x10, up to this scale (the loader holds DM_RENDER_SCALE to it; dm/games/settings.py offers the setting up to it)
         assert isinstance(RENDER_SCALE, int) and 1 <= RENDER_SCALE <= 9, f'render scale stub: ctx.render_scale is a whole largest scale, 1 to 9: {RENDER_SCALE!r}'
@@ -2012,6 +2296,7 @@ with open(P('sites.tsv'), 'w', encoding='utf-8', newline='\n') as f:
     for a in sorted(kinds):
         if a not in done: f.write(f'{a:#x}\t{kinds[a][0]}\n')
     for wseg in windows: f.write(f'{wseg[0].address:#x}\tW\t{wseg[-1].address + 4:#x}\n')
+    for seg1, seg2 in split_windows: f.write(f'{seg1[0].address:#x}\tW\t{seg1[-1].address + 4:#x}\t{seg2[0].address:#x}\t{seg2[-1].address + 4:#x}\n')
     for a, (b, c) in jumps.items(): f.write(f'{a:#x}\tJ\t{b:#x}\t{c}\n')
     for a, tgt in tabjumps.items(): f.write(f'{a:#x}\tT\t' + ' '.join(f'{t:#x}' for t in tgt) + '\n')   # offset-table jump and all its targets
     for t, bes, n in spin_sites: f.write(f'{t:#x}\tS\t' + ' '.join(f'{b:#x}' for b in bes) + '\n')   # spin wait: its head and the back-edges that enter its copy
@@ -2028,7 +2313,7 @@ def changed_runs():
         if IMG[o:o + 0x1000] != ORIG_TEXT[o:o + 0x1000]:
             words.update(w for w in range(o, min(o + 0x1000, TEXT_END), 4) if IMG[w:w + 4] != ORIG_TEXT[w:w + 4]
                          and not (w in ORDERED and struct.unpack_from('<I', IMG, w)[0] == struct.unpack_from('<I', ORIG_TEXT, w)[0] | 0x8000))   # ordering alone
-    for wseg in windows: words.update(range(wseg[0].address, wseg[-1].address + 4, 4))
+    for lo, hi in win_spans: words.update(range(lo, hi, 4))
     for g in spin_regions:
         for a in g['R']:
             n = g['nodes'][a]; pre = n.get('pre', 0)

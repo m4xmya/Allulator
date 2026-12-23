@@ -7,6 +7,11 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <limits.h>
+#if PLAT_ANDROID
+#include <asm/hwcap.h>
+#include <sys/auxv.h>
+#include "plat/module_bss.h"
+#endif
 #include "hle.h"
 
 module_t *g_mod;
@@ -30,6 +35,9 @@ static void build_symhash(module_t *m);
 static void parse_dynamic(module_t *m) {
     uint32_t mod0 = *(uint32_t *)(m->base + 4);
     if (memcmp(m->base + mod0, "MOD0", 4)) die("%s: no MOD0", m->name);
+    int64_t bss_end = mod0 + (int64_t)*(const int32_t *)(m->base + mod0 + 12);
+    if (bss_end > 0 && (uint64_t)bss_end <= m->key_page_off)
+        m->guest_size = ((uint64_t)bss_end + 0xfff) & ~0xfffull;
     m->dyn = (const Elf64_Dyn *)(m->base + mod0 + *(int32_t *)(m->base + mod0 + 4));
     for (const Elf64_Dyn *d = m->dyn; d->d_tag; d++) switch (d->d_tag) {
         case DT_SYMTAB: m->symtab = (const Elf64_Sym *)(m->base + d->d_un.d_ptr); break;
@@ -43,10 +51,10 @@ static void parse_dynamic(module_t *m) {
     build_symhash(m);
 }
 
-static void *module_sym_linear(module_t *m, const char *name) {
+static const Elf64_Sym *module_sym_linear(module_t *m, const char *name) {
     for (unsigned i = 1; i < m->nsym; i++) {
         const Elf64_Sym *s = &m->symtab[i];
-        if (s->st_shndx && !strcmp(m->strtab + s->st_name, name)) return m->base + s->st_value;
+        if (s->st_shndx && !strcmp(m->strtab + s->st_name, name)) return s;
     }
     return NULL;
 }
@@ -66,18 +74,29 @@ static void build_symhash(module_t *m) {
     }
 }
 static unsigned long g_symchk_n, g_symchk_bad;
-void *module_sym(module_t *m, const char *name) {
-    unsigned long nq; (void)nq;
+static const Elf64_Sym *module_find_sym(module_t *m, const char *name) {
     if (!m->symh) return module_sym_linear(m, name);
-    void *r = NULL;
+    const Elf64_Sym *r = NULL;
     for (unsigned j = sym_hash(name) & m->symh_mask; m->symh[j]; j = (j + 1) & m->symh_mask) {
         const Elf64_Sym *s = &m->symtab[m->symh[j]];
-        if (!strcmp(m->strtab + s->st_name, name)) { r = m->base + s->st_value; break; }
+        if (!strcmp(m->strtab + s->st_name, name)) { r = s; break; }
     }
     static int chk = -1; if (chk < 0) chk = getenv("DM_SYMCHECK") != NULL;
-    if (chk) { void *l = module_sym_linear(m, name); g_symchk_n++; nq = g_symchk_n;
-               if (l != r) { g_symchk_bad++; LOG("[RED] DM_SYMCHECK: %s in %s hash %p ≠ linear %p", name, m->name, r, l); } }
+    if (chk) { const Elf64_Sym *l = module_sym_linear(m, name); g_symchk_n++;
+               if (l != r) { g_symchk_bad++; LOG("[RED] DM_SYMCHECK: %s in %s hash %p ≠ linear %p", name, m->name, (const void *)r, (const void *)l); } }
     return r;
+}
+void *module_sym(module_t *m, const char *name) {
+    const Elf64_Sym *s = module_find_sym(m, name);
+    return s ? m->base + s->st_value : NULL;
+}
+static const Elf64_Sym *module_find_export(module_t *m, const char *name) {
+    const Elf64_Sym *s = module_find_sym(m, name);
+    if (!s || ELF64_ST_BIND(s->st_info) != STB_LOCAL) return s;
+    // The general index keeps the first definition. A local definition with the same name cannot hide a later export.
+    for (s++; s < m->symtab + m->nsym; s++)
+        if (s->st_shndx && ELF64_ST_BIND(s->st_info) != STB_LOCAL && !strcmp(m->strtab + s->st_name, name)) return s;
+    return NULL;
 }
 static void *loaded_sym(const char *name) {   // caller holds g_modules_mu, or is doing startup relocation before guest threads run
     for (int i = 0; i < g_nloaded; i++) { void *p = module_sym(g_loaded[i], name); if (p) return p; }
@@ -86,6 +105,31 @@ static void *loaded_sym(const char *name) {   // caller holds g_modules_mu, or i
 void *guest_sym(const char *name) {
     pthread_rwlock_rdlock(&g_modules_mu); void *p = loaded_sym(name); pthread_rwlock_unlock(&g_modules_mu);
     return p;
+}
+void *guest_next_sym(const void *caller, const char *name) {
+    void *symbol = NULL;
+    pthread_rwlock_rdlock(&g_modules_mu);
+    module_t *from = module_of(caller);
+    int i = 0;
+    while (i < g_nloaded && g_loaded[i] != from) i++;
+    // Horizon walks auto-loaded modules followed by manually loaded ones, starting after the caller's module.
+    for (int next = i + 1; next < g_nloaded; next++) {
+        module_t *m = g_loaded[next];
+        const Elf64_Sym *s = module_find_export(m, name);
+        if (s) { symbol = m->base + s->st_value; break; }
+    }
+    pthread_rwlock_unlock(&g_modules_mu);
+    return symbol;
+}
+void *guest_module_sym(uintptr_t base, const char *name) {
+    void *symbol = NULL;
+    pthread_rwlock_rdlock(&g_modules_mu);
+    for (int i = 0; i < g_nloaded; ++i) {
+        module_t *m = g_loaded[i];
+        if ((uintptr_t)m->base == base) { symbol = module_sym(m, name); break; }
+    }
+    pthread_rwlock_unlock(&g_modules_mu);
+    return symbol;
 }
 // For modules with the patch area before the base (patch_off < 0) addresses in the patch area count too, as for modules whose patch area follows the image (crash reports, the GC pause's "in guest code" test)
 module_t *module_of(const void *p) {
@@ -108,39 +152,99 @@ int dm_game_imports(const char *prefix) {
     return 0;
 }
 
-// SDK major version, from the version string the SDK's libraries keep in the sdk module's read-only data ("NintendoSDK_nnSdk-10_4_0"; SDK 12 spells it NintendoSdk_;
+// Modules that may hold Nintendo's SDK: sdk first, then subsdk0, subsdk1, ... in numerical order.
+// Most games ship an sdk module; some (such as 30XX) ship only subsdk modules with the SDK in subsdk0.
+static int subsdk_index(const char *name) {
+    if (strncmp(name, "subsdk", 6) || !name[6]) return -1;
+    for (const char *p = name + 6; *p; p++) if (*p < '0' || *p > '9') return -1;
+    return atoi(name + 6);
+}
+int dm_sdk_modules(module_t **out, int max) {
+    int n = 0;
+    for (int i = 0; i < g_nmod && n < max; i++) if (!strcmp(g_mod[i].name, "sdk")) out[n++] = &g_mod[i];
+    int first_sub = n;
+    for (int i = 0; i < g_nmod && n < max; i++) {
+        int idx = subsdk_index(g_mod[i].name);
+        if (idx < 0) continue;
+        int pos = n++;
+        while (pos > first_sub && subsdk_index(out[pos - 1]->name) > idx) { out[pos] = out[pos - 1]; pos--; }
+        out[pos] = &g_mod[i];
+    }
+    return n;
+}
+
+// SDK major version, from the version string the SDK's libraries keep in the SDK modules' read-only data ("NintendoSDK_nnSdk-10_4_0"; SDK 12 spells it NintendoSdk_;
 // Switch 2 SDKs name a variant first: "NintendoSdk_nnSdk-Generic_20_5_19", Donkey Kong Bananza).
-// Behaviour that follows the SDK version is decided by it (the NVN API version, the shared-font layout), not by the game profile. 0 = no sdk module or no version string
+// Behaviour that follows the SDK version is decided by it (the NVN API version, the shared-font layout), not by the game profile. 0 = no SDK module or no version string
 int dm_sdk_major(void) {
     static int major = -1;
     if (major >= 0) return major;
     major = 0;
-    for (int i = 0; i < g_nmod; i++) if (!strcmp(g_mod[i].name, "sdk")) {
-        const char *b = (const char *)g_mod[i].base + g_mod[i].ro_off, *e = (const char *)g_mod[i].base + g_mod[i].key_page_off;   // read-only data, data and bss
+    module_t *ms[16]; int nms = dm_sdk_modules(ms, 16);
+    for (int i = 0; i < nms && !major; i++) {
+        const char *b = (const char *)ms[i]->base + ms[i]->ro_off, *e = (const char *)ms[i]->base + ms[i]->key_page_off;   // read-only data, data and bss
         for (const char *p = b; (p = memmem(p, (size_t)(e - p), "_nnSdk-", 7)); p += 7) {
             if (p - b < 11 || strncasecmp(p - 11, "NintendoSDK", 11)) continue;
             const char *v = p + 7;
             while (v < e && ((*v >= 'A' && *v <= 'Z') || (*v >= 'a' && *v <= 'z'))) v++;   // a variant name ("Generic") and its '_'
             if (v > p + 7 && v < e && *v == '_') v++;
-            if (v < e && *v >= '0' && *v <= '9') { major = atoi(v); LOG("sdk: NintendoSDK nnSdk-%.20s (major %d)", p + 7, major); break; }
+            if (v < e && *v >= '0' && *v <= '9') { major = atoi(v); LOG("sdk: NintendoSDK nnSdk-%.20s (major %d, in %s)", p + 7, major, ms[i]->name); break; }
         }
     }
-    if (!major) LOG("[RED] sdk: no SDK version string in the sdk module; SDK-dependent behaviour takes the newer SDKs' side");
+    if (!major) LOG("[RED] sdk: no SDK version string in the SDK modules; SDK-dependent behaviour takes the newer SDKs' side");
     return major;
 }
 
-// Whether the sdk module was built for the Switch 2 ("Ounce"): its file system access log line names the build spec ("FS_ACCESS: { sdk_version: 20.5.19, spec: Ounce }";
+// Whether an SDK module was built for the Switch 2 ("Ounce"): its file system access log line names the build spec ("FS_ACCESS: { sdk_version: 20.5.19, spec: Ounce }";
 // Switch 1 SDKs say "spec: NX"). The Switch 2's NVN (NVN2) reports another API version (hle_nvn.c nvn_api)
 int dm_sdk_ounce(void) {
     static int ounce = -1;
     if (ounce >= 0) return ounce;
     ounce = 0;
-    for (int i = 0; i < g_nmod; i++) if (!strcmp(g_mod[i].name, "sdk")) {
-        const char *b = (const char *)g_mod[i].base + g_mod[i].ro_off, *e = (const char *)g_mod[i].base + g_mod[i].key_page_off;
+    module_t *ms[16]; int nms = dm_sdk_modules(ms, 16);
+    for (int i = 0; i < nms && !ounce; i++) {
+        const char *b = (const char *)ms[i]->base + ms[i]->ro_off, *e = (const char *)ms[i]->base + ms[i]->key_page_off;
         if (memmem(b, (size_t)(e - b), "spec: Ounce", 11)) ounce = 1;
     }
     if (ounce) LOG("sdk: built for the Switch 2 (spec: Ounce)");
     return ounce;
+}
+
+// NVN 53's device-info switch in SDK 5.4.0 uses signed word offsets from its table. Case 0 returns the 53 set before the dispatch; case 1 sets the minor and branches to the same epilogue.
+// Read both cases from the mapped SDK without calling its driver. Fall back when the compiler laid the switch out differently.
+int dm_sdk_nvn1_minor(void) {
+    module_t *ms[16]; int nms = dm_sdk_modules(ms, 16);
+    for (int i = 0; i < nms; i++) {
+        const module_t *m = ms[i];
+        const uint32_t *text = (const uint32_t *)m->base;
+        int minor = -1;
+        for (size_t p = 0; p + 5 < m->text_end / 4; p++) {
+            const uint32_t *w = text + p;
+            if (w[4] != 0x528006a0 || w[5] != 0xd61f0100 ||    // mov w0, #53; br x8
+                (w[0] & 0x9f00001f) != 0x90000009 || (w[1] & 0xffc003ff) != 0x91000129 ||   // adrp/add x9, table
+                w[2] != 0xb8a87928 || w[3] != 0x8b090108) continue;   // ldrsw x8,[x9,x8,lsl #2]; add x8,x8,x9
+            int64_t page = ((w[0] >> 29) & 3) | (((w[0] >> 5) & 0x7ffff) << 2);
+            if (page & 0x100000) page -= 0x200000;
+            int64_t table = (int64_t)((p * 4) & ~0xfffull) + page * 4096 + ((w[1] >> 10) & 0xfff);
+            if (table < (int64_t)m->ro_off || table + 8 > (int64_t)m->data_off || (table & 3)) continue;
+            int32_t offsets[2];
+            memcpy(offsets, m->base + table, sizeof offsets);
+            int64_t major_pc = table + offsets[0], minor_pc = table + offsets[1];
+            int64_t dispatch_end = (int64_t)(p + 6) * 4;
+            if (major_pc < dispatch_end || minor_pc < dispatch_end || (major_pc & 3) || (minor_pc & 3) ||
+                major_pc + 16 > (int64_t)m->text_end || minor_pc + 8 > (int64_t)m->text_end) continue;
+            const uint32_t *a = text + major_pc / 4, *b = text + minor_pc / 4;
+            if (a[0] != 0xa9427bfd || a[1] != 0xa9414ff4 || a[2] != 0x9100c3ff || a[3] != 0xd65f03c0 ||
+                (b[0] & 0xffe0001f) != 0x52800000 || (b[1] & 0xfc000000) != 0x14000000) continue;
+            int64_t branch = b[1] & 0x03ffffff;
+            if (branch & 0x02000000) branch -= 0x04000000;
+            if (minor_pc + 4 + branch * 4 != major_pc) continue;
+            if (minor >= 0) return -1;
+            minor = (int)((b[0] >> 5) & 0xffff);
+        }
+        if (minor >= 0) return minor;
+    }
+    return -1;
 }
 
 // The constants NVN2's own nvnDeviceGetInteger answers: the driver is compiled into the game's sdk, and its API and GPU code versions move with the SDK (20.5.19: API 231.30, GPU code minor 17;
@@ -153,8 +257,9 @@ static pthread_once_t g_nvn2_once = PTHREAD_ONCE_INIT;
 static void nvn2_find_switch(void) {
     const uint8_t *table = NULL; const uint32_t *cases = NULL; unsigned last = 0; int found = 0;
     {
-        for (int i = 0; i < g_nmod && !found; i++) if (!strcmp(g_mod[i].name, "sdk")) {
-            const uint32_t *t = (const uint32_t *)g_mod[i].base; size_t n = g_mod[i].ro_off / 4;
+        module_t *ms[16]; int nms = dm_sdk_modules(ms, 16);
+        for (int i = 0; i < nms && !found; i++) {
+            const uint32_t *t = (const uint32_t *)ms[i]->base; size_t n = ms[i]->text_end / 4;
             for (size_t p = 8; p + 9 < n && !found; p++) if (t[p] == 0x52801CE0) {   // mov w0, #231
                 const uint8_t *tb = NULL; const uint32_t *adr = NULL; int lim = -1, ldrb = 0, br = 0;
                 for (size_t q = p - 8; q <= p + 8; q++) {
@@ -170,7 +275,7 @@ static void nvn2_find_switch(void) {
                     else if ((w & 0xFFFFFC1F) == 0xD61F0000) br = 1;       // br
                 }
                 if (!tb || !adr || lim <= 1 || !ldrb || !br) continue;
-                const char *ro = (const char *)g_mod[i].base + g_mod[i].ro_off, *ro_end = (const char *)g_mod[i].base + g_mod[i].key_page_off;
+                const char *ro = (const char *)ms[i]->base + ms[i]->ro_off, *ro_end = (const char *)ms[i]->base + ms[i]->key_page_off;
                 if ((const char *)tb < ro || (const char *)tb + lim >= ro_end) continue;
                 table = tb; cases = adr; last = (unsigned)lim; found = 1;
             }
@@ -186,6 +291,64 @@ int dm_sdk_nvn2_item(unsigned item, int *out) {
     if ((c[0] & 0xFFE0001F) != 0x52800000 || (c[1] & 0xFC000000) != 0x14000000) return 0;   // mov w0, #imm16; b
     *out = (int)((c[0] >> 5) & 0xFFFF);
     return 1;
+}
+
+// Decode ShowKeyboardArg.workBuf's byte offset from one of the SDK's initial-text helpers (SetInitialText / SetInitialTextUtf8).
+// Both functions write initialStringOffset (+0x3c0) and initialStringLength (+0x3c4) through the same ShowKeyboardArg* register,
+// then load workBuf with a 64-bit unsigned-offset LDR from that register at an offset >= 0x3c8 (verified across 162 SDK binaries,
+// SDK 1.3.1–22.2.8: +0x3e0 on SDK 1, +0x400 on SDK 3–5, +0x4d0 on SDK 6–16, +0x518 on SDK 18–22). Returns 0 if ambiguous or unrecognized.
+static size_t swkbd_fn_workbuf_offset(const module_t *m, const Elf64_Sym *s) {
+    if (!s || !s->st_shndx || (s->st_value & 3) || s->st_size < 16 || s->st_size > 0x1000 ||
+        s->st_value > m->text_end || s->st_size > m->text_end - s->st_value) return 0;
+    size_t n = (size_t)(s->st_size / 4);
+    int reg_off = -1, reg_len = -1;
+    for (size_t i = 0; i < n; i++) {
+        uint32_t w; memcpy(&w, m->base + s->st_value + i * 4, sizeof w);
+        if ((w & 0xFFC00000u) != 0xB9000000u) continue;   // str wRt, [xRn, #imm]
+        int rn = (int)((w >> 5) & 31u);
+        if (rn == 31) continue;
+        size_t imm = (size_t)((w >> 10) & 0xFFFu) * 4;
+        if (imm == 0x3c0) { if (reg_off >= 0 && reg_off != rn) return 0; reg_off = rn; }
+        else if (imm == 0x3c4) { if (reg_len >= 0 && reg_len != rn) return 0; reg_len = rn; }
+    }
+    if (reg_off < 0 || reg_off != reg_len) return 0;
+    size_t work_off = 0;
+    for (size_t i = 0; i < n; i++) {
+        uint32_t w; memcpy(&w, m->base + s->st_value + i * 4, sizeof w);
+        if ((w & 0xFFC00000u) != 0xF9400000u) continue;   // ldr xRt, [xRn, #imm]
+        if ((int)((w >> 5) & 31u) != reg_off) continue;
+        size_t imm = (size_t)((w >> 10) & 0xFFFu) * 8;
+        if (imm < 0x3c8 || imm > 0x1000) continue;
+        if (work_off && work_off != imm) return 0;
+        work_off = imm;
+    }
+    return work_off;
+}
+
+static const Elf64_Sym *swkbd_sdk_export(const module_t *m, const char *name) {
+    for (size_t i = 1; i < m->nsym; i++) {
+        const Elf64_Sym *s = &m->symtab[i];
+        if (s->st_shndx && ELF64_ST_BIND(s->st_info) != 0 && !strcmp(m->strtab + s->st_name, name)) return s;
+    }
+    return NULL;
+}
+
+size_t dm_sdk_swkbd_workbuf_offset(void) {
+    static const char k_set_u16[] = "_ZN2nn5swkbd14SetInitialTextEPNS0_15ShowKeyboardArgEPKDs";
+    static const char k_set_u8[] = "_ZN2nn5swkbd18SetInitialTextUtf8EPNS0_15ShowKeyboardArgEPKc";
+    module_t *ms[16]; int nms = dm_sdk_modules(ms, 16);
+    for (int i = 0; i < nms; i++) {
+        module_t *m = ms[i];
+        if (!m->base || !m->symtab || !m->strtab || m->nsym < 2 || !m->text_end) continue;
+        const Elf64_Sym *s16 = swkbd_sdk_export(m, k_set_u16);
+        const Elf64_Sym *s8 = swkbd_sdk_export(m, k_set_u8);
+        if (!s16 && !s8) continue;
+        size_t o16 = s16 ? swkbd_fn_workbuf_offset(m, s16) : 0;
+        size_t o8 = s8 ? swkbd_fn_workbuf_offset(m, s8) : 0;
+        if (s16 && s8) return o16 && o16 == o8 ? o16 : 0;
+        return o16 ? o16 : o8;
+    }
+    return 0;
 }
 
 // Cross-module symbol resolution: first look for a definition in the loaded modules, and only if not found hand over to HLE / stubs
@@ -220,6 +383,16 @@ static void *force_lookup(const char *name) {
     }
     return NULL;
 }
+// nn::ro::LookupSymbol must give guest callers the same replacement as a named relocation.
+// Require a loaded definition first: games probe for optional SDK exports. Host code uses
+// guest_sym to call the original. force_lookup updates hit counts and can resolve a guest alias.
+void *guest_lookup_symbol(const char *name) {
+    pthread_rwlock_wrlock(&g_modules_mu);
+    void *p = loaded_sym(name);
+    void *forced = p ? force_lookup(name) : NULL;
+    pthread_rwlock_unlock(&g_modules_mu);
+    return forced ? forced : p;
+}
 // Generic host: the list serves several games, so entries a game does not reference are only noted; with DM_FORCE_STRICT=1 it still fails loudly (for checking a mistyped list)
 static void force_check(void) {
     unsigned unused = 0; int strict = getenv("DM_FORCE_STRICT") != NULL;
@@ -249,17 +422,23 @@ static void read_layout(module_t *m, const char *dir) {
         else if (!strcmp(key, "RO_OFF")) m->ro_off = v;
         else if (!strcmp(key, "DATA_OFF")) m->data_off = v;
         else if (!strcmp(key, "FPS_STATE_OFF")) m->fps_state_off = v;
+        else if (!strcmp(key, "FRAME_STEP_VARIABLE")) m->fstep_variable = v == 1;
         else if (!strcmp(key, "OOT_PATCHES")) m->oot_patches = v == 1;
         else if (!strcmp(key, "UE_MALLOC_VT")) m->ue_malloc_vt = v;
         else if (!strcmp(key, "UE_MALLOC_SLOT")) m->ue_malloc_slot = (unsigned)v;
         else if (!strcmp(key, "FPS_TARGET_PTR")) m->fps_target_ptr = v;
         else if (!strcmp(key, "FPS_TARGET_FIELD")) m->fps_target_field = (uint32_t)v;
+        else if (!strcmp(key, "FPS_TARGET_F32")) m->fps_target_f32 = v != 0;
         else if (!strcmp(key, "STEP_MAX")) m->step_max = (uint32_t)v;
         else if (!strcmp(key, "MONOLITH_INTERVAL")) m->monolith_interval = v;
+        else if (!strcmp(key, "FROMSOFT_FLIPPER_TABLE")) m->fromsoft_flipper_table = v;
+        else if (!strcmp(key, "FROMSOFT_FLIPPER_COUNT")) m->fromsoft_flipper_count = (uint32_t)v;
         else if (!strcmp(key, "NATIVE_FPS_BLOCKED")) m->native_fps_blocked = v != 0;
         else if (!strcmp(key, "UE_FIXED_RATE_PTR")) m->ue_fixed_ptr = v;
         else if (!strcmp(key, "UE_FIXED_RATE_FIELD")) m->ue_fixed_field = (uint32_t)v;
         else if (!strcmp(key, "UE_FIXED_RATE_FLAG")) m->ue_fixed_flag = (uint32_t)v;
+        else if (!strcmp(key, "UNITY_NVN_COUNT")) m->unity_nvn_count = (uint32_t)v;
+        else if (!strcmp(key, "UNITY_NVN_PERIOD")) m->unity_nvn_period = (uint32_t)v;
         else if (!strcmp(key, "UNITY_TARGET_FPS")) m->unity_target_fps = v;
         else if (!strcmp(key, "UNITY_QS_PTR")) m->unity_qs_ptr = v;
         else if (!strcmp(key, "UNITY_QS_IDX")) m->unity_qs_idx = (uint32_t)v;
@@ -268,9 +447,21 @@ static void read_layout(module_t *m, const char *dir) {
         else if (!strcmp(key, "UNITY_QS_VSYNC")) m->unity_qs_vsync = (uint32_t)v;
         else if (!strncmp(key, "UE_CVAR:", 8)) {
             if (m->n_ue_cvar == (int)(sizeof m->ue_cvar / sizeof *m->ue_cvar) || strlen(key + 8) >= sizeof m->ue_cvar[0].name) die("%s: too many Unreal console variables, or too long a name: %s", path, key);
-            strcpy(m->ue_cvar[m->n_ue_cvar].name, key + 8); m->ue_cvar[m->n_ue_cvar++].off = v;
+            snprintf(m->ue_cvar[m->n_ue_cvar].name, sizeof m->ue_cvar[0].name, "%s", key + 8); m->ue_cvar[m->n_ue_cvar++].off = v;
+        }
+        else if (!strcmp(key, "ALIAS_CUT")) {
+            unsigned i = m->n_alias_cut;
+            if (i >= sizeof m->alias_cut / sizeof *m->alias_cut || (v & 3) ||
+                sscanf(line, "# %*s %*s %x %x", &m->alias_cut[i].old_word, &m->alias_cut[i].new_word) != 2)
+                die("%s: invalid ALIAS_CUT", path);
+            m->alias_cut[i].off = v;
+            m->n_alias_cut++;
         }
         else if (!strcmp(key, "BUILD_ID")) sscanf(line, "# %*s %32s", m->build_id);
+#if PLAT_ANDROID
+        else if (!strcmp(key, "REQUIRES_LSE") && v && !(getauxval(AT_HWCAP) & HWCAP_ATOMICS))
+            die("%s: this rewritten module requires ARM LSE atomics", path);
+#endif
         else if (!strcmp(key, "TARGET_ANDROID")) android = v != 0;   // patch_nso.py --target android: the slot base the rewritten code reads (plat.h "Guest thread slots")
         else for (int k = 0; k < KEY_N; k++) {
             size_t n = strlen(kn[k]);
@@ -288,20 +479,30 @@ static void read_layout(module_t *m, const char *dir) {
     if ((m->back_off || m->back_len) && (m->patch_off >= 0 || !m->back_len || m->back_off % 0x4000 || m->back_len % 0x4000 || m->back_off < m->key_page_off + m->key_page_size
                                          || m->back_off + m->back_len != m->image_size))
         die("%s: back patch area, but BACK_OFF / BACK_LEN missing or wrong", path);
+    // map_image seals [0, text_end rounded up to 16 KB) read + execute on every host, Android too whatever the kernel's page size (and gen_embed.py puts it in __TEXT on iOS): data
+    // below that would be read-only and fault in relocate() (FINAL FANTASY VIII Remastered's Math.nro and Platform.nro). patch_nso.py moves data up (mod_layout.py); stop here on a
+    // copy rewritten before that
+    if (m->data_off < ((m->text_end + 0x3FFF) & ~0x3FFFull))
+        die("%s: data at %#llx shares a 16 KB page with code (text ends at %#llx): rewrite the module again with dm/tools/patch_nso.py%s", m->name, (unsigned long long)m->data_off,
+            (unsigned long long)m->text_end, PLAT_ANDROID ? " --target android (Prepare the game again)" : "");
 }
 
 // Frame step state (the page after the key page, read-write; layout in patch_nso.py FRAME_STEP): the rewriter's stubs step the game by the host's whole vsyncs capped at this
 // target, 0 = the game's own interval logic. The profile's fps_target, overridden by DM_FPS_TARGET (0, 30 or 60); the graphics layer decides the steps and paces presents
 // (hle_nvn.c fstep_tick)
 uint8_t *dm_fps_state;
+int dm_fps_variable;
+static int fps_state_variable;
 int dm_fps_step_max;   // the largest step the stubs give the game (STEP_MAX in its fixups table; 0 = FSTEP_MAX): the frame step holds frames and pays back within it (hle_nvn.c)
 static const char *g_fps_mod;   // the module holding the state page (for the log)
 static unsigned g_oot_patches;
 static void install_fps_state(module_t *m) {
-    size_t used = m->oot_patches ? 0x48 : 0x40;
-    if (m->fps_state_off + used > m->size || m->fps_state_off < m->key_page_off + m->key_page_size) die("%s: frame step state page out of range", m->name);
+    size_t used = m->fstep_variable ? 0x33c : m->oot_patches ? 0x48 : 0x40;
+    if (m->fstep_variable && (m->fps_state_off & 7)) die("%s: unaligned elapsed frame state", m->name);
+    if (m->fps_state_off > m->size || used > m->size - m->fps_state_off || m->fps_state_off < m->key_page_off + m->key_page_size) die("%s: frame step state page out of range", m->name);
     dm_fps_state = m->base + m->fps_state_off; g_fps_mod = m->name; dm_fps_step_max = (int)m->step_max;
     g_oot_patches = m->oot_patches;
+    fps_state_variable = m->fstep_variable;
 }
 
 static void oot_patches_apply(void) {
@@ -328,6 +529,9 @@ void dm_fps_state_apply(void) {
     if (!dm_fps_state) return;
     const char *e = getenv("DM_FPS_TARGET"); int t = e ? atoi(e) : DM_GAME_FPS_TARGET;
     if (t != 0 && t != 30 && t != 60) { LOG("[RED] DM_FPS_TARGET=%s: must be 0, 30 or 60; using the game's own frame step", e); t = 0; }
+    const char *elapsed = getenv("DM_VARIABLE_STEP");
+    dm_fps_variable = fps_state_variable && elapsed && !strcmp(elapsed, "1");
+    if (fps_state_variable) memset(dm_fps_state + 0x300, 0, 0x33c - 0x300);
     float f = (float)t; memcpy(dm_fps_state, &f, sizeof f);
     // Render scale of the 3D views (the stubs at Tears of the Kingdom's main+0xd5cc0, Breath of the Wild's main+0x1266880): 1.0 keeps the game's own size and dynamic resolution;
     // another factor fixes the size at that fraction (DM_RENDER_SCALE, 0.5 to 1.0). Independent of the frame step: written at target 0 too
@@ -339,7 +543,24 @@ void dm_fps_state_apply(void) {
     // The frame limit (DM_FPS_LIMIT, on Android the profile's fps_limit) caps the step too (hle_fpslock.c dm_fps_step_fold)
     dm_fps_step_fold();
 }
+// The SDK placement loop is a single change. Validate every original word before writing any.
+static void apply_alias_cuts(module_t *m, uint64_t alias) {
+    if (!m->n_alias_cut || alias >= (64ull << 30)) return;
+    if (m->n_alias_cut != sizeof m->alias_cut / sizeof *m->alias_cut || m->text_end > m->size)
+        die("%s: incomplete alias placement loop", m->name);
+    for (unsigned i = 0; i < m->n_alias_cut; i++) {
+        uint64_t off = m->alias_cut[i].off;
+        if (off >= m->text_end || m->text_end - off < 4 || (i && off <= m->alias_cut[i-1].off) ||
+            *(uint32_t *)(m->base + off) != m->alias_cut[i].old_word)
+            die("%s: alias placement mismatch at %#llx", m->name, (unsigned long long)off);
+    }
+    for (unsigned i = 0; i < m->n_alias_cut; i++)
+        *(uint32_t *)(m->base + m->alias_cut[i].off) = m->alias_cut[i].new_word;
+}
+
 static void install_key_page(module_t *m) {
+    const char *as = getenv("DM_ALIAS_SIZE");
+    apply_alias_cuts(m, as && *as ? strtoull(as, NULL, 0) : DM_GAME_MEM_ALIAS);
     if (m->key_page_off + m->key_page_size > m->size) die("%s: key page out of range", m->name);
     uint64_t *page = (uint64_t *)(m->base + m->key_page_off);
     memset(page, 0, m->key_page_size);
@@ -529,9 +750,12 @@ static unsigned rebind(module_t *k, module_t *nm, int load) {
     return n;
 }
 
-void nro_load(module_t *m) {
-    pthread_rwlock_wrlock(&g_modules_mu);
-    // No guest code can modify an inactive NRO before its first load. Copy here, before relocation/init: eagerly copying FFX/X-2's 1,432 modules committed 5.8 GB of mostly unused bss.
+// Every load of an NRO, linked or alone, starts from its data as rewritten and a zero bss. A module already loaded is not loaded again: resetting its data under a live
+// user (a second CreateJitEnvironment for a plugin whose first environment is not destroyed) would pull its state from under it. The first load snapshots the initialized
+// data (only those bytes: no guest code can modify an inactive NRO before it, and copying FFX/X-2's 1,432 modules eagerly committed 5.8 GB of mostly unused bss); a reload
+// restores it and zeroes the bss. Call with g_modules_mu held
+static void nro_reset_data(module_t *m) {
+    if (m->loaded) die("NRO %s: loaded again while it is loaded%s", m->name, m->alone ? " alone (a JIT plugin whose environment was not destroyed)" : "");
     if (!m->pristine) {
         if (!(m->pristine = malloc(m->pristine_len ? m->pristine_len : 1))) die("%s: pristine data copy", m->name);
         memcpy(m->pristine, m->base + m->data_off, m->pristine_len);
@@ -540,12 +764,50 @@ void nro_load(module_t *m) {
         memcpy(m->base + m->data_off, m->pristine, m->pristine_len);
         memset(m->base + m->data_off + m->pristine_len, 0, m->key_page_off - m->data_off - m->pristine_len);
     }
-    m->loads++; m->loaded = 1; g_loaded[g_nloaded++] = m;
+    m->loads++; m->loaded = 1;
+}
+
+void nro_load(module_t *m) {
+    pthread_rwlock_wrlock(&g_modules_mu);
+    nro_reset_data(m); g_loaded[g_nloaded++] = m;
     relocate(m);
     unsigned n = 0;
-    for (int i = 0; i < g_nmod; i++) if (g_mod[i].loaded && &g_mod[i] != m) n += rebind(&g_mod[i], m, 1);
+    for (int i = 0; i < g_nmod; i++) if (g_mod[i].loaded && !g_mod[i].alone && &g_mod[i] != m) n += rebind(&g_mod[i], m, 1);   // a module loaded alone binds nothing outside itself
     pthread_rwlock_unlock(&g_modules_mu);
     LOG("NRO %s loaded (load %u, base %p): %u imports of the modules loaded before bound to it", m->name, m->loads, m->base, n);
+}
+
+// A JIT plugin (hle_jit.c) runs in the jit service's own process on Horizon, beside the game but not linked with it: it is relocated against itself only (its own definitions,
+// undefined weak symbols 0; Super Mario 64's EmuSystemJITPlugin.nro has only those and relative relocations) and never takes part in the game's symbol lookups
+void nro_load_alone(module_t *m) {
+    pthread_rwlock_wrlock(&g_modules_mu);
+    nro_reset_data(m); m->alone = 1;
+    relocs_t rl = relocs_of(m);
+    unsigned nrel = rl.relr ? relr_apply(m, rl.relr, rl.relrsz, (uint64_t)m->base) : 0, nsym = 0;
+    for (int t = 0; t < 2; t++)
+        for (uint64_t i = 0; i < rl.n[t]; i++) {
+            const Elf64_Rela *r = &rl.tab[t][i];
+            uint64_t *where = (uint64_t *)(m->base + r->r_offset);
+            unsigned type = ELF64_R_TYPE(r->r_info);
+            if (type == R_AARCH64_RELATIVE) { *where = (uint64_t)m->base + r->r_addend; nrel++; continue; }
+            const Elf64_Sym *s = &m->symtab[ELF64_R_SYM(r->r_info)];
+            if (!s->st_shndx && ELF64_ST_BIND(s->st_info) != STB_WEAK) die("%s: %s is not defined in the module, and a module loaded alone binds nothing outside itself", m->name, m->strtab + s->st_name);
+            uint64_t v = s->st_shndx ? (uint64_t)m->base + s->st_value : 0;
+            *where = type == R_AARCH64_JUMP_SLOT ? v : v + r->r_addend; nsym++;
+        }
+    pthread_rwlock_unlock(&g_modules_mu);
+    LOG("NRO %s loaded alone (load %u, base %p): %u relative relocations, %u to its own or undefined weak symbols", m->name, m->loads, m->base, nrel, nsym);
+}
+
+// Its fini has run (the caller's). Deactivated as nro_unload deactivates a linked one, under the same locks and with the same check of stacks borrowing its data; nothing to
+// unbind, as no other module was bound to it
+void nro_unload_alone(module_t *m) {
+    pthread_rwlock_wrlock(&g_modules_mu);
+    if (!m->alone) die("NRO %s: unloaded alone but not loaded alone", m->name);
+    if (!svc_nro_deactivate(m)) die("NRO %s: cannot unload while a mapped stack borrows its data", m->name);
+    m->alone = 0;
+    pthread_rwlock_unlock(&g_modules_mu);
+    LOG("NRO %s unloaded (it was loaded alone)", m->name);
 }
 
 void nro_unload(module_t *m) {
@@ -553,7 +815,7 @@ void nro_unload(module_t *m) {
     if (!svc_nro_deactivate(m)) die("NRO %s: cannot unload while a mapped stack borrows its data", m->name);
     for (int i = 0; i < g_nloaded; i++) if (g_loaded[i] == m) { memmove(g_loaded + i, g_loaded + i + 1, (size_t)(--g_nloaded - i) * sizeof *g_loaded); break; }
     unsigned n = 0;
-    for (int i = 0; i < g_nmod; i++) if (g_mod[i].loaded) n += rebind(&g_mod[i], m, 0);
+    for (int i = 0; i < g_nmod; i++) if (g_mod[i].loaded && !g_mod[i].alone) n += rebind(&g_mod[i], m, 0);
     pthread_rwlock_unlock(&g_modules_mu);
     LOG("NRO %s unloaded: %u imports that pointed into it bound again", m->name, n);
 }
@@ -599,7 +861,7 @@ void loader_hash_log(void) {
                 plat_sha256_update(&c, &tail, 8);
             }
         uint8_t d[32]; plat_sha256_final(d, &c); free(cp);
-        char hx[65]; for (int i = 0; i < 32; i++) sprintf(hx + 2 * i, "%02x", d[i]);
+        char hx[65]; for (int i = 0; i < 32; i++) snprintf(hx + 2 * i, sizeof hx - (size_t)(2 * i), "%02x", d[i]);
         LOG("DM_LOADHASH %s size %#zx relocation slots %u sha256 %s", m->name, m->size, nslot, hx);
     }
 }
@@ -682,7 +944,13 @@ static void map_image(module_t *m, const char *dir) {
 // maximum instead broke the terrain: something else assumes the game's own maximum). Rows are checked: the table must grow, every list byte must be a level; read-only data
 // is still writable here (map_image seals the text and the patch area only)
 static int levels_apply(module_t *m, unsigned cw, unsigned ch) {
+#ifdef DM_GAME_CATALOG
+    static const struct { const char *build; uint64_t table; unsigned n, nl; struct { uint64_t off; unsigned len; } l[12]; } rows_all[][DM_WIDTH_RES_LEVELS] = DM_GAME_RES_LEVELS;
+    __auto_type rows = rows_all[DM_INDEX_RES_LEVELS];
+#else
     static const struct { const char *build; uint64_t table; unsigned n, nl; struct { uint64_t off; unsigned len; } l[12]; } rows[] = DM_GAME_RES_LEVELS;
+#endif
+
     int r = -1;
     for (int i = 0; i < DM_GAME_NRES_LEVELS; i++) if (!strcmp(rows[i].build, m->build_id)) r = i;
     if (r < 0) return 0;
@@ -711,10 +979,43 @@ static int levels_apply(module_t *m, unsigned cw, unsigned ch) {
     return 1;
 }
 
+// A game that reads its frame size from its read-only data (profile key window_row): {u32 width, u32 height} at a fixed offset of main, the row of the operation mode the profile
+// starts in (Xenoblade Chronicles X: Definitive Edition's Switch 2 Edition keeps six sizes at main+0x189fd68, 3840x2160 down to 1280x720; its handheld frame is the fourth,
+// 1920x1080: with 1600x900 there the game composes, crops and presents 1600x900). DM_WINDOW_SIZE=<w>x<h> writes a size no larger than the row's largest there (window_row's
+// fourth column: the largest a mode of the game uses, so its targets hold it; Xenoblade Chronicles X: its docked 3840x2160, a 3D scene of 1920x1080; the game's own size
+// without it); a larger one keeps the game's. Checked at load: the row must hold the game's own size, so the offset never runs on other data
+static int row_apply(module_t *m, unsigned cw, unsigned ch) {
+#ifdef DM_GAME_CATALOG
+    static const struct { const char *build; uint64_t off; unsigned w, h, mw, mh; } rows_all[][DM_WIDTH_WINDOW_ROW] = DM_GAME_WINDOW_ROW;
+    __auto_type rows = rows_all[DM_INDEX_WINDOW_ROW];
+#else
+    static const struct { const char *build; uint64_t off; unsigned w, h, mw, mh; } rows[] = DM_GAME_WINDOW_ROW;
+#endif
+
+    int r = -1;
+    for (int i = 0; i < DM_GAME_NWINDOW_ROW; i++) if (!strcmp(rows[i].build, m->build_id)) r = i;
+    if (r < 0) return 0;
+    uint32_t *p = (uint32_t *)(m->base + rows[r].off);
+    if (rows[r].off + 8 > m->size || rows[r].off < m->text_end) { LOG("[RED] window_row: main+%#llx is not in main's data; the resolution stays the game's", (unsigned long long)rows[r].off); return 1; }
+    if (p[0] != rows[r].w || p[1] != rows[r].h) { LOG("[RED] window_row: main+%#llx holds %ux%u, not the game's %ux%u; the resolution stays the game's", (unsigned long long)rows[r].off, p[0], p[1], rows[r].w, rows[r].h); return 1; }
+    if (cw > rows[r].mw || ch > rows[r].mh) { LOG("resolution: %ux%u, the game's own (DM_WINDOW_SIZE=%ux%u is larger than %ux%u: the game's targets are sized for its own modes)", rows[r].w, rows[r].h, cw, ch, rows[r].mw, rows[r].mh); return 1; }
+    // The size is written in even pixels: a side below 2 would become 0
+    if (cw < 2 || ch < 2) { LOG("[RED] DM_WINDOW_SIZE=%ux%u: each side must be at least 2; the resolution stays the game's %ux%u", cw, ch, rows[r].w, rows[r].h); return 1; }
+    p[0] = cw & ~1u; p[1] = ch & ~1u;
+    LOG("resolution: %ux%u (DM_WINDOW_SIZE; main+%#llx, the game's own %ux%u)", p[0], p[1], (unsigned long long)rows[r].off, rows[r].w, rows[r].h);
+    return 1;
+}
+
 // A main build with a render_cfg row takes DM_WINDOW_SIZE as the output of its render configurations instead (hle_render.c), at run time
 #include "render_cfg.h"
 static int render_cfg_row(const char *build) {
+#ifdef DM_GAME_CATALOG
+    static const rcfg_row_t rows_all[][DM_WIDTH_RENDER_CFG] = DM_GAME_RENDER_CFG;
+    __auto_type rows = rows_all[DM_INDEX_RENDER_CFG];
+#else
     static const rcfg_row_t rows[] = DM_GAME_RENDER_CFG;
+#endif
+
     for (int i = 0; i < DM_GAME_NRENDER_CFG; i++) if (rows[i].build[0] && !strcmp(rows[i].build, build)) return 1;
     return 0;
 }
@@ -952,6 +1253,7 @@ static void elden_binding_guard(module_t *m) {
 }
 #endif
 
+static int wtab_takes_size(const char *build);
 static void window_apply(module_t *m) {
     if (strcmp(m->name, "main") || m->nro || render_cfg_row(m->build_id)) return;
     elden_resolution(m);
@@ -964,14 +1266,21 @@ static void window_apply(module_t *m) {
     elden_binding_guard(m);
 #endif
     const char *e = getenv("DM_WINDOW_SIZE");
+#ifdef DM_GAME_CATALOG
+    static const struct { const char *build; uint64_t wfn, hfn; unsigned w, h; } rows_all[][DM_WIDTH_WINDOW_FN] = DM_GAME_WINDOW_FN;
+    __auto_type rows = rows_all[DM_INDEX_WINDOW_FN];
+#else
     static const struct { const char *build; uint64_t wfn, hfn; unsigned w, h; } rows[] = DM_GAME_WINDOW_FN;
+#endif
+
     int r = -1, own = !e || !*e || !strcmp(e, "original");
     for (int i = 0; i < DM_GAME_NWINDOW_FN; i++) if (!strcmp(rows[i].build, m->build_id)) r = i;
     if (r < 0) {
         unsigned a, b; char x;
         if (own) return;
         if (sscanf(e, "%ux%u%c", &a, &b, &x) != 2 || !a || !b) { LOG("[RED] DM_WINDOW_SIZE=%s: must be <width>x<height> or original; the size stays the game's", e); return; }
-        if (!levels_apply(m, a, b)) LOG("[RED] DM_WINDOW_SIZE=%s: the profile has no window_fn or res_levels row for main build %s; the window stays the game's", e, m->build_id);
+        if (wtab_takes_size(m->build_id)) return;   // the window table's Resolution (window_table_apply logs it)
+        if (!row_apply(m, a, b) && !levels_apply(m, a, b)) LOG("[RED] DM_WINDOW_SIZE=%s: the profile has no window_fn, window_row or res_levels row for main build %s; the window stays the game's", e, m->build_id);
         return;
     }
     unsigned w = rows[r].w, h = rows[r].h;
@@ -994,6 +1303,280 @@ static void window_apply(module_t *m) {
         (unsigned long long)fn[0], (unsigned long long)fn[1], rows[r].w, rows[r].h, was[0], was[1]);
 }
 
+// The window-size table (profile key window_table, window_table.h; README.md window_table): the display's 16:9 size (DM_WINDOW_DISPLAY, from the launcher) is written into the
+// table entries the game starts with, so its own resize path (targets, nvnWindowSetCrop, UI) runs at that crop and the spatial NDSR pass ends at the display's size; with a
+// DLSS lever, the ratio call answers the DLSS index with the Resolution setting over the crop (DM_WINDOW_SIZE; Original: the family's own DLSS output). The family is the
+// Graphics quality (DM_GFX_QUALITY: quality = console + Boost, performance = handheld + Normal; hle_oe.c takes the operation mode from it, and the performance mode follows).
+// DM_WINDOW_TABLE=0 turns it all off (=1 on; unset: the row's default). Every check runs before any write; a failure is one [RED] [res] line and the game's own sizes
+#include "window_table.h"
+#ifndef DM_GAME_WINDOW_TABLE
+#define DM_GAME_WINDOW_TABLE {{"", 0, 0, {0}, {0}, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, {{0, 0, 0, 0}}, 0, {0}, 0, 0, {{0, 0, 0, {0}}}}}
+#define DM_GAME_NWINDOW_TABLE 0
+#endif
+static int g_wtab_written, g_wtab_lever, g_wtab_veto;   // veto: the quality rows refused this start's setting, so docked_sr_apply writes no index either
+static int g_wtab_on;                   // this main build matched an enabled row (window_table_apply sets it before it reads the mode)
+static unsigned g_wtab_cw, g_wtab_ch;   // the crop written (docked_sr_apply's line)
+static int g_wtab_idx = -2;             // the docked index the quality rows started with (docked_sr_apply writes it instead of reading DM_DOCKED_SR_IDX again); -2 none
+static uint32_t g_wtab_fbits;           // a render-factor start (render_factor_apply writes it): the factor's bits, its pct and level 0's render; 0 none
+static unsigned g_wtab_fpct, g_wtab_fw, g_wtab_fh, g_wtab_th;
+static int g_rf_said;                   // the render factor's start line was logged (refused, or not applied)
+#ifndef DM_GAME_DLSS_INPUT_LOWER_DIV
+#define DM_GAME_DLSS_INPUT_LOWER_DIV 0
+#define DM_GAME_DLSS_INPUT_UPPER_DIV 0
+#endif
+static void window_table_sr(module_t *m, const wtab_row_t *w);
+static int wtab_enabled(int def_on) {
+    const char *e = getenv("DM_WINDOW_TABLE");
+    if (!e || !*e) return def_on;
+    if (!strcmp(e, "0") || !strcmp(e, "1")) return *e == '1';
+    static int said; if (!said++) LOG("[RED] [res] DM_WINDOW_TABLE=%s: must be 0 or 1; the profile's default (%s)", e, def_on ? "on" : "off");
+    return def_on;
+}
+// The operation mode a window_table game starts in: 1 console (Quality, the default), 0 handheld (Performance); -1 unless this main build matched a row and the table is on:
+// without a row, with a row for another main build or with the table off, the game's own mode and the in-game panel's live calls (hle_oe.c dm_opmode, gfx_live_refused;
+// hle_render.c; DM_OPMODE still wins)
+int dm_window_table_opmode(void) {
+    const char *e = getenv("DM_GFX_QUALITY");
+    if (g_wtab_on && e && *e && strcmp(e, "quality") && strcmp(e, "performance")) { static int said; if (!said++) LOG("[RED] [res] DM_GFX_QUALITY=%s: must be quality or performance; quality", e); }
+    return wtab_opmode(g_wtab_on, e);
+}
+// 1 when a window_table row for this main build is on: DM_WINDOW_SIZE is its Resolution, not a window_fn or res_levels size (window_apply says nothing then)
+static int wtab_takes_size(const char *build) {
+    static const wtab_row_t rows[] = DM_GAME_WINDOW_TABLE;
+    int r = wtab_row_of(rows, DM_GAME_NWINDOW_TABLE, build);
+    return r >= 0 && wtab_enabled(rows[r].def_on);
+}
+int dm_window_table_written(void) { return g_wtab_written; }   // 1 when this run's crop entries were written (hle_render.c: the in-game panel's line)
+int dm_window_lever(void) { return g_wtab_lever; }             // 1 when the DLSS lever is written (vka_draw.c: the game's own NDSR network is not run at these sizes)
+static void window_table_apply(module_t *m) {
+    static const wtab_row_t rows[] = DM_GAME_WINDOW_TABLE;
+    if (strcmp(m->name, "main") || m->nro || !DM_GAME_NWINDOW_TABLE) return;
+    int r = wtab_row_of(rows, DM_GAME_NWINDOW_TABLE, m->build_id);
+    if (r < 0) { LOG("[RED] [res] window table: the profile's row is for main build %s, not %s: the game's own sizes", rows[0].build, m->build_id); return; }
+    const wtab_row_t *w = &rows[r];
+    if (!wtab_enabled(w->def_on)) { LOG("[res] window table: off (DM_WINDOW_TABLE): the game's own sizes"); return; }
+    g_wtab_on = 1;   // before the first dm_opmode() of the table (below, window_table_sr): the Graphics quality's mode and the start-only calls follow only this
+    if (!getenv("DM_OPMODE") && dm_opmode() != dm_window_table_opmode())
+        LOG("[RED] [res] window table: the operation mode (%d) was read before main was loaded: the Graphics quality's mode (%d) does not apply", dm_opmode(), dm_window_table_opmode());
+    if (w->nq) { window_table_sr(m, w); return; }
+    int q = dm_opmode() != 0;   // (DM_OPMODE wins over the Graphics quality, as in hle_oe.c: the family and its label follow the mode the game runs in)
+    unsigned ow = q ? w->oqw : w->opw, oh = q ? w->oqh : w->oph, tw = w->w[w->top], th = w->h[w->top], dw = 0, dh = 0, rw = 0, rh = 0;
+    const char *de = getenv("DM_WINDOW_DISPLAY"), *re = getenv("DM_WINDOW_SIZE");
+    int d = wtab_display(de, tw, th, &dw, &dh);
+    if (d < 0) {
+        LOG("[RED] [res] window table: DM_WINDOW_DISPLAY=%s: %s: the game's own sizes", de ? de : "(unset)",
+            d == -1 ? "the launcher sends the display's 16:9 size" : d == -2 ? "must be <w>x<h>, w a multiple of 32, h = w * 9 / 16" : "larger than the game's largest window");
+        return;
+    }
+    int rs = wtab_resolution(re, ow, oh, tw, th, &rw, &rh);
+    if (rs < 0) { LOG("[RED] [res] window table: DM_WINDOW_SIZE=%s: must be original or a 16:9 size from 640x360 to %ux%u: Original (%ux%u)", re, tw, th, ow, oh); rw = ow; rh = oh; rs = 1; }
+    if (w->off < m->ro_off || w->off + 8ull * w->n > m->data_off || (w->off & 3)) {
+        LOG("[RED] [res] window table: main+%#llx is outside main's read-only data: the game's own sizes", (unsigned long long)w->off); return; }
+    uint32_t *t = (uint32_t *)(m->base + w->off);
+    for (unsigned i = 0; i < w->n; i++) if (t[2 * i] != w->w[i] || t[2 * i + 1] != w->h[i]) {
+        LOG("[RED] [res] window table: entry %u at main+%#llx is %ux%u, not the profile's %ux%u: the game's own sizes", i, (unsigned long long)w->off, t[2 * i], t[2 * i + 1], w->w[i], w->h[i]);
+        return;
+    }
+    uint32_t lw[8] = {0};
+    int lever = w->dfn != 0;
+    if (lever) {
+        uint64_t at = w->dfn + WTAB_SPLIT;
+        if (at + 4 > m->text_end || w->dpad + 28 > m->text_end) {
+            LOG("[RED] [res] window table: the DLSS lever at main+%#llx / +%#llx is outside main's text: the game's own sizes", (unsigned long long)at, (unsigned long long)w->dpad); return; }
+        const uint32_t *pw = (const uint32_t *)(m->base + at), *pp = (const uint32_t *)(m->base + w->dpad);
+        int zero = 1; for (int i = 0; i < 7; i++) zero &= !pp[i];
+        if (*pw != WTAB_LSR || !zero) {
+            LOG("[RED] [res] window table: the DLSS lever's words: main+%#llx is %08x (not lsr x8, x0, #32: %08x), main+%#llx padding %s: the game's own sizes",
+                (unsigned long long)at, *pw, WTAB_LSR, (unsigned long long)w->dpad, zero ? "zero" : "not zero");
+            return;
+        }
+    }
+    wtab_plan_t p;
+    int e = wtab_plan(w, dw, dh, rw, rh, lever, &p);
+    if (e == WTAB_OK && lever && !wtab_lever_words(w->dfn, w->dpad, w->di1, w->di2, p.num, p.den, lw)) e = WTAB_E_RATIO;
+    if (e != WTAB_OK) { LOG("[RED] [res] window table: display %ux%u, Resolution %ux%u: %s: the game's own sizes", dw, dh, rw, rh, wtab_why(e)); return; }
+    t[2 * w->kq] = p.cw; t[2 * w->kq + 1] = p.ch; t[2 * w->kp] = p.cw; t[2 * w->kp + 1] = p.ch;
+    if (lever) {   // the padding first, then the branch into it
+        for (int i = 0; i < 7; i++) ((uint32_t *)(m->base + w->dpad))[i] = lw[1 + i];
+        *(uint32_t *)(m->base + w->dfn + WTAB_SPLIT) = lw[0];
+        __builtin___clear_cache((char *)m->base + w->dpad, (char *)m->base + w->dpad + 28);
+        __builtin___clear_cache((char *)m->base + w->dfn + WTAB_SPLIT, (char *)m->base + w->dfn + WTAB_SPLIT + 4);
+    }
+    g_wtab_written = 1; g_wtab_lever = lever; g_wtab_cw = p.cw; g_wtab_ch = p.ch;
+    LOG("[res] window table: %s, display %ux%u, crop %ux%u written into entries %u and %u (main+%#llx; the game's own %ux%u and %ux%u)%s", q ? "Quality (console, Boost)" : "Performance (handheld, Normal)",
+        dw, dh, p.cw, p.ch, w->kq, w->kp, (unsigned long long)w->off, w->w[w->kq], w->h[w->kq], w->w[w->kp], w->h[w->kp],
+        p.raised ? "; the Resolution is larger than the display: the crop is the Resolution and the present scales it down" : "");
+    if (lever) LOG("[res] window table: DLSS output %ux%u (%s): ratio indices %u and %u answer %u/%u at main+%#llx, through main+%#llx (the game's own ratio for every other index); the render keeps the game's "
+                   "own factor of the DLSS output (the DLSS and FSR lines show it)", p.rw, p.rh, rs == 1 ? "Resolution Original, the game's own" : "DM_WINDOW_SIZE", w->di1, w->di2, p.num, p.den,
+                   (unsigned long long)(w->dfn + WTAB_SPLIT), (unsigned long long)w->dpad);
+    else LOG("[res] window table: no DLSS lever in the profile: the DLSS output is the crop times the game's own ratio");
+}
+
+// The quality rows (window_table.h wtab_sr_*): Resolution = the DLSS output T (DM_WINDOW_SIZE; unset or original: the game's own sizes, nothing written), Upscaling quality = the
+// docked ratio index (DM_DOCKED_SR_IDX, unset 7; docked_sr_apply writes it), the crop = T / ratio into the started family's entry (console: Quality, handheld: Performance, whose
+// own ratio fixes the row). The launcher offers only pairs every check passes (Profile.wtCrop); any other pair is one [RED] [res] line, the game's own sizes and no index
+static const char *rf_words(module_t *m, uint32_t **wp);
+static void window_table_sr(module_t *m, const wtab_row_t *w) {
+    int console = dm_opmode() != 0;
+    const char *re = getenv("DM_WINDOW_SIZE"), *ie = getenv("DM_DOCKED_SR_IDX"), *de = getenv("DM_WINDOW_DISPLAY"), *pe = getenv("DM_DOCKED_RENDER_PCT");
+    unsigned tw = w->w[w->top], th = w->h[w->top], rw = 0, rh = 0, dw = 0, dh = 0, cw = 0, ch = 0;
+    if (wtab_display(de, tw, th, &dw, &dh) < 0) dw = dh = 0;   // no display-matched T without it
+    int rs = wtab_resolution(re, console ? w->oqw : w->opw, console ? w->oqh : w->oph, tw, th, &rw, &rh);
+    if (rs == 1) { LOG("[res] window table: Resolution Original: the game's own sizes (%s), nothing written", console ? "console, Quality" : "handheld, Performance"); return; }
+    int idx = console ? dsr_parse_idx(ie) : -1;
+    if (idx == -1 && console) idx = DSR_GAME_IDX;
+    int qi = console ? (idx >= 0 ? wtab_q_of_idx(w, (unsigned)idx) : -1) : wtab_q_handheld(w);
+    // The render factor (DM_DOCKED_RENDER_PCT=<pct>; unset: nothing of it, the rows as before): the factor words are checked first (a read), then the candidate. A refused
+    // factor (the words, handheld, the kill switch 0, an index or pct the rows do not take at T) runs its fallback row: the offered row of slot pct, else the index's own
+    int pct = dsr_parse_pct(pe), fstart = 0; dsr_fpick_t fp = {0}; const char *fwhy = NULL; char fwbuf[96];
+    if (pct != -1) {
+        int fe = WTAB_SR_OK; uint32_t *wp = NULL;
+        if (pct == -2) fwhy = "DM_DOCKED_RENDER_PCT must be 0 to 100";
+        else if (!pct) fwhy = "DM_DOCKED_RENDER_PCT=0, off";
+        else if (!console) fwhy = wtab_sr_why(WTAB_SR_FHAND);
+        else if (rs < 0 || !wtab_t_listed(w, dw, dh, rh)) fwhy = wtab_sr_why(rs < 0 ? WTAB_SR_FORM : WTAB_SR_LIST);
+        else if (idx < 0) fwhy = "DM_DOCKED_SR_IDX is not 0 to 9";
+        else if ((fwhy = rf_words(m, &wp)) == NULL && (fe = wtab_factor_crop(w, (unsigned)idx, (unsigned)pct, console, rw, rh, DM_GAME_DLSS_INPUT_LOWER_DIV, &cw, &ch, &fp)) != WTAB_SR_OK)
+            { snprintf(fwbuf, sizeof fwbuf, "%s", wtab_sr_why(fe)); fwhy = fwbuf; }
+        if (!fwhy) fstart = 1;
+        else if (console && idx >= 0 && pct > 0) qi = wtab_factor_fallback(w, (unsigned)idx, (unsigned)pct, console, dw, dh, rw, rh, DM_GAME_DLSS_INPUT_LOWER_DIV);
+    }
+    int e = fstart ? WTAB_SR_OK : rs < 0 ? WTAB_SR_FORM : wtab_sr_offered(w, qi, console, dw, dh, rw, rh, DM_GAME_DLSS_INPUT_LOWER_DIV, &cw, &ch);
+    if (fwhy && e == WTAB_SR_OK && qi >= 0) {
+        g_rf_said = 1;
+        LOG("[res] render factor refused (%s): %s %% at %ux%u runs as the %s row idx %u / crop %ux%u (the game's own %#x)", fwhy, pe, rw, rh,
+            console ? "1/3" : "handheld", w->q[qi].idx, cw, ch, DSR_F_GAME);
+    } else if (fwhy) g_rf_said = 1;
+    if (e != WTAB_SR_OK) {
+        g_wtab_veto = 1;
+        LOG("[RED] [res] window table: Resolution %s, %s: %s: the game's own sizes, no docked index", re, console ? (ie && *ie ? ie : "index 7") : "handheld", wtab_sr_why(e));
+        if (fwhy) LOG("[res] render factor refused (%s): %s %% at %ux%u: no fallback row, the game's own sizes", fwhy, pe, rw, rh);
+        return;
+    }
+    if (w->off < m->ro_off || w->off + 8ull * w->n > m->data_off || (w->off & 3)) {
+        g_wtab_veto = 1; LOG("[RED] [res] window table: main+%#llx is outside main's read-only data: the game's own sizes, no docked index", (unsigned long long)w->off); return; }
+    uint32_t *t = (uint32_t *)(m->base + w->off);
+    for (unsigned i = 0; i < w->n; i++) if (t[2 * i] != w->w[i] || t[2 * i + 1] != w->h[i]) {
+        g_wtab_veto = 1;
+        LOG("[RED] [res] window table: entry %u at main+%#llx is %ux%u, not the profile's %ux%u: the game's own sizes, no docked index", i, (unsigned long long)w->off, t[2 * i], t[2 * i + 1], w->w[i], w->h[i]);
+        return;
+    }
+    unsigned num = fstart ? dsr_num((unsigned)idx) : w->q[qi].num, den = fstart ? dsr_den((unsigned)idx) : w->q[qi].den;
+    if (!fstart && console && (w->q[qi].num != dsr_num(w->q[qi].idx) || w->q[qi].den != dsr_den(w->q[qi].idx))) {
+        g_wtab_veto = 1;
+        LOG("[RED] [res] window table: quality row idx %u is %u/%u, the game's index answers %u/%u: the game's own sizes, no docked index", w->q[qi].idx, w->q[qi].num, w->q[qi].den, dsr_num(w->q[qi].idx), dsr_den(w->q[qi].idx));
+        return;
+    }
+    if (!fstart && console) idx = (int)w->q[qi].idx;   // (a refused factor's fallback may be another index: docked_sr_apply writes this one)
+    unsigned k = console ? w->kq : w->kp;
+    t[2 * k] = cw; t[2 * k + 1] = ch;
+    g_wtab_written = 1; g_wtab_cw = cw; g_wtab_ch = ch;
+    if (console) g_wtab_idx = idx;
+    if (fstart) { g_wtab_fbits = fp.bits; g_wtab_fpct = (unsigned)pct; g_wtab_fw = fp.w; g_wtab_fh = fp.h; g_wtab_th = rh; }
+    char fac[48] = "";
+    if (fstart) snprintf(fac, sizeof fac, ", render factor %d %%", pct);
+    LOG("[res] window table: %s, Resolution %ux%u (temporal) at ratio %u/%u (%s%s) -> crop %ux%u written into entry %u (main+%#llx; the game's own %ux%u)%s%s",
+        console ? "console (Quality graphics)" : "handheld (Performance graphics)", rw, rh, num, den,
+        console ? (fstart ? (idx == DSR_GAME_IDX ? "docked index 7" : "docked index, DM_DOCKED_SR_IDX") : idx == DSR_GAME_IDX ? "docked index 7, the game's own" : "docked index, DM_DOCKED_SR_IDX") : "the handheld family's own", fac,
+        cw, ch, k, (unsigned long long)w->off, w->w[k], w->h[k], (cw & 1) || (ch & 1) ? "; an odd side: untested" : "", rh == wtab_disp_th(dw, dh) ? "; display-matched" : "");
+}
+
+// The docked spatial-ratio index (docked_sr.h): DM_DOCKED_SR_IDX=0..9 moves the docked chain's fixed ratio index 7 (DLSS output crop / 2, spatial x2) to another one of
+// the game's own (0: 10/12, DLSS output crop x 5/6, spatial x1.2), at every consumer together. Unset or 7: nothing written. Console mode only: a handheld start writes nothing. Every word is checked first; a mismatch is one [RED] [res] line and no write at all
+#include "docked_sr.h"
+static int g_dsr_idx = -1;
+int dm_docked_sr_idx(void) { return g_dsr_idx; }   // the index written this run, -1 none (vka_draw.c: the NDSR lines)
+static void docked_sr_apply(module_t *m) {
+    if (strcmp(m->name, "main") || m->nro) return;
+    const char *e = getenv("DM_DOCKED_SR_IDX");
+    int n = dsr_parse_idx(e);
+    if (g_wtab_idx >= 0) n = g_wtab_idx == DSR_GAME_IDX ? -1 : g_wtab_idx;   // the quality rows' index (a refused render factor may have changed it)
+    if (n == -1) return;   // the game's own
+    if (g_wtab_veto) { LOG("[res] docked SR idx: not written, the window table refused this start's setting (its [RED] line)"); return; }
+    if (n == -2) { LOG("[RED] [res] DM_DOCKED_SR_IDX=%s: must be 0 to 9 (7 the game's own): the game's own docked index", e); return; }
+    static const dsr_row_t rows[] = DSR_ROWS;
+    const dsr_row_t *r = NULL;
+    for (unsigned i = 0; i < sizeof rows / sizeof *rows; i++) if (!strcmp(rows[i].build, m->build_id)) r = &rows[i];
+    if (!r) { LOG("[RED] [res] DM_DOCKED_SR_IDX=%d: no docked index sites for main build %s: the game's own", n, m->build_id); return; }
+    if (dm_opmode() == 0) { LOG("[res] docked SR idx %d: handheld start (operation mode 0): nothing written, the game's own indices", n); return; }
+    for (int i = 0; i < 3; i++) if (r->site[i] + 4 > m->text_end || (r->site[i] & 3)) { LOG("[RED] [res] docked SR idx: main+%#llx is outside main's text: nothing written", (unsigned long long)r->site[i]); return; }
+    if (r->table < m->ro_off || r->table + 4ull * DSR_NTAB > m->data_off || (r->table & 3)) { LOG("[RED] [res] docked SR idx: main+%#llx is outside main's read-only data: nothing written", (unsigned long long)r->table); return; }
+    uint32_t *s[3], *t = (uint32_t *)(m->base + r->table), sw[3];
+    for (int i = 0; i < 3; i++) { s[i] = (uint32_t *)(m->base + r->site[i]); sw[i] = *s[i]; }
+    int bad = dsr_check(sw, t);
+    if (bad) {
+        if (bad <= 3) LOG("[RED] [res] docked SR idx %d: main+%#llx is %08x, not mov w8, #7 (%08x): nothing written", n, (unsigned long long)r->site[bad - 1], sw[bad - 1], DSR_MOV_W8);
+        else LOG("[RED] [res] docked SR idx %d: the DRS table at main+%#llx holds %u at entry %d, not %u: nothing written", n, (unsigned long long)r->table, t[bad - 4], bad - 4, dsr_table_own((unsigned)bad - 4));
+        return;
+    }
+    uint32_t nt[DSR_NTAB]; dsr_table((unsigned)n, nt);
+    for (unsigned i = 0; i < DSR_NTAB; i++) t[i] = nt[i];
+    for (int i = 0; i < 3; i++) { *s[i] = dsr_mov(DSR_MOV_W8, (unsigned)n); __builtin___clear_cache((char *)s[i], (char *)s[i] + 4); }
+    g_dsr_idx = n;
+    // the crop this run starts at: the window table's when it wrote one, else the game's own Boost entry by graphics scale (DM_GRAPHICS_SCALE, else 1)
+    unsigned cw = 0, ch = 0; const char *ge = getenv("DM_GRAPHICS_SCALE");
+    int scale = ge && ge[0] >= '0' && ge[0] <= '2' && !ge[1] ? ge[0] - '0' : 1;
+    if (g_wtab_written) { cw = g_wtab_cw; ch = g_wtab_ch; } else dsr_boost_crop(scale, &cw, &ch);
+    unsigned num = dsr_num((unsigned)n), den = dsr_den((unsigned)n), ow = dsr_ceil(cw, num, den), oh = dsr_ceil(ch, num, den);
+    LOG("[res] docked SR idx %d (%u/%u) at crop %ux%u -> temporal %ux%u, spatial x%.3f (%s; main+%#llx, +%#llx, +%#llx; DRS table main+%#llx = {%u, %u, %u, %u, %u, %u})%s",
+        n, num, den, cw, ch, ow, oh, (double)den / num, g_wtab_written ? "the window table's crop" : ge && ge[0] >= '0' && ge[0] <= '2' && !ge[1] ? "the game's own crop, DM_GRAPHICS_SCALE" : "the game's own crop, graphics scale 1",
+        (unsigned long long)r->site[0], (unsigned long long)r->site[1], (unsigned long long)r->site[2], (unsigned long long)r->table, nt[0], nt[1], nt[2], nt[3], nt[4], nt[5],
+        (ow & 1) || (oh & 1) ? "; an odd side: the game's own ceil, untested" : "");
+    if (ow > 3840 || oh > 2160) LOG("[RED] [res] docked SR idx %d: temporal %ux%u is larger than 3840x2160", n, ow, oh);
+    if (g_wtab_fbits) return;   // a render-factor start: render_factor_apply gives the render by DRS level
+    // the DLSS input by DRS level against the host's DLSS range (dlss_input_range; DM_NVN_DLSS_LOWER_DIV): below out / lower_div the game skips the DLSS evaluation
+    int ld = DM_GAME_DLSS_INPUT_LOWER_DIV; const char *le = getenv("DM_NVN_DLSS_LOWER_DIV");
+    if (ld && le && *le && atoi(le) >= DM_GAME_DLSS_INPUT_UPPER_DIV && atoi(le) <= 16) ld = atoi(le);
+    unsigned lw = dsr_dlss_lower(ow, ld), lh = dsr_dlss_lower(oh, ld); char lv[5][48]; int below = 0;
+    for (unsigned l = 0; l < 5; l++) {
+        unsigned rw = dsr_level_render(cw, l), rh = dsr_level_render(ch, l); int lo = ld && (rw < lw || rh < lh); below |= lo << l;
+        snprintf(lv[l], sizeof lv[l], "%ux%u (out/%.2f)%s", rw, rh, rw ? (double)ow / rw : 0.0, lo ? " BELOW" : "");
+    }
+    LOG("[res] docked SR idx %d: DLSS input by DRS level 0..4 (crop / 3 .. / 4, the game's own) %s, %s, %s, %s, %s; the host's DLSS range starts at %ux%u (out / %d)",
+        n, lv[0], lv[1], lv[2], lv[3], lv[4], lw, lh, ld);
+    if (below) LOG("[RED] [res] docked SR idx %d: DRS levels mask %#x render below the DLSS range's smallest input %ux%u (out / %d): the game skips DLSS there; DM_NVN_DLSS_LOWER_DIV=4 widens it", n, below, lw, lh, ld);
+}
+
+// The render factor (docked_sr.h dsr_factor_*; DM_DOCKED_RENDER_PCT): a render-factor start of the quality rows (window_table_sr: an r token's index at pct % of T) writes the
+// factor's halves into the two words before the game's store of 1/3 (main+0x108c538, +0x53c), console only. Every word is checked first; the window table's own checks and
+// its veto hold. Unset: nothing written, and no line
+// The factor words of this main build: NULL and *wp when they are the game's, else why not
+static const char *rf_words(module_t *m, uint32_t **wp) {
+    static const dsr_row_t rows[] = DSR_ROWS; static char why[128];
+    const dsr_row_t *r = NULL;
+    for (unsigned i = 0; i < sizeof rows / sizeof *rows; i++) if (!strcmp(rows[i].build, m->build_id)) r = &rows[i];
+    if (!r || !r->factor) { snprintf(why, sizeof why, "no render factor site for main build %.8s", m->build_id); return why; }
+    if (r->factor + 8 > m->text_end || (r->factor & 3)) { snprintf(why, sizeof why, "main+%#llx is outside main's text", (unsigned long long)r->factor); return why; }
+    uint32_t *p = (uint32_t *)(m->base + r->factor); int bad = dsr_factor_check(p[0], p[1]);
+    if (bad) { snprintf(why, sizeof why, "main+%#llx is %08x, not %08x", (unsigned long long)(r->factor + 4 * (bad - 1)), p[bad - 1], bad == 1 ? DSR_F_MOVZ : DSR_F_MOVK); return why; }
+    *wp = p; return NULL;
+}
+static void render_factor_apply(module_t *m) {
+    if (strcmp(m->name, "main") || m->nro) return;
+    const char *pe = getenv("DM_DOCKED_RENDER_PCT");
+    if (!g_wtab_fbits) {
+        if (pe && *pe && !g_rf_said) LOG("[res] render factor: DM_DOCKED_RENDER_PCT=%s not applied: no quality-row start this run (Resolution Original, the window table off, or not this game's main)", pe);
+        return;
+    }
+    uint32_t *p = NULL; const char *why = g_wtab_veto ? "the window table refused this start's setting" : dm_opmode() == 0 ? "a handheld start" : rf_words(m, &p);
+    if (why) { LOG("[RED] [res] render factor: %s: nothing written, the game's own factor %#x at the window table's crop %ux%u", why, DSR_F_GAME, g_wtab_cw, g_wtab_ch); return; }
+    uint32_t wd[2]; dsr_factor_words(g_wtab_fbits, wd);
+    p[0] = wd[0]; p[1] = wd[1]; __builtin___clear_cache((char *)p, (char *)p + 8);
+    static const wtab_row_t rows[] = DM_GAME_WINDOW_TABLE; unsigned slot = 0;
+    for (unsigned i = 0; DM_GAME_NWINDOW_TABLE && i < rows[0].nf && i < WTAB_NF; i++) if (rows[0].fr[i].pct == g_wtab_fpct) for (unsigned j = 0; j < rows[0].fr[i].n && j < WTAB_NFC; j++) if ((int)rows[0].fr[i].idx[j] == g_wtab_idx) slot = rows[0].fr[i].slot;
+    unsigned tw = wtab_tw(g_wtab_th);
+    char sl[24]; if (slot) snprintf(sl, sizeof sl, "slot %u", slot); else snprintf(sl, sizeof sl, "no slot (a test value)");
+    LOG("[res] render factor: %s, %u %% of %ux%u at DRS level 0 -> f %#x (%.9f; main+%#llx/%#llx = %08x %08x; the game's own %#x)", sl, g_wtab_fpct, tw, g_wtab_th, g_wtab_fbits, (double)dsr_bits_f(g_wtab_fbits),
+        (unsigned long long)((uint8_t *)p - m->base), (unsigned long long)((uint8_t *)p - m->base + 4), wd[0], wd[1], DSR_F_GAME);
+    char lv[4][40];
+    for (unsigned l = 1; l < 5; l++) {
+        unsigned a0, a1, b0, b1; dsr_level_sizes(g_wtab_cw, dsr_bits_f(g_wtab_fbits), l, &a0, &a1); dsr_level_sizes(g_wtab_ch, dsr_bits_f(g_wtab_fbits), l, &b0, &b1);
+        if (a0 == a1 && b0 == b1) snprintf(lv[l - 1], sizeof lv[l - 1], "%ux%u", a0, b0); else snprintf(lv[l - 1], sizeof lv[l - 1], "%u..%ux%u..%u", a0, a1, b0, b1);
+    }
+    LOG("[res] render factor: predicted render at crop %ux%u: level 0 %ux%u (every rounding), levels 1-4 %s, %s, %s, %s (a range: the smallest and largest over the roundings)",
+        g_wtab_cw, g_wtab_ch, g_wtab_fw, g_wtab_fh, lv[0], lv[1], lv[2], lv[3]);
+}
+
 // The render target pool (profile key rt_pool, rt_pool.h): a game that makes its render target pool from one movz in its text gets the size the setting the run starts with
 // needs (DM_WINDOW_SIZE and DM_RENDER_PCT, read as hle_render.c reads them: render_cfg.h rcfg_setting): the game's own while the render size fits render_cfg's max_render and
 // the output is below the row's out_h, else the smallest larger size whose max_render holds the render size (rtp_need). A device of more than 12 GB of RAM (vka_low_ram() 0:
@@ -1003,7 +1586,13 @@ static void window_apply(module_t *m) {
 #include "rt_pool.h"
 __attribute__((weak)) int vka_low_ram(void);
 static void rt_pool_apply(module_t *m) {
+#ifdef DM_GAME_CATALOG
+    static const rtpool_row_t rows_all[][DM_WIDTH_RT_POOL] = DM_GAME_RT_POOL;
+    __auto_type rows = rows_all[DM_INDEX_RT_POOL];
+#else
     static const rtpool_row_t rows[] = DM_GAME_RT_POOL;
+#endif
+
     if (m->nro) return;
     int r = -1, other = -1;
     for (int i = 0; i < DM_GAME_NRT_POOL; i++) if (rows[i].build[0] && !strcmp(rows[i].module, m->name)) { if (!strcmp(rows[i].build, m->build_id)) r = i; else other = i; }
@@ -1012,7 +1601,13 @@ static void rt_pool_apply(module_t *m) {
         return;
     }
     const rtpool_row_t *row = &rows[r];
+#ifdef DM_GAME_CATALOG
+    static const rcfg_row_t rc_all[][DM_WIDTH_RENDER_CFG] = DM_GAME_RENDER_CFG;
+    __auto_type rc = rc_all[DM_INDEX_RENDER_CFG];
+#else
     static const rcfg_row_t rc[] = DM_GAME_RENDER_CFG;
+#endif
+
     const rcfg_row_t *cfg = NULL;
     for (int i = 0; i < DM_GAME_NRENDER_CFG; i++) if (rc[i].build[0] && !strcmp(rc[i].build, m->build_id)) cfg = &rc[i];
     unsigned cw = cfg ? cfg->max_w : 0, ch = cfg ? cfg->max_h : 0, ow = 0, oh = 0, rw = 0, rh = 0; int pct = 50, need = -1;
@@ -1050,34 +1645,58 @@ static void rt_pool_apply(module_t *m) {
 }
 
 // A native-aspect variant that follows the picture's shape (profile key shape_table; Fire Emblem Fortune's Weave's 4:3 mod, its patches.py _SHAPE_WORDS): the variant reads
-// every value that depends on the shape from seven float words of main's text, which hold the 4:3 values. With DM_PATCH_VARIANT=<the row's variant> and
-// DM_VK_PICTURE_ASPECT=<w>:<h> from 1:1 to 16:9 (the launcher's Aspect ratio › Screen shape, or a fixed shape), they are written here for that shape, while the text is still
-// writable: cam = h / w (the 3D camera's height over width), squeeze = shape x 9/16 (the UI's y in the 16:9 frame), the UI height 1920 / shape, shift = (that - 1080) / 2
-// (the edge move), nshift = -shift, fade = 1 + shift / 360, top = half the UI height, stretch = the UI height / 1080. A word that does not hold its 4:3 value (another
-// pack's cut) leaves all seven as they are, and so does a shape outside 1:1..16:9: the variant is then the 4:3 mod.
+// every value that depends on the shape from seven float words of main's text. A tall variant's words hold the 4:3 values, a wide one's (laid out wider than 16:9:
+// the HUD in the middle 16:9, the squeeze and stretches on x) the 21:9 values; which one a row is follows from what its words hold. With DM_PATCH_VARIANT=<the row's
+// variant> and DM_VK_PICTURE_ASPECT=<w>:<h> (the launcher's Aspect ratio › Screen shape, or a fixed shape), they are written here for that shape, while the text is still
+// writable. Tall (1:1 to 16:9): cam = h / w (the 3D camera's height over width), squeeze = shape x 9/16 (the UI's y in the 16:9 frame), the UI height 1920 / shape,
+// shift = (that - 1080) / 2 (the edge move), nshift = -shift, fade = 1 + shift / 360, top = half the UI height, stretch = the UI height / 1080. Wide (16:9 to 4:1):
+// cam = h / w, squeeze = (16/9) / shape (the UI's x), shift = (1080 x shape - 1920) / 2 (the side move: the UI is laid out 1080 x shape wide), no y move
+// (nshift 0), fade = stretch = shape x 9/16 (the full-screen layers' x), top 540. Words that hold neither set
+// (another pack's cut) are left as they are, and so is a shape outside the row's range: the variant is then its 4:3 or 21:9 mod.
 static void shape_apply(module_t *m) {
+#ifdef DM_GAME_CATALOG
+    static const struct { const char *build, *variant; uint64_t off[7]; } rows_all[][DM_WIDTH_SHAPE_TABLE] = DM_GAME_SHAPE_TABLE;
+    __auto_type rows = rows_all[DM_INDEX_SHAPE_TABLE];
+#else
     static const struct { const char *build, *variant; uint64_t off[7]; } rows[] = DM_GAME_SHAPE_TABLE;
+#endif
+
     static const float four3[7] = {0.75f, 0.75f, 180.0f, -180.0f, 1.5f, 720.0f, 4.0f / 3.0f};
+    static const float wide21[7] = {(float)(9.0 / 21.0), (float)(16.0 / 21.0), 300.0f, 0.0f, (float)(21.0 / 16.0), 540.0f, (float)(21.0 / 16.0)};
     static const char *names[7] = {"cam", "squeeze", "shift", "nshift", "fade", "top", "stretch"};
     if (strcmp(m->name, "main") || m->nro) return;
     const char *v = getenv("DM_PATCH_VARIANT"), *e = getenv("DM_VK_PICTURE_ASPECT");
     int r = -1;
     for (int i = 0; i < DM_GAME_NSHAPE_TABLE; i++) if (!strcmp(rows[i].build, m->build_id) && v && !strcmp(rows[i].variant, v)) r = i;
     if (r < 0 || !e || !*e) return;
-    unsigned aw, ah; char x;
-    if (sscanf(e, "%u:%u%c", &aw, &ah, &x) != 2 || !aw || !ah) { LOG("[RED] shape_table: DM_VK_PICTURE_ASPECT=%s is not <w>:<h>; the variant stays 4:3", e); return; }
-    double a = (double)aw / ah;
-    if (a < 1.0 - 1e-6 || a > 16.0 / 9.0 + 1e-6) { LOG("[RED] shape_table: %s is outside 1:1..16:9; the variant stays 4:3", e); return; }
+    float cur[7];
+    int tall = 1, wide = 1;
     for (int i = 0; i < 7; i++) {
-        float f;
-        if (rows[r].off[i] + 4 > m->text_end) { LOG("[RED] shape_table: main+%#llx is outside main's text; the variant stays 4:3", (unsigned long long)rows[r].off[i]); return; }
-        memcpy(&f, m->base + rows[r].off[i], 4);
-        if (f != four3[i]) { LOG("[RED] shape_table: %s at main+%#llx is %g, not its 4:3 value %g (another cut of the variant); the variant stays 4:3", names[i], (unsigned long long)rows[r].off[i], f, four3[i]); return; }
+        if (rows[r].off[i] + 4 > m->text_end) { LOG("[RED] shape_table: main+%#llx is outside main's text; the variant stays as packed", (unsigned long long)rows[r].off[i]); return; }
+        memcpy(&cur[i], m->base + rows[r].off[i], 4);
+        if (cur[i] != four3[i]) tall = 0;
+        if (cur[i] != wide21[i]) wide = 0;
     }
-    double uh = 1920.0 / a, shift = (uh - 1080.0) / 2;
-    float val[7] = {(float)(1.0 / a), (float)(a * 9.0 / 16.0), (float)shift, (float)-shift, (float)(1.0 + shift / 360.0), (float)(uh / 2), (float)(uh / 1080.0)};
+    if (!tall && !wide) {
+        for (int i = 0; i < 7; i++) if (cur[i] != four3[i]) { LOG("[RED] shape_table: %s at main+%#llx is %g, neither its 4:3 value %g nor its 21:9 one %g (another cut of the variant); the variant stays as packed", names[i], (unsigned long long)rows[r].off[i], cur[i], four3[i], wide21[i]); break; }
+        return;
+    }
+    unsigned aw, ah; char x;
+    if (sscanf(e, "%u:%u%c", &aw, &ah, &x) != 2 || !aw || !ah) { LOG("[RED] shape_table: DM_VK_PICTURE_ASPECT=%s is not <w>:<h>; the variant stays %s", e, tall ? "4:3" : "21:9"); return; }
+    double a = (double)aw / ah;
+    if (tall && (a < 1.0 - 1e-6 || a > 16.0 / 9.0 + 1e-6)) { LOG("[RED] shape_table: %s is outside 1:1..16:9; the variant stays 4:3", e); return; }
+    if (wide && (a < 16.0 / 9.0 - 1e-6 || a > 4.0 + 1e-6)) { LOG("[RED] shape_table: %s is outside 16:9..4:1; the variant stays 21:9", e); return; }
+    float val[7];
+    if (tall) {
+        double uh = 1920.0 / a, shift = (uh - 1080.0) / 2;
+        float t[7] = {(float)(1.0 / a), (float)(a * 9.0 / 16.0), (float)shift, (float)-shift, (float)(1.0 + shift / 360.0), (float)(uh / 2), (float)(uh / 1080.0)};
+        memcpy(val, t, sizeof val);
+    } else {
+        float t[7] = {(float)(1.0 / a), (float)(16.0 / 9.0 / a), (float)((1080.0 * a - 1920.0) / 2), 0.0f, (float)(a * 9.0 / 16.0), 540.0f, (float)(a * 9.0 / 16.0)};
+        memcpy(val, t, sizeof val);
+    }
     for (int i = 0; i < 7; i++) memcpy(m->base + rows[r].off[i], &val[i], 4);
-    LOG("shape_table: variant %s laid out for %s (cam %.4f, squeeze %.4f, shift %.1f, fade %.3f, top %.1f, stretch %.4f)", v, e, val[0], val[1], val[2], val[4], val[5], val[6]);
+    LOG("shape_table: variant %s (%s) laid out for %s (cam %.4f, squeeze %.4f, shift %.1f, fade %.3f, top %.1f, stretch %.4f)", v, tall ? "tall" : "wide", e, val[0], val[1], val[2], val[4], val[5], val[6]);
 }
 
 // Switch 2 SDKs (Ounce) compile with APIBKey (pacibsp / autibsp / retab) and APGAKey (pacga), both process-wide on Linux arm64, except in
@@ -1090,6 +1709,25 @@ static void fiber_pac_apply(module_t *m) {
 #if PLAT_ANDROID
     if (strcmp(m->name, "sdk") || m->nro) return;
     uint32_t *w = (uint32_t *)m->base; size_t n = m->text_end / 4;
+    // SDK 20 (The Duskbloods Network Test, sdk 18265dae…): the same two functions with other registers and far apart (pacia x1, x9; pacia x8, x9 at sdk+0x14bb48 / +0x14bb58,
+    // autiasp at sdk+0x14f6c8 behind a test of the entry's bit 0, no pacga before it). The rule that covers both forms: the module's only APIAKey instructions are one
+    // pair of pacia <reg>, x9 four instructions apart and one autiasp. With any other count the older pattern below decides
+    {
+        size_t pair = 0, aut = 0; int npair = 0, naut = 0, nother = 0;
+        for (size_t i = 0; i < n; i++) {
+            if (w[i] == 0xD50323BFu) { aut = i; naut++; }                                   // autiasp
+            else if (w[i] == 0xD503233Fu || (w[i] & 0xFFFFFC00u) == 0xDAC11000u) nother++;   // paciasp, autia: another use of the key
+            else if ((w[i] & 0xFFFFFC00u) == 0xDAC10000u) {                                 // pacia
+                if ((w[i] >> 5 & 31) == 9 && i + 4 < n && (w[i + 4] & 0xFFFFFFE0u) == 0xDAC10120u) { pair = i; npair++; i += 4; }
+                else nother++;
+            }
+        }
+        if (npair == 1 && naut == 1 && !nother) {
+            w[pair] |= 0x400u; w[pair + 4] |= 0x400u; w[aut] = 0xD50323FFu;   // pacib <reg>, x9 (twice); autibsp
+            LOG("sdk: FiberImplByHorizon / DispatchFiberContext switched from APIAKey to APIBKey (sdk+%#zx / +%#zx; the module's only APIAKey instructions)", pair * 4, aut * 4);
+            return;
+        }
+    }
     for (size_t i = 0; i + 0x90 < n; i++) {
         if (w[i] != 0xDAC10130u || w[i + 4] != 0xDAC10131u) continue;   // pacia x16, x9; ...; pacia x17, x9
         for (size_t j = i + 0x40; j < i + 0x100 && j < n; j++) {
@@ -1189,7 +1827,23 @@ static void map_image(module_t *m, const char *dir) {
         if (a == MAP_FAILED) die("%s mmap %#llx", m->name, (unsigned long long)(pre + m->size));
         m->base = a + pre;
         memcpy(m->base, raw, fl); memcpy(a, raw + fl, sz - bl - fl); if (bl) memcpy(m->base + m->back_off, raw + sz - bl, bl);
-        free(raw); install_key_page(m); window_apply(m); shape_apply(m); fiber_pac_apply(m); pac_patch_text(m); rt_pool_apply(m);
+        free(raw);
+#if PLAT_ANDROID
+        if (!m->nro && m->key_page_off > fl) {
+            const char *enabled = getenv("DM_GUEST_FILE");
+            size_t bytes = m->key_page_off - fl;
+            if (enabled && !strcmp(enabled, "1") && bytes >= (256u << 20)) {
+                if (dm_module_bss_file(getenv("TMPDIR"), m->base + fl, bytes))
+                    LOG("[mem] %s: %zu MiB of module BSS file-backed", m->name, bytes >> 20);
+                else
+                    LOG("[mem] %s: module BSS remains anonymous (%s)", m->name, strerror(errno));
+            }
+        }
+#endif
+        install_key_page(m); window_apply(m); window_table_apply(m); docked_sr_apply(m); render_factor_apply(m); shape_apply(m); fiber_pac_apply(m); pac_patch_text(m); rt_pool_apply(m);
+#if PLAT_ANDROID
+        dm_bcat_prepare_local_gifts(m);
+#endif
         if (bl && mprotect(m->base + m->back_off, bl, PROT_READ | PROT_EXEC)) die("%s mprotect back patch", m->name);
         uint64_t rx = (m->text_end + 0x3FFF) & ~0x3FFFull;
         if (mprotect(m->base, rx, PROT_READ | PROT_EXEC)) die("%s mprotect text", m->name);
@@ -1200,7 +1854,10 @@ static void map_image(module_t *m, const char *dir) {
     m->size = (sz + 0x3FFF) & ~0x3FFFull;
     m->base = module_mmap(m->name, m->size, m->nro);   // the module arena (see above)
     if (m->base == MAP_FAILED) die("%s mmap", m->name);
-    memcpy(m->base, raw, sz); free(raw); install_key_page(m); window_apply(m); shape_apply(m); fiber_pac_apply(m); pac_patch_text(m); rt_pool_apply(m);
+    memcpy(m->base, raw, sz); free(raw); install_key_page(m); window_apply(m); window_table_apply(m); docked_sr_apply(m); render_factor_apply(m); shape_apply(m); fiber_pac_apply(m); pac_patch_text(m); rt_pool_apply(m);
+#if PLAT_ANDROID
+    dm_bcat_prepare_local_gifts(m);
+#endif
     uint64_t rx = (m->text_end + 0x3FFF) & ~0x3FFFull;
     if (mprotect(m->base, rx, PROT_READ | PROT_EXEC)) die("%s mprotect text", m->name);
     uint64_t po = m->patch_off & ~0x3FFFull;
@@ -1225,6 +1882,16 @@ static const char *variant_dir(const char *dir, const char *name, char *buf, siz
     snprintf(buf, n, "%s/%s", dir, v);
     LOG("%s: variant %s (%s)", name, v, buf);
     return buf;
+}
+
+// The runtime linker gives each auto-loaded module the address of one shared callback slot.
+// nn::ro::InitializeForRuntime writes LookupGlobalManual through that pointer during SDK startup.
+static void init_rtld_manual_lookup(module_t *m) {
+    static void *lookup;
+    const Elf64_Sym *s = module_find_export(m, "_ZN2nn2ro6detail36g_pLookupGlobalManualFunctionPointerE");
+    if (s && s->st_value >= m->data_off &&
+        s->st_value < m->key_page_off && m->key_page_off - s->st_value >= sizeof(void *))
+        *(void ***)(m->base + s->st_value) = &lookup;
 }
 
 void load_modules(const char *dir, const char **names, int n) {
@@ -1262,7 +1929,12 @@ void load_modules(const char *dir, const char **names, int n) {
     g_arena = NULL;   // the arena holds the startup modules only: NROs (preload_nros) are mapped on their own, as the ro service maps them wherever there is room
 #endif
     force_init();
-    t = now_ns(); for (int i = 0; i < g_nmod; i++) relocate(&g_mod[i]); tr = now_ns() - t;
+    t = now_ns();
+    for (int i = 0; i < g_nmod; i++) {
+        relocate(&g_mod[i]);
+        init_rtld_manual_lookup(&g_mod[i]);
+    }
+    tr = now_ns() - t;
     force_check();
     preload_nros(dir, nros);   // mapped now, relocated when the game loads them (hle_ro.c)
     { void hlecount_seal(void); hlecount_seal(); }   // DM_HLECOUNT: relocation done, seal the counting stub pages as read-only executable
@@ -1271,10 +1943,13 @@ void load_modules(const char *dir, const char **names, int n) {
                              tm / 1e6, tp / 1e6, tg / 1e6, tr / 1e6, (now_ns() - t0) / 1e6);
 }
 
-// Plays the role of rtld's InitModules (rtld+0x830): call each module's DT_INIT in forward order of the load list.
+// Plays the role of rtld's InitModules (rtld+0x830): call each module's DT_INIT. The order is reverse of the load list:
+// modules later in the list are the ones the earlier ones depend on, so the sdk module's DT_INIT, which constructs the
+// libc++ globals (std::cout and friends), runs before main's static initializers, which already write to them. Forward
+// order crashed Little Busters! Converted Edition at its first log line (std::ostream::write on an unconstructed cout).
 // The timing is decided by nn::init::Start: after nninitStartup and _init_libc2, before nnMain (the 4th argument callback of Start).
 void run_module_inits(void) {
-    for (int i = 0; i < g_nmod; i++) {
+    for (int i = g_nmod - 1; i >= 0; i--) {
         module_t *m = &g_mod[i];
         if (!m->init || m->nro) continue;   // an NRO's init runs when the game loads it (hle_ro.c)
         LOG("%s: DT_INIT +%#llx (init_array %llu entries)", m->name, m->init, m->init_arraysz / 8);

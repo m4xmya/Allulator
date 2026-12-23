@@ -1,6 +1,5 @@
 // The binding walker (vka_bind.h): nvn_mtl.m encode_args' sources for each binding kind, written once for the Vulkan replay and its Mac test
 #include "vka_bind.h"
-#include "vka_abi_compat.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -27,19 +26,34 @@ static uint64_t ubo_word(const vka_bstate *s, int st, int reg, unsigned off, uns
 int vka_texu_elem = 1;
 // Element k's byte offset past an array's base: a uniform buffer's array of 64-bit NVN handles that the shader indexes (BindlessToArray: the host fills element k from base + 8k)
 static unsigned ubo_elem(const dmsh_vk_bind *b, unsigned k) { return b->count > 1 && vka_texu_elem ? 8u * k : 0; }
-static int ubo_tex_id(const vka_bstate *s, uint32_t h) { int t = (int)(h & 0xfffff); return t ? t + s->tex_base : 0; }
-static int ubo_samp_id(const vka_bstate *s, uint32_t h) { int x = (int)(h >> 20); return x ? x + s->samp_base : 0; }
-
+// A handle of all ones names no texture and no sampler: texture ID 0xFFFFF and sampler ID 0xFFF lie past every pool a game makes, and an engine writes the whole word as
+// its "none" for a slot the shader's branch does not sample (Kirby and the Forgotten Land - Nintendo Switch 2 Edition, its Star-Crossed World shaders DeferredShading,
+// VolumetricColorGrading and MeteorAreaRatePreCalculate: the slot's neighbours hold ordinary handles). It binds nothing, as a handle of 0 does; before, it read as unbound
+// behind a [RED] line for a texture ID no pool registers (vka_draw.c), which named a fault where there was none. The reads are the same: zeros
+#define HANDLE_NONE 0xffffffffu
+static int ubo_tex_id(const vka_bstate *s, uint32_t h) { int t = (int)(h & 0xfffff); return t && h != HANDLE_NONE ? t + s->tex_base : 0; }
+// A handle's sampler of pool slot 0 (VKA_SID_POOL_ZERO): the driver fills slot 0 of every sampler pool itself (linear, no mipmaps, clamp to edge), so a handle that names a texture
+// and sampler 0 samples with that, not with the empty slot's sampler (vka_samp_default, nearest). The Witcher 3 samples its glyph atlas that way; with the nearest sampler thin
+// strokes of the text dropped out. A handle of 0 is no binding. After upstream nxnative (#3049)
+static int ubo_samp_id(const vka_bstate *s, uint32_t h) { if (h == HANDLE_NONE) return 0; int x = (int)(h >> 20); return x ? x + s->samp_base : h ? VKA_SID_POOL_ZERO : 0; }
 // The sampler half of a combined image sampler (skind, sreg, soff); element k of an array
 static int samp_of(const vka_bstate *s, int st, const dmsh_vk_bind *b, unsigned k, vka_read_fn rd, void *ctx) {
     switch (b->skind) {
-    case DMSH_VK_KIND_SAMP_TEX: return b->sreg >= 0 && b->sreg < VKA_NTEX ? (int)(s->tex[st][b->sreg] >> 20 & 0xfff) : 0;
-    case DMSH_VK_KIND_SAMP: return b->sreg >= 0 && b->sreg < 128 ? (int)(s->samp[st][b->sreg] >> 20 & 0xfff) : 0;
+    case DMSH_VK_KIND_SAMP_TEX: return b->sreg >= 0 && b->sreg < VKA_NTEX ? ubo_samp_id(s, (uint32_t)s->tex[st][b->sreg]) : 0;
+    case DMSH_VK_KIND_SAMP: return b->sreg >= 0 && b->sreg < 128 ? ubo_samp_id(s, (uint32_t)s->samp[st][b->sreg]) : 0;
     case DMSH_VK_KIND_SAMP_ID: return b->sreg > 0 ? b->sreg : 0;   // a constant of the shader (nvn_mtl.m NVN_RB_SAMPI): taken as it is
-    case DMSH_VK_KIND_SAMP_UBO: return ubo_samp_id(s, (uint32_t)ubo_word(s, st, b->sreg, b->soff + ubo_elem(b, k), 4, rd, ctx));
+    case DMSH_VK_KIND_SAMP_UBO: {
+        uint32_t word = (uint32_t)ubo_word(s, st, b->sreg, b->soff + ubo_elem(b, k), 4, rd, ctx);
+        if (b->flags & DMSH_VK_BF_SAMP_RAW) {
+            if (word == HANDLE_NONE) return 0;
+            unsigned id = word & 0xfff;
+            return id ? (int)id + s->samp_base : 0;
+        }
+        return ubo_samp_id(s, word);
+    }
     case DMSH_VK_KIND_SAMP_C2A: {   // the handle at c2 byte off + 8 k, ORed with the separate sampler word at soff (nvn_mtl.m NVN_RB_SAMPA)
         uint64_t sw = b->soff != 0xFFFF ? vka_c2_handle(s, st, b->soff) : 0;
-        return (int)((vka_c2_handle(s, st, b->off + 8u * k) | sw) >> 20 & 0xfff); }
+        return ubo_samp_id(s, (uint32_t)(vka_c2_handle(s, st, b->off + 8u * k) | sw)); }
     default: return 0;
     }
 }
@@ -60,7 +74,7 @@ int vka_walk(const vka_bstate *s, int st, const dmsh_vk_entry *e, const dmsh_vk_
         unsigned cnt = b->count ? b->count : 1;
         for (unsigned k = 0; k < cnt; k++) {
             if (n >= max) return refuse(why, whyn, "more than %d descriptors", max);
-            vka_res r = {VKA_R_NULL, b->desc, b->flags, b->dim, b->binding, (uint16_t)k, 0, 0, 0, 0, 0};
+            vka_res r = {.desc = b->desc, .flags = b->flags, .dim = b->dim, .binding = b->binding, .elem = (uint16_t)k, .kind = b->kind};
             int reg = b->reg;
             int noslot = (b->flags & DMSH_VK_BF_NOSLOT) || reg < 0;
             switch (b->kind) {
@@ -80,25 +94,36 @@ int vka_walk(const vka_bstate *s, int st, const dmsh_vk_entry *e, const dmsh_vk_
                 break; }
             case DMSH_VK_KIND_TEX: case DMSH_VK_KIND_TEX_UBO: case DMSH_VK_KIND_TEX_C2A: {
                 int tid = b->kind == DMSH_VK_KIND_TEX_UBO ? (noslot ? 0 : ubo_tex_id(s, (uint32_t)ubo_word(s, st, reg, b->off + ubo_elem(b, k), 4, rd, ctx)))
-                        : b->kind == DMSH_VK_KIND_TEX_C2A ? (int)(vka_c2_handle(s, st, b->off + 8u * k) & 0xfffff)
-                        : noslot ? 0 : (int)(vka_tex_slot(s, st, (unsigned)reg) & 0xfffff);
+                        : b->kind == DMSH_VK_KIND_TEX_C2A ? ubo_tex_id(s, (uint32_t)vka_c2_handle(s, st, b->off + 8u * k))
+                        : noslot ? 0 : ubo_tex_id(s, (uint32_t)vka_tex_slot(s, st, (unsigned)reg));
                 int sid = b->skind ? samp_of(s, st, b, k, rd, ctx) : 0;
+                // Two uniform words ORed into one handle (TEX_UBO with SAMP_UBO): the shader does not say which word carries the texture ID and which the sampler ID, and
+                // the translator names the first operand the texture. A game that keeps its sampler words first (The Duskbloods Network Test's final blend: sampler IDs in
+                // one block, texture IDs in another) had the IDs taken from the wrong words: texture 0, nothing bound and a black picture. Both IDs come from the OR
+                if (b->kind == DMSH_VK_KIND_TEX_UBO && b->skind == DMSH_VK_KIND_SAMP_UBO && !(b->flags & DMSH_VK_BF_SAMP_RAW) && !noslot) {
+                    uint32_t h = (uint32_t)ubo_word(s, st, reg, b->off + ubo_elem(b, k), 4, rd, ctx) | (uint32_t)ubo_word(s, st, b->sreg, b->soff + ubo_elem(b, k), 4, rd, ctx);
+                    tid = ubo_tex_id(s, h); sid = ubo_samp_id(s, h);
+                }
                 if (tid) { r.what = VKA_R_TEX; r.tid = tid; r.sid = sid; }
                 break; }
             case DMSH_VK_KIND_TBUF: {
-                int tid = noslot ? 0 : (int)(vka_tex_slot(s, st, (unsigned)reg) & 0xfffff);
+                int tid = noslot ? 0 : ubo_tex_id(s, (uint32_t)vka_tex_slot(s, st, (unsigned)reg));
                 if (tid) { r.what = VKA_R_TBUF; r.tid = tid; }
                 break; }
             case DMSH_VK_KIND_IMG: {
-                int tid = noslot || reg >= 32 ? 0 : (int)(s->img[st][reg] & 0xfffff);
+                int tid = noslot || reg >= 32 ? 0 : ubo_tex_id(s, (uint32_t)s->img[st][reg]);
                 if (tid) { r.what = VKA_R_IMG; r.tid = tid; }
                 break; }
-            case VKA_KIND_TBUF_UBO: {   // (only in a library of another ABI: vka_abi_compat.h) a buffer texture's handle in the game's uniform buffer
+            case DMSH_VK_KIND_TBUF_UBO: {   // a buffer texture's handle in the game's uniform buffer, read as a texel buffer (vk_android_spv.py row_fetch_buffers; vka_tbuf.c)
                 int tid = noslot ? 0 : ubo_tex_id(s, (uint32_t)ubo_word(s, st, reg, b->off + ubo_elem(b, k), 4, rd, ctx));
                 if (tid) { r.what = VKA_R_TBUF; r.tid = tid; }
                 break; }
             case DMSH_VK_KIND_IMG_UBO: {   // the image handle the game keeps in its uniform buffer (Unreal Engine 5 on the Switch 2: c[3]), read at bind time as tex_ubo's
-                int tid = noslot ? 0 : ubo_tex_id(s, (uint32_t)ubo_word(s, st, reg, b->off + ubo_elem(b, k), 4, rd, ctx));
+                int one = b->flags & VKA_IMAGE_UNIFORM_INDEX;
+                uint32_t handle = noslot ? 0 : (uint32_t)ubo_word(s, st, reg, b->off + (one ? 0 : ubo_elem(b, k)), 4, rd, ctx);
+                unsigned index = handle & 0xfffff;
+                if (index >= cnt) index = cnt - 1;
+                int tid = one && k != index ? 0 : ubo_tex_id(s, handle);
                 if (tid) { r.what = VKA_R_IMG; r.tid = tid; }
                 break; }
             case DMSH_VK_KIND_SAMP: case DMSH_VK_KIND_SAMP_TEX: case DMSH_VK_KIND_SAMP_ID: case DMSH_VK_KIND_SAMP_UBO: case DMSH_VK_KIND_SAMP_C2A: {
@@ -124,7 +149,7 @@ int vka_walk(const vka_bstate *s, int st, const dmsh_vk_entry *e, const dmsh_vk_
     return n;
 }
 
-static int c0_ssbo_base(int st) { return st == 0 ? DMSH_C0_SSBO_VS : st == 1 ? DMSH_C0_SSBO_PS : st == 2 ? DMSH_C0_SSBO_GS : st == 5 ? DMSH_C0_SSBO_CS : st == 6 ? DMSH_C0_SSBO_TS : st == 7 ? DMSH_C0_SSBO_MS : -1; }
+static int c0_ssbo_base(int st) { return st == 0 ? DMSH_C0_SSBO_VS : st == 1 ? DMSH_C0_SSBO_PS : st == 2 ? DMSH_C0_SSBO_GS : st == 4 ? DMSH_C0_SSBO_DS : st == 5 ? DMSH_C0_SSBO_CS : st == 6 ? DMSH_C0_SSBO_TS : st == 7 ? DMSH_C0_SSBO_MS : -1; }
 
 // The pixel stage's sample table (nvn_mtl.m c0_sample_rows): one byte per sample, x in the low nibble and y in the high one in 1/16 pixel, at Vulkan's standard sample locations
 static void c0_sample_rows(uint8_t *d, uint32_t samples) {
@@ -142,33 +167,24 @@ static void c0_sample_rows(uint8_t *d, uint32_t samples) {
 }
 
 size_t vka_drv_size(int bank) { return bank == DMSH_PUSH_BANK ? DMSH_PUSH_SIZE : DMSH_DRV_SIZE; }
-static inline void c2_rows(uint8_t *dst, const uint64_t *src, int n, uint32_t tb, uint32_t sb) {
-    // Each handle occupies the first word of an eight-byte row. Write both words
-    // once and skip unpacking the texture and sampler IDs when neither needs rebasing.
-    if (!(tb | sb)) {
-        for (int i = 0; i < n; ++i) {
-            uint32_t row[2] = {(uint32_t)src[i], 0};
-            memcpy(dst + i * DMSH_C2_ROW, row, sizeof row);
-        }
-        return;
-    }
+static inline void c2_rows(uint8_t *dst, const uint64_t *src, int n) {
+    // Each handle occupies the first word of an eight-byte row, as the game bound it: a shader that reads the pools indexes them with the bound pool's own IDs. Write both
+    // words once.
     for (int i = 0; i < n; ++i) {
-        uint32_t h = (uint32_t)src[i], t = h & 0xfffffu, s = h >> 20;
-        uint32_t row[2] = {(t ? t - tb : 0u) | ((s ? s - sb : 0u) << 20), 0};
+        uint32_t row[2] = {(uint32_t)src[i], 0};
         memcpy(dst + i * DMSH_C2_ROW, row, sizeof row);
     }
 }
 
-static void c2_fill(const vka_bstate *s, int st, int pool, uint8_t *d) {
+static void c2_fill(const vka_bstate *s, int st, uint8_t *d) {
     _Static_assert(DMSH_C2_ROW == 8 && DMSH_C2_IMG == DMSH_C2_TEX + 32 * DMSH_C2_ROW &&
                    DMSH_C2_IMG + DMSH_C2_IMG_SLOTS * DMSH_C2_ROW <= DMSH_C2_SEPTEX, "c2 handle layout");
     const int end = DMSH_C2_SAMP + DMSH_C2_ROW * DMSH_C2_SEP_SLOTS;
     memset(d, 0, DMSH_C2_TEX);
     memset(d + end, 0, DMSH_DRV_SIZE - end);
-    uint32_t tb = pool ? s->tex_base : 0, sb = pool ? s->samp_base : 0;
-    c2_rows(d + DMSH_C2_TEX, s->tex[st], DMSH_C2_TEX_SLOTS, tb, sb);
-    c2_rows(d + DMSH_C2_SEPTEX, s->tex[st] + DMSH_SEPTEX_SLOT0, DMSH_C2_SEP_SLOTS, tb, sb);
-    c2_rows(d + DMSH_C2_SAMP, s->samp[st], DMSH_C2_SEP_SLOTS, tb, sb);
+    c2_rows(d + DMSH_C2_TEX, s->tex[st], DMSH_C2_TEX_SLOTS);
+    c2_rows(d + DMSH_C2_SEPTEX, s->tex[st] + DMSH_SEPTEX_SLOT0, DMSH_C2_SEP_SLOTS);
+    c2_rows(d + DMSH_C2_SAMP, s->samp[st], DMSH_C2_SEP_SLOTS);
     // A nonzero image takes priority over the combined texture sharing its slot.
     for (int i = 0; i < DMSH_C2_IMG_SLOTS; ++i) if (s->img[st][i]) {
         uint32_t image = (uint32_t)s->img[st][i];
@@ -178,7 +194,7 @@ static void c2_fill(const vka_bstate *s, int st, int pool, uint8_t *d) {
 
 void vka_drv_fill(const vka_bstate *s, int st, int bank, int pool, uint8_t *d) {
     if (bank == DMSH_PUSH_BANK) { memcpy(d, s->push[st == 5], DMSH_PUSH_SIZE); return; }
-    if (bank == 2) { c2_fill(s, st, pool, d); return; }
+    if (bank == 2) { c2_fill(s, st, d); return; }
     memset(d, 0, DMSH_DRV_SIZE);
     if (bank == 0) {
         int base = c0_ssbo_base(st);

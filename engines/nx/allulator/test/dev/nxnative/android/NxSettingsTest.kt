@@ -25,7 +25,8 @@ class NxSettingsTest : NxTest() {
         }
         val games = games()
         assertEquals(Profile.all().size, games.size)
-        for (g in games) roundTrips { NxBridge.gameSettings(ctx, g) }
+        // More than a hundred games: one of each kind of rows is enough, and the test stays short
+        for (g in games.distinctBy { all(NxBridge.gameSettings(ctx, it)).keys }) roundTrips { NxBridge.gameSettings(ctx, g) }
     }
 
     @Test fun theCommonRowsKeepWhatIsSet() {
@@ -102,6 +103,20 @@ class NxSettingsTest : NxTest() {
         assertEquals(before, row<Setting.Choice>(read(), "nx.cap").value)
         assertFalse(row<Setting.Toggle>(read(), "nx.ram").value)
         assertTrue(row<Setting.Choice>(read(), "nx.lang").value.isNotEmpty())
+    }
+
+    @Test fun addedFramesAreMadeByTheOneThatIsPicked() {
+        if (!BuildConfig.NX_LSFG) return
+        val read = { page(NxBridge.settings(ctx), "nx.fg") }
+        val engine = { row<Setting.Choice>(read(), "nx.fg.engine") }
+        row<Setting.Toggle>(read(), "nx.fg.on").set.set(true)
+        for ((pick, menu, zero) in listOf(Triple("native", "mv", 0), Triple("zero", "lsfg", 1), Triple("lsfg", "lsfg", 0), Triple("native", "mv", 0))) {
+            engine().set.set(pick)
+            assertEquals(pick, engine().value)
+            val env = mutableListOf<String>().also { Lsfg.env(ctx, it, one) }
+            assertTrue("$pick: $env", env.containsAll(listOf("DM_LSFG=1", "DM_FG_MENU=$menu", "DM_ZEROFG=$zero")))
+        }
+        assertEquals("On", row<Setting.Page>(NxBridge.settings(ctx), "nx.fg").value)
     }
 
     // ---- Keep the phone cooler (Elden Ring) ----

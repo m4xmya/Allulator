@@ -1,7 +1,11 @@
 """Provisional memory layouts must leave room for the game's initial heap."""
 from pathlib import Path
+import struct
 import sys
+import tempfile
 import unittest
+import zlib
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / 'dm/games'))
@@ -80,6 +84,20 @@ class UnrealMemory(unittest.TestCase):
 
 
 
+    def test_ounce_in_subsdk(self):   # nnSdk packaged as subsdk0 (Hogwarts Legacy Switch 2)
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / 'main').write_bytes(b'NSO0')
+            (root / 'subsdk0').write_bytes(b'NSO0')
+            manifest = root / 'romfs_manifest.tsv'
+            manifest.write_text('# Empty RomFS\n')
+            imgs = {'main': b'', 'subsdk0': b'NintendoSdk_nnSdk-Generic_20_5_7\0spec: Ounce\0'}
+            with (mock.patch.object(pg, 'nso', side_effect=lambda p: (imgs[Path(p).name], '', [0, 0, 0], 0)),
+                  mock.patch.object(pg.nso_syms, 'dynsyms', return_value=[])):
+                facts = pg.facts_of(root, manifest)
+            self.assertTrue(facts['ounce'])
+            self.assertEqual(pg.guess(facts, hooks=set())['app_pool'][0], '0x240000000')
+
 class AddressRegions(unittest.TestCase):
     """region_findings: the host's region table (DM_REGIONS) of a run with a Switch-sized alias region against the profile's alias region"""
     SYMS = {'_ZN2nn3mem17StandardAllocator10InitializeEPvmb': (0x1000, 0x100), '_ZN2nn2os21AllocateAddressRegionEPmm': (0x2000, 0x40)}
@@ -145,6 +163,94 @@ class AddressRegions(unittest.TestCase):
 
     def test_no_table(self):
         self.assertEqual(pg.region_findings('', 0x118000000), [])
+
+
+class Ue3OodlePackages(unittest.TestCase):
+    @staticmethod
+    def pkg(blocks, block=0x40, wide=False):
+        raw = sum(u for _, u in blocks)
+        comp = sum(len(s) for s, _ in blocks)
+        head = (pg.UE3_TAG + bytes(4) if wide else pg.UE3_TAG) + struct.pack('<QQQ' if wide else '<III', block, comp, raw)
+        table = b''.join(struct.pack('<QQ' if wide else '<II', len(s), u) for s, u in blocks)
+        return pg.UE3_TAG + struct.pack('<HH', 864, 0x80e3) + b'summary.' + head + table + b''.join(s for s, _ in blocks)
+
+    def test_detects_narrow_and_wide_oodle_chunks(self):
+        for wide in (False, True):
+            with self.subTest(wide=wide):
+                self.assertTrue(pg.ue3_oodle_package(self.pkg([(b'\x8c\x0a' + b'x' * 10, 0x40), (b'\x8c\x0a' + b'y' * 10, 0x20)], wide=wide)))
+                z = zlib.compressobj(wbits=10)
+                zblk = z.compress(b'TweakvarMap' * 8) + z.flush()
+                self.assertFalse(pg.ue3_oodle_package(self.pkg([(zblk, 88)], block=512, wide=wide)))
+                # A stored uncompressed block whose first byte happens to be 0x8c is not Oodle.
+                self.assertFalse(pg.ue3_oodle_package(self.pkg([(b'\x8c' + b'raw' * 5, 16)], wide=wide)))
+
+    def test_rejects_non_ue3_and_truncated_headers(self):
+        self.assertFalse(pg.ue3_oodle_package(pg.UE3_TAG + b'\0'))
+        self.assertFalse(pg.ue3_oodle_package(pg.UE3_TAG + struct.pack('<i', -7)))
+        self.assertFalse(pg.ue3_oodle_package(pg.UE3_TAG + struct.pack('<HH', 864, 0) + pg.UE3_TAG + bytes(4) + struct.pack('<QQQ', 0, 0, 0)))
+        self.assertFalse(pg.ue3_oodle_package(pg.UE3_TAG + struct.pack('<HH', 864, 0) + pg.UE3_TAG + bytes(4) + struct.pack('<QQQ', 0x40, 0, 0)))
+        wide = self.pkg([(b'\x8c\x0a' + b'x' * 10, 0x40)], wide=True)
+        self.assertFalse(pg.ue3_oodle_package(wide[:28]))
+
+
+class HeaderReads(unittest.TestCase):
+    def test_short_reads_and_eof(self):
+        class ShortStream:
+            def __init__(self, data): self._d = data; self._i = 0
+            def read(self, n):
+                chunk = self._d[self._i:self._i + min(n, 3)]
+                self._i += len(chunk)
+                return chunk
+        self.assertEqual(pg._read_exact(ShortStream(b'0123456789abcdef'), 10), b'0123456789')
+        self.assertEqual(pg._read_exact(ShortStream(b'short'), 32), b'short')
+        self.assertEqual(pg._read_exact(ShortStream(b''), 32), b'')
+
+
+
+class DynamicVulkan(unittest.TestCase):
+    def test_direct_vulkan_loader_with_egl_is_vulkan_not_gl(self):
+        egl_loader = {'vkGetInstanceProcAddr', 'eglCreateWindowSurface'}
+        base = b'\0vkCreateInstance\0vkCreateDevice\0'
+        for draw in pg.VK_DRAW_CMDS:
+            with self.subTest(draw=draw):
+                img = base + b'vkCreateGraphicsPipelines\0' + draw
+                self.assertTrue(pg.named_vulkan(img, egl_loader))
+                self.assertTrue(pg.named_vulkan(img, egl_loader | {pg.RO_LOOKUP}))
+        # MARVEL Cosmic Invasion: imports vkGetInstanceProcAddr, EGL, and nn::ro::LookupSymbol (for its EOS NRO).
+        mci_imports = egl_loader | {pg.RO_LOOKUP}
+        mci_src = pg.shader_sources(mci_imports, 0, [], 0, 0, gl_names=2, vk_named=True)
+        self.assertEqual(mci_src['graphics'][0], 'vulkan')
+        self.assertIn('vkGetInstanceProcAddr', mci_src['graphics'][1])
+        self.assertNotIn('nn::ro', mci_src['graphics'][1])
+        self.assertTrue(mci_src['vk_capture'][0])
+        # Balatro control: unused SDL loader with EGL names no pipeline+draw pair and stays on OpenGL.
+        for non_renderer in (b'\0vkGetInstanceProcAddr\0', base, base + b'vkCreateGraphicsPipelines\0', base + b'vkCmdDraw\0'):
+            with self.subTest(non_renderer=non_renderer):
+                self.assertFalse(pg.named_vulkan(non_renderer, egl_loader))
+        self.assertEqual(pg.shader_sources(egl_loader, 0, [], 0, 0, gl_names=2, vk_named=False)['graphics'][0], 'gl')
+        # RenderDragon through nn::ro (Minecraft) still requires the vkGetInstanceProcAddr string and reports nn::ro.
+        self.assertTrue(pg.named_vulkan(b'\0vkGetInstanceProcAddr' + base, {pg.RO_LOOKUP}))
+        self.assertFalse(pg.named_vulkan(base, {pg.RO_LOOKUP}))
+        self.assertIn('nn::ro::LookupSymbol', pg.shader_sources({pg.RO_LOOKUP}, 0, [], 1, 0, vk_named=True)['graphics'][1])
+        # Static Vulkan imports stay on the vk-count path, and NVN in main or NROs keeps precedence over named Vulkan.
+        full = base + b'vkCreateGraphicsPipelines\0vkCmdDrawIndexed\0'
+        self.assertFalse(pg.named_vulkan(full, egl_loader | {'vkQueueSubmit'}))
+        self.assertEqual(pg.shader_sources(egl_loader, 0, [], 0, 0, gl_names=2, vk_named=True, nro_imports=frozenset({'nvnBootstrapLoader'}))['graphics'][0], 'nvn')
+        self.assertEqual(pg.shader_sources(egl_loader | {'nvnBootstrapLoader'}, 0, [], 0, 0, gl_names=2, vk_named=True)['graphics'][0], 'gl')
+
+    def test_build_sources_skips_vk_scan_when_nvn_is_imported(self):
+        img = b'\0vkCreateInstance\0vkCreateDevice\0vkCreateGraphicsPipelines\0vkCmdDraw\0glShaderSource\0'
+        imports = [('nvnBootstrapLoader', False, 1), ('eglCreateWindowSurface', False, 1), ('vkGetInstanceProcAddr', False, 1)]
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            exefs, romfs = root / 'ExeFS', root / 'RomFS'
+            exefs.mkdir(); romfs.mkdir()
+            (exefs / 'main').write_bytes(b'NSO0')
+            with (mock.patch.object(pg, 'nso', return_value=(img, '', [0, 0, 0], 0)),
+                  mock.patch.object(pg.nso_syms, 'dynsyms', return_value=imports),
+                  mock.patch.dict(sys.modules, {'vk_shaders': None})):
+                src = pg.build_sources(exefs, romfs, ['main'])
+            self.assertEqual(src['graphics'][0], 'gl')
 
 
 if __name__ == '__main__':

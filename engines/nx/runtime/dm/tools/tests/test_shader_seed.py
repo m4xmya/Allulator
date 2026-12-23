@@ -7,6 +7,8 @@ import struct
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
+from types import SimpleNamespace
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
@@ -64,6 +66,21 @@ class Seed(unittest.TestCase):
         self.root = self.d / 'layer'
         self.out = []
 
+    def test_archive_addon_and_embedded_program(self):
+        a, b = self.keys[:2]
+        self.first.write_text(f'{a}\tps\n{b}\tvs\n')
+        (self.d / 'map.tsv').write_text(f'p\t0\tpixel\t{a}\t/aoc/romfs/A.bin#BNSH@0x0\np\t1\tvertex\t{b}\tmain#BNSH@0x10\n')
+        addon = SimpleNamespace(selector='addon/01', kind=S.nup.ADDON, romfs=0)
+        archive = SimpleNamespace(packages=[addon])
+        def scan(files, zd, want, rom, main, jobs):
+            self.assertIn(('/x/A.bin', 'aoc/romfs/A.bin'), files)
+            self.assertEqual(want, {'aoc/romfs/A.bin', 'main#BNSH'})
+            yield 'aoc/romfs/A.bin', {a: self.ents[a]}
+            yield 'main#BNSH', {b: self.ents[b]}
+        with patch.object(S.nup, 'open_nup', return_value=archive), patch.object(D, 'scan_files', scan):
+            result = D.seed(self.fake, self.root, self.first, 'game.nx:base/romfs', 'game.nx:base/exefs/main', out=self.out.append)
+        self.assertEqual(result, (2, 0, 0, 1))
+
     def tearDown(self):
         D.list_files, D.scan_files = self.saved; self.t.cleanup()
 
@@ -82,7 +99,8 @@ class Seed(unittest.TestCase):
         self.assertEqual(pairs, [(self.keys[0], self.keys[1]), (self.keys[2], self.keys[3])])
         self.assertEqual((req / 'pairs.tsv').read_text(), f'{self.keys[0]}\t{self.keys[1]}\n{self.keys[2]}\t{self.keys[3]}\n')
         import time
-        ages = [time.time() - (req / f'{k}.ctl').stat().st_mtime for k in self.keys[:5]]
+        now = time.time()
+        ages = [now - (req / f'{k}.ctl').stat().st_mtime for k in self.keys[:5]]
         self.assertTrue(all(a > L.GRACE_S for a in ages)); self.assertEqual(ages, sorted(ages, reverse=True))
         self.assertEqual(self.out[-1], 'seeded 5 requests (1 keys not found, 0 already requested), 2 pairs')
         self.assertIn('seed 5 5', self.out)

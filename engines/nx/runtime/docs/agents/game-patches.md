@@ -21,18 +21,21 @@ A patch's binding is what its correctness is anchored to, from the loosest. A pa
 
 ## Gaps
 
-Every patch bound tighter than it could be: the open gaps, then the blocked, kept and unreviewed ones; in each, those reaching the most games first (the games whose profiles register the builds it touches), then those farthest from their goal. 2 patches have no reviewed goal yet.
+Every patch bound tighter than it could be: the open gaps, then the blocked, kept and unreviewed ones; in each, those reaching the most games first (the games whose profiles register the builds it touches), then those farthest from their goal. 4 patches have no reviewed goal yet.
 
 | Now → goal | Patch | Purpose | Status | Evidence | Games | Where | Why |
 |---|---|---|---|---|---|---|---|
-| `game` → `host` | CPU-written textures uploaded after a flush | rendering | gap | judgement | 12 | `tex_flush_upload`: [FINAL FANTASY TACTICS - The Ivalice Chronicles](../../dm/games/010038B015560000/README.md), [Ghost Trick: Phantom Detective](../../dm/games/010029B018432000/README.md), [Hyrule Warriors: Age of Calamity](../../dm/games/01002B00111A2000/README.md), [Kirby Air Riders](../../dm/games/040077201BE50000/README.md), [Monster Hunter Rise](../../dm/games/0100B04011742000/README.md), [NieR:Automata The End of YoRHa Edition (010056B015FE8000)](../../dm/games/010056B015FE8000/README.md), [NieR:Automata The End of YoRHa Edition (0100B8E016F76000)](../../dm/games/0100B8E016F76000/README.md), [OCTOPATH TRAVELER](../../dm/games/010057D006492000/README.md), [The Great Ace Attorney Chronicles](../../dm/games/010036E00FB20000/README.md), [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md), [The Legend of Zelda: Tears of the Kingdom](../../dm/games/0100F2C0115B6000/README.md), [Yoshi's Crafted World](../../dm/games/01006000040C2000/README.md) | unified memory semantics; off by default because a flushed range could cover an image a shader writes: tracking GPU writes would make it safe for every game |
-| `game` → `host` | CPU-written textures uploaded without a flush | rendering | gap | judgement | 11 | `tex_dirty_upload`: [FINAL FANTASY TACTICS - The Ivalice Chronicles](../../dm/games/010038B015560000/README.md), [Ghost Trick: Phantom Detective](../../dm/games/010029B018432000/README.md), [Kirby Air Riders](../../dm/games/040077201BE50000/README.md), [Monster Hunter Rise](../../dm/games/0100B04011742000/README.md), [NieR:Automata The End of YoRHa Edition (010056B015FE8000)](../../dm/games/010056B015FE8000/README.md), [NieR:Automata The End of YoRHa Edition (0100B8E016F76000)](../../dm/games/0100B8E016F76000/README.md), [OCTOPATH TRAVELER](../../dm/games/010057D006492000/README.md), [The Great Ace Attorney Chronicles](../../dm/games/010036E00FB20000/README.md), [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md), [The Legend of Zelda: Tears of the Kingdom](../../dm/games/0100F2C0115B6000/README.md), [Yoshi's Crafted World](../../dm/games/01006000040C2000/README.md) | as tex_flush_upload, for pools the CPU writes without a flush |
-| `game` → `host` | NVN conditional rendering | rendering | gap | judgement | 9 | `render_cond`: [Animal Crossing: New Horizons](../../dm/games/01006F8002326000/README.md), [Donkey Kong Bananza](../../dm/games/040074A01BF12000/README.md), [Mario Kart 8 Deluxe](../../dm/games/0100152000022000/README.md), [Mario Kart World](../../dm/games/0400C3F00006E000/README.md), [Mario vs. Donkey Kong](../../dm/games/0100B99019412000/README.md), [Splatoon Raiders](../../dm/games/0400380020056000/README.md), [Super Mario Bros. Wonder - Nintendo Switch 2 Edition](../../dm/games/040015100B514001/README.md), [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md), [The Legend of Zelda: Tears of the Kingdom](../../dm/games/0100F2C0115B6000/README.md) | what the GPU does; off by default only because other games drew everything before: a default for every game after `regress.py check` on the games |
-| `game` → `host` | timestamp reports per segment | rendering | gap | judgement | 6 | `gpu_timestamps`: [Donkey Kong Bananza](../../dm/games/040074A01BF12000/README.md), [NieR:Automata The End of YoRHa Edition (010056B015FE8000)](../../dm/games/010056B015FE8000/README.md), [NieR:Automata The End of YoRHa Edition (0100B8E016F76000)](../../dm/games/0100B8E016F76000/README.md), [Splatoon Raiders](../../dm/games/0400380020056000/README.md), [The Legend of Zelda: Breath of the Wild](../../dm/games/01007EF00011E000/README.md), [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md) | what hardware records: a default for every game after `regress.py check` on the games |
+| `game` → `host` | CPU-written textures uploaded after a flush | rendering | gap | judgement | 15 | `tex_flush_upload`: [Diablo III: Eternal Collection](../../dm/games/01001B300B9BE000/README.md), [DRAGON BALL FighterZ](../../dm/games/0100A250097F0000/README.md), [FINAL FANTASY TACTICS - The Ivalice Chronicles](../../dm/games/010038B015560000/README.md), [Ghost Trick: Phantom Detective](../../dm/games/010029B018432000/README.md), [Hyrule Warriors: Age of Calamity](../../dm/games/01002B00111A2000/README.md), [Kirby Air Riders](../../dm/games/040077201BE50000/README.md), [Monster Hunter Rise](../../dm/games/0100B04011742000/README.md), [NieR:Automata The End of YoRHa Edition (010056B015FE8000)](../../dm/games/010056B015FE8000/README.md), [NieR:Automata The End of YoRHa Edition (0100B8E016F76000)](../../dm/games/0100B8E016F76000/README.md), [OCTOPATH TRAVELER](../../dm/games/010057D006492000/README.md), [The Great Ace Attorney Chronicles](../../dm/games/010036E00FB20000/README.md), [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md), [The Legend of Zelda: Tears of the Kingdom](../../dm/games/0100F2C0115B6000/README.md), [The Legend of Zelda: Tears of the Kingdom – Nintendo Switch 2 Edition](../../dm/games/0400F2C0115B6001/README.md), [Yoshi's Crafted World](../../dm/games/01006000040C2000/README.md) | unified memory semantics; off by default because a flushed range could cover an image a shader writes: tracking GPU writes would make it safe for every game |
+| `game` → `host` | CPU-written textures uploaded without a flush | rendering | gap | judgement | 14 | `tex_dirty_upload`: [Diablo III: Eternal Collection](../../dm/games/01001B300B9BE000/README.md), [DRAGON BALL FighterZ](../../dm/games/0100A250097F0000/README.md), [FINAL FANTASY TACTICS - The Ivalice Chronicles](../../dm/games/010038B015560000/README.md), [Ghost Trick: Phantom Detective](../../dm/games/010029B018432000/README.md), [Kirby Air Riders](../../dm/games/040077201BE50000/README.md), [Monster Hunter Rise](../../dm/games/0100B04011742000/README.md), [NieR:Automata The End of YoRHa Edition (010056B015FE8000)](../../dm/games/010056B015FE8000/README.md), [NieR:Automata The End of YoRHa Edition (0100B8E016F76000)](../../dm/games/0100B8E016F76000/README.md), [OCTOPATH TRAVELER](../../dm/games/010057D006492000/README.md), [The Great Ace Attorney Chronicles](../../dm/games/010036E00FB20000/README.md), [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md), [The Legend of Zelda: Tears of the Kingdom](../../dm/games/0100F2C0115B6000/README.md), [The Legend of Zelda: Tears of the Kingdom – Nintendo Switch 2 Edition](../../dm/games/0400F2C0115B6001/README.md), [Yoshi's Crafted World](../../dm/games/01006000040C2000/README.md) | as tex_flush_upload, for pools the CPU writes without a flush |
+| `game` → `host` | NVN conditional rendering | rendering | gap | judgement | 12 | `render_cond`: [Animal Crossing: New Horizons](../../dm/games/01006F8002326000/README.md), [Donkey Kong Bananza](../../dm/games/040074A01BF12000/README.md), [Mario Kart 8 Deluxe (0100152000022000)](../../dm/games/0100152000022000/README.md), [Mario Kart World](../../dm/games/0400C3F00006E000/README.md), [Mario vs. Donkey Kong](../../dm/games/0100B99019412000/README.md), [Splatoon Raiders](../../dm/games/0400380020056000/README.md), [Super Mario 3D All-Stars](../../dm/games/010049900F546000/README.md), [Super Mario Bros. Wonder - Nintendo Switch 2 Edition](../../dm/games/040015100B514001/README.md), [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md), [The Legend of Zelda: Tears of the Kingdom](../../dm/games/0100F2C0115B6000/README.md), [The Legend of Zelda: Tears of the Kingdom – Nintendo Switch 2 Edition](../../dm/games/0400F2C0115B6001/README.md), [Tomodachi Life: Living the Dream](../../dm/games/010051F0207B2000/README.md) | what the GPU does; off by default only because other games drew everything before: a default for every game after `regress.py check` on the games |
+| `game` → `host` | timestamp reports per segment | rendering | gap | judgement | 8 | `gpu_timestamps`: [Donkey Kong Bananza](../../dm/games/040074A01BF12000/README.md), [NieR:Automata The End of YoRHa Edition (010056B015FE8000)](../../dm/games/010056B015FE8000/README.md), [NieR:Automata The End of YoRHa Edition (0100B8E016F76000)](../../dm/games/0100B8E016F76000/README.md), [Orbitals](../../dm/games/040032B023CA4000/README.md), [Splatoon Raiders](../../dm/games/0400380020056000/README.md), [The Legend of Zelda: Breath of the Wild](../../dm/games/01007EF00011E000/README.md), [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md), [Trails in the Sky 1st Chapter](../../dm/games/01002C9022770000/README.md) | what hardware records: a default for every game after `regress.py check` on the games |
+| `game` → `host` | buffer-texture handles indexed through c2's tables | shaders | gap | judgement | 6 | `tex_dyn_slots`: [CAPTAIN TSUBASA 2: WORLD FIGHTERS](../../dm/games/01009720213B0000/README.md), [FANTASY LIFE i: The Girl Who Steals Time](../../dm/games/0100755017EE0000/README.md), [FINAL FANTASY RESONANCE](../../dm/games/0100606026F12000/README.md), [FINAL FANTASY RESONANCE (Asian release)](../../dm/games/0100B8A026F14000/README.md), [Minecraft Dungeons II](../../dm/games/0100A7C01B792000/README.md), [OCTOPATH TRAVELER 0](../../dm/games/01005270232F2000/README.md) | right only where the handle comes from c2's tables: the translator could prove that per shader |
 | `game` → `host` | StandardAllocator blocks of 64 KB and more aligned to 64 KB | memory | gap | judgement | 5 | `alloc_big_align`: [13 Sentinels: Aegis Rim](../../dm/games/01003FC01670C000/README.md), [13 Sentinels: Aegis Rim (Asia)](../../dm/games/01008D7016438000/README.md), [13 Sentinels: Aegis Rim (Japan)](../../dm/games/010045C014650000/README.md), [Unicorn Overlord](../../dm/games/010069401ADB8000/README.md), [Unicorn Overlord (Asia)](../../dm/games/010054B01AD92000/README.md) | the cause is a memory pool's GPU address, big-page aligned on hardware and the CPU address here: pool GPU addresses aligned as hardware does, or this alignment for every game |
-| `game` → `host` | buffer-texture handles indexed through c2's tables | shaders | gap | judgement | 3 | `tex_dyn_slots`: [FINAL FANTASY RESONANCE](../../dm/games/0100606026F12000/README.md), [FINAL FANTASY RESONANCE (Asian release)](../../dm/games/0100B8A026F14000/README.md), [OCTOPATH TRAVELER 0](../../dm/games/01005270232F2000/README.md) | right only where the handle comes from c2's tables: the translator could prove that per shader |
+| `game` → `host` | finalized pools given back on a worker thread | frame rate | gap | judgement | 2 | `pool_giveback`: [DRAGON BALL FighterZ](../../dm/games/0100A250097F0000/README.md), [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md) | what the game's thread should not wait for (DRAGON BALL FighterZ: 8-19 ms per give-back on its render thread; Ocarina of Time: the wait opened the frame's gate early); off by default until more games are checked with it |
 | `build` → `engine` | Unity's Application.targetFrameRate at a fixed address | frame rate | gap | judgement | 2 | [Pokémon Brilliant Diamond](../../dm/games/0100000011D90000/README.md); [Pokémon Shining Pearl](../../dm/games/010018E011D92000/README.md) | an IL2CPP player registers the setter by its icall name, so the field can be found in any Unity game; whether to raise it stays the profile's |
 | `build` → `host` | one call site's buffer → texture copies keep their source bytes at recording (hle_nvn.c copy_keep) | rendering | gap | judgement | 1 | `tex_copy_staging`: [Catherine: Full Body](../../dm/games/0100BF00112C0000/README.md) | the game reuses its staging block as soon as it has recorded the copy, counting on the GPU to run it right after the submit; keeping every CPU-sourced copy's bytes would need GPU-write tracking to tell them from copies of what the GPU wrote earlier in the submission, and running each submission's copies as it is submitted would serve every game |
+| `game` → `host` | an input range from the DLSS optimal settings instead of the optimal size alone | rendering | gap | judgement | 1 | `dlss_input_range`: [ELDEN RING Tarnished Edition](../../dm/games/0400F5802371E000/README.md) | the real NVN2 driver's range is not known: a game whose render size differs from the optimal one (Xenoblade Chronicles 3 evaluates only inside the range) needs one; a range for every DLSS game once the others are checked for reading the bounds |
+| `game` → `host` | contiguous placed segments joined from a smaller share of the memory-map limit (or always) | frame rate | gap | judgement | 1 | `place_coalesce_pct`: [Orbitals](../../dm/games/040032B023CA4000/README.md) | a join costs a copy on the replay thread (Kirby's stutters) and saves the give-back and placing again of pools a game remakes on the same storage (Orbitals); the host does not yet tell the two apart |
 | `game` → `host` | CPU vertex conversion over the vertices a draw reads | power | gap | judgement | 1 | `vconv_range`: [Hyrule Warriors: Age of Calamity](../../dm/games/01002B00111A2000/README.md) | the same vertices as the whole range, for less work; DM_NVN_VCONV_CHECK checks it: a default for every game after `regress.py check` on the games |
 | `game` → `host` | draw passes ordered by the game's own barriers | frame rate | gap | judgement | 1 | `draw_barriers`: [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md) | what NVN specifies: a default for every game after `regress.py check` on the games |
 | `game` → `host` | frame-parallel dav1d for AV1 movies | frame rate | gap | judgement | 1 | `av1_decoder`: [Fire Emblem Fortune's Weave](../../dm/games/04007EF01F8AE000/README.md) | the default decoder drops frames of this game's movies on the phone; frame-parallel dav1d for every game once it is checked on the other games' movies |
@@ -41,8 +44,16 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
 | `game` → `host` | memory pools placed by parts from a smaller size on a device of 12 GB or less | memory | gap | judgement | 1 | `low_ram_place_part_mb`: [Fire Emblem Fortune's Weave](../../dm/games/04007EF01F8AE000/README.md) | less placed memory where RAM is short; a size for every game once the part size's cost is measured on the other games |
 | `game` → `host` | Metal encoding on its own thread on the Mac | frame rate | gap | judgement | 1 | `enc_thread`: [Need For Speed™ Hot Pursuit Remastered](../../dm/games/010029B0118E8000/README.md) | what iOS does for every game: a default for every game after `regress.py check` on the games |
 | `game` → `host` | MTL4Compiler pipelines on iOS | rendering | gap | judgement | 1 | `pso_mtl4`: [The Legend of Zelda: Breath of the Wild](../../dm/games/01007EF00011E000/README.md) | a setting the game was tested with on an iPhone: a default for every game after `regress.py check` on the games |
+| `game` → `host` | occlusion counting stops at a report until the next reset | frame rate | gap | judgement | 1 | `occlusion_stop`: [Orbitals](../../dm/games/040032B023CA4000/README.md) | measured on this game only (about 220 queries a frame fewer, the passes after its occlusion pass 0.8 ms faster); a game that reads a running count across reports is detected and counting goes on for it, but other games are not measured yet |
 | `game` → `host` | present snapshots | rendering | gap | judgement | 1 | `present_snap`: [The Legend of Zelda: Breath of the Wild](../../dm/games/01007EF00011E000/README.md) | a setting the game was tested with: a default for every game after `regress.py check` on the games |
+| `game` → `host` | shader-code pools not file-backed by default | frame rate | gap | judgement | 1 | `mem_fileback`: [DRAGON BALL FighterZ](../../dm/games/0100A250097F0000/README.md) | a game that makes and finalizes shader-code pools all the time reads each back from flash at its placement (DRAGON BALL FighterZ: 10-34 ms frames); a host that kept short-lived pools anonymous by their lifetime would need no key |
+| `game` → `host` | the Android launcher's default Game resolution | frame rate | gap | judgement | 1 | `android_window`: [Pokemon Pokopia](../../dm/games/0400A3A01EE4C000/README.md) | a workaround while the game's upscaler is too slow on Adreno with Turnip at 1080p: the faster upscaler makes it unneeded |
 | `game` → `host` | the languages the game ships: another language becomes the nearest it has | runtime | gap | judgement | 1 | `languages`: [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md) | a console gives a game a language of its control data (NACP), which a .nup does not carry: the list comes from the package's own data when the control data can be read (a phone's Thai reached a game that has none) |
+| `game` → `host` | the Qualcomm occlusion split closes the depth pass at only every n-th report | frame rate | gap | judgement | 1 | `occlusion_split_every`: [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md) | every 3rd keeps the geometry on an Adreno 830 at a fraction of the store / reload rounds; the number was measured on this game, and the cause it works around is open |
+| `game` → `host` | the window acquire waits for its slot itself, its sync standing for the image's own present | frame rate | gap | judgement | 1 | `acquire_wait`: [Xenoblade Chronicles X: Definitive Edition - Nintendo Switch 2 Edition](../../dm/games/0400453019AA8001/README.md) | the host's acquire before #642, for a game that waits only on the GPU (Xenoblade Chronicles X: the deferred wait let its thread run a frame ahead, and the next present's fence that closes the race this opened cost it 2-7 fps); a host that bounded such a game's run-ahead without the next present's fence would need no key |
+| `build` → `engine` | camera projection: no letterbox at the picture's shape | rendering | gap | judgement | 1 | [DRAGON BALL FighterZ](../../dm/games/0100A250097F0000/README.md) | Unreal Engine 4's FMinimalViewInfo::CalculateProjectionMatrixGivenView; a function match could find it in other Unreal Engine 4 games |
+| `build` → `engine` | r.SetRes sink: the window's width follows the picture's shape | rendering | gap | judgement | 1 | [DRAGON BALL FighterZ](../../dm/games/0100A250097F0000/README.md) | Unreal Engine 4's FSystemResolution sink; a function match could find it in other Unreal Engine 4 games |
+| `build` → `engine` | RedpointEOS without an EOS platform: a null object's delegate registration skipped | runtime | gap | judgement | 1 | [Tetris Effect: Connected](../../dm/games/0100DE501433A000/README.md) | Redpoint's EOS online subsystem plugin for Unreal, which any game shipping it has: its registration function could be found by the plugin's L"RedpointEOS" name and a fingerprint |
 | `build` → `engine` | the dynamic resolution's level lists, lowered at load to fit DM_WINDOW_SIZE (the Android launcher's Game resolution) | rendering | gap | judgement | 1 | `res_levels`: [Pokemon Pokopia](../../dm/games/0400A3A01EE4C000/README.md) | KTGL's size table and level lists, at fixed offsets per main build; a fingerprint of the controller that picks the list (oe::GetOperationMode, oe::GetCurrentGraphicsScale, the 34-level table) could find them in other KTGL games |
 | `build` → `engine` | the dynamic resolution's range steered while the game runs (DM_DRS, the Android launcher's Dynamic resolution) | rendering | gap | judgement | 1 | `drs_ctl`: [Donkey Kong Bananza](../../dm/games/040074A01BF12000/README.md) | four places in sead / agl's MaintainGpuPercentage controller, at fixed offsets per main build (each checked for its instruction); a fingerprint of the controller could find them in other games on that engine |
 | `build` → `engine` | the engine's draw-every-other-step flag, set for a frame rate cap of 30: 60 steps a second, 30 frames drawn, at full game speed | frame rate | gap | judgement | 1 | `fps_half_draw`: [Mario Tennis Fever](../../dm/games/0400D4201C6EA000/README.md) | a flag byte at a fixed offset per build of the module that holds it; a fingerprint of the frame-start function (the draw flag set from the frame counter's low bit when the flag is on) could find it in the game's updates |
@@ -50,36 +61,42 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
 | `build` → `engine` | the output and render size written into every render configuration (DM_WINDOW_SIZE, DM_RENDER_PCT; hle_render.c) | rendering | gap | judgement | 1 | `render_cfg`: [Fire Emblem Fortune's Weave](../../dm/games/04007EF01F8AE000/README.md) | the game's table of render configurations, at a fixed offset per main build (the build, the heap and the game's own sizes checked before each write); a fingerprint of the selector that reads it could find it in other builds |
 | `build` → `engine` | the render target pool sized at load for the starting render setting (at least the first larger size on a device of more than 12 GB), and render_cfg's max_render raised with it (DM_RT_POOL_MB; loader.c) | memory | gap | judgement | 1 | `rt_pool`: [Fire Emblem Fortune's Weave](../../dm/games/04007EF01F8AE000/README.md) | the pool's size is one movz in the game's text, at a fixed offset per build (the build and the word checked before the write); a fingerprint of the pool's constructor call could find it in other builds |
 | `build` → `engine` | Unity QualitySettings.vSyncCount held at 1 | frame rate | gap | judgement | 1 | [Fire Emblem Engage](../../dm/games/0100A6301214E000/README.md) | an IL2CPP player registers the setter by its icall name, so the place can be found in any Unity game; holding it at 1 stays this profile's choice (its logic steps by the count) |
-| `build` → `game` | a native-aspect variant's seven shape-dependent words, written at load for the picture's shape from 1:1 to 16:9 (DM_VK_PICTURE_ASPECT, the Android launcher's Aspect ratio › Screen shape) | rendering | gap | judgement | 1 | `shape_table`: [Fire Emblem Fortune's Weave](../../dm/games/04007EF01F8AE000/README.md) | the words are where this build's variant (patches.py _SHAPE_WORDS) reads its values: fixed offsets per main build, checked to hold their 4:3 values before they are written |
+| `build` → `game` | a native-aspect variant's seven shape-dependent words, written at load for the picture's shape: 1:1 to 16:9 for a tall variant (4:3), 16:9 to 4:1 for a wide one (21:9) (DM_VK_PICTURE_ASPECT, the Android launcher's Aspect ratio › Screen shape) | rendering | gap | judgement | 1 | `shape_table`: [Fire Emblem Fortune's Weave](../../dm/games/04007EF01F8AE000/README.md) | the words are where this build's variant (patches.py _SHAPE_WORDS) reads its values: fixed offsets per main build, checked to hold their 4:3 (tall) or 21:9 (wide) values before they are written |
 | `build` → `game` | dress-up slots: an empty slot skips the call that reads its handle | race | gap | judgement | 1 | [Pokémon Shield](../../dm/games/01008DB008C2C000/README.md) | the game's own dress-up function: its four call sites can be found by the function's fingerprint in another build |
 | `build` → `game` | frame buffer scale: the scene at the window's full size instead of 80 % | rendering | gap | judgement | 1 | [Donkey Kong Bananza](../../dm/games/040074A01BF12000/README.md) | the game's own per-mode table entry, multiplied in at two fixed offsets; a function fingerprint of the scene setup (the two fmul after the table load) could carry it over the game's updates |
 | `build` → `game` | frame limiter 30 → 60 fps and the 1/60 update step | frame rate | gap | judgement | 1 | [DARK SOULS: REMASTERED](../../dm/games/01004AB00A260000/README.md) | the game's own limiter constant and fixed step |
 | `build` → `game` | frame limiter spin: its branch back cut | frame rate | gap | judgement | 1 | [Need For Speed™ Hot Pursuit Remastered](../../dm/games/010029B0118E8000/README.md) | the engine's own spin limiter; a function-matched rule could carry it over the game's updates |
 | `build` → `game` | frame step floor 2 → 1 vsync, and its frame step | frame rate | gap | judgement | 1 | [Paper Mario: The Thousand-Year Door](../../dm/games/0100ECD018EBE000/README.md) | the game's own clock floor and step; MATCH_CUTS and MATCH_FRAME_STEP could carry the cut and the stub, both near the step's function (main+0x2e7750; one function not checked yet) |
 | `build` → `game` | interval controller: the lower bound and the GPU-time path | frame rate | gap | judgement | 1 | [The Legend of Zelda: Breath of the Wild](../../dm/games/01007EF00011E000/README.md) | sead::GameFrameworkNx's interval controller in this build; Tears of the Kingdom shares sead but not this code |
-| `build` → `game` | job pool wake-up | race | gap | judgement | 1 | [FINAL FANTASY TACTICS - The Ivalice Chronicles](../../dm/games/010038B015560000/README.md) | a lost wake-up in the game's own job pool, not a host or SDK difference |
 | `build` → `game` | malloc region 60 GB → 4 GB and its first arena | address space | gap | judgement | 1 | [Xenoblade Chronicles 3](../../dm/games/010074F013262000/README.md) | Monolith's own allocator; its constants span two functions (a multi-function rule). The cause, an iPhone's address space, is a platform limit |
+| `build` → `game` | offline startup and avatar naming | runtime | gap | judgement | 1 | [FANTASY LIFE i: The Girl Who Steals Time](../../dm/games/0100755017EE0000/README.md) | the game assumes an EOS interface and a nonzero name dictionary version; neither is available on the offline host |
 | `build` → `game` | PhysX completion task release | race | gap | judgement | 1 | [The Legend of Zelda: Link's Awakening](../../dm/games/01006BB00C6F0000/README.md) | a lifetime race in the game's own completion task (its release slot serves this one vtable) |
 | `build` → `game` | render intervals, the forced-interval flag and the render-wait timeout | frame rate | gap | judgement | 1 | [Fire Emblem: Three Houses](../../dm/games/010055D009F78000/README.md) | the game's own tables, flag and timeout |
 | `build` → `game` | task ring push and pop barriers | race | gap | judgement | 1 | [Batman: Arkham Knight](../../dm/games/0100ACD0163D0000/README.md) | a data race in the game's own task ring |
+| `build` → `game` | the game's frame interval and 60 fps mode, written for the frame rate cap and the frame limit: its own 30 fps form at full game speed, and the pair it asked for last given back (its setters' gates) | frame rate | gap | judgement | 1 | `fps_vmode`: [Xenoblade Chronicles X: Definitive Edition - Nintendo Switch 2 Edition](../../dm/games/0400453019AA8001/README.md) | the pair at fixed globals per main build, set by two of the game's own setters whose stores carry the build's OBS rows; the setters are short leaf functions a function match could find in another build of the game |
 | `build` → `game` | the window size's two getter functions, set at load (DM_WINDOW_SIZE, the Android launcher's Game resolution) | rendering | gap | judgement | 1 | `window_fn`: [Donkey Kong Bananza](../../dm/games/040074A01BF12000/README.md) | the game's own constant window size, at fixed offsets per main build; a function fingerprint (two leaf functions returning the size, found from their callers) could carry it over the game's updates |
 | `build` → `game` | UE3's GMalloc setup skipped, the host allocator in (hle_uemalloc.c) | address space | gap | judgement | 1 | [Batman: Arkham Knight](../../dm/games/0100ACD0163D0000/README.md) | UE3 inlines the allocator's constructor into the GMalloc setup and has its own vtable layout (25 slots, 32-bit sizes), so the Unreal 4/5 discovery does not apply |
 | `build` → `game` | unused 272-byte slot pool: 4,194,304 → 65,536 slots | address space | gap | judgement | 1 | [Mario + Rabbids® Sparks of Hope](../../dm/games/0100317013770000/README.md) | Sparks of Hope's own init (Kingdom Battle has none) |
+| `build` → `game` | Z-A's local Mystery Gift login completion | runtime | gap | checked: original words and completion branch in Z-A 2.0.2; gameplay verification open | 1 | [Pokémon Legends: Z-A](../../dm/games/0100F43008C44000/README.md) | the game's own request runs a publisher login before BCAT and the state and success branch are fixed for this build |
 | `build` → `game` | Game Freak's frame time of present interval 2 at a fixed address (Pokémon Sword and Shield) | frame rate | blocked: one version of each game on hand | checked: Sword main a3b75bcd3311385a and Shield main a16802625e7826bf (1.3.2): the same offset in both | 2 | [Pokémon Shield](../../dm/games/01008DB008C2C000/README.md); [Pokémon Sword](../../dm/games/0100ABF008968000/README.md) | the game's own table of frame times by present interval (16666667, 33333334, 50000000 ... ns as 64-bit words), which a search for those values could find in any build |
 | `build` → `host` | resource heap size +16 KB (ExpHeap create size, main+0x130514) | memory | blocked: the native NVN2 sizes of a recorded indexed draw are not established (nxnative #1580) | judgement | 1 | [Super Mario Bros. Wonder - Nintendo Switch 2 Edition](../../dm/games/040015100B514001/README.md) | the shortfall comes from the host's NVN2 command-memory accounting (nxnative #1580); a correct host representation would make the cut unnecessary for every build |
-| `build` → `sdk` | VammManager node area and alignment, SDK 4.4.0 (9de92bad) | address space | blocked: one game ships it | judgement | 1 | [sdk_patches.py](../../dm/tools/sdk_patches.py) | an older implementation no rule covers (its large regions aligned to 32 MB, not the rules' 2 MB); a rule once a second game ships it |
+| `build` → `host` | Run the original Unreal allocator on Android | runtime | blocked: the writer of the invalid graphics-state pointer is unknown | checked: v262144 ran at Iwatodai Station on Qualcomm and Turnip with an offline shader library | 1 | [Persona 3 Reload (Nintendo Switch 2)](../../dm/games/040091C0232EE000/README.md) | the Android profile can reserve the native allocator pools |
 | `build` → `engine` | Criterion's 60 fps mode, frame ticks and game step at fixed addresses | frame rate | blocked: one game on that engine here | judgement | 1 | [Need For Speed™ Hot Pursuit Remastered](../../dm/games/010029B0118E8000/README.md) | the studio's engine, which its other games ship |
-| `build` → `engine` | Frostbite's frame regulator at a fixed pointer | frame rate | blocked: one Frostbite game here | judgement | 1 | [EA SPORTS FC 27](../../dm/games/0100C49025D3E000/README.md) | engine code other Frostbite games ship (the simulation's own rate is already set by name) |
+| `build` → `engine` | DRAGON BALL FighterZ window, camera and UI picture-shape callback in main 1.33 | rendering | blocked: one build on hand; the sink and CalculateProjectionMatrixGivenView are plain Unreal Engine 4 code a function fingerprint could find in other Unreal Engine 4 games | judgement | 1 | [DRAGON BALL FighterZ](../../dm/games/0100A250097F0000/README.md) | the callback writes the width r.SetRes's sink just parsed and the view info's aspect fields at fixed offsets, and its two gates sit at fixed addresses of this build; the UI part keys on Slate's vertex shaders, not on the build |
 | `build` → `engine` | Next Level Games' frame limiter target at a fixed address | frame rate | blocked: one game on that engine here | judgement | 1 | [Luigi's Mansion 3](../../dm/games/0100DCA0064A6000/README.md) | the studio's engine, which its other games ship |
 | `build` → `engine` | RE Engine's frame limit at a fixed pointer | frame rate | blocked: one RE Engine game here | judgement | 1 | [Monster Hunter Rise](../../dm/games/0100B04011742000/README.md) | engine code other RE Engine games ship |
+| `build` → `engine` | ThreadedStreamBuffer load-acquires | race | blocked: no game files of those games on the drive to compare | judgement | 1 | [Pokémon Mystery Dungeon: Rescue Team DX](../../dm/games/01003D200BAA2000/README.md) | the race is in Unity 2018's ThreadedStreamBuffer, engine code other Unity games of that era ship (Cuphead, AI: THE SOMNIUM FILES, Raging Loop, FINAL FANTASY CRYSTAL CHRONICLES Remastered Edition): a function-matched rule per Unity version would cover them; here 131 sites of main 1.0.0 are listed |
+| `build` → `engine` | Unity's constant-buffer table locked on the shared device | race | blocked: the stubs have no function-matched form yet, and no other Unity 2018.4 main on the drive shares these functions (Ori and the Blind Forest 1.0.2: no fingerprint match) | checked: probes of both threads inserting the same key and of the table API's callers by thread; Blind Forest main compared with nso_fnmap | 1 | [Ori and the Will of the Wisps](../../dm/games/01008DD013200000/README.md) | Unity 2018.4's threaded GfxDevice: the main thread registers layouts on the real device while the render thread uses the same table; any Unity 2018.4 build with this code has the race |
 | `build` → `game` | 60 fps frame step and render scale (ksys::VFR) | frame rate | blocked: frame-step stubs have no function-matched form yet | judgement | 1 | [The Legend of Zelda: Breath of the Wild](../../dm/games/01007EF00011E000/README.md) | the game's own frame code; the frame-step state page is general |
 | `build` → `game` | 60 fps frame step on 1.3.0 (the same stub at its known addresses) | frame rate | blocked: 1.3.0's main is on neither drive to fingerprint (v458752 is the update on them) | judgement | 1 | [Hyrule Warriors: Age of Calamity](../../dm/games/01002B00111A2000/README.md) | the stub above, placed at 1.3.0's addresses: the matched rule would serve it once its functions are fingerprinted |
-| `build` → `game` | camera aspect and 2D layer: the 3D camera follows the picture shape and the layout perspective stays in the middle 16:9 (Game settings > Aspect ratio / Screen shape) | rendering | blocked: one build on hand; the projection update, the aspect setter and the matrix copy are plain code a function fingerprint could find | checked: v458752 by disassembly, 2026-11-13: every original word read from the main image; the prior art's sites (dkbwide set) match the same words; the layout uniform block seen on the phone (DM_VK_UB_PEEK). 2026-11-16: the aspect setter's next word read, x0 the view | 1 | [Donkey Kong Bananza](../../dm/games/040074A01BF12000/README.md) | sead::PerspectiveProjection and the draw info's projection copy are engine code, but the four gate sites (the scene camera updater's projection update, the aspect setter after its store, and the two layout projection setups after their copies) are fixed addresses of this build |
-| `build` → `game` | camera aspect and 2D layer: the 3D cameras and the UI follow the picture shape (Game settings > Aspect ratio) | rendering | blocked: one build on hand; the aspect store and the getter calls could be found by function fingerprint | judgement | 1 | [Mario Kart World](../../dm/games/0400C3F00006E000/README.md) | sead::PerspectiveProjection and nn::ui2d::DrawInfo are the same in every title of this engine, but the five sites are fixed addresses of this build |
+| `build` → `game` | camera aspect and 2D layer: the 3D camera follows the picture shape and the layout perspective stays in the middle 16:9 (Game settings > Aspect ratio / Screen shape) | rendering | blocked: one build on hand; the projection update, the aspect and lens setters and the matrix copy are plain code a function fingerprint could find | checked: v458752 by disassembly, 2026-11-13: every original word read from the main image; the prior art's sites (dkbwide set) match the same words; the layout uniform block seen on the phone (DM_VK_UB_PEEK). 2026-11-16: the aspect setter's next word read, x0 the view. 2026-11-17: the lens store, its five callers (45 degrees) | 1 | [Donkey Kong Bananza](../../dm/games/040074A01BF12000/README.md) | sead::PerspectiveProjection and the draw info's projection copy are engine code, but the five gate sites (the scene camera updater's projection update, the aspect setter after its store, the lens setter's store, and the two layout projection setups after their copies) are fixed addresses of this build |
+| `build` → `game` | camera aspect and 2D layer: the 3D cameras and the UI follow the picture shape (Game settings > Aspect ratio) | rendering | blocked: the aspect stores and the projection getter calls could be found by function fingerprint | judgement | 1 | [Mario Kart World](../../dm/games/0400C3F00006E000/README.md) | the five sites are fixed addresses for each build of sead and nn::ui2d |
 | `build` → `game` | camera aspect and 2D layer: the gameplay camera and the layouts follow the picture shape (Game settings > Aspect ratio) | rendering | blocked: one build on hand; the setter could be found by function fingerprint (two ucvtf, ucvtf, fdiv, str s0 blocks from the layout's +0x2c and +0x34 into the camera array at +0x40 and +0x370) | judgement | 1 | [Mario Tennis Fever](../../dm/games/0400D4201C6EA000/README.md) | the display layout setter, the camera's projection builders and the layout setup are the game's own code at fixed addresses of this build; the two nn::ui2d sites are SDK code a fingerprint finds (the same as Mario Kart World 1.8.0's) |
 | `build` → `game` | camera aspect: the 3D cameras follow the picture shape (Game settings > Aspect ratio) | rendering | blocked: one build on hand; the projection reads are plain sead code and could be found by function fingerprint | judgement | 1 | [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md) | sead::PerspectiveProjection is the same in every title of this engine, but the five read sites are fixed addresses of this build |
+| `build` → `game` | cutscene fade scheduling uses the sequence frame rate | frame rate | blocked: the scheduler has no unwind entry in 1.1.1, which the function matcher needs | checked: 1.1.1 disassembly and post-Porquillon runtime trace of the fade trigger, sequence rate and opacity | 1 | [Pikmin 4](../../dm/games/0100B7C00933A000/README.md) | the title's fade scheduler compares sequence-frame positions after converting seconds with the engine frame rate |
 | `build` → `game` | Donkey Kong Bananza camera and layout aspect callback in main v458752 | rendering | blocked: one build on hand | judgement | 1 | [Donkey Kong Bananza](../../dm/games/040074A01BF12000/README.md) | the callback reads the scene camera updater's aspect and fovy and the layout draw info's projection at fixed offsets, and the gates sit at fixed addresses of this build; the projection update and the layout setup are plain code a function fingerprint could find |
 | `build` → `game` | draw distance: the main camera's far plane capped (Game settings > Advanced > Draw distance, DM_OOT_DRAW_DISTANCE) | frame rate | blocked: the projection reads are plain sead code and could be found by function fingerprint; fog or LOD-distance parameters (RomFS) are the other levers, see the game note | judgement | 1 | [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md) | a per-game rule because no general one can do it: the game decides what to draw and clips by its own camera, so the host sees only draw calls; it rides the camera aspect gates (same sites, same 16:9 test) |
+| `build` → `game` | ELDEN RING Tarnished Edition output size, 3D scale, quality rows, graphics pool split, menu quality change and three crash guards | rendering | blocked: one build on hand | judgement | 1 | [ELDEN RING Tarnished Edition](../../dm/games/0400F5802371E000/README.md) | the settings are the game's own tables and selector, and the guards (cutscene skip, missing shadow resource, malformed binding) stand at fixed addresses of this build; every site's original words are compared first |
 | `build` → `game` | fog at the cut: the sky's scatter and adhoc fog distances pulled in to the draw distance (Game settings > Advanced > Fog at the cut, DM_OOT_FOG_AT_CUT) | rendering | blocked: one build on hand; the sky layout is agl's and the two loads sit in the scene manager's view update and scene draw, which a function fingerprint could find | judgement | 1 | [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md) | a per-game rule because no general one can do it: the fog distances are four floats of agl's sky that the game turns into constant-buffer terms each frame; the host cannot tell them apart in the buffers, and the two gates are fixed addresses of this build |
 | `build` → `game` | foliage distance: the foliage LodSetting draw distances scaled (Game settings > Advanced > Foliage distance, DM_OOT_FOLIAGE_DISTANCE) | frame rate | blocked: one build on hand; the six loads sit in the foliage update, which a function fingerprint could find | judgement | 1 | [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md) | a per-game rule because no general one can do it: the distances are the game's own foliage data, read by its foliage update at six fixed loads of this build; the RomFS files are not changed |
 | `build` → `game` | FPS Unlock: optional elapsed-time update step | frame rate | blocked: one full build ID and update hook verified | judgement | 1 | [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md) | the game update derives a fractional step from its integer frame rate |
@@ -89,25 +106,35 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
 | `build` → `game` | Grezzo's frame controller least and most extra vsyncs behind a fixed global (Link's Awakening) | frame rate | blocked: one build on hand | checked: main 909e904af78ac1b8 (1.1.0), where the row was found; another project describes the same bytes for 1.0.1 | 1 | [The Legend of Zelda: Link's Awakening](../../dm/games/01006BB00C6F0000/README.md) | the game's own frame controller: its clamp to the two bytes and the game manager's pointer are plain code a function fingerprint could find |
 | `build` → `game` | Grezzo's frame governor enable and last-frame-slow bytes at a fixed address (Echoes of Wisdom) | frame rate | blocked: one build on hand | checked: main 9f221e1afa65ba54 (1.1.0), where the row was found | 1 | [The Legend of Zelda: Echoes of Wisdom](../../dm/games/01008CF01BAAC000/README.md) | the game's own frame governor, rewritten since Link's Awakening (no least and most bytes): the game manager is a static object the frame task's code names, which a function fingerprint could find |
 | `build` → `game` | layout panes on a picture narrower than 16:9: full-screen picture panes cover the picture, panes near the top and bottom of the 16:9 layer move to its edges | rendering | blocked: one build on hand; the constructor and the two build ends are plain code a function fingerprint could find | checked: v458752 by disassembly, 2026-11-13: the three words read from the main image, x19 / x23 live at each site | 1 | [Donkey Kong Bananza](../../dm/games/040074A01BF12000/README.md) | nn::ui2d's pane constructor and Layout::Build are SDK code linked into main, and the game's own layout class is its own; the three gate sites and the pane and layout offsets are fixed for this build. The names of the groups left as authored are this game's layouts |
-| `build` → `game` | Mario Kart World camera and 2D layer aspect callback in main 1.8.0 | rendering | blocked: one build on hand; the aspect stores and the getter calls could be found by function fingerprint | judgement | 1 | [Mario Kart World](../../dm/games/0400C3F00006E000/README.md) | the callback reads sead's PerspectiveProjection fields and nn::ui2d's DrawInfo matrix, the same in every title of this engine, but its five gates (two camera aspect stores, two projection getter calls and one rows read) are fixed addresses of this build |
+| `build` → `game` | Mario Kart World camera and 2D layer aspect callback in main 1.8.0 | rendering | blocked: the aspect stores and the projection getter calls could be found by function fingerprint | judgement | 1 | [Mario Kart World](../../dm/games/0400C3F00006E000/README.md) | the callback reads sead's PerspectiveProjection fields and nn::ui2d's DrawInfo matrix through five gates at verified addresses in each build |
+| `build` → `game` | Mario Kart World camera and 2D layer aspect callback in main 1.9.0 | rendering | blocked: the aspect stores and the projection getter calls could be found by function fingerprint | judgement | 1 | [Mario Kart World](../../dm/games/0400C3F00006E000/README.md) | the callback reads sead's PerspectiveProjection fields and nn::ui2d's DrawInfo matrix through five gates at verified addresses in each build |
 | `build` → `game` | Mario Tennis Fever scene size callback (Phone 540p), frame skip callback and camera and 2D layer aspect callback in nro0 1.1.1 | rendering | blocked: one build on hand; the join of the size function (the 4/5 and 2/3 multiplies after GetCurrentGraphicsScale) and the layout setter (its two aspect stores into the camera array) could be found by function fingerprint | judgement | 1 | [Mario Tennis Fever](../../dm/games/0400D4201C6EA000/README.md) | the size callback writes the scene's size record the game's own size function fills, the frame skip callback the game's draw flag after reading its job table, and the aspect callback the camera aspect its display layout setter stores, the fovy its projection builders load and the layout projection its setup copies; all are layouts of this build at fixed gate addresses (the two nn::ui2d sites are SDK code) |
 | `build` → `game` | Max Resolution: optional full-scale dynamic resolution path | rendering | blocked: one full build ID and branch verified | judgement | 1 | [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md) | the title has its own dynamic resolution controller and full-scale branch |
 | `build` → `game` | model LOD distance: LodStartDistCoef and MaxLevelDistScale scaled (Game settings > Advanced > Model detail distance, DM_OOT_LOD_SCALE) | frame rate | blocked: one build on hand; the gate and the manager offsets are this build's, the LOD function could be found by fingerprint (its ModelLodParam handle +0xd50) | judgement | 1 | [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md) | a per-game rule because no general one can do it: the game picks each model's LOD level from its own distance and parameters, the host sees only draw calls; one gate on the scene manager's per-frame view update writes the two shared inputs |
 | `build` → `game` | movie player: the plain player instead of the NDVE-enhanced one | frame rate | blocked: one build on hand; the faster tensor path is translator work (docs/reference/shaders.md, Ampere HMMA through simdgroup_matrix, Open) | judgement | 1 | [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md) | a workaround: the tensor network costs 47.5 ms of GPU a movie frame; a function fingerprint could carry it over updates, and once the translator keeps LDSM / MOVM / HMMA chains in matrices the cut can go |
+| `build` → `game` | movie player: two-picture update budget for 60 fps movies at 30 fps | frame rate | blocked: one build and its two-buffer constructor verified by disassembly and phone runs; below 30 fps remains limited by the two-picture budget | judgement | 1 | [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md) | the game caps both packet feeding and picture advancement at one per update; the host decoder cannot discard pictures to correct a player timing assumption |
 | `build` → `game` | Ocarina of Time camera and 2D layer aspect callback, and foliage distance and fog callbacks, in main v131072 | rendering | blocked: one build on hand; the projection reads are plain sead code a function fingerprint could find | judgement | 1 | [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md) | the aspect callback reads sead's PerspectiveProjection fields, the same in every title of this engine, but its eight gates (five cameras, the HUD canvas, the movie viewport and the save picture) are fixed addresses of this build; the foliage callback's six gates are loads of the foliage update of this build, the fog callback's two gates the scene manager's loads of its sky in this build |
 | `build` → `game` | Persona 5 Royal's present interval at the end of a fixed pointer chain | frame rate | blocked: one build on hand, and the function that builds the chain is not located yet | checked: main d4b150b29a931cd3 (1.0.2): the chain is that of a community cheat for this build, its first pointer lies in bss; the code that makes the chain was not found | 1 | [Persona 5 Royal](../../dm/games/01005CA01580E000/README.md) | the game's own display object behind a global of main, at offsets of this build |
-| `build` → `game` | Pokopia camera aspect hooks in main v2.0.1 | rendering | blocked: future game builds require exact offset and original-word validation | checked: main 76a489f3bd3642fa5e18bd83d32c98ba (Fold 7 observation, 2026-11-11) | 1 | [Pokemon Pokopia](../../dm/games/0400A3A01EE4C000/README.md) | camera layout/offsets are specific to this exact game build |
-| `build` → `game` | Pokopia native 4:3 UI and camera variant (VARIANT_CUTS['43'] and OBS 30|3..5 in main v2.0.1) | rendering | blocked: one build on hand; future updates require offset and original-word validation | checked: main 76a489f3bd3642fa5e18bd83d32c98ba (kg175 disassembly & rewriter validation) | 1 | [Pokemon Pokopia](../../dm/games/0400A3A01EE4C000/README.md) | hook offsets (0x9131a8, 0x1f853dc, 0x1f71dc0, 0x1f72270, 0x1f84fac/b4) and ScreenLayout pane offsets belong to this exact build |
+| `build` → `game` | Pokopia camera aspect hooks in main v2.0.1 | rendering | blocked: future game builds require exact offset and original-word validation | checked: main 76a489f3bd3642fa5e18bd83d32c98ba (Fold 7 observation, 2026-11-11) | 1 | [Pokemon Pokopia](../../dm/games/0400A3A01EE4C000/README.md) | camera layout/offsets, the 4:3 fitw branch and its cave, and the T95 return address are specific to each game build (pkp_aspect.c PKP_BUILDS) |
+| `build` → `game` | Pokopia camera aspect hooks in main v2.0.1 and v3.0.0 | rendering | blocked: future game builds require exact offset and original-word validation | checked: main 76a489f3bd3642fa5e18bd83d32c98ba (Fold 7 observation, 2026-11-11); main 24b7f2793553d9d274609fdd0db4b90f (places ported by surrounding code, original words checked, 2026-12-11) | 1 | [Pokemon Pokopia](../../dm/games/0400A3A01EE4C000/README.md) | camera layout/offsets are specific to each game build |
+| `build` → `game` | Pokopia camera aspect hooks in main v3.0.0 | rendering | blocked: future game builds require exact offset and original-word validation | checked: main 24b7f2793553d9d274609fdd0db4b90f (places ported by surrounding code, original words checked, 2026-12-11) | 1 | [Pokemon Pokopia](../../dm/games/0400A3A01EE4C000/README.md) | camera layout/offsets, the 4:3 fitw branch and its cave, and the T95 return address are specific to each game build (pkp_aspect.c PKP_BUILDS) |
+| `build` → `game` | Pokopia native 4:3 UI and camera variant (VARIANT_CUTS['43'] and OBS 30|3..5 in main v2.0.1 and v3.0.0) | rendering | blocked: future updates require offset and original-word validation | checked: main 76a489f3bd3642fa5e18bd83d32c98ba (kg175 disassembly & rewriter validation); main 24b7f2793553d9d274609fdd0db4b90f (the same sites found by surrounding code, caves at its .text end 0x288f600) | 1 | [Pokemon Pokopia](../../dm/games/0400A3A01EE4C000/README.md) | hook offsets (_PLACES: fitw, ystub, mtx, pane transform, pre/post bake) and ScreenLayout pane offsets belong to each build |
 | `build` → `game` | scene size: the scenes drawn below the smallest size the graphics scales give (Game settings > Resolution, Phone 540p) | rendering | blocked: one build on hand; the join could be found by function fingerprint (the 4/5 and 2/3 multiplies after GetCurrentGraphicsScale) | judgement | 1 | [Mario Tennis Fever](../../dm/games/0400D4201C6EA000/README.md) | the size function is the game's own code at a fixed address of this build; no Horizon query gives a smaller size |
 | `build` → `game` | shadow range: the dynamic shadow's last cascade split capped (Game settings > Advanced > Shadow range, DM_OOT_SHADOW_RANGE) | frame rate | blocked: one build on hand; the cascade fit is plain agl code and could be found by function fingerprint | judgement | 1 | [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md) | a per-game rule because no general one can do it: the host sees the depth passes' draws, not the slices the game fits its cascades to; the split array is agl's, the gate a fixed address of this build |
 | `build` → `game` | Texture Pool x2: optional larger initial graphics allocation | memory | blocked: one full build ID and allocator call verified | judgement | 1 | [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md) | the allocator is in the game and full-scale rendering can exhaust the original pool |
+| `build` → `game` | the 60 fps mode's setter: the mode the game asks for, for the frame rate cap | frame rate | blocked: one build on hand | judgement | 1 | [Xenoblade Chronicles X: Definitive Edition - Nintendo Switch 2 Edition](../../dm/games/0400453019AA8001/README.md) | a short leaf function of this game's own code at a fixed offset per main build; a function match could find it in another build of the game |
 | `build` → `game` | the allocators' NaN fill of new blocks: off | memory | blocked: one build of program 1; program 0 not yet checked for the same fill | checked: the five fill sites (movn w9, #0x8040, lsl #16 in main) and their no-fill checks, 2026-11-14 | 1 | [Kirby and the Forgotten Land - Nintendo Switch 2 Edition](../../dm/games/04004D300C5AE001/README.md) | HAL's allocator wrappers; a function-matched rule could carry it over the game's updates and to program 0 if its allocators fill as well |
+| `build` → `game` | the frame interval's setter: the interval the game asks for, for the frame rate cap | frame rate | blocked: one build on hand | judgement | 1 | [Xenoblade Chronicles X: Definitive Edition - Nintendo Switch 2 Edition](../../dm/games/0400453019AA8001/README.md) | a short leaf function of this game's own code at a fixed offset per main build; a function match could find it in another build of the game |
+| `build` → `game` | the frame size the game reads from its read-only data, set at load to a size no larger than the largest its modes use (DM_WINDOW_SIZE, the Android launcher's Game resolution) | rendering | blocked: one build on hand | judgement | 1 | `window_row`: [Xenoblade Chronicles X: Definitive Edition - Nintendo Switch 2 Edition](../../dm/games/0400453019AA8001/README.md) | the game's own size table, at a fixed offset per main build and checked by its value at load; the table's sizes could be searched for in another build of the game |
 | `build` → `game` | 60 fps intervals and dynamic-resolution constants | frame rate | kept: 1.0.3 (v131072) is the newest update of both releases and likely their last: a function match would serve no other build; the rewriter would also need matched rules that write fixups and declare capabilities, a new mechanism (2026-11-09) | checked: both releases' mains, where the host's rows for them were found; the global main's sites mapped into ASTRAL CHAIN and Bayonetta 1-3 (2026-11-09) | 2 | [NieR:Automata The End of YoRHa Edition (010056B015FE8000)](../../dm/games/010056B015FE8000/README.md); [NieR:Automata The End of YoRHa Edition (0100B8E016F76000)](../../dm/games/0100B8E016F76000/README.md) | the game's own constants; the Asian release's function is the global one's 0x13c0 further on, so one function-matched rule could serve both releases. No PlatinumGames sibling shares the code: none of its sites has an exact match in ASTRAL CHAIN or Bayonetta 1-3 (nso_fnmap, 2026-11-09) |
 | `build` → `game` | NieR's frame interval and dynamic-resolution floor at fixed addresses | frame rate | kept: 1.0.3 (v131072) is the newest update of both releases and likely their last: a function match would serve no other build; the rewriter would also need matched rules that write fixups and declare capabilities, a new mechanism (2026-11-09) | checked: both releases' mains, where these rows were found; the global main's sites mapped into ASTRAL CHAIN and Bayonetta 1-3 (2026-11-09) | 2 | [NieR:Automata The End of YoRHa Edition (010056B015FE8000)](../../dm/games/010056B015FE8000/README.md); [NieR:Automata The End of YoRHa Edition (0100B8E016F76000)](../../dm/games/0100B8E016F76000/README.md) | the game's own display object; the Asian release's function is the global one's 0x13c0 further on, so the rewriter's function match could give the host both releases' addresses. No PlatinumGames sibling shares the code: none of its sites has an exact match in ASTRAL CHAIN or Bayonetta 1-3 (nso_fnmap, 2026-11-09) |
-| `game` → `host` | one vertex shader's visibility counter (VertexCounterLowering) | shaders | kept: one shader in one game, already handled; a general lowering is a chain change (every game's shaders rebuilt) for no measured gain: revisit when a vertex shader with subgroup operations fails in another game | checked: the shader-build logs of the 51 game builds on the game drive: no shader failed to translate or compile, none mentions a subgroup operation (2026-11-09) | — | [Program.cs:314](../../dm/gfx/tools/dmsh_xlate/Program.cs#L314) | a general lowering of subgroup ballots in vertex shaders (subgroups of one invocation: ballots, votes, lane ids and counts, refusing shuffles that exchange data between lanes) would cover any shader that counts that way |
+| `game` → `host` | one vertex shader's visibility counter (VertexCounterLowering) | shaders | kept: one shader in one game, already handled; a general lowering is a chain change (every game's shaders rebuilt) for no measured gain: revisit when a vertex shader with subgroup operations fails in another game | checked: the shader-build logs of the 51 game builds on the game drive: no shader failed to translate or compile, none mentions a subgroup operation (2026-11-09) | — | [Program.cs:370](../../dm/gfx/tools/dmsh_xlate/Program.cs#L370) | a general lowering of subgroup ballots in vertex shaders (subgroups of one invocation: ballots, votes, lane ids and counts, refusing shuffles that exchange data between lanes) would cover any shader that counts that way |
 | `build` → `game` | 60 fps frame step (112 sites) | frame rate | kept: 1.0.1 (2019) is the last update; a function match would serve no other build of this game | checked: nso_fnmap of its 112 sites into those four mains (2026-11-09) | 1 | [ASTRAL CHAIN](../../dm/games/01007300020FA000/README.md) | the game's own clock and timers (a community 60 fps mod on the host's frame step). PlatinumGames' other games do not share them: none of its 15 functions has an exact match in Bayonetta, Bayonetta 2, Bayonetta 3 or NieR:Automata |
+| `build` → `game` | Hagi coroutine stack region 1 GB → 64 MB | memory | kept: 1.1.4 is the last update; a match over Hagi would serve no other build of this game | checked: the final build 1.1.4 (the only one the profile packs), 2026-11-04 | 1 | [Super Mario 3D All-Stars: Super Mario Sunshine](../../dm/games/010049900F546002/README.md) | a size inside Hagi's own code: nothing the host sees tells a 1 GB reservation it can shrink from one it cannot |
 | `build` → unreviewed | cutscene frame time from the game clock at a 60 fps target | frame rate | unreviewed | judgement | 1 | [Metroid Dread](../../dm/games/010093801237C000/README.md) | the engine's per-frame function picks the cutscene's audio clock over the game clock by a predicate at a fixed offset |
 | `build` → unreviewed | Fire Emblem Fortune's Weave native 4:3 variant (VARIANT_CUTS['43']: camera aspect and ui2d pane rules) | rendering | unreviewed | judgement | 1 | [Fire Emblem Fortune's Weave](../../dm/games/04007EF01F8AE000/README.md) | an opt-in variant (Game settings › Aspect ratio) of about 230 words in code caves of this main; each ui2d rule names panes of this build's layouts |
+| `build` → unreviewed | Graphics pool defaults | memory | unreviewed | judgement | 1 | [ELDEN RING Tarnished Edition](../../dm/games/0400F5802371E000/README.md) | New Game needs more texture memory than the default split gives; the sizes were measured and the initializer is this build's. |
+| `build` → unreviewed | rename bUseFixedFrameRate INI lookup key to xUseFixedFrameRate | frame rate | unreviewed | judgement | 1 | [Stray](../../dm/games/010075101EF84000/README.md) | DefaultEngine.ini sets bUseFixedFrameRate=True and FixedFrameRate=30.0, overriding t.MaxFPS; renaming the INI key keeps bUseFixedFrameRate false so hle_fpslock.c unlocks 60 fps |
 
 ## Summary
 
@@ -116,41 +143,56 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
 | [ASTRAL CHAIN](#astral-chain) | 0 | 0 | 112 | 0 | 0 | `build` → `game` |
 | [Batman: Arkham Knight](#batman-arkham-knight) | 8 | 0 | 0 | 0 | 1 | `build` → `game` ×2 |
 | [DARK SOULS: REMASTERED](#dark-souls-remastered) | 2 | 0 | 0 | 0 | 0 | `build` → `game` |
-| [Donkey Kong Bananza](#donkey-kong-bananza) | 2 | 8 | 0 | 0 | 2 | `build` → `game` ×4, `build` |
-| [EA SPORTS FC 27](#ea-sports-fc-27) | 0 | 0 | 0 | 0 | 1 | `build` → `engine` |
-| [FINAL FANTASY TACTICS - The Ivalice Chronicles](#final-fantasy-tactics---the-ivalice-chronicles) | 2 | 0 | 0 | 0 | 0 | `build` → `game` |
+| [Digimon Story Time Stranger](#digimon-story-time-stranger) | 1 | 0 | 0 | 0 | 0 | `build` |
+| [Donkey Kong Bananza](#donkey-kong-bananza) | 2 | 9 | 0 | 0 | 2 | `build` → `game` ×4, `build` |
+| [DRAGON BALL FighterZ](#dragon-ball-fighterz) | 0 | 2 | 0 | 0 | 1 | `build` → `engine` ×3 |
+| [ELDEN RING Tarnished Edition](#elden-ring-tarnished-edition) | 2 | 0 | 0 | 0 | 8 | `build` → unreviewed, `build` → `game` |
+| [FANTASY LIFE i: The Girl Who Steals Time](#fantasy-life-i-the-girl-who-steals-time) | 10 | 0 | 0 | 0 | 0 | `build` → `game` |
+| [FINAL FANTASY TACTICS - The Ivalice Chronicles](#final-fantasy-tactics---the-ivalice-chronicles) | 0 | 0 | 1 | 0 | 0 | `game` |
 | [Fire Emblem Engage](#fire-emblem-engage) | 1 | 0 | 0 | 0 | 0 | `build` → `engine` |
 | [Fire Emblem Fortune's Weave](#fire-emblem-fortunes-weave) | 0 | 0 | 0 | 0 | 0 | `build` → unreviewed |
 | [Fire Emblem: Three Houses](#fire-emblem-three-houses) | 7 | 0 | 0 | 0 | 0 | `build` → `game` |
 | [Hades II](#hades-ii) | 0 | 0 | 1 | 0 | 0 | `game` |
 | [Hyrule Warriors: Age of Calamity](#hyrule-warriors-age-of-calamity) | 0 | 0 | 10 | 0 | 0 | `game`, `build` → `game` |
 | [Kirby and the Forgotten Land - Nintendo Switch 2 Edition](#kirby-and-the-forgotten-land---nintendo-switch-2-edition) | 5 | 0 | 0 | 0 | 0 | `build` → `game` |
+| [Kirby's Dream Buffet](#kirbys-dream-buffet) | 0 | 0 | 1 | 0 | 0 | `game` |
 | [Luigi's Mansion 3](#luigis-mansion-3) | 0 | 0 | 0 | 0 | 1 | `build` → `engine` |
 | [Mario + Rabbids® Sparks of Hope](#mario--rabbids-sparks-of-hope) | 1 | 0 | 0 | 0 | 0 | `build` → `game` |
-| [Mario Kart World](#mario-kart-world) | 0 | 5 | 0 | 0 | 1 | `build` → `game` ×2 |
+| [Mario Kart World](#mario-kart-world) | 0 | 10 | 0 | 0 | 2 | `build` → `game` ×3 |
 | [Mario Tennis Fever](#mario-tennis-fever) | 0 | 10 | 0 | 0 | 4 | `build` → `game` ×5 |
 | [Metroid Dread](#metroid-dread) | 0 | 0 | 1 | 0 | 0 | `build` → unreviewed |
 | [Monster Hunter Rise](#monster-hunter-rise) | 0 | 0 | 0 | 0 | 1 | `build` → `engine` |
 | [Need For Speed™ Hot Pursuit Remastered](#need-for-speed-hot-pursuit-remastered) | 1 | 0 | 0 | 0 | 5 | `build` → `game`, `build` → `engine` |
 | [NieR:Automata The End of YoRHa Edition (010056B015FE8000)](#nierautomata-the-end-of-yorha-edition-010056b015fe8000) | 8 | 0 | 0 | 0 | 1 | `build` → `game` ×2 |
 | [NieR:Automata The End of YoRHa Edition (0100B8E016F76000)](#nierautomata-the-end-of-yorha-edition-0100b8e016f76000) | 8 | 0 | 0 | 0 | 1 | `build` → `game` ×2 |
+| [Ori and the Will of the Wisps](#ori-and-the-will-of-the-wisps) | 0 | 0 | 10 | 0 | 0 | `build` → `engine` |
 | [Paper Mario: The Thousand-Year Door](#paper-mario-the-thousand-year-door) | 1 | 0 | 1 | 0 | 0 | `build` → `game` |
+| [Persona 3 Reload (Nintendo Switch 2)](#persona-3-reload-nintendo-switch-2) | 0 | 0 | 0 | 0 | 0 | `build` → `host` |
 | [Persona 5 Royal](#persona-5-royal) | 0 | 0 | 0 | 0 | 1 | `build` → `game` |
-| [Pokemon Pokopia](#pokemon-pokopia) | 0 | 10 | 0 | 0 | 1 | `build` → `game` ×2 |
+| [Pikmin 4](#pikmin-4) | 0 | 0 | 1 | 0 | 0 | `build` → `game` |
+| [Pokemon Pokopia](#pokemon-pokopia) | 0 | 20 | 0 | 0 | 2 | `build` → `game` ×4 |
 | [Pokémon Brilliant Diamond](#pokémon-brilliant-diamond) | 0 | 0 | 0 | 0 | 1 | `build` → `engine` |
 | [Pokémon Legends: Arceus](#pokémon-legends-arceus) | 0 | 0 | 0 | 1 | 0 | `game` |
+| [Pokémon Legends: Z-A](#pokémon-legends-z-a) | 0 | 0 | 0 | 0 | 1 | `build` → `game` |
+| [Pokémon Mystery Dungeon: Rescue Team DX](#pokémon-mystery-dungeon-rescue-team-dx) | 131 | 0 | 0 | 0 | 0 | `build` → `engine` |
 | [Pokémon Shield](#pokémon-shield) | 4 | 0 | 0 | 0 | 1 | `build` → `game` ×2 |
 | [Pokémon Shining Pearl](#pokémon-shining-pearl) | 0 | 0 | 0 | 0 | 1 | `build` → `engine` |
 | [Pokémon Sword](#pokémon-sword) | 0 | 0 | 0 | 0 | 1 | `build` → `game` |
+| [South Park: The Stick of Truth](#south-park-the-stick-of-truth) | 0 | 0 | 0 | 1 | 0 | `game` |
+| [Stray](#stray) | 1 | 0 | 0 | 0 | 0 | `build` → unreviewed |
+| [Super Mario 3D All-Stars: Super Mario Sunshine](#super-mario-3d-all-stars-super-mario-sunshine) | 2 | 0 | 0 | 0 | 0 | `build` → `game` |
 | [Super Mario Bros. Wonder - Nintendo Switch 2 Edition](#super-mario-bros-wonder---nintendo-switch-2-edition) | 1 | 0 | 0 | 0 | 0 | `build` → `host` |
 | [Super Smash Bros. Ultimate](#super-smash-bros-ultimate) | 11 | 0 | 0 | 1 | 0 | `game` |
 | [Taiko Risshiden V DX](#taiko-risshiden-v-dx) | 1 | 0 | 0 | 2 | 0 | `game` |
-| [The Legend of Zelda: Breath of the Wild](#the-legend-of-zelda-breath-of-the-wild) | 7 | 0 | 5 | 0 | 0 | `build` → `game` ×2 |
+| [Tetris Effect: Connected](#tetris-effect-connected) | 4 | 0 | 0 | 0 | 0 | `build` → `engine` |
+| [The Legend of Zelda: Breath of the Wild](#the-legend-of-zelda-breath-of-the-wild) | 7 | 0 | 13 | 0 | 0 | `build` → `game` ×2 |
 | [The Legend of Zelda: Echoes of Wisdom](#the-legend-of-zelda-echoes-of-wisdom) | 0 | 0 | 0 | 0 | 1 | `build` → `game` |
 | [The Legend of Zelda: Link's Awakening](#the-legend-of-zelda-links-awakening) | 1 | 0 | 0 | 0 | 1 | `build` → `game` ×2 |
-| [The Legend of Zelda: Ocarina of Time](#the-legend-of-zelda-ocarina-of-time) | 1 | 18 | 4 | 0 | 4 | `build` → `game` ×12 |
-| [The Legend of Zelda: Tears of the Kingdom](#the-legend-of-zelda-tears-of-the-kingdom) | 0 | 0 | 9 | 0 | 0 | `game` |
+| [The Legend of Zelda: Ocarina of Time](#the-legend-of-zelda-ocarina-of-time) | 2 | 18 | 4 | 0 | 4 | `build` → `game` ×13 |
+| [The Legend of Zelda: Tears of the Kingdom](#the-legend-of-zelda-tears-of-the-kingdom) | 0 | 0 | 18 | 0 | 0 | `game` ×2 |
 | [Xenoblade Chronicles 3](#xenoblade-chronicles-3) | 6 | 0 | 0 | 0 | 0 | `build` → `game` |
+| [Xenoblade Chronicles X: Definitive Edition](#xenoblade-chronicles-x-definitive-edition) | 6 | 0 | 1 | 1 | 0 | `game` ×2 |
+| [Xenoblade Chronicles X: Definitive Edition - Nintendo Switch 2 Edition](#xenoblade-chronicles-x-definitive-edition---nintendo-switch-2-edition) | 0 | 2 | 0 | 0 | 0 | `build` → `game` ×2 |
 
 ## Games
 
@@ -295,7 +337,7 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
   - cut `+0xc5ab8c`: queue pop: ldr x8, [x19] → dmb ishld (after the tail load; w8 = head)
   - cut `+0xc5ab94`: queue pop: ldr w9, [x19, #0x1c] (the head again) → and x9, x8, #0xffff
   - cut `+0xc5ab98`: queue pop: and x9, x9, #0xffff → ldr x8, [x19] (the ring; then ldr x8, [x8, x9, lsl #3]: the item)
-  - host [hle_uemalloc.c:40](../../dm/host/hle_uemalloc.c#L40): Unreal's allocator on a host malloc zone
+  - host [hle_uemalloc.c:45](../../dm/host/hle_uemalloc.c#L45): Unreal's allocator on a host malloc zone
 
 ### DARK SOULS: REMASTERED
 
@@ -307,13 +349,22 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
   - cut `+0x706fa4`: frame limiter target: mov w1,#30 → mov w1,#60 (main+0x707090 sleeps out 1000 / fps ms since the last frame)
   - cut `+0x667904`: frame update step: ldr s8,[x8,#0x6ec] (1/30) → ldr s8,[x8,#0x834] (1/60), passed to main+0x6a337c
 
+### Digimon Story Time Stranger
+
+[Digimon Story Time Stranger](../../dm/games/010062E01FE0C000/README.md), `010062E01FE0C000`, [patches.py](../../dm/games/010062E01FE0C000/patches.py).
+
+- **`build`**, race, at goal, judgement: animation job pool: the wait no longer tidies the job vectors it may empty under running workers (crash at main+0xb7f958 / +0xb7f980, the picture stopping). The game's own pool empties its job vectors holding neither mutex; the cut's word is a fixed address of main 1.2.2
+
+- **1.2.2 `main`** `135c83cd…` ([patches.py:16](../../dm/games/010062E01FE0C000/patches.py#L16))
+  - cut `+0xb7f178`: the pool wait skips its vectors' tidy: add x0, x19, #0x80 (before bl main+0xb7f240) → b main+0xb7f204
+
 ### Donkey Kong Bananza
 
 [Donkey Kong Bananza](../../dm/games/040074A01BF12000/README.md), `040074A01BF12000`, [patches.py](../../dm/games/040074A01BF12000/patches.py).
 
 - **`build` → `game`**, rendering, gap, judgement: frame buffer scale: the scene at the window's full size instead of 80 %. The game's own per-mode table entry, multiplied in at two fixed offsets; a function fingerprint of the scene setup (the two fmul after the table load) could carry it over the game's updates
 - **`build`**, frame rate, at goal, checked: v0 and v458752 by disassembly, 2026-11-10: the search finds main+0x1eadf0 and main+0x204b20, nso_fnmap.py maps one to the other exactly: sead's frame-rate controller's place for v458752, named whatever the search finds. An override and fallback of the rewriter's search (nso_code.py sead_find), which finds the same place in every build of this game by the controller's code
-- **`build` → `game`**, rendering, blocked: one build on hand; the projection update, the aspect setter and the matrix copy are plain code a function fingerprint could find, checked: v458752 by disassembly, 2026-11-13: every original word read from the main image; the prior art's sites (dkbwide set) match the same words; the layout uniform block seen on the phone (DM_VK_UB_PEEK). 2026-11-16: the aspect setter's next word read, x0 the view: camera aspect and 2D layer: the 3D camera follows the picture shape and the layout perspective stays in the middle 16:9 (Game settings > Aspect ratio / Screen shape). Sead::PerspectiveProjection and the draw info's projection copy are engine code, but the four gate sites (the scene camera updater's projection update, the aspect setter after its store, and the two layout projection setups after their copies) are fixed addresses of this build
+- **`build` → `game`**, rendering, blocked: one build on hand; the projection update, the aspect and lens setters and the matrix copy are plain code a function fingerprint could find, checked: v458752 by disassembly, 2026-11-13: every original word read from the main image; the prior art's sites (dkbwide set) match the same words; the layout uniform block seen on the phone (DM_VK_UB_PEEK). 2026-11-16: the aspect setter's next word read, x0 the view. 2026-11-17: the lens store, its five callers (45 degrees): camera aspect and 2D layer: the 3D camera follows the picture shape and the layout perspective stays in the middle 16:9 (Game settings > Aspect ratio / Screen shape). Sead::PerspectiveProjection and the draw info's projection copy are engine code, but the five gate sites (the scene camera updater's projection update, the aspect setter after its store, the lens setter's store, and the two layout projection setups after their copies) are fixed addresses of this build
 - **`build` → `game`**, rendering, blocked: one build on hand; the constructor and the two build ends are plain code a function fingerprint could find, checked: v458752 by disassembly, 2026-11-13: the three words read from the main image, x19 / x23 live at each site: layout panes on a picture narrower than 16:9: full-screen picture panes cover the picture, panes near the top and bottom of the 16:9 layer move to its edges. Nn::ui2d's pane constructor and Layout::Build are SDK code linked into main, and the game's own layout class is its own; the three gate sites and the pane and layout offsets are fixed for this build. The names of the groups left as authored are this game's layouts
 - **`build` → `game`**, rendering, blocked: one build on hand, judgement: Donkey Kong Bananza camera and layout aspect callback in main v458752. The callback reads the scene camera updater's aspect and fovy and the layout draw info's projection at fixed offsets, and the gates sit at fixed addresses of this build; the projection update and the layout setup are plain code a function fingerprint could find
 
@@ -323,32 +374,73 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
   - gate 5416987 at `+0x204b20`: sead's frame-rate controller: 60 / interval (w8 / w21, the controller in x20); the host makes it the measured rate (hle_fpslock.c sead_rate)
   - gate 4896 at `+0x45e238`: scene camera updater projection update, before it reads the fovy (ldr s0,[x19,#0x104]); x19 the updater (aspect +0x100, fovy degrees +0x104)
   - gate 32800 at `+0x45d5d8`: aspect setter main+0x45d5b0, after its store of the view aspect (str s8,[x0,#0x100]): the next word (ldr d8,[sp],#0x20); x0 the view
+  - gate 40992 at `+0x45d5a0`: lens setter main+0x45d590 (through main+0x45d59c), its store of the lens angle (str s0,[x8,#0x18]): x8 the lens, s0 the angle in degrees, rewritten in the frame
   - gate 8224 at `+0x45f9e0`: layout system projection setup main+0x45f840, after its copy main+0xb1314 (ldr s0,[x20,#0xc]); x0 the draw info, the perspective matrix at +0x10
   - gate 8224 at `+0x803c9c`: the second layout projection setup main+0x803b60 (the scene's layouts: HUD), after its copy main+0xb1314 (mov x8,sp; the adrp before it is not relocatable); x0 the draw info
   - gate 16416 at `+0x861a00`: pane constructor main+0x8615e0, after it stored the size (ldp x22,x21,[sp]); x19 the pane (size +0x50, translate +0x30), x23 its layout file record
   - gate 24608 at `+0x850d3c`: nn::ui2d::Layout::Build main+0x850680, its build done (mov w0,#1); x19 the layout, the root pane at +0x18
   - gate 24608 at `+0x13cb50`: the game's own layout class's build main+0x13c94c, done (ldp x20,x19,[sp,#0x1e0]: x19 is still the layout); the root pane at +0x18
-  - host [dkb_wide.c:41](../../dm/host/android/dkb_wide.c#L41): build check
-  - host [hle_fpslock.c:55](../../dm/host/hle_fpslock.c#L55): engine frame limit set to fps_target: sead frame-rate controller minimum interval
+  - host [dkb_wide.c:47](../../dm/host/android/dkb_wide.c#L47): build check
+  - host [hle_fpslock.c:58](../../dm/host/hle_fpslock.c#L58): engine frame limit set to fps_target: sead frame-rate controller minimum interval
 
-### EA SPORTS FC 27
+### DRAGON BALL FighterZ
 
-[EA SPORTS FC 27](../../dm/games/0100C49025D3E000/README.md), `0100C49025D3E000`.
+[DRAGON BALL FighterZ](../../dm/games/0100A250097F0000/README.md), `0100A250097F0000`, [patches.py](../../dm/games/0100A250097F0000/patches.py).
 
-- **`build` → `engine`**, frame rate, blocked: one Frostbite game here, judgement: Frostbite's frame regulator at a fixed pointer. Engine code other Frostbite games ship (the simulation's own rate is already set by name)
+- **`build` → `engine`**, rendering, gap, judgement: r.SetRes sink: the window's width follows the picture's shape. Unreal Engine 4's FSystemResolution sink; a function match could find it in other Unreal Engine 4 games
+- **`build` → `engine`**, rendering, gap, judgement: camera projection: no letterbox at the picture's shape. Unreal Engine 4's FMinimalViewInfo::CalculateProjectionMatrixGivenView; a function match could find it in other Unreal Engine 4 games
+- **`build` → `engine`**, rendering, blocked: one build on hand; the sink and CalculateProjectionMatrixGivenView are plain Unreal Engine 4 code a function fingerprint could find in other Unreal Engine 4 games, judgement: DRAGON BALL FighterZ window, camera and UI picture-shape callback in main 1.33. The callback writes the width r.SetRes's sink just parsed and the view info's aspect fields at fixed offsets, and its two gates sit at fixed addresses of this build; the UI part keys on Slate's vertex shaders, not on the build
 
-- **1.8d.310c `main`** `a48c0de3…`
-  - host [hle_fpslock.c:122](../../dm/host/hle_fpslock.c#L122): engine frame limit set to fps_target: FIFA frame regulator
+- **? `main`** `39adb546…` ([patches.py:7](../../dm/games/0100A250097F0000/patches.py#L7))
+  - gate 41 at `+0x1e63a34`: r.SetRes parsed (ldr w9,[sp,#4]); x29 the frame (width at x29-0x24, height at x29-0x28)
+  - gate 297 at `+0x18c87e0`: camera projection: bConstrainAspectRatio about to be read (ldrb w8,[x20,#0x2c]); x20 the view info, x1 the aspect axis constraint
+  - host [dbfz_aspect.c:18](../../dm/host/android/dbfz_aspect.c#L18): build check
+
+### ELDEN RING Tarnished Edition
+
+[ELDEN RING Tarnished Edition](../../dm/games/0400F5802371E000/README.md), `0400F5802371E000`, [patches.py](../../dm/games/0400F5802371E000/patches.py).
+
+- **`build` → unreviewed**, memory, unreviewed, judgement: Graphics pool defaults. New Game needs more texture memory than the default split gives; the sizes were measured and the initializer is this build's.
+- **`build` → `game`**, rendering, blocked: one build on hand, judgement: ELDEN RING Tarnished Edition output size, 3D scale, quality rows, graphics pool split, menu quality change and three crash guards. The settings are the game's own tables and selector, and the guards (cutscene skip, missing shadow resource, malformed binding) stand at fixed addresses of this build; every site's original words are compared first
+
+- **1.0.1 `main`** `ae47a0f4…` ([patches.py:4](../../dm/games/0400F5802371E000/patches.py#L4))
+  - cut `+0x2a69608`: Graphics pool 1 default: 2176 to 896 MiB
+  - cut `+0x2a6966c`: Graphics pool 3 default: 512 to 1792 MiB
+  - host [hle_fpslock.c:1291](../../dm/host/hle_fpslock.c#L1291): build check
+  - host [loader.c:1027](../../dm/host/loader.c#L1027): build check
+  - host [loader.c:1043](../../dm/host/loader.c#L1043): build check
+  - host [loader.c:1059](../../dm/host/loader.c#L1059): build check
+  - host [loader.c:1130](../../dm/host/loader.c#L1130): build check
+  - host [loader.c:1162](../../dm/host/loader.c#L1162): build check
+  - host [loader.c:1194](../../dm/host/loader.c#L1194): build check
+  - host [loader.c:1223](../../dm/host/loader.c#L1223): build check
+
+### FANTASY LIFE i: The Girl Who Steals Time
+
+[FANTASY LIFE i: The Girl Who Steals Time](../../dm/games/0100755017EE0000/README.md), `0100755017EE0000`, [patches.py](../../dm/games/0100755017EE0000/patches.py).
+
+- **`build` → `game`**, runtime, gap, judgement: offline startup and avatar naming. The game assumes an EOS interface and a nonzero name dictionary version; neither is available on the offline host
+
+- **1.5.0 `main`** `74bcac96…` ([patches.py:3](../../dm/games/0100755017EE0000/patches.py#L3))
+  - cut `+0x5a9f064`: offline: skip EOS_UI_AddNotifyDisplaySettingsUpdated; retain delegate cleanup
+  - cut `+0x5ad9288`: offline: do not subscribe to events on the absent online identity interface
+  - cut `+0x5a9f190`: offline: return no EOS platform handle
+  - cut `+0x5a9f680`: offline: return no Epic account ID
+  - cut `+0x5b3bca0`: avatar name: dictionary version zero is normal offline; still run the mask and region checks
+- **2.2.0 `main`** `6e4502b8…` ([patches.py:13](../../dm/games/0100755017EE0000/patches.py#L13))
+  - cut `+0x5e1c984`: offline: skip EOS_UI_AddNotifyDisplaySettingsUpdated; retain delegate cleanup
+  - cut `+0x5e5bb50`: offline: do not subscribe to events on the absent online identity interface
+  - cut `+0x5e1cab0`: offline: return no EOS platform handle
+  - cut `+0x5e1cfa0`: offline: return no Epic account ID
+  - cut `+0x5ec5710`: avatar name: dictionary version zero is normal offline; still run the mask and region checks
 
 ### FINAL FANTASY TACTICS - The Ivalice Chronicles
 
 [FINAL FANTASY TACTICS - The Ivalice Chronicles](../../dm/games/010038B015560000/README.md), `010038B015560000`, [patches.py](../../dm/games/010038B015560000/patches.py).
 
-- **`build` → `game`**, race, gap, judgement: job pool wake-up. A lost wake-up in the game's own job pool, not a host or SDK difference
+- **`game`**, race, at goal, checked: 1.0.0 (v0) and 1.4.0 (v393216) mains: complete signal wrapper, submit caller, queue push and wait wrapper verified by disassembly, rewrite and instruction replay (2026-11-23): job pool wake-up. A lost wake-up in the game's own job pool, not a host or SDK difference; function-matched (MATCH_STUBS) across updates via its submit caller and wait wrapper
 
-- **1.4.0 `main`** `3cfd4578…` ([patches.py:11](../../dm/games/010038B015560000/patches.py#L11))
-  - cut `+0x12554`: job pool wake: ldr x0,[x0] → str x0,[x0,#8] (pending = nonzero: the woken worker signals once more)
-  - cut `+0x12558`: job pool wake: b SignalEvent → b 0x1254c (ldr x0,[x0]; b SignalEvent)
+- **function-matched stub** (`main` of builds without STUBS): job pool wake-up: a function of 0x8 bytes, `+0x0` in it
 
 ### Fire Emblem Engage
 
@@ -417,6 +509,14 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
   - cut `+0x869e24`: allocator (main+0x869400 kind): no NaN fill of a new block (cbnz w8 on the no-fill byte at +9 → b, the same target)
   - cut `+0x86d018`: StandardAllocator wrapper (main+0x86ce00): no NaN fill of a new block (cbnz w8 on the no-fill byte at +9 → b, the same target)
 
+### Kirby's Dream Buffet
+
+[Kirby's Dream Buffet](../../dm/games/0100A8E016236000/README.md), `0100A8E016236000`, [patches.py](../../dm/games/0100A8E016236000/patches.py).
+
+- **`game`**, race, at goal, checked: Dream Buffet 1.0.0: complete Add/ExecuteAndWait/task-runner functions, Basil initialization call graph, and null-cache-before-source-write runtime trace: BaseSystem initialization before dependent Info setup. Scn.Step.Modules queues BaseSystem and Info setup together, but RewardGet.OnSetup caches the GamePauseManager that BaseSystem creates
+
+- **function-matched stub** (`main` of builds without STUBS): BaseSystem initialization precedes Info setup: a function of 0xf8 bytes, `+0x0` in it
+
 ### Luigi's Mansion 3
 
 [Luigi's Mansion 3](../../dm/games/0100DCA0064A6000/README.md), `0100DCA0064A6000`.
@@ -424,7 +524,7 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
 - **`build` → `engine`**, frame rate, blocked: one game on that engine here, judgement: Next Level Games' frame limiter target at a fixed address. The studio's engine, which its other games ship
 
 - **1.4.0 `main`** `79e5950f…`
-  - host [hle_fpslock.c:107](../../dm/host/hle_fpslock.c#L107): engine frame limit set to fps_target: NLG frame limiter target
+  - host [hle_fpslock.c:110](../../dm/host/hle_fpslock.c#L110): engine frame limit set to fps_target: NLG frame limiter target
 
 ### Mario + Rabbids® Sparks of Hope
 
@@ -439,8 +539,9 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
 
 [Mario Kart World](../../dm/games/0400C3F00006E000/README.md), `0400C3F00006E000`, [patches.py](../../dm/games/0400C3F00006E000/patches.py).
 
-- **`build` → `game`**, rendering, blocked: one build on hand; the aspect store and the getter calls could be found by function fingerprint, judgement: camera aspect and 2D layer: the 3D cameras and the UI follow the picture shape (Game settings > Aspect ratio). Sead::PerspectiveProjection and nn::ui2d::DrawInfo are the same in every title of this engine, but the five sites are fixed addresses of this build
-- **`build` → `game`**, rendering, blocked: one build on hand; the aspect stores and the getter calls could be found by function fingerprint, judgement: Mario Kart World camera and 2D layer aspect callback in main 1.8.0. The callback reads sead's PerspectiveProjection fields and nn::ui2d's DrawInfo matrix, the same in every title of this engine, but its five gates (two camera aspect stores, two projection getter calls and one rows read) are fixed addresses of this build
+- **`build` → `game`**, rendering, blocked: the aspect stores and the projection getter calls could be found by function fingerprint, judgement: camera aspect and 2D layer: the 3D cameras and the UI follow the picture shape (Game settings > Aspect ratio). The five sites are fixed addresses for each build of sead and nn::ui2d
+- **`build` → `game`**, rendering, blocked: the aspect stores and the projection getter calls could be found by function fingerprint, judgement: Mario Kart World camera and 2D layer aspect callback in main 1.8.0. The callback reads sead's PerspectiveProjection fields and nn::ui2d's DrawInfo matrix through five gates at verified addresses in each build
+- **`build` → `game`**, rendering, blocked: the aspect stores and the projection getter calls could be found by function fingerprint, judgement: Mario Kart World camera and 2D layer aspect callback in main 1.9.0. The callback reads sead's PerspectiveProjection fields and nn::ui2d's DrawInfo matrix through five gates at verified addresses in each build
 
 - **1.8.0 `main`** `d00e4f39…` ([patches.py:10](../../dm/games/0400C3F00006E000/patches.py#L10))
   - gate 2081 at `+0x8a6d8`: layer camera aspect store (str s0,[x8,#0xb0], the viewport width over height); x8 the sead::PerspectiveProjection, s0 widened before the store
@@ -449,6 +550,13 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
   - gate 16417 at `+0x1805f18`: nn::ui2d text setup, before its bl to the same getter; x0 pointed at a scaled copy, pane in x21
   - gate 24609 at `+0x17f5088`: view-projection product made on the CPU, after ldp q0,q4,[x21,#0x10]; q0 (x row) or q4 (y row) scaled
   - host [mkw_wide.c:33](../../dm/host/android/mkw_wide.c#L33): build check
+- **1.9.0 `main`** `f5d2aabb…` ([patches.py:17](../../dm/games/0400C3F00006E000/patches.py#L17))
+  - gate 2081 at `+0x7c928`: layout-layer camera aspect store, str s0,[x8,#0xb0]
+  - gate 2849 at `+0x7c9d8`: world-layer camera aspect store, str s0,[x11,#0xb0]
+  - gate 8225 at `+0x183511c`: nn::ui2d draw setup before DrawInfo's projection getter at 0x182ee00
+  - gate 16417 at `+0x1847418`: nn::ui2d text setup before the same getter
+  - gate 24609 at `+0x1836588`: view-projection product after ldp q0,q4,[x21,#0x10]
+  - host [mkw_wide.c:34](../../dm/host/android/mkw_wide.c#L34): build check
 
 ### Mario Tennis Fever
 
@@ -492,7 +600,7 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
 - **`build` → `engine`**, frame rate, blocked: one RE Engine game here, judgement: RE Engine's frame limit at a fixed pointer. Engine code other RE Engine games ship
 
 - **16.0.2 `main`** `c9a3dd77…`
-  - host [hle_fpslock.c:103](../../dm/host/hle_fpslock.c#L103): engine frame limit set to fps_target: RE Engine frame limit
+  - host [hle_fpslock.c:106](../../dm/host/hle_fpslock.c#L106): engine frame limit set to fps_target: RE Engine frame limit
 
 ### Need For Speed™ Hot Pursuit Remastered
 
@@ -503,11 +611,11 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
 
 - **1.0.3 `main`** `799d1061…` ([patches.py:7](../../dm/games/010029B0118E8000/patches.py#L7))
   - cut `+0x4835a4`: frame limiter spin: b.gt main+0x483588 → nop (the host paces the frames)
-  - host [hle_fpslock.c:112](../../dm/host/hle_fpslock.c#L112): engine frame limit set to fps_target: Criterion 60 fps mode
-  - host [hle_fpslock.c:113](../../dm/host/hle_fpslock.c#L113): engine frame limit set to fps_target: Criterion frame ticks
-  - host [hle_fpslock.c:114](../../dm/host/hle_fpslock.c#L114): engine frame limit set to fps_target: Criterion frame ticks / 10
-  - host [hle_fpslock.c:115](../../dm/host/hle_fpslock.c#L115): engine frame limit set to fps_target: Criterion 2D game step
-  - host [hle_fpslock.c:116](../../dm/host/hle_fpslock.c#L116): engine frame limit set to fps_target: Criterion 3D game step
+  - host [hle_fpslock.c:115](../../dm/host/hle_fpslock.c#L115): engine frame limit set to fps_target: Criterion 60 fps mode
+  - host [hle_fpslock.c:116](../../dm/host/hle_fpslock.c#L116): engine frame limit set to fps_target: Criterion frame ticks
+  - host [hle_fpslock.c:117](../../dm/host/hle_fpslock.c#L117): engine frame limit set to fps_target: Criterion frame ticks / 10
+  - host [hle_fpslock.c:118](../../dm/host/hle_fpslock.c#L118): engine frame limit set to fps_target: Criterion 2D game step
+  - host [hle_fpslock.c:119](../../dm/host/hle_fpslock.c#L119): engine frame limit set to fps_target: Criterion 3D game step
 
 ### NieR:Automata The End of YoRHa Edition (010056B015FE8000)
 
@@ -526,7 +634,7 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
   - cut `+0x9bf4d4`: dynamic resolution: optimal frame cost 32.01 -> 16.005 ms at 60 fps (second load)
   - cut `+0x9bf4f8`: dynamic resolution: good frame cost 30 -> 15 ms at 60 fps
   - launcher capabilities: DYNAMIC_RESOLUTION
-  - host [hle_fpslock.c:185](../../dm/host/hle_fpslock.c#L185): frame interval and dynamic-resolution floor
+  - host [hle_fpslock.c:211](../../dm/host/hle_fpslock.c#L211): frame interval and dynamic-resolution floor
 
 ### NieR:Automata The End of YoRHa Edition (0100B8E016F76000)
 
@@ -545,7 +653,25 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
   - cut `+0x9c08e8`: dynamic resolution lower bound follows the selected preset
   - cut `+0x9c08f4`: dynamic resolution lower bound follows the selected preset
   - launcher capabilities: DYNAMIC_RESOLUTION
-  - host [hle_fpslock.c:186](../../dm/host/hle_fpslock.c#L186): frame interval and dynamic-resolution floor
+  - host [hle_fpslock.c:212](../../dm/host/hle_fpslock.c#L212): frame interval and dynamic-resolution floor
+
+### Ori and the Will of the Wisps
+
+[Ori and the Will of the Wisps](../../dm/games/01008DD013200000/README.md), `01008DD013200000`, [patches.py](../../dm/games/01008DD013200000/patches.py).
+
+- **`build` → `engine`**, race, blocked: the stubs have no function-matched form yet, and no other Unity 2018.4 main on the drive shares these functions (Ori and the Blind Forest 1.0.2: no fingerprint match), checked: probes of both threads inserting the same key and of the table API's callers by thread; Blind Forest main compared with nso_fnmap: Unity's constant-buffer table locked on the shared device. Unity 2018.4's threaded GfxDevice: the main thread registers layouts on the real device while the render thread uses the same table; any Unity 2018.4 build with this code has the race
+
+- **1.2.1 `main`** `11c33c7c…` ([patches.py:54](../../dm/games/01008DD013200000/patches.py#L54))
+  - stub `+0x24550`: Unity's constant-buffer table: apply a program's parameters (render thread, per draw) on the shared device under the registry mutex
+  - stub `+0x24de0`: Unity's constant-buffer table: set a constant buffer (render thread) on the shared device under the registry mutex
+  - stub `+0x25110`: Unity's constant-buffer table: move a layout's bound slots (render thread) on the shared device under the registry mutex
+  - stub `+0x29120`: Unity's constant-buffer table: copy the table into a graphics-job device on the shared device under the registry mutex
+  - stub `+0x29330`: Unity's constant-buffer table: reset the layouts' slots on the shared device under the registry mutex
+  - stub `+0x2d200`: Unity's constant-buffer table: set several constant buffers (render thread) on the shared device under the registry mutex
+  - stub `+0x2d640`: Unity's constant-buffer table: insert a layout on the shared device under the registry mutex
+  - stub `+0x34f80`: Unity's constant-buffer table: register a layout and its members (main thread) on the shared device under the registry mutex
+  - stub `+0x353c0`: Unity's constant-buffer table: look up a member (main thread) on the shared device under the registry mutex
+  - stub `+0x35510`: Unity's constant-buffer table: write a buffer's values (render thread) on the shared device under the registry mutex
 
 ### Paper Mario: The Thousand-Year Door
 
@@ -557,6 +683,13 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
   - cut `+0x2e77a4`: frame step floor in 60 Hz vsyncs: mov w9,#2 → mov w9,#1 (the game steps by the vsyncs that passed, down to one)
   - frame step `+0x2e77f8`: frame step: the base clock steps by the host's vsyncs (state page target fps; 0 = the game's measured step)
 
+### Persona 3 Reload (Nintendo Switch 2)
+
+[Persona 3 Reload (Nintendo Switch 2)](../../dm/games/040091C0232EE000/README.md), `040091C0232EE000`, [patches.py](../../dm/games/040091C0232EE000/patches.py).
+
+- **`build` → `host`**, runtime, blocked: the writer of the invalid graphics-state pointer is unknown, checked: v262144 ran at Iwatodai Station on Qualcomm and Turnip with an offline shader library: Run the original Unreal allocator on Android. The Android profile can reserve the native allocator pools
+
+
 ### Persona 5 Royal
 
 [Persona 5 Royal](../../dm/games/01005CA01580E000/README.md), `01005CA01580E000`.
@@ -564,27 +697,50 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
 - **`build` → `game`**, frame rate, blocked: one build on hand, and the function that builds the chain is not located yet, checked: main d4b150b29a931cd3 (1.0.2): the chain is that of a community cheat for this build, its first pointer lies in bss; the code that makes the chain was not found: Persona 5 Royal's present interval at the end of a fixed pointer chain. The game's own display object behind a global of main, at offsets of this build
 
 - **1.0.2 `main`** `d4b150b2…`
-  - host [hle_fpslock.c:84](../../dm/host/hle_fpslock.c#L84): engine frame limit set to fps_target: Persona 5 Royal present interval
+  - host [hle_fpslock.c:87](../../dm/host/hle_fpslock.c#L87): engine frame limit set to fps_target: Persona 5 Royal present interval
+
+### Pikmin 4
+
+[Pikmin 4](../../dm/games/0100B7C00933A000/README.md), `0100B7C00933A000`, [patches.py](../../dm/games/0100B7C00933A000/patches.py).
+
+- **`build` → `game`**, frame rate, blocked: the scheduler has no unwind entry in 1.1.1, which the function matcher needs, checked: 1.1.1 disassembly and post-Porquillon runtime trace of the fade trigger, sequence rate and opacity: cutscene fade scheduling uses the sequence frame rate. The title's fade scheduler compares sequence-frame positions after converting seconds with the engine frame rate
+
+- **1.1.1 `main`** `060f827b…` ([patches.py:30](../../dm/games/0100B7C00933A000/patches.py#L30))
+  - stub `+0x1ca4590`: cutscene fade scheduling uses the sequence frame rate
 
 ### Pokemon Pokopia
 
 [Pokemon Pokopia](../../dm/games/0400A3A01EE4C000/README.md), `0400A3A01EE4C000`, [patches.py](../../dm/games/0400A3A01EE4C000/patches.py).
 
-- **`build` → `game`**, rendering, blocked: future game builds require exact offset and original-word validation, checked: main 76a489f3bd3642fa5e18bd83d32c98ba (Fold 7 observation, 2026-11-11): Pokopia camera aspect hooks in main v2.0.1. Camera layout/offsets are specific to this exact game build
-- **`build` → `game`**, rendering, blocked: one build on hand; future updates require offset and original-word validation, checked: main 76a489f3bd3642fa5e18bd83d32c98ba (kg175 disassembly & rewriter validation): Pokopia native 4:3 UI and camera variant (VARIANT_CUTS['43'] and OBS 30|3..5 in main v2.0.1). Hook offsets (0x9131a8, 0x1f853dc, 0x1f71dc0, 0x1f72270, 0x1f84fac/b4) and ScreenLayout pane offsets belong to this exact build
+- **`build` → `game`**, rendering, blocked: future game builds require exact offset and original-word validation, checked: main 76a489f3bd3642fa5e18bd83d32c98ba (Fold 7 observation, 2026-11-11); main 24b7f2793553d9d274609fdd0db4b90f (places ported by surrounding code, original words checked, 2026-12-11): Pokopia camera aspect hooks in main v2.0.1 and v3.0.0. Camera layout/offsets are specific to each game build
+- **`build` → `game`**, rendering, blocked: future updates require offset and original-word validation, checked: main 76a489f3bd3642fa5e18bd83d32c98ba (kg175 disassembly & rewriter validation); main 24b7f2793553d9d274609fdd0db4b90f (the same sites found by surrounding code, caves at its .text end 0x288f600): Pokopia native 4:3 UI and camera variant (VARIANT_CUTS['43'] and OBS 30|3..5 in main v2.0.1 and v3.0.0). Hook offsets (_PLACES: fitw, ystub, mtx, pane transform, pre/post bake) and ScreenLayout pane offsets belong to each build
+- **`build` → `game`**, rendering, blocked: future game builds require exact offset and original-word validation, checked: main 24b7f2793553d9d274609fdd0db4b90f (places ported by surrounding code, original words checked, 2026-12-11): Pokopia camera aspect hooks in main v3.0.0. Camera layout/offsets, the 4:3 fitw branch and its cave, and the T95 return address are specific to each game build (pkp_aspect.c PKP_BUILDS)
+- **`build` → `game`**, rendering, blocked: future game builds require exact offset and original-word validation, checked: main 76a489f3bd3642fa5e18bd83d32c98ba (Fold 7 observation, 2026-11-11): Pokopia camera aspect hooks in main v2.0.1. Camera layout/offsets, the 4:3 fitw branch and its cave, and the T95 return address are specific to each game build (pkp_aspect.c PKP_BUILDS)
 
-- **v655360 `main`** `76a489f3…` ([patches.py:24](../../dm/games/0400A3A01EE4C000/patches.py#L24))
+- **v655360 `main`** `76a489f3…` ([patches.py:29](../../dm/games/0400A3A01EE4C000/patches.py#L29))
   - gate 28 at `+0x8cc128`: scene camera enters render view; x20 camera
   - gate 29 at `+0x1f12130`: projection builder entry; x0 camera
   - gate 30 at `+0x1f12354`: perspective projection exit; x19 camera
   - gate 286 at `+0x1f1230c`: orthographic projection exit (the UI 2D cameras); x19 camera
   - gate 542 at `+0x17b9804`: 2D batch constants just stored (text in screen pixels); x8 the four words
   - gate 798 at `+0x1f72270`: ScreenLayout pane transform update, global matrix final, children next; x19 pane, x20 what changed
-  - gate 1054 at `+0x1f84fac`: ScreenLayout pre-bake before bl 0x1f85000; x0 scaleobj, x1 pane
-  - gate 1310 at `+0x1f84fb4`: ScreenLayout post-bake after bl 0x1f85000; x19 scaleobj
+  - gate 1054 at `+0x1f84fac`: ScreenLayout pre-bake before the bake call; x0 scaleobj, x1 pane
+  - gate 1310 at `+0x1f84fb4`: ScreenLayout post-bake after the bake call; x19 scaleobj
   - gate 1566 at `+0xebecec`: event stencil mask quad rect before submit; x1 rect[4]
   - gate 1822 at `+0xebedd0`: event alpha-mask quad rect before submit; x1 rect[4], x19 entry
-  - host [pkp_aspect.c:44](../../dm/host/android/pkp_aspect.c#L44): build check
+  - host [pkp_aspect.c:60](../../dm/host/android/pkp_aspect.c#L60): build check
+- **3.0.0 `main`** `24b7f279…` ([patches.py:34](../../dm/games/0400A3A01EE4C000/patches.py#L34))
+  - gate 28 at `+0x986a28`: scene camera enters render view; x20 camera
+  - gate 29 at `+0x20583d0`: projection builder entry; x0 camera
+  - gate 30 at `+0x20585f4`: perspective projection exit; x19 camera
+  - gate 286 at `+0x20585ac`: orthographic projection exit (the UI 2D cameras); x19 camera
+  - gate 542 at `+0x18ffaa4`: 2D batch constants just stored (text in screen pixels); x8 the four words
+  - gate 798 at `+0x20b8510`: ScreenLayout pane transform update, global matrix final, children next; x19 pane, x20 what changed
+  - gate 1054 at `+0x20cb24c`: ScreenLayout pre-bake before the bake call; x0 scaleobj, x1 pane
+  - gate 1310 at `+0x20cb254`: ScreenLayout post-bake after the bake call; x19 scaleobj
+  - gate 1566 at `+0xfba1cc`: event stencil mask quad rect before submit; x1 rect[4]
+  - gate 1822 at `+0xfba2b0`: event alpha-mask quad rect before submit; x1 rect[4], x19 entry
+  - host [pkp_aspect.c:61](../../dm/host/android/pkp_aspect.c#L61): build check
 
 ### Pokémon Brilliant Diamond
 
@@ -593,7 +749,7 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
 - **`build` → `engine`**, frame rate, gap, judgement: Unity's Application.targetFrameRate at a fixed address. An IL2CPP player registers the setter by its icall name, so the field can be found in any Unity game; whether to raise it stays the profile's
 
 - **1.3.0 `main`** `94ceae32…`
-  - host [hle_fpslock.c:95](../../dm/host/hle_fpslock.c#L95): engine frame limit set to fps_target: Unity targetFrameRate
+  - host [hle_fpslock.c:98](../../dm/host/hle_fpslock.c#L98): engine frame limit set to fps_target: Unity targetFrameRate
 
 ### Pokémon Legends: Arceus
 
@@ -602,6 +758,154 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
 - **`game`**, runtime, at goal, checked: function-matched on 1.1.1, the only build on hand: exactly one match, a boot to the field setup, and the patched function run on the module's own bytes in a small interpreter for both null paths. Issue #712's reporters ran the earlier cuts for about 7 hours with no crash; the path itself has not been reached with these cuts: capture demo: the empty result when the weak reference at +0x88 is unset or dead. The game's own function dereferences its own weak reference; no host service is on the path, so no host or engine rule can hold it. Whether another Game Freak game shares the function is unchecked
 
 - **function-matched** (`main` of builds without CUTS): capture demo: the empty result when the weak reference at +0x88 is unset or dead: 1 function, 5 cuts
+
+### Pokémon Legends: Z-A
+
+[Pokémon Legends: Z-A](../../dm/games/0100F43008C44000/README.md), `0100F43008C44000`.
+
+- **`build` → `game`**, runtime, gap, checked: original words and completion branch in Z-A 2.0.2; gameplay verification open: Z-A's local Mystery Gift login completion. The game's own request runs a publisher login before BCAT and the state and success branch are fixed for this build
+
+- **2.0.2 `main`** `b1f12fd9…`
+  - host [hle_fs.c:2410](../../dm/host/hle_fs.c#L2410): build check
+
+### Pokémon Mystery Dungeon: Rescue Team DX
+
+[Pokémon Mystery Dungeon: Rescue Team DX](../../dm/games/01003D200BAA2000/README.md), `01003D200BAA2000`, [patches.py](../../dm/games/01003D200BAA2000/patches.py).
+
+- **`build` → `engine`**, race, blocked: no game files of those games on the drive to compare, judgement: ThreadedStreamBuffer load-acquires. The race is in Unity 2018's ThreadedStreamBuffer, engine code other Unity games of that era ship (Cuphead, AI: THE SOMNIUM FILES, Raging Loop, FINAL FANTASY CRYSTAL CHRONICLES Remastered Edition): a function-matched rule per Unity version would cover them; here 131 sites of main 1.0.0 are listed
+
+- **1.0.0 `main`** `ca19d069…` ([patches.py:17](../../dm/games/01003D200BAA2000/patches.py#L17))
+  - cut `+0x1684440`: stream reader going to sleep: ldr w8,[x8] → ldar (write position after the store-release of "reader sleeping")
+  - cut `+0x16851b8`: stream writer going to sleep: ldr w9,[x9] → ldar (read position after the store-release of "writer sleeping")
+  - cut `+0x1684d98`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1684e88`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a8ffb0`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a903f4`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a90a00`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a90d98`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a90f50`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a91238`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a92534`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a92a50`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a92e98`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a93038`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a931b8`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a93270`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a932d8`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a93350`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a93d64`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a93e7c`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a9400c`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a9413c`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a9462c`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a949b8`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a94c2c`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a94d34`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a94f90`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a95270`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a954a4`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a95750`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a95a28`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a95b64`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a95fac`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a960cc`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a96238`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a964f0`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a96718`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a969c8`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a96b18`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a974bc`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a9768c`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a97810`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a9792c`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a97a5c`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a98140`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a98338`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a98408`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a98730`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a98bd8`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a98d04`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a991b0`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a992dc`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a99a10`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a99b2c`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a9a160`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a9a28c`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a9a404`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a9a620`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a9a9d0`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a9ad70`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a9aeec`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a9afac`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a9b4e8`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a9ba50`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a9bb28`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a9c224`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a9cce4`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a9ce40`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a9d744`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a9d84c`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a9da48`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a9e2b4`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a9e5fc`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a9e838`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a9fe30`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1a9fff4`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1aa0280`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1aa0438`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1aa0684`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1aa08a4`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1aa0ca0`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1aa0fac`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1aa1108`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1aa1290`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1aa1660`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1aa1a3c`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1aa1bb0`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1aa1dd8`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1aa2114`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1aaa240`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1f2b75c`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1f2b8dc`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1f2b998`: stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)
+  - cut `+0x1684a4c`: stream reader: ldr w8,[x8] → ldar ("writer sleeping" after the store-release of the read position)
+  - cut `+0x1684b44`: stream reader: ldr w8,[x8] → ldar ("writer sleeping" after the store-release of the read position)
+  - cut `+0x1aa3ff4`: stream reader: ldr w8,[x8] → ldar ("writer sleeping" after the store-release of the read position)
+  - cut `+0x1aa4100`: stream reader: ldr w8,[x8] → ldar ("writer sleeping" after the store-release of the read position)
+  - cut `+0x1aa477c`: stream reader: ldr w8,[x8] → ldar ("writer sleeping" after the store-release of the read position)
+  - cut `+0x1aa4830`: stream reader: ldr w8,[x8] → ldar ("writer sleeping" after the store-release of the read position)
+  - cut `+0x1aa49a4`: stream reader: ldr w8,[x8] → ldar ("writer sleeping" after the store-release of the read position)
+  - cut `+0x1aa4b68`: stream reader: ldr w8,[x8] → ldar ("writer sleeping" after the store-release of the read position)
+  - cut `+0x1aa4c64`: stream reader: ldr w8,[x8] → ldar ("writer sleeping" after the store-release of the read position)
+  - cut `+0x1aa4df0`: stream reader: ldr w8,[x8] → ldar ("writer sleeping" after the store-release of the read position)
+  - cut `+0x1aa5424`: stream reader: ldr w8,[x8] → ldar ("writer sleeping" after the store-release of the read position)
+  - cut `+0x1aa5510`: stream reader: ldr w8,[x8] → ldar ("writer sleeping" after the store-release of the read position)
+  - cut `+0x1aa55d0`: stream reader: ldr w8,[x8] → ldar ("writer sleeping" after the store-release of the read position)
+  - cut `+0x1aa56a0`: stream reader: ldr w8,[x8] → ldar ("writer sleeping" after the store-release of the read position)
+  - cut `+0x1aa5770`: stream reader: ldr w8,[x8] → ldar ("writer sleeping" after the store-release of the read position)
+  - cut `+0x1aa583c`: stream reader: ldr w8,[x8] → ldar ("writer sleeping" after the store-release of the read position)
+  - cut `+0x1aa5c08`: stream reader: ldr w8,[x8] → ldar ("writer sleeping" after the store-release of the read position)
+  - cut `+0x1aa5d3c`: stream reader: ldr w8,[x8] → ldar ("writer sleeping" after the store-release of the read position)
+  - cut `+0x1aa5d70`: stream reader: ldr w8,[x8] → ldar ("writer sleeping" after the store-release of the read position)
+  - cut `+0x1aa68bc`: stream reader: ldr w8,[x8] → ldar ("writer sleeping" after the store-release of the read position)
+  - cut `+0x1aa6af8`: stream reader: ldr w8,[x8] → ldar ("writer sleeping" after the store-release of the read position)
+  - cut `+0x1aa7110`: stream reader: ldr w8,[x8] → ldar ("writer sleeping" after the store-release of the read position)
+  - cut `+0x1aa7df0`: stream reader: ldr w8,[x8] → ldar ("writer sleeping" after the store-release of the read position)
+  - cut `+0x1aa8b8c`: stream reader: ldr w8,[x8] → ldar ("writer sleeping" after the store-release of the read position)
+  - cut `+0x1aa8bb8`: stream reader: ldr w8,[x8] → ldar ("writer sleeping" after the store-release of the read position)
+  - cut `+0x1aa914c`: stream reader: ldr w8,[x8] → ldar ("writer sleeping" after the store-release of the read position)
+  - cut `+0x1aa9208`: stream reader: ldr w8,[x8] → ldar ("writer sleeping" after the store-release of the read position)
+  - cut `+0x1aa938c`: stream reader: ldr w8,[x8] → ldar ("writer sleeping" after the store-release of the read position)
+  - cut `+0x1aa93e8`: stream reader: ldr w8,[x8] → ldar ("writer sleeping" after the store-release of the read position)
+  - cut `+0x1aa9488`: stream reader: ldr w8,[x8] → ldar ("writer sleeping" after the store-release of the read position)
+  - cut `+0x1aa951c`: stream reader: ldr w8,[x8] → ldar ("writer sleeping" after the store-release of the read position)
+  - cut `+0x1aa955c`: stream reader: ldr w8,[x8] → ldar ("writer sleeping" after the store-release of the read position)
+  - cut `+0x1aa9994`: stream reader: ldr w8,[x8] → ldar ("writer sleeping" after the store-release of the read position)
+  - cut `+0x1aa9ac8`: stream reader: ldr w8,[x8] → ldar ("writer sleeping" after the store-release of the read position)
+  - cut `+0x1aa9ce0`: stream reader: ldr w8,[x8] → ldar ("writer sleeping" after the store-release of the read position)
+  - cut `+0x1aa9db4`: stream reader: ldr w8,[x8] → ldar ("writer sleeping" after the store-release of the read position)
+  - cut `+0x1aa9ebc`: stream reader: ldr w8,[x8] → ldar ("writer sleeping" after the store-release of the read position)
+  - cut `+0x1aa9f44`: stream reader: ldr w8,[x8] → ldar ("writer sleeping" after the store-release of the read position)
 
 ### Pokémon Shield
 
@@ -615,7 +919,7 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
   - cut `+0xcab198`: dress-up slot (part index) empty: skip main+0x64f970 (cbz x0 → main+0xcab1b8 instead of main+0xcab1a8)
   - cut `+0xcab224`: dress-up slot (part index) empty: skip main+0x64f970 (cbz x0 → main+0xcab244 instead of main+0xcab234)
   - cut `+0xcab274`: dress-up slot (part index + 7) empty: skip main+0x64f970 (cbz x0 → main+0xcab294 instead of main+0xcab284)
-  - host [hle_fpslock.c:92](../../dm/host/hle_fpslock.c#L92): engine frame limit set to fps_target: Game Freak frame time of interval 2
+  - host [hle_fpslock.c:95](../../dm/host/hle_fpslock.c#L95): engine frame limit set to fps_target: Game Freak frame time of interval 2
 
 ### Pokémon Shining Pearl
 
@@ -624,7 +928,7 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
 - **`build` → `engine`**, frame rate, gap, judgement: Unity's Application.targetFrameRate at a fixed address. An IL2CPP player registers the setter by its icall name, so the field can be found in any Unity game; whether to raise it stays the profile's
 
 - **1.3.0 `main`** `38f59cbd…`
-  - host [hle_fpslock.c:98](../../dm/host/hle_fpslock.c#L98): engine frame limit set to fps_target: Unity targetFrameRate
+  - host [hle_fpslock.c:101](../../dm/host/hle_fpslock.c#L101): engine frame limit set to fps_target: Unity targetFrameRate
 
 ### Pokémon Sword
 
@@ -633,7 +937,34 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
 - **`build` → `game`**, frame rate, blocked: one version of each game on hand, checked: Sword main a3b75bcd3311385a and Shield main a16802625e7826bf (1.3.2): the same offset in both: Game Freak's frame time of present interval 2 at a fixed address (Pokémon Sword and Shield). The game's own table of frame times by present interval (16666667, 33333334, 50000000 ... ns as 64-bit words), which a search for those values could find in any build
 
 - **1.3.2 `main`** `a3b75bcd…`
-  - host [hle_fpslock.c:91](../../dm/host/hle_fpslock.c#L91): engine frame limit set to fps_target: Game Freak frame time of interval 2
+  - host [hle_fpslock.c:94](../../dm/host/hle_fpslock.c#L94): engine frame limit set to fps_target: Game Freak frame time of interval 2
+
+### South Park: The Stick of Truth
+
+[South Park: The Stick of Truth](../../dm/games/010095300B6A4000/README.md), `010095300B6A4000`, [patches.py](../../dm/games/010095300B6A4000/patches.py).
+
+- **`game`**, frame rate, at goal, checked: 1.0.0 and 1.01 match the complete caller and setter: South Park 60 fps target. The title passes 30 to its own Onyx frame-rate setter while requesting NVN present interval 1. The matched caller selects 60 through the same setter.
+
+- **function-matched** (`main` of builds without CUTS): South Park 60 fps target: 1 function, 1 cut
+
+### Stray
+
+[Stray](../../dm/games/010075101EF84000/README.md), `010075101EF84000`, [patches.py](../../dm/games/010075101EF84000/patches.py).
+
+- **`build` → unreviewed**, frame rate, unreviewed, judgement: rename bUseFixedFrameRate INI lookup key to xUseFixedFrameRate. DefaultEngine.ini sets bUseFixedFrameRate=True and FixedFrameRate=30.0, overriding t.MaxFPS; renaming the INI key keeps bUseFixedFrameRate false so hle_fpslock.c unlocks 60 fps
+
+- **1.0.0 `main`** `0dbe0a90…` ([patches.py:6](../../dm/games/010075101EF84000/patches.py#L6))
+  - cut `+0x41c5bcc`: rodata ASCII bUseFixedFrameRate -> xUseFixedFrameRate
+
+### Super Mario 3D All-Stars: Super Mario Sunshine
+
+[Super Mario 3D All-Stars: Super Mario Sunshine](../../dm/games/010049900F546002/README.md), `010049900F546002`, [patches.py](../../dm/games/010049900F546002/patches.py).
+
+- **`build` → `game`**, memory, kept: 1.1.4 is the last update; a match over Hagi would serve no other build of this game, checked: the final build 1.1.4 (the only one the profile packs), 2026-11-04: Hagi coroutine stack region 1 GB → 64 MB. A size inside Hagi's own code: nothing the host sees tells a 1 GB reservation it can shrink from one it cannot
+
+- **1.1.4 `main`** `b21e3733…` ([patches.py:7](../../dm/games/010049900F546002/patches.py#L7))
+  - cut `+0x151214`: coroutine stack region size: orr w2,wzr,#0x40000000 → mov w2,#0x4000000 (1 GB → 64 MB)
+  - cut `+0x151398`: coroutine stack region size, the other start path: 1 GB → 64 MB
 
 ### Super Mario Bros. Wonder - Nintendo Switch 2 Edition
 
@@ -675,6 +1006,18 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
 - **function-matched** (`main` of builds without CUTS): frame limiter threshold: 0 when N = 1: 1 function, 1 cut
 - **function-matched** (`main` of builds without CUTS): frame limiter threshold: 0 when N = 1: 1 function, 1 cut
 
+### Tetris Effect: Connected
+
+[Tetris Effect: Connected](../../dm/games/0100DE501433A000/README.md), `0100DE501433A000`, [patches.py](../../dm/games/0100DE501433A000/patches.py).
+
+- **`build` → `engine`**, runtime, gap, judgement: RedpointEOS without an EOS platform: a null object's delegate registration skipped. Redpoint's EOS online subsystem plugin for Unreal, which any game shipping it has: its registration function could be found by the plugin's L"RedpointEOS" name and a fingerprint
+
+- **2.0.2.2 `main`** `8838095f…` ([patches.py:11](../../dm/games/0100DE501433A000/patches.py#L11))
+  - cut `+0xb64bdc`: adrp x8 + add x8, #0xc94 (the delegate callback main+0xb64c94) → adr x8, #0xb64c94
+  - cut `+0xb64be0`: mov x1, sp, one slot earlier
+  - cut `+0xb64be4`: stp x8, xzr, [x21, #0x20] (the delegate callback), one slot earlier
+  - cut `+0xb64be8`: RedpointEOS object null (no EOS platform): cbz x20 → main+0xb64bfc, past its delegate registration
+
 ### The Legend of Zelda: Breath of the Wild
 
 [The Legend of Zelda: Breath of the Wild](../../dm/games/01007EF00011E000/README.md), `01007EF00011E000`, [patches.py](../../dm/games/01007EF00011E000/patches.py).
@@ -690,12 +1033,26 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
   - cut `+0x1126794`: stepping down stops at < 3 → at < 2: cmp w9,#3 → cmp w9,#2
   - cut `+0x112691c`: interval controller always takes the GPU time path (CPU span timing): cbz x0,#0x1126934 → b #0x1126928
   - cut `+0x1126974`: interval controller always takes the GPU time path (takes max(CPU span, GPU time)): cbz x0,#0x112698c → b #0x1126980
+  <details><summary>13 frame-step sites</summary>
+
+  - frame step `+0x5ee734`: falling arrows: scale the vertical acceleration by the console frames elapsed
   - frame step `+0xeb0f88`: held-button counts step by the VFR ratio (menu repeat in game time at any frame step)
-  - frame step `+0x11269b8`: setWaitVsyncInterval: the host's step unless the VFR override is set (state page target fps; 0 = the game's interval)
+  - frame step `+0x11269b8`: setWaitVsyncInterval: latch one clock sample per frame and deliver the whole-vsync interval
+  - frame step `+0x125f128`: screen fade: take the VFR frame duration
   - frame step `+0x126686c`: scale apply block taken every frame when the host render scale is not 1.0
   - frame step `+0x1266880`: 3D view scale = the host render scale (1.0 = the game's dynamic resolution)
-  - frame step `+0x151d3d0`: VFR::updateInterval: its own override published for the host (state page target fps; 0 = original)
+  - frame step `+0x1280ee4`: layout animation: take the VFR frame duration
+  - frame step `+0x12d57fc`: keyframed-body rotation: use the vector part to retain small angles between frames
+  - frame step `+0x151d3d0`: VFR::updateInterval: publish its own fixed step and retire the latched ratio on override or movie entry
+  - frame step `+0x151d484`: VFR::calc: the latched frame duration in 1/30 s ticks
+  - frame step `+0x151d574`: VFR time multipliers: advance each active ramp at its native 30 Hz
+  - frame step `+0x1551004`: sound frame: floor the scaled delta at half of this frame in console ticks
+  - frame step `+0x156f930`: Havok solver: keep three substeps at high frame rates and preserve the true frame duration
+
+  </details>
+
   - render scale stub (the launcher offers DM_RENDER_SCALE)
+  - launcher capabilities: FRAME_STEP_VARIABLE
 
 ### The Legend of Zelda: Echoes of Wisdom
 
@@ -704,7 +1061,7 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
 - **`build` → `game`**, frame rate, blocked: one build on hand, checked: main 9f221e1afa65ba54 (1.1.0), where the row was found: Grezzo's frame governor enable and last-frame-slow bytes at a fixed address (Echoes of Wisdom). The game's own frame governor, rewritten since Link's Awakening (no least and most bytes): the game manager is a static object the frame task's code names, which a function fingerprint could find
 
 - **1.1.0 `main`** `9f221e1a…`
-  - host [hle_fpslock.c:76](../../dm/host/hle_fpslock.c#L76): engine frame limit set to fps_target: Grezzo frame governor enable
+  - host [hle_fpslock.c:79](../../dm/host/hle_fpslock.c#L79): engine frame limit set to fps_target: Grezzo frame governor enable
 
 ### The Legend of Zelda: Link's Awakening
 
@@ -715,12 +1072,13 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
 
 - **1.1.0 `main`** `909e904a…` ([patches.py:12](../../dm/games/01006BB00C6F0000/patches.py#L12))
   - cut `+0x10cd070`: physics completion task release (calls its own destructor): ldr x8,[x0] → ret (no longer destroyed; the step function rebuilds it in place every step)
-  - host [hle_fpslock.c:63](../../dm/host/hle_fpslock.c#L63): engine frame limit set to fps_target: Grezzo frame controller extra vsyncs
+  - host [hle_fpslock.c:66](../../dm/host/hle_fpslock.c#L66): engine frame limit set to fps_target: Grezzo frame controller extra vsyncs
 
 ### The Legend of Zelda: Ocarina of Time
 
 [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md), `0400486024DEC000`, [patches.py](../../dm/games/0400486024DEC000/patches.py).
 
+- **`build` → `game`**, frame rate, blocked: one build and its two-buffer constructor verified by disassembly and phone runs; below 30 fps remains limited by the two-picture budget, judgement: movie player: two-picture update budget for 60 fps movies at 30 fps. The game caps both packet feeding and picture advancement at one per update; the host decoder cannot discard pictures to correct a player timing assumption
 - **`build` → `game`**, rendering, blocked: one build on hand; the projection reads are plain sead code and could be found by function fingerprint, judgement: camera aspect: the 3D cameras follow the picture shape (Game settings > Aspect ratio). Sead::PerspectiveProjection is the same in every title of this engine, but the five read sites are fixed addresses of this build
 - **`build` → `game`**, frame rate, blocked: the projection reads are plain sead code and could be found by function fingerprint; fog or LOD-distance parameters (RomFS) are the other levers, see the game note, judgement: draw distance: the main camera's far plane capped (Game settings > Advanced > Draw distance, DM_OOT_DRAW_DISTANCE). A per-game rule because no general one can do it: the game decides what to draw and clips by its own camera, so the host sees only draw calls; it rides the camera aspect gates (same sites, same 16:9 test)
 - **`build` → `game`**, frame rate, blocked: one build on hand; the gate and the manager offsets are this build's, the LOD function could be found by fingerprint (its ModelLodParam handle +0xd50), judgement: model LOD distance: LodStartDistCoef and MaxLevelDistScale scaled (Game settings > Advanced > Model detail distance, DM_OOT_LOD_SCALE). A per-game rule because no general one can do it: the game picks each model's LOD level from its own distance and parameters, the host sees only draw calls; one gate on the scene manager's per-frame view update writes the two shared inputs
@@ -734,8 +1092,9 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
 - **`build` → `game`**, frame rate, blocked: one build on hand; the faster tensor path is translator work (docs/reference/shaders.md, Ampere HMMA through simdgroup_matrix, Open), judgement: movie player: the plain player instead of the NDVE-enhanced one. A workaround: the tensor network costs 47.5 ms of GPU a movie frame; a function fingerprint could carry it over updates, and once the translator keeps LDSM / MOVM / HMMA chains in matrices the cut can go
 - **`build` → `game`**, rendering, blocked: one build on hand; the projection reads are plain sead code a function fingerprint could find, judgement: Ocarina of Time camera and 2D layer aspect callback, and foliage distance and fog callbacks, in main v131072. The aspect callback reads sead's PerspectiveProjection fields, the same in every title of this engine, but its eight gates (five cameras, the HUD canvas, the movie viewport and the save picture) are fixed addresses of this build; the foliage callback's six gates are loads of the foliage update of this build, the fog callback's two gates the scene manager's loads of its sky in this build
 
-- **v131072 `main`** `e0f3ccfa…` ([patches.py:9](../../dm/games/0400486024DEC000/patches.py#L9))
+- **1.1.1 `main`** `e0f3ccfa…` ([patches.py:9](../../dm/games/0400486024DEC000/patches.py#L9))
   - cut `+0x3b5f524`: movie player: cbz w8 → b main+0x3b5f548 (the plain player, without the NDVE tensor network)
+  - cut `+0x3b5d084`: movie player: use the existing two-picture update budget for 60 fps movies at a 30 fps cap
   - gate 5151 at `+0x4c5340`: camera update, after it stored the camera aspect at +0xb0 (ldr x8,[x8]); x20 the projection
   - gate 31 at `+0x3485cc0`: sead PerspectiveProjection matrix update (ldp s0,s1,[x0,#0xac]); x0 the projection
   - gate 5407 at `+0x4f1e8`: inlined projection update (ldp s0,s3,[x21,#0xac]); x21 the projection
@@ -767,9 +1126,10 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
 
 [The Legend of Zelda: Tears of the Kingdom](../../dm/games/0100F2C0115B6000/README.md), `0100F2C0115B6000`, [patches.py](../../dm/games/0100F2C0115B6000/patches.py).
 
-- **`game`**, frame rate, at goal, checked: 1.4.3 main: one function of each fingerprint; the rule rewrites it byte-identical to its former build entry (2026-11-09): 60 fps frame step and render scale. The game's own timing object, found by its six functions' fingerprints on any build that keeps them; no engine sibling shares the code (BotW, SMO, MK8D, ACNH, Splatoon 2 / 3, Kirby, Mario Party, Ocarina, Smash, Metroid Dread, Origami King: no exact match, 2026-11-09)
+- **`game`**, frame rate, at goal, checked: 1.4.3 main, including the unmodified third animation caller. ARM64 execution covers both timing decisions, actor time factors and the carried 44/53 FPS fade increments: fractional game, cloth and integer fade clocks. The timing object, four actor animation sites and four byte fades belong to this game. Matching the actor functions and direct callees plus the relocated time constants and shared FrameRateMgr slot allows code movement across updates. A changed clock layout retains the ordinary frame step.
+- **`game`**, frame rate, at goal, checked: 1.4.3 main: all six functions located uniquely and rewritten byte-identical to the former fingerprinted rule; 1.0.0 main (different interval-based timing object): fails closed cleanly with no state page; 1.4.2's nine sites and x25/s9 fade registers verified against PR #793 disassembly and synthetic image tests: 60 fps frame step and render scale. The game's own 1.4.x timing object, anchored on the one caller of nn::oe::TryPopNotificationMessage (which calls the frame step directly) and locating all six functions and their registers structurally with full code checks, so updates that move code or reallocate registers (such as 1.4.2's D-pad fade using x25/s9 vs 1.4.3's x24/s10) match without per-build addresses or whole-function fingerprints; no engine sibling shares the code (BotW, SMO, MK8D, ACNH, Splatoon 2 / 3, Kirby, Mario Party, Ocarina, Smash, Metroid Dread, Origami King: no exact match, 2026-11-09)
 
-- **function-matched frame step** (`main` of builds without FRAME_STEP): 60 fps frame step and render scale: a function of 0x298 bytes, `+0x18` in it; game step reader 1, a function of 0x358 bytes, `+0x34`, `+0x4c` in it; game step reader 2, a function of 0x81c bytes, `+0x4c`, `+0x58` in it; menu fade, a function of 0x3bc bytes, `+0x130` in it; swapchain argument, a function of 0x8bc bytes, `+0x1a4` in it; view render size, a function of 0x1f8 bytes, `+0x9c`, `+0x15c` in it
+- **anchored frame step** (`main` of builds without FRAME_STEP): 60 fps frame step and render scale: the one function that calls `_ZN2nn2oe25TryPopNotificationMessageEPj`, its sites checked in each build's code; on the reviewed builds `+-0x232f5c`, `+-0x93b74`, `+-0x915d4`, `+-0x4ed88`, `+0x24`, `+0x34`, `+0x4c`, `+0x6aee4`, `+0x33abc4`, `+0x33ac40`, `+0x683304` in it (frame step: `+0x18`; game step reader 2: `+0x4c`, `+0x58`; menu fade: `+0x130`; swapchain argument: `+0x1a4`; view render size: `+0x9c`, `+0x15c`); `+0x34`, `+0x4c` in it (frame step: `+0x18`; game step reader 2: `+0x4c`, `+0x58`; menu fade: `+0x130`; swapchain argument: `+0x1a4`; view render size: `+0x9c`, `+0x15c`); launcher capabilities: FRAME_STEP_VARIABLE
 
 ### Xenoblade Chronicles 3
 
@@ -785,39 +1145,61 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
   - cut `+0x12418dc`: first arena subtraction: -(512 MB + 128 KB)
   - cut `+0x12418e8`: first arena stored capacity: 512 MB + 128 KB
 
+### Xenoblade Chronicles X: Definitive Edition
+
+[Xenoblade Chronicles X: Definitive Edition](../../dm/games/0100453019AA8000/README.md), `0100453019AA8000`, [patches.py](../../dm/games/0100453019AA8000/patches.py).
+
+- **`game`**, address space, at goal, checked: both complete functions and their callees in base 1.0.0 and update 1.0.1; forged-build rewrite byte-identical; 1.0.1 opening-field gameplay with the iPhone alias size, first arena 95 MB committed: malloc region 60 GB → 4 GB and its first arena. Monolith's allocator calls nn::os directly; its sizes span two functions matched atomically. The 512 MB first arena is sized for this game; an engine rule needs shared-layout proof and dynamic sizing
+- **`game`**, frame rate, at goal, checked: complete orbit bodies, scratch-register liveness, unique interval setter, elapsed getter and clamped task-step functions in base 1.0.0 and update 1.0.1: camera angular integration uses elapsed time. The game's orbit camera integrates configured angular speed once per update; multiply the loaded gain by its own 30 Hz elapsed-time ratio. Engine input is amplitude state and must not be scaled
+
+- **1.0.1 `main`** `3f242586…` ([patches.py:15](../../dm/games/0100453019AA8000/patches.py#L15))
+  - cut `+0x13f3cf0`: malloc address region: 60 GB to 4 GB
+  - cut `+0xbabe70`: first arena bump size, low part: mov x9,#0xffff
+  - cut `+0xbabe80`: first arena bump size: 512 MB + 128 KB + 64 KB - 1
+  - cut `+0xbabf04`: first arena subtraction, sign extension
+  - cut `+0xbabf0c`: first arena subtraction: -(512 MB + 128 KB)
+  - cut `+0xbabf1c`: first arena stored capacity: 512 MB + 128 KB
+- **function-matched** (`main` of builds without CUTS): Monolith malloc region and first arena: 2 functions, 6 cuts
+- **function-matched stub** (`main` of builds without STUBS): camera angular integration uses elapsed time: a function of 0xadc bytes, `+0x1ec` in it; native frame targets require the complete correction
+
+### Xenoblade Chronicles X: Definitive Edition - Nintendo Switch 2 Edition
+
+[Xenoblade Chronicles X: Definitive Edition - Nintendo Switch 2 Edition](../../dm/games/0400453019AA8001/README.md), `0400453019AA8001`, [patches.py](../../dm/games/0400453019AA8001/patches.py).
+
+- **`build` → `game`**, frame rate, blocked: one build on hand, judgement: the frame interval's setter: the interval the game asks for, for the frame rate cap. A short leaf function of this game's own code at a fixed offset per main build; a function match could find it in another build of the game
+- **`build` → `game`**, frame rate, blocked: one build on hand, judgement: the 60 fps mode's setter: the mode the game asks for, for the frame rate cap. A short leaf function of this game's own code at a fixed offset per main build; a function match could find it in another build of the game
+
+- **2.0.0 `main`** `cecd4049…` ([patches.py:7](../../dm/games/0400453019AA8001/patches.py#L7))
+  - gate 42 at `+0xa9920c`: the frame interval's store (str w0,[x8]): the interval in w0
+  - gate 2347 at `+0xa98a80`: the 60 fps mode's store (strb w9,[x8,#0x301]): the bit in w9
+
 ## SDK cuts
 
 Cuts of Nintendo SDK `sdk` builds ([sdk_patches.py](../../dm/tools/sdk_patches.py)), applied to every game that ships the build. They fit the SDK's address-space layout into an iPhone's guest block. The games listed are those whose profile registers the build.
 
-- **`sdk`**, address space, at goal, checked: 20 registered builds rewritten byte-identical with the rules alone, 2026-10-29 and 2026-10-30; the 2 MB alignment on every sdk build on the drive, 2026-10-30: node area 1 GB → 62 MB and regions of 4 MB and more aligned to 2 MB, as SDK 20: the SDK-wide rules. One rule per reviewed implementation; every sdk build without CUTS gets them
-- **`build` → `sdk`**, address space, blocked: one game ships it, judgement: VammManager node area and alignment, SDK 4.4.0 (9de92bad). An older implementation no rule covers (its large regions aligned to 32 MB, not the rules' 2 MB); a rule once a second game ships it
+- **`sdk`**, address space, at goal, checked: 20 registered builds rewritten byte-identical with the rules alone, 2026-10-29 and 2026-10-30; structural locators verified byte-identical across all 23 unique sdk build IDs on drive (node area 23/23, 2 MB alignment 3/3 pre-SDK-20), 2026-12-14: node area 1 GB → 62 MB and regions of 4 MB and more aligned to 2 MB, as SDK 20: the SDK-wide rules. Structural locators cover modern Switch 1 and Switch 2 SDK implementations and fail closed on SDK 20+ alignment; every sdk build without CUTS gets them
+- **`sdk`**, address space, at goal, checked: New Pokémon Snap 2.0.1's sdk (SDK 10.8.2): loop and +0xb4 exit reviewed in disassembly, 5 GiB play past the first course without the crash; also verified matching 3/21 64-bit sdk builds on drive (5fd4f531, 3ae34e68, ad3fdfbd) and failing closed on SDK 4 and SDK 16–22, 2026-12-15: AllocateAddressRegion: the lowest hole that fits, with no guard between regions. The SDK places address regions for a 64 GB alias region; a 5 GiB one fragments into holes too small for a large request unless regions are packed from the bottom without guards (alias_only keeps the original bytes at 64 GiB)
+- **`sdk`**, address space, at goal, checked: structural locator verified byte-identical on South Park 1.05 (SDK 3.5.1) and Kingdom Battle 1.9 (SDK 4.4.0), also matching SDK 3.5.0 / 3.5.1 / 4.5.0 builds (5/5) and failing closed with 0 overlaps across 32 other SDK 1.3–22 builds on drive, 2026-12-17: Older VammManager: 64 MB node area and 32 MB large-region alignment. Older SDK 3–4 VammManager implementations reserve a full 1 GB node area and need 64 MB node area + 32 MB large-region alignment to fit the iPhone alias region after Snowdrop metadata
 
-- **sdk** `9de92bad…` ([sdk_patches.py:9](../../dm/tools/sdk_patches.py#L9)): Mario + Rabbids Kingdom Battle 1.9.589692
-  - cut `+0x93dfc`: VammManager node area limit: 1 GB to 64 MB
-  - cut `+0x93e8c`: VammManager occupied node area: 1 GB to 64 MB
-  - cut `+0x93fe0`: AllocateAddressRegion: align regions of 1 GB and more to 32 MB
 
 ### SDK-wide function-matched rules
 
-Applied to the `sdk` of any build without CUTS, found by function fingerprint ([function-matched cuts](../reference/rewriter.md#function-matched-cuts-for-unregistered-builds)):
+Applied to the `sdk` of any build without CUTS, located by instruction structure or reviewed loop bytes ([function-matched cuts](../reference/rewriter.md#function-matched-cuts-for-unregistered-builds)):
 
-- node area 1 GB → 62 MB: SDK 7.3.2 (DRAGON QUEST XI S), 8.2.1 (Super Smash Bros. Ultimate), 8.3.1 (Paper Mario: The Origami King)
-- node area 1 GB → 62 MB: SDK 10.4.1 (Advance Wars 1+2), 10.4.8 (Pikmin 4)
-- node area 1 GB → 62 MB: SDK 11.4.3 (Pokémon Brilliant Diamond), 12.3.2 (OCTOPATH TRAVELER II), 12.3.9 (Xenoblade Chronicles 3), 13.3.5 (Mario + Rabbids Sparks of Hope), 14.3.0 (Batman: Arkham Knight)
-- node area 1 GB → 62 MB: SDK 15.3.2 (Paper Mario: The Thousand-Year Door), 16.2.0 (Sea of Stars), 16.2.4 (Brain Memory Training Academy), 17.5.3 (Ace Attorney Investigations Collection), 18.3.2 (Absolum), 18.3.5 (Super Mario Galaxy)
-- node area 1 GB → 62 MB: SDK 19.3.11 (Pokémon Legends: Z-A), 19.3.13 (Octopath Traveler 0), 20.5.19 (BALL x PIT), 20.5.22 (Tears of the Kingdom)
-- node area 1 GB → 62 MB: SDK 22.2.0 (EA SPORTS FC 27, Well Dweller): the SDK 19 / 20 constructor, instruction for instruction up to its cold path, which gives each failing result its own abort (32 bytes more)
-- node area 1 GB → 62 MB: SDK 22.2.0 built for the Switch 2 (Fire Emblem Fortune's Weave): the constructor at sdk+0x16ba30 with return address signing and its own frame. The host's StandardAllocator cap counts on the 62 MB (alias_room): with 1 GB the capped region did not fit the alias region
-- node area 1 GB → 62 MB: SDK 19.3.3 (Mario Kart World), 20.5.15 (Yoshi and the Mysterious Book, Hyrule Warriors: Age of Imprisonment), 20.5.19 (Donkey Kong Bananza), and 19.3.7 (Kirby and the Forgotten Land - Nintendo Switch 2 Edition, sdk 5e81e793...) built for the Switch 2: the constructor at sdk+0x14df00 on 20.5.15 (sdk+0x14a9c0 on 19.3.7), with return address signing. Unreal's engine region takes what the alias region has room for, counting on the 62 MB (alias_room): with 1 GB nninitStartup's AllocateAddressRegion fails and it exits. Kirby's nninitStartup asks StandardAllocator::Initialize(nullptr, 20 GB) (returning to main+0x86cf10), which aborted in nn::diag (sdk+0x13c5d8) without the cut: the region did not fit after the 1 GB node area
-- node area 1 GB → 62 MB: SDK 21.4.1 (Sonic Frontiers Definitive Edition), 21.4.2 (Orbitals), 21.4.3 (Resident Evil 4), 21.4.4 (Splatoon Raiders) built for the Switch 2: the constructor at sdk+0x16db70 in all four, with return address signing: the 20.5 build's instructions in another order, with 32 more bytes on its cold path (an abort code per failing result). Unreal's engine region counts on the 62 MB (alias_room), as Yoshi and the Mysterious Book's. Region placement aligns to 64 KB or 2 MB only (sdk+0x16dd14), as SDK 20
-- regions of 4 MB and more aligned to 2 MB, as SDK 20: SDK 7.3.2 (DRAGON QUEST XI S), 8.2.1 (Super Smash Bros. Ultimate), 8.3.1 (Paper Mario: The Origami King), 10.4.1 (Advance Wars 1+2), 10.4.8 (Pikmin 4)
-- regions of 4 MB and more aligned to 2 MB, as SDK 20: SDK 11.4.0 (Pokémon Legends: Arceus, Kirby and the Forgotten Land): the next rule's size classes with 8 more bytes of body; the 4 GB StandardAllocator region of Arceus's nninitStartup (the host's cap) fits after the 62 MB node area only with it
-- regions of 4 MB and more aligned to 2 MB, as SDK 20: SDK 12.3.2 (OCTOPATH TRAVELER II), 12.3.9 (Xenoblade Chronicles 3), 13.3.5 (Mario + Rabbids Sparks of Hope), 14.3.0 (Batman: Arkham Knight), 15.3.2 (Paper Mario: The Thousand-Year Door)
-- regions of 4 MB and more aligned to 2 MB, as SDK 20: SDK 16.2.0 (Sea of Stars), 18.3.2 (Absolum), 18.3.5 (Super Mario Galaxy)
+- Older VammManager: 64 MB node area and 32 MB large-region alignment: SDK 3–4 (South Park SDK 3.5.1, Kingdom Battle SDK 4.4.0, and equivalent 0x40000000 VammManager builds): constructor (1 GB → 64 MB node area) paired structurally with AllocateAddressRegion (1 GB → 32 MB alignment)
+- node area 1 GB → 62 MB: SDK 5–22 (Switch 1 & Switch 2, incl. PACBTI/return-address-signing builds): AddressRegionManager constructor locating both 0x3fe00000 constants structurally
+- regions of 4 MB and more aligned to 2 MB, as SDK 20: SDK 5–18 (pre-SDK-20): VammManager::AllocateAddressRegion large size classes (4 MB, 32 MB, 1 GB) located structurally from lsr thresholds and csel chain; skips SDK 20+ (64 KB / 2 MB only)
+- AllocateAddressRegion: the lowest hole that fits, with no guard between regions: SDK 7–11 (New Pokémon Snap SDK 10.8.2 and builds with the same loop): AllocateAddressRegion's hole search takes the lowest hole that fits with no 4 KB guard between regions; loop and +0xb4 exit verified byte for byte, marked alias_only so 64 GiB hosts retain the original instructions
+
+## Host rows of builds no profile registers
+
+Dead code unless such a build is run; a candidate for removal, or for a build row in its profile.
+
+- `d93b70bc…`: [docked_sr.h:33](../../dm/host/docked_sr.h#L33): build check (a build no profile registers)
 
 ## Translator rules keyed by a shader's code
 
-- [Program.cs:314](../../dm/gfx/tools/dmsh_xlate/Program.cs#L314): Tears of the Kingdom 1.4.3 visibility counter (one vertex shader, exact code SHA-256 below) (**`game` → `host`**, kept: one shader in one game, already handled; a general lowering is a chain change (every game's shaders rebuilt) for no measured gain: revisit when a vertex shader with subgroup operations fails in another game: a general lowering of subgroup ballots in vertex shaders (subgroups of one invocation: ballots, votes, lane ids and counts, refusing shuffles that exchange data between lanes) would cover any shader that counts that way)
+- [Program.cs:370](../../dm/gfx/tools/dmsh_xlate/Program.cs#L370): Tears of the Kingdom 1.4.3 visibility counter (one vertex shader, exact code SHA-256 below) (**`game` → `host`**, kept: one shader in one game, already handled; a general lowering is a chain change (every game's shaders rebuilt) for no measured gain: revisit when a vertex shader with subgroup operations fails in another game: a general lowering of subgroup ballots in vertex shaders (subgroups of one invocation: ballots, votes, lane ids and counts, refusing shuffles that exchange data between lanes) would cover any shader that counts that way)
 
 ## Profile switches
 
@@ -825,9 +1207,11 @@ Profile keys (`game.tsv`) whose value changes what the host does, set away from 
 
 | Key and value | Games | Binding | Why |
 |---|---|---|---|
+| `acquire_wait acquire` | [Xenoblade Chronicles X: Definitive Edition - Nintendo Switch 2 Edition](../../dm/games/0400453019AA8001/README.md) | `game` → `host`, gap | the host's acquire before #642, for a game that waits only on the GPU (Xenoblade Chronicles X: the deferred wait let its thread run a frame ahead, and the next present's fence that closes the race this opened cost it 2-7 fps); a host that bounded such a game's run-ahead without the next present's fence would need no key |
+| `android_window 1280x720` | [Pokemon Pokopia](../../dm/games/0400A3A01EE4C000/README.md) | `game` → `host`, gap | a workaround while the game's upscaler is too slow on Adreno with Turnip at 1080p: the faster upscaler makes it unneeded |
 | `android_window 1920x1080` | [Fire Emblem Fortune's Weave](../../dm/games/04007EF01F8AE000/README.md) | `game`, at goal | the same default as without the key (Phone 1080p), named in the profile so that one line changes the game's default output (Fire Emblem Fortune's Weave: handheld; original would give docked) |
-| `android_window original` | [Mario Tennis Fever](../../dm/games/0400D4201C6EA000/README.md) | `game`, at goal | a game with graphics_scale rows whose start is not Phone 1080p keeps that start as its default (Mario Tennis Fever: console scale 1, 2048x1152), so adding the rows changes no player's picture |
 | `av1_decoder dav1d` | [Fire Emblem Fortune's Weave](../../dm/games/04007EF01F8AE000/README.md) | `game` → `host`, gap | the default decoder drops frames of this game's movies on the phone; frame-parallel dav1d for every game once it is checked on the other games' movies |
+| `dlss_input_range 2 1` | [ELDEN RING Tarnished Edition](../../dm/games/0400F5802371E000/README.md) | `game` → `host`, gap | the real NVN2 driver's range is not known: a game whose render size differs from the optimal one (Xenoblade Chronicles 3 evaluates only inside the range) needs one; a range for every DLSS game once the others are checked for reading the bounds |
 | `draw_barriers game` | [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md) | `game` → `host`, gap | what NVN specifies: a default for every game after `regress.py check` on the games |
 | `drs_ctl e25c90c1c136638885659fd55bf8a03b 0x38e100 0x38de2c 0x38dcbc 0x38dbc8` | [Donkey Kong Bananza](../../dm/games/040074A01BF12000/README.md) | `build` → `engine`, gap | four places in sead / agl's MaintainGpuPercentage controller, at fixed offsets per main build (each checked for its instruction); a fingerprint of the controller could find them in other games on that engine |
 | `enc_thread on` | [Need For Speed™ Hot Pursuit Remastered](../../dm/games/010029B0118E8000/README.md) | `game` → `host`, gap | what iOS does for every game: a default for every game after `regress.py check` on the games |
@@ -835,41 +1219,62 @@ Profile keys (`game.tsv`) whose value changes what the host does, set away from 
 | `fps_half_draw nro0 250a510a934129cb38e930c9a29082b6 0x3ec09e5 0x01` | [Mario Tennis Fever](../../dm/games/0400D4201C6EA000/README.md) | `build` → `engine`, gap | a flag byte at a fixed offset per build of the module that holds it; a fingerprint of the frame-start function (the draw flag set from the frame counter's low bit when the flag is on) could find it in the game's updates |
 | `fps_steps d00e4f399e411d0613aa8d26b1c02fef 0x37c8410 0x8 0x210 0x214` | [Mario Kart World](../../dm/games/0400C3F00006E000/README.md) | `build` → `engine`, gap | the framework at a fixed global per main build; a fingerprint of its frame function (the step pick from the mode, then the update loop over the count and the present interval set to it) could find it in the game's updates |
 | `fps_target 30` | [Fire Emblem Fortune's Weave](../../dm/games/04007EF01F8AE000/README.md) | `game`, at goal | a choice per game |
+| `fps_vmode cecd404955035a51747c746cfa652e10 0x1e37da8 0x0 0x1ec9018 0x301` | [Xenoblade Chronicles X: Definitive Edition - Nintendo Switch 2 Edition](../../dm/games/0400453019AA8001/README.md) | `build` → `game`, gap | the pair at fixed globals per main build, set by two of the game's own setters whose stores carry the build's OBS rows; the setters are short leaf functions a function match could find in another build of the game |
 | `game_env DOTNET_GCRegionRange=60000000` | [Absolum](../../dm/games/0100A83022A22000/README.md) | `game`, at goal | measured for the game's regions |
-| `graphics_scale 1920x1080 1 console` | [Fast Fusion](../../dm/games/040041E0212AE000/README.md) | `game`, at goal | the game sizes its 3D scenes by the graphics scale, not by its window; which crop each scale gives was measured on the game |
+| `graphics_scale 2560x1440 1 console` | [Splatoon Raiders](../../dm/games/0400380020056000/README.md) | `game`, at goal | the game sizes its 3D scenes by the graphics scale, not by its window; which crop each scale gives was measured on the game |
+| `graphics_scale 2560x1440 1 console mode` | [Mario Kart World](../../dm/games/0400C3F00006E000/README.md) | `game`, at goal | the game sizes its 3D scenes by the graphics scale, not by its window; which crop each scale gives was measured on the game |
+| `graphics_scale 3840x2160 1 console` | [Super Mario Odyssey - Nintendo Switch 2 Edition](../../dm/games/0400000000010000/README.md) | `game`, at goal | the game sizes its 3D scenes by the graphics scale, not by its window; which crop each scale gives was measured on the game |
 | `languages ja en-US en-GB fr fr-CA de it es es-419 nl pt-BR ru ko zh-Hans zh-Hant pl` | [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md) | `game` → `host`, gap | a console gives a game a language of its control data (NACP), which a .nup does not carry: the list comes from the package's own data when the control data can be read (a phone's Thai reached a game that has none) |
+| `launch_param lang8 f32:0.5 f32:1` | [Super Mario 3D All-Stars: Super Mario Sunshine](../../dm/games/010049900F546002/README.md) | `game`, at goal | what another program of the application hands over with oe::ExecuteProgram, for one run alone |
+| `launch_param lang8 f32:1.12 f32:2.24` | [Super Mario 3D All-Stars: Super Mario 64](../../dm/games/010049900F546001/README.md) | `game`, at goal | what another program of the application hands over with oe::ExecuteProgram, for one run alone |
 | `low_ram_app_pool_mb 5632` | [Fire Emblem Fortune's Weave](../../dm/games/04007EF01F8AE000/README.md) | `game`, at goal | the total the game's SDK sizes its cache of freed pages from, measured on the game; the pool and the map limit stay the profile's |
 | `low_ram_img_cache_max_mb 1024` | [Fire Emblem Fortune's Weave](../../dm/games/04007EF01F8AE000/README.md) | `game`, at goal | the most image memory the game's scenes need, measured on the game; the measured limit still acts below it |
 | `low_ram_place_part_mb 256` | [Fire Emblem Fortune's Weave](../../dm/games/04007EF01F8AE000/README.md) | `game` → `host`, gap | less placed memory where RAM is short; a size for every game once the part size's cost is measured on the other games |
+| `mem_fileback off` | [DRAGON BALL FighterZ](../../dm/games/0100A250097F0000/README.md) | `game` → `host`, gap | a game that makes and finalizes shader-code pools all the time reads each back from flash at its placement (DRAGON BALL FighterZ: 10-34 ms frames); a host that kept short-lived pools anonymous by their lifetime would need no key |
 | `mem_map_limit off` | [Castlevania: Belmont's Curse](../../dm/games/0100BA4026E94000/README.md) | `game` → `host`, gap | Horizon's limit, on for every game; `off` only for a profile whose pool is too small (Switch 1 games, not supported) |
+| `occlusion_split_every 3` | [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md) | `game` → `host`, gap | every 3rd keeps the geometry on an Adreno 830 at a fraction of the store / reload rounds; the number was measured on this game, and the cause it works around is open |
+| `occlusion_stop on` | [Orbitals](../../dm/games/040032B023CA4000/README.md) | `game` → `host`, gap | measured on this game only (about 220 queries a frame fewer, the passes after its occlusion pass 0.8 ms faster); a game that reads a running count across reports is detected and counting goes on for it, but other games are not measured yet |
+| `place_coalesce_pct 0` | [Orbitals](../../dm/games/040032B023CA4000/README.md) | `game` → `host`, gap | a join costs a copy on the replay thread (Kirby's stutters) and saves the give-back and placing again of pools a game remakes on the same storage (Orbitals); the host does not yet tell the two apart |
 | `present_snap on` | [The Legend of Zelda: Breath of the Wild](../../dm/games/01007EF00011E000/README.md) | `game` → `host`, gap | a setting the game was tested with: a default for every game after `regress.py check` on the games |
+| `programs 1=010049900F546001 2=010049900F546002` | [Super Mario 3D All-Stars](../../dm/games/010049900F546000/README.md) | `game`, at goal | which programs a game has that this host can run: a fact of its files, the profiles that exist for them |
 | `pso_mtl4 on` | [The Legend of Zelda: Breath of the Wild](../../dm/games/01007EF00011E000/README.md) | `game` → `host`, gap | a setting the game was tested with on an iPhone: a default for every game after `regress.py check` on the games |
 | `render_cfg db93b0125f4850601d61c3edde012f8e 0x223e0b0 6 16 0x0 0x8 2560x1440/1280x720,2048x1152/1024x576,1706x960/853x480,1920x1080/960x540,1536x864/768x432,1280x720/640x360 original=2048x1152 max_render=1280x720 min=720` | [Fire Emblem Fortune's Weave](../../dm/games/04007EF01F8AE000/README.md) | `build` → `engine`, gap | the game's table of render configurations, at a fixed offset per main build (the build, the heap and the game's own sizes checked before each write); a fingerprint of the selector that reads it could find it in other builds |
 | `render_quality quality=boost:2 performance=normal:1` | [Fire Emblem Fortune's Weave](../../dm/games/04007EF01F8AE000/README.md) | `game`, at goal | which render configuration family the game picks for each answer was read in the game's selector |
+| `res_choice original 1728x972 2560x1440 1920x1080` | [Pokemon Pokopia](../../dm/games/0400A3A01EE4C000/README.md) | `game`, at goal | a cap only lowers the game's own level lists, so which of the launcher's sizes give the same result follows from the game's levels and the mode the host reports |
 | `res_levels 76a489f3bd3642fa5e18bd83d32c98ba 0x2849658 34 0x2804ff0:8 0x2805160:8 0x2805198:8 0x2805458:8 0x28055c0:8 0x2808b60:9 0x2808b69:10 0x2808b73:9 0x2808b7c:9` | [Pokemon Pokopia](../../dm/games/0400A3A01EE4C000/README.md) | `build` → `engine`, gap | KTGL's size table and level lists, at fixed offsets per main build; a fingerprint of the controller that picks the list (oe::GetOperationMode, oe::GetCurrentGraphicsScale, the 34-level table) could find them in other KTGL games |
 | `rt_pool db93b0125f4850601d61c3edde012f8e main 0x646f88 52a7e009 1008 1536=1920x1080 2048=2560x1440 out_h=1440` | [Fire Emblem Fortune's Weave](../../dm/games/04007EF01F8AE000/README.md) | `build` → `engine`, gap | the pool's size is one movz in the game's text, at a fixed offset per build (the build and the word checked before the write); a fingerprint of the pool's constructor call could find it in other builds |
 | `shader_key_skip 0x770+0x78` | [Batman: Arkham Knight](../../dm/games/0100ACD0163D0000/README.md) | `game`, at goal | the engine shares one control section among shaders; leaving GLSLC's compile information out of every game's keys would change every shader key |
 | `shader_key_skip 0x7d0+0x18` | [EA SPORTS FC 27](../../dm/games/0100C49025D3E000/README.md) | `game`, at goal | the engine shares one control section among shaders; leaving GLSLC's compile information out of every game's keys would change every shader key |
-| `shape_table db93b0125f4850601d61c3edde012f8e 43 0xb52094 0x55f5b8 0x560328 0x560398 0x560598 0x168ee28 0x5605a8` | [Fire Emblem Fortune's Weave](../../dm/games/04007EF01F8AE000/README.md) | `build` → `game`, gap | the words are where this build's variant (patches.py _SHAPE_WORDS) reads its values: fixed offsets per main build, checked to hold their 4:3 values before they are written |
+| `shape_table db93b0125f4850601d61c3edde012f8e 43 0xb52094 0x55f5b8 0x560328 0x560398 0x560598 0x168ee28 0x5605a8` | [Fire Emblem Fortune's Weave](../../dm/games/04007EF01F8AE000/README.md) | `build` → `game`, gap | the words are where this build's variant (patches.py _SHAPE_WORDS) reads its values: fixed offsets per main build, checked to hold their 4:3 (tall) or 21:9 (wide) values before they are written |
 | `stdalloc_cap 0xa0000000` | [Absolum](../../dm/games/0100A83022A22000/README.md) | `game`, at goal | what the regions after it need, measured by the NSP script's region check, or 1 GB from its heap check; the host's cap is the default |
 | `tex_copy_staging 93a79c77da81f7f15db021c5c7431eb4:0x32bd78` | [Catherine: Full Body](../../dm/games/0100BF00112C0000/README.md) | `build` → `host`, gap | the game reuses its staging block as soon as it has recorded the copy, counting on the GPU to run it right after the submit; keeping every CPU-sourced copy's bytes would need GPU-write tracking to tell them from copies of what the GPU wrote earlier in the submission, and running each submission's copies as it is submitted would serve every game |
 | `tex_soft on` | [Mario Kart World](../../dm/games/0400C3F00006E000/README.md) | `game`, at goal | a loss of detail chosen for a game that does not fit a device otherwise |
+| `turnip_env TU_DEBUG=sysmem` | [Orbitals](../../dm/games/040032B023CA4000/README.md) | `game`, at goal | a driver limit measured per game: Turnip picks GMEM or sysmem per pass by memory traffic alone, and Vulkan gives the host no say in it; a driver that weighed the binning pass's vertex work would make it unneeded |
 | `ue_fps_cvar Project.FrameRateLimit` | [SHIN MEGAMI TENSEI V: Vengeance](../../dm/games/010069C01AB82000/README.md) | `game`, at goal | the game's own variable, which its settings apply to t.MaxFPS; the rewriter finds it by name (ue_cvar.py) |
+| `ue_lod_scale 2` | [Orbitals](../../dm/games/040032B023CA4000/README.md) | `game`, at goal | a trade the game's own settings make on other hardware (its scalability levels): how much geometry a phone's GPU front end can take is per game and per scene |
 | `ue_texture_pool 1000` | [DRAGON QUEST VII Reimagined](../../dm/games/0100A9D01C446000/README.md) | `game`, at goal | the game's own budget, raised to its Windows value |
 | `vconv_range on` | [Hyrule Warriors: Age of Calamity](../../dm/games/01002B00111A2000/README.md) | `game` → `host`, gap | the same vertices as the whole range, for less work; DM_NVN_VCONV_CHECK checks it: a default for every game after `regress.py check` on the games |
+| `vrs_passes c0:122 c1:122 d:129,c0:122 c1:122,c0:97 c1:76 d:129,c0:37 d:129` | [ELDEN RING Tarnished Edition](../../dm/games/0400F5802371E000/README.md) | `game`, at goal | which passes vary slowly enough to shade per 2x2 pixels is a look the player chooses, per game: the profile names them, the option turns the rate on |
+| `vrs_passes c0:97 d:130,c0:97` | [Orbitals](../../dm/games/040032B023CA4000/README.md) | `game`, at goal | which passes vary slowly enough to shade per 2x2 pixels is a look the player chooses, per game: the profile names them, the option turns the rate on |
 | `window_fn e25c90c1c136638885659fd55bf8a03b 0x5bf770 0x5bf780 2880x1620` | [Donkey Kong Bananza](../../dm/games/040074A01BF12000/README.md) | `build` → `game`, gap | the game's own constant window size, at fixed offsets per main build; a function fingerprint (two leaf functions returning the size, found from their callers) could carry it over the game's updates |
+| `window_row cecd404955035a51747c746cfa652e10 0x189fd80 1920x1080 3840x2160` | [Xenoblade Chronicles X: Definitive Edition - Nintendo Switch 2 Edition](../../dm/games/0400453019AA8001/README.md) | `build` → `game`, blocked: one build on hand | the game's own size table, at a fixed offset per main build and checked by its value at load; the table's sizes could be searched for in another build of the game |
+| `window_scene 2` | [Xenoblade Chronicles X: Definitive Edition - Nintendo Switch 2 Edition](../../dm/games/0400453019AA8001/README.md) | `game`, at goal | the game renders its scene at a fixed part of the frame window_row sets, measured on the game (the upscaler network's input against its output rectangle) |
 | `fps_decouple sead` | [Donkey Kong Bananza](../../dm/games/040074A01BF12000/README.md), [Splatoon Raiders](../../dm/games/0400380020056000/README.md) | `game`, at goal | whether the game steps its world by the rate sead's controller hands it is the game's own (Ocarina of Time's framework turns it back into a present interval): the rewriter finds the controller in any main (nso_code.py sead_find) but gates it only for a profile with this key; skip's gates are a build's OBS rows, taken only with the key |
 | `fps_hold off` | [Hyrule Warriors: Age of Calamity](../../dm/games/01002B00111A2000/README.md), [Paper Mario: The Thousand-Year Door](../../dm/games/0100ECD018EBE000/README.md) | `game`, at goal | the game's pacing |
-| `graphics_scale 2560x1440 1 console` | [Mario Kart World](../../dm/games/0400C3F00006E000/README.md), [Splatoon Raiders](../../dm/games/0400380020056000/README.md) | `game`, at goal | the game sizes its 3D scenes by the graphics scale, not by its window; which crop each scale gives was measured on the game |
+| `graphics_scale 1920x1080 1 console` | [Fast Fusion](../../dm/games/040041E0212AE000/README.md), [Kirby Air Riders](../../dm/games/040077201BE50000/README.md) | `game`, at goal | the game sizes its 3D scenes by the graphics scale, not by its window; which crop each scale gives was measured on the game |
 | `graphics_scale original 1 console` | [Mario Tennis Fever](../../dm/games/0400D4201C6EA000/README.md), [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md) | `game`, at goal | the game sizes its 3D scenes by the graphics scale, not by its window; which crop each scale gives was measured on the game |
 | `perf_mode boost` | [Big Brain Academy: Brain vs. Brain](../../dm/games/0100620012D6E000/README.md), [Rhythm Heaven Groove](../../dm/games/0100D9F01D474000/README.md) | `game`, at goal | a combination a Switch 1 never reports: a choice per game |
-| `tex_dyn_slots on` | [FINAL FANTASY RESONANCE](../../dm/games/0100606026F12000/README.md), [FINAL FANTASY RESONANCE (Asian release)](../../dm/games/0100B8A026F14000/README.md), [OCTOPATH TRAVELER 0](../../dm/games/01005270232F2000/README.md) | `game` → `host`, gap | right only where the handle comes from c2's tables: the translator could prove that per shader |
-| `fps_limit 60` | [Crash Team Racing Nitro-Fueled](../../dm/games/0100F9F00C696000/README.md), [My Time at Sandrock](../../dm/games/0100B63016916000/README.md), [Pokemon Pokopia](../../dm/games/0400A3A01EE4C000/README.md), [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md) | `game`, at goal | a choice per game: steady frames and less heat where its own rate wanders below 60 |
+| `pool_giveback async` | [DRAGON BALL FighterZ](../../dm/games/0100A250097F0000/README.md), [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md) | `game` → `host`, gap | what the game's thread should not wait for (DRAGON BALL FighterZ: 8-19 ms per give-back on its render thread; Ocarina of Time: the wait opened the frame's gate early); off by default until more games are checked with it |
+| `stdalloc_cap 0x60000000` | [Persona 5 Tactica](../../dm/games/010087701B092000/README.md), [Sonic Superstars](../../dm/games/01008F701C074000/README.md) | `game`, at goal | what the regions after it need, measured by the NSP script's region check, or 1 GB from its heap check; the host's cap is the default |
+| `android_window original` | [Mario Tennis Fever](../../dm/games/0400D4201C6EA000/README.md), [Star Fox](../../dm/games/0400E88025B1A000/README.md), [Super Mario Odyssey - Nintendo Switch 2 Edition](../../dm/games/0400000000010000/README.md) | `game`, at goal | a game with graphics_scale rows whose start is not Phone 1080p keeps that start as its default (Mario Tennis Fever: console scale 1, 2048x1152), so adding the rows changes no player's picture |
+| `fps_limit 30` | [Demon Slayer -Kimetsu no Yaiba- The Hinokami Chronicles 2](../../dm/games/0100AD80208A8000/README.md), [DRAGON BALL Z: KAKAROT + A NEW POWER AWAKENS SET](../../dm/games/010051C0134F8000/README.md), [The Hundred Line -Last Defense Academy-](../../dm/games/010093C0215B4000/README.md) | `game`, at goal | a choice per game: steady frames and less heat where its own rate wanders below 60 |
 | `alloc_big_align on` | [13 Sentinels: Aegis Rim](../../dm/games/01003FC01670C000/README.md), [13 Sentinels: Aegis Rim (Asia)](../../dm/games/01008D7016438000/README.md), [13 Sentinels: Aegis Rim (Japan)](../../dm/games/010045C014650000/README.md), [Unicorn Overlord](../../dm/games/010069401ADB8000/README.md), [Unicorn Overlord (Asia)](../../dm/games/010054B01AD92000/README.md) | `game` → `host`, gap | the cause is a memory pool's GPU address, big-page aligned on hardware and the CPU address here: pool GPU addresses aligned as hardware does, or this alignment for every game |
-| `gpu_timestamps segment` | [Donkey Kong Bananza](../../dm/games/040074A01BF12000/README.md), [NieR:Automata The End of YoRHa Edition (010056B015FE8000)](../../dm/games/010056B015FE8000/README.md), [NieR:Automata The End of YoRHa Edition (0100B8E016F76000)](../../dm/games/0100B8E016F76000/README.md), [Splatoon Raiders](../../dm/games/0400380020056000/README.md), [The Legend of Zelda: Breath of the Wild](../../dm/games/01007EF00011E000/README.md), [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md) | `game` → `host`, gap | what hardware records: a default for every game after `regress.py check` on the games |
-| `render_cond on` | [Animal Crossing: New Horizons](../../dm/games/01006F8002326000/README.md), [Donkey Kong Bananza](../../dm/games/040074A01BF12000/README.md), [Mario Kart 8 Deluxe](../../dm/games/0100152000022000/README.md), [Mario Kart World](../../dm/games/0400C3F00006E000/README.md), [Mario vs. Donkey Kong](../../dm/games/0100B99019412000/README.md), [Splatoon Raiders](../../dm/games/0400380020056000/README.md), [Super Mario Bros. Wonder - Nintendo Switch 2 Edition](../../dm/games/040015100B514001/README.md), [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md), [The Legend of Zelda: Tears of the Kingdom](../../dm/games/0100F2C0115B6000/README.md) | `game` → `host`, gap | what the GPU does; off by default only because other games drew everything before: a default for every game after `regress.py check` on the games |
-| `op_mode handheld` | [Balatro](../../dm/games/0100CD801CE5E000/README.md), [Big Brain Academy: Brain vs. Brain](../../dm/games/0100620012D6E000/README.md), [Captain Toad: Treasure Tracker](../../dm/games/01009BF0072D4000/README.md), [Fire Emblem Fortune's Weave](../../dm/games/04007EF01F8AE000/README.md), [Fire Emblem: Three Houses](../../dm/games/010055D009F78000/README.md), [Rhythm Heaven Groove](../../dm/games/0100D9F01D474000/README.md), [Super Mario Galaxy](../../dm/games/010099C022B96000/README.md), [Super Mario Galaxy 2](../../dm/games/0100FD8022DAA000/README.md), [Taiko Risshiden V DX](../../dm/games/0100346017304000/README.md), [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md) | `game`, at goal | the game's controls (handheld: the touch screen instead of a gyro pointer) |
-| `present_interval display` | [Crash Team Racing Nitro-Fueled](../../dm/games/0100F9F00C696000/README.md), [EA SPORTS FC 27](../../dm/games/0100C49025D3E000/README.md), [Luigi's Mansion 3](../../dm/games/0100DCA0064A6000/README.md), [Monster Hunter Rise](../../dm/games/0100B04011742000/README.md), [Monster Train 2](../../dm/games/010051701FB46000/README.md), [My Time at Sandrock](../../dm/games/0100B63016916000/README.md), [Need For Speed™ Hot Pursuit Remastered](../../dm/games/010029B0118E8000/README.md), [NieR:Automata The End of YoRHa Edition (010056B015FE8000)](../../dm/games/010056B015FE8000/README.md), [NieR:Automata The End of YoRHa Edition (0100B8E016F76000)](../../dm/games/0100B8E016F76000/README.md), [Pokémon Brilliant Diamond](../../dm/games/0100000011D90000/README.md), [Pokémon Shining Pearl](../../dm/games/010018E011D92000/README.md) | `game`, at goal | right only for games whose logic does not count frames |
-| `tex_dirty_upload on` | [FINAL FANTASY TACTICS - The Ivalice Chronicles](../../dm/games/010038B015560000/README.md), [Ghost Trick: Phantom Detective](../../dm/games/010029B018432000/README.md), [Kirby Air Riders](../../dm/games/040077201BE50000/README.md), [Monster Hunter Rise](../../dm/games/0100B04011742000/README.md), [NieR:Automata The End of YoRHa Edition (010056B015FE8000)](../../dm/games/010056B015FE8000/README.md), [NieR:Automata The End of YoRHa Edition (0100B8E016F76000)](../../dm/games/0100B8E016F76000/README.md), [OCTOPATH TRAVELER](../../dm/games/010057D006492000/README.md), [The Great Ace Attorney Chronicles](../../dm/games/010036E00FB20000/README.md), [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md), [The Legend of Zelda: Tears of the Kingdom](../../dm/games/0100F2C0115B6000/README.md), [Yoshi's Crafted World](../../dm/games/01006000040C2000/README.md) | `game` → `host`, gap | as tex_flush_upload, for pools the CPU writes without a flush |
-| `tex_flush_upload on` | [FINAL FANTASY TACTICS - The Ivalice Chronicles](../../dm/games/010038B015560000/README.md), [Ghost Trick: Phantom Detective](../../dm/games/010029B018432000/README.md), [Hyrule Warriors: Age of Calamity](../../dm/games/01002B00111A2000/README.md), [Kirby Air Riders](../../dm/games/040077201BE50000/README.md), [Monster Hunter Rise](../../dm/games/0100B04011742000/README.md), [NieR:Automata The End of YoRHa Edition (010056B015FE8000)](../../dm/games/010056B015FE8000/README.md), [NieR:Automata The End of YoRHa Edition (0100B8E016F76000)](../../dm/games/0100B8E016F76000/README.md), [OCTOPATH TRAVELER](../../dm/games/010057D006492000/README.md), [The Great Ace Attorney Chronicles](../../dm/games/010036E00FB20000/README.md), [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md), [The Legend of Zelda: Tears of the Kingdom](../../dm/games/0100F2C0115B6000/README.md), [Yoshi's Crafted World](../../dm/games/01006000040C2000/README.md) | `game` → `host`, gap | unified memory semantics; off by default because a flushed range could cover an image a shader writes: tracking GPU writes would make it safe for every game |
-| `fps_target 60` | [ASTRAL CHAIN](../../dm/games/01007300020FA000/README.md), [DRAGON QUEST I & II HD-2D Remake](../../dm/games/0100D7C01F254000/README.md), [DRAGON QUEST III HD-2D Remake](../../dm/games/01003E601E324000/README.md), [DRAGON QUEST VII Reimagined](../../dm/games/0100A9D01C446000/README.md), [DRAGON QUEST XI S: Echoes of an Elusive Age – Definitive Edition](../../dm/games/01006C300E9F0000/README.md), [EA SPORTS FC 27](../../dm/games/0100C49025D3E000/README.md), [FINAL FANTASY RESONANCE](../../dm/games/0100606026F12000/README.md), [FINAL FANTASY RESONANCE (Asian release)](../../dm/games/0100B8A026F14000/README.md), [Hyrule Warriors: Age of Calamity](../../dm/games/01002B00111A2000/README.md), [Luigi's Mansion 3](../../dm/games/0100DCA0064A6000/README.md), [Metroid Dread](../../dm/games/010093801237C000/README.md), [Monster Hunter Rise](../../dm/games/0100B04011742000/README.md), [Need For Speed™ Hot Pursuit Remastered](../../dm/games/010029B0118E8000/README.md), [NieR:Automata The End of YoRHa Edition (010056B015FE8000)](../../dm/games/010056B015FE8000/README.md), [NieR:Automata The End of YoRHa Edition (0100B8E016F76000)](../../dm/games/0100B8E016F76000/README.md), [OCTOPATH TRAVELER 0](../../dm/games/01005270232F2000/README.md), [OCTOPATH TRAVELER II](../../dm/games/0100A3501946E000/README.md), [Paper Mario: The Thousand-Year Door](../../dm/games/0100ECD018EBE000/README.md), [Persona 5 Royal](../../dm/games/01005CA01580E000/README.md), [Pokémon Brilliant Diamond](../../dm/games/0100000011D90000/README.md), [Pokémon Shield](../../dm/games/01008DB008C2C000/README.md), [Pokémon Shining Pearl](../../dm/games/010018E011D92000/README.md), [Pokémon Sword](../../dm/games/0100ABF008968000/README.md), [SHIN MEGAMI TENSEI V: Vengeance](../../dm/games/010069C01AB82000/README.md), [The Legend of Zelda: Breath of the Wild](../../dm/games/01007EF00011E000/README.md), [The Legend of Zelda: Echoes of Wisdom](../../dm/games/01008CF01BAAC000/README.md), [The Legend of Zelda: Link's Awakening](../../dm/games/01006BB00C6F0000/README.md), [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md), [The Legend of Zelda: Tears of the Kingdom](../../dm/games/0100F2C0115B6000/README.md), [TRIANGLE STRATEGY](../../dm/games/0100CC80140F8000/README.md) | `game`, at goal | a choice per game |
+| `tex_dyn_slots on` | [CAPTAIN TSUBASA 2: WORLD FIGHTERS](../../dm/games/01009720213B0000/README.md), [FANTASY LIFE i: The Girl Who Steals Time](../../dm/games/0100755017EE0000/README.md), [FINAL FANTASY RESONANCE](../../dm/games/0100606026F12000/README.md), [FINAL FANTASY RESONANCE (Asian release)](../../dm/games/0100B8A026F14000/README.md), [Minecraft Dungeons II](../../dm/games/0100A7C01B792000/README.md), [OCTOPATH TRAVELER 0](../../dm/games/01005270232F2000/README.md) | `game` → `host`, gap | right only where the handle comes from c2's tables: the translator could prove that per shader |
+| `fps_limit 60` | [Crash Team Racing Nitro-Fueled](../../dm/games/0100F9F00C696000/README.md), [Digimon Story Time Stranger](../../dm/games/010062E01FE0C000/README.md), [ELDEN RING Tarnished Edition](../../dm/games/0400F5802371E000/README.md), [My Time at Sandrock](../../dm/games/0100B63016916000/README.md), [Pokemon Pokopia](../../dm/games/0400A3A01EE4C000/README.md), [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md), [The Witcher 3: Wild Hunt — Complete Edition](../../dm/games/01003D100E9C6000/README.md) | `game`, at goal | a choice per game: steady frames and less heat where its own rate wanders below 60 |
+| `gpu_timestamps segment` | [Donkey Kong Bananza](../../dm/games/040074A01BF12000/README.md), [NieR:Automata The End of YoRHa Edition (010056B015FE8000)](../../dm/games/010056B015FE8000/README.md), [NieR:Automata The End of YoRHa Edition (0100B8E016F76000)](../../dm/games/0100B8E016F76000/README.md), [Orbitals](../../dm/games/040032B023CA4000/README.md), [Splatoon Raiders](../../dm/games/0400380020056000/README.md), [The Legend of Zelda: Breath of the Wild](../../dm/games/01007EF00011E000/README.md), [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md), [Trails in the Sky 1st Chapter](../../dm/games/01002C9022770000/README.md) | `game` → `host`, gap | what hardware records: a default for every game after `regress.py check` on the games |
+| `render_cond on` | [Animal Crossing: New Horizons](../../dm/games/01006F8002326000/README.md), [Donkey Kong Bananza](../../dm/games/040074A01BF12000/README.md), [Mario Kart 8 Deluxe (0100152000022000)](../../dm/games/0100152000022000/README.md), [Mario Kart World](../../dm/games/0400C3F00006E000/README.md), [Mario vs. Donkey Kong](../../dm/games/0100B99019412000/README.md), [Splatoon Raiders](../../dm/games/0400380020056000/README.md), [Super Mario 3D All-Stars](../../dm/games/010049900F546000/README.md), [Super Mario Bros. Wonder - Nintendo Switch 2 Edition](../../dm/games/040015100B514001/README.md), [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md), [The Legend of Zelda: Tears of the Kingdom](../../dm/games/0100F2C0115B6000/README.md), [The Legend of Zelda: Tears of the Kingdom – Nintendo Switch 2 Edition](../../dm/games/0400F2C0115B6001/README.md), [Tomodachi Life: Living the Dream](../../dm/games/010051F0207B2000/README.md) | `game` → `host`, gap | what the GPU does; off by default only because other games drew everything before: a default for every game after `regress.py check` on the games |
+| `tex_dirty_upload on` | [Diablo III: Eternal Collection](../../dm/games/01001B300B9BE000/README.md), [DRAGON BALL FighterZ](../../dm/games/0100A250097F0000/README.md), [FINAL FANTASY TACTICS - The Ivalice Chronicles](../../dm/games/010038B015560000/README.md), [Ghost Trick: Phantom Detective](../../dm/games/010029B018432000/README.md), [Kirby Air Riders](../../dm/games/040077201BE50000/README.md), [Monster Hunter Rise](../../dm/games/0100B04011742000/README.md), [NieR:Automata The End of YoRHa Edition (010056B015FE8000)](../../dm/games/010056B015FE8000/README.md), [NieR:Automata The End of YoRHa Edition (0100B8E016F76000)](../../dm/games/0100B8E016F76000/README.md), [OCTOPATH TRAVELER](../../dm/games/010057D006492000/README.md), [The Great Ace Attorney Chronicles](../../dm/games/010036E00FB20000/README.md), [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md), [The Legend of Zelda: Tears of the Kingdom](../../dm/games/0100F2C0115B6000/README.md), [The Legend of Zelda: Tears of the Kingdom – Nintendo Switch 2 Edition](../../dm/games/0400F2C0115B6001/README.md), [Yoshi's Crafted World](../../dm/games/01006000040C2000/README.md) | `game` → `host`, gap | as tex_flush_upload, for pools the CPU writes without a flush |
+| `tex_flush_upload on` | [Diablo III: Eternal Collection](../../dm/games/01001B300B9BE000/README.md), [DRAGON BALL FighterZ](../../dm/games/0100A250097F0000/README.md), [FINAL FANTASY TACTICS - The Ivalice Chronicles](../../dm/games/010038B015560000/README.md), [Ghost Trick: Phantom Detective](../../dm/games/010029B018432000/README.md), [Hyrule Warriors: Age of Calamity](../../dm/games/01002B00111A2000/README.md), [Kirby Air Riders](../../dm/games/040077201BE50000/README.md), [Monster Hunter Rise](../../dm/games/0100B04011742000/README.md), [NieR:Automata The End of YoRHa Edition (010056B015FE8000)](../../dm/games/010056B015FE8000/README.md), [NieR:Automata The End of YoRHa Edition (0100B8E016F76000)](../../dm/games/0100B8E016F76000/README.md), [OCTOPATH TRAVELER](../../dm/games/010057D006492000/README.md), [The Great Ace Attorney Chronicles](../../dm/games/010036E00FB20000/README.md), [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md), [The Legend of Zelda: Tears of the Kingdom](../../dm/games/0100F2C0115B6000/README.md), [The Legend of Zelda: Tears of the Kingdom – Nintendo Switch 2 Edition](../../dm/games/0400F2C0115B6001/README.md), [Yoshi's Crafted World](../../dm/games/01006000040C2000/README.md) | `game` → `host`, gap | unified memory semantics; off by default because a flushed range could cover an image a shader writes: tracking GPU writes would make it safe for every game |
+| `op_mode handheld` | [Balatro](../../dm/games/0100CD801CE5E000/README.md), [Big Brain Academy: Brain vs. Brain](../../dm/games/0100620012D6E000/README.md), [Captain Toad: Treasure Tracker](../../dm/games/01009BF0072D4000/README.md), [Cytus α](../../dm/games/010063100B2C2000/README.md), [Fire Emblem Fortune's Weave](../../dm/games/04007EF01F8AE000/README.md), [Fire Emblem: Three Houses](../../dm/games/010055D009F78000/README.md), [Orbitals](../../dm/games/040032B023CA4000/README.md), [Pokémon: Let's Go, Eevee!](../../dm/games/0100187003A36000/README.md), [Pokémon: Let's Go, Pikachu!](../../dm/games/010003F003A34000/README.md), [Rhythm Heaven Groove](../../dm/games/0100D9F01D474000/README.md), [Super Mario 3D All-Stars: Super Mario Sunshine](../../dm/games/010049900F546002/README.md), [Super Mario Galaxy](../../dm/games/010099C022B96000/README.md), [Super Mario Galaxy 2](../../dm/games/0100FD8022DAA000/README.md), [Taiko Risshiden V DX](../../dm/games/0100346017304000/README.md), [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md), [Xenoblade Chronicles X: Definitive Edition - Nintendo Switch 2 Edition](../../dm/games/0400453019AA8001/README.md) | `game`, at goal | the game's controls (handheld: the touch screen instead of a gyro pointer) |
+| `present_interval display` | [Crash Team Racing Nitro-Fueled](../../dm/games/0100F9F00C696000/README.md), [Demon Slayer -Kimetsu no Yaiba- The Hinokami Chronicles 2](../../dm/games/0100AD80208A8000/README.md), [DRAGON BALL Z: KAKAROT + A NEW POWER AWAKENS SET](../../dm/games/010051C0134F8000/README.md), [EA SPORTS FC 27](../../dm/games/0100C49025D3E000/README.md), [Luigi's Mansion 3](../../dm/games/0100DCA0064A6000/README.md), [Mario + Rabbids Kingdom Battle](../../dm/games/010067300059A000/README.md), [Mario + Rabbids® Sparks of Hope](../../dm/games/0100317013770000/README.md), [Monster Hunter Rise](../../dm/games/0100B04011742000/README.md), [Monster Train 2](../../dm/games/010051701FB46000/README.md), [My Time at Sandrock](../../dm/games/0100B63016916000/README.md), [Need For Speed™ Hot Pursuit Remastered](../../dm/games/010029B0118E8000/README.md), [NieR:Automata The End of YoRHa Edition (010056B015FE8000)](../../dm/games/010056B015FE8000/README.md), [NieR:Automata The End of YoRHa Edition (0100B8E016F76000)](../../dm/games/0100B8E016F76000/README.md), [Pokémon Brilliant Diamond](../../dm/games/0100000011D90000/README.md), [Pokémon Shining Pearl](../../dm/games/010018E011D92000/README.md), [The Witcher 3: Wild Hunt — Complete Edition](../../dm/games/01003D100E9C6000/README.md), [Viewfinder](../../dm/games/0100F9D023176000/README.md) | `game`, at goal | right only for games whose logic does not count frames |
+| `fps_target 60` | [ASTRAL CHAIN](../../dm/games/01007300020FA000/README.md), [DRAGON BALL: Sparking! ZERO](../../dm/games/010035F022078000/README.md), [DRAGON QUEST I & II HD-2D Remake](../../dm/games/0100D7C01F254000/README.md), [DRAGON QUEST III HD-2D Remake](../../dm/games/01003E601E324000/README.md), [DRAGON QUEST VII Reimagined](../../dm/games/0100A9D01C446000/README.md), [DRAGON QUEST XI S: Echoes of an Elusive Age – Definitive Edition](../../dm/games/01006C300E9F0000/README.md), [EA SPORTS FC 27](../../dm/games/0100C49025D3E000/README.md), [FINAL FANTASY RESONANCE](../../dm/games/0100606026F12000/README.md), [FINAL FANTASY RESONANCE (Asian release)](../../dm/games/0100B8A026F14000/README.md), [Hogwarts Legacy (Nintendo Switch 2)](../../dm/games/04009570209F8000/README.md), [Hyrule Warriors: Age of Calamity](../../dm/games/01002B00111A2000/README.md), [It Takes Two](../../dm/games/010092A0172E4000/README.md), [Luigi's Mansion 3](../../dm/games/0100DCA0064A6000/README.md), [Mario & Luigi: Brothership](../../dm/games/01006D0017F7A000/README.md), [Mario + Rabbids Kingdom Battle](../../dm/games/010067300059A000/README.md), [Mario + Rabbids® Sparks of Hope](../../dm/games/0100317013770000/README.md), [Metroid Dread](../../dm/games/010093801237C000/README.md), [Minecraft Dungeons II](../../dm/games/0100A7C01B792000/README.md), [Monster Hunter Rise](../../dm/games/0100B04011742000/README.md), [Need For Speed™ Hot Pursuit Remastered](../../dm/games/010029B0118E8000/README.md), [NieR:Automata The End of YoRHa Edition (010056B015FE8000)](../../dm/games/010056B015FE8000/README.md), [NieR:Automata The End of YoRHa Edition (0100B8E016F76000)](../../dm/games/0100B8E016F76000/README.md), [OCTOPATH TRAVELER 0](../../dm/games/01005270232F2000/README.md), [OCTOPATH TRAVELER II](../../dm/games/0100A3501946E000/README.md), [Outer Wilds](../../dm/games/01003DC0144B6000/README.md), [Overcooked! All You Can Eat](../../dm/games/0100F28011892000/README.md), [Paper Mario: The Thousand-Year Door](../../dm/games/0100ECD018EBE000/README.md), [Persona 3 Reload (Nintendo Switch 2)](../../dm/games/040091C0232EE000/README.md), [Persona 5 Royal](../../dm/games/01005CA01580E000/README.md), [Persona 5 Tactica](../../dm/games/010087701B092000/README.md), [Pokémon Brilliant Diamond](../../dm/games/0100000011D90000/README.md), [Pokémon Shield](../../dm/games/01008DB008C2C000/README.md), [Pokémon Shining Pearl](../../dm/games/010018E011D92000/README.md), [Pokémon Sword](../../dm/games/0100ABF008968000/README.md), [Princess Peach: Showtime!](../../dm/games/01007A3009184000/README.md), [SHIN MEGAMI TENSEI V: Vengeance](../../dm/games/010069C01AB82000/README.md), [Stray](../../dm/games/010075101EF84000/README.md), [The Legend of Zelda: Breath of the Wild](../../dm/games/01007EF00011E000/README.md), [The Legend of Zelda: Echoes of Wisdom](../../dm/games/01008CF01BAAC000/README.md), [The Legend of Zelda: Link's Awakening](../../dm/games/01006BB00C6F0000/README.md), [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md), [The Legend of Zelda: Tears of the Kingdom](../../dm/games/0100F2C0115B6000/README.md), [The Rogue Prince of Persia](../../dm/games/01008D9022462000/README.md), [TRIANGLE STRATEGY](../../dm/games/0100CC80140F8000/README.md), [TUNIC](../../dm/games/0100DA801624E000/README.md), [Xenoblade Chronicles X: Definitive Edition](../../dm/games/0100453019AA8000/README.md) | `game`, at goal | a choice per game |

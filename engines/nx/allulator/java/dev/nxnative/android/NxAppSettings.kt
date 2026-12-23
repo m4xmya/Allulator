@@ -102,21 +102,27 @@ internal object NxAppSettings {
     ))
 
     fun frameGeneration(ctx: Context, note: String): Setting? = if (!BuildConfig.NX_LSFG) null else Setting.Page(
-        "nx.fg", ADDED, "Smoother movement. $note", if (!Lsfg.on(ctx)) "Off" else if (Lsfg.zero(ctx) || Lsfg.available(ctx)) "On" else "Needs Lossless.dll",
+        "nx.fg", ADDED, "Smoother movement. $note", if (!Lsfg.on(ctx)) "Off" else if (Lsfg.zero(ctx) || Lsfg.nativeFg(ctx, null) || Lsfg.available(ctx)) "On" else "Needs Lossless.dll",
     ) { frameGenerationPage(it) }
 
     /** Lsfg.rows, with the same conditions */
     private fun frameGenerationPage(ctx: Context): List<SettingsSection> {
         val p = Prefs.of(ctx)
         val zero = Lsfg.zero(ctx)
+        val built = Lsfg.nativeFg(ctx, null)
         val on = Lsfg.on(ctx)
         val dll = Lsfg.find(ctx) != null
         val main = mutableListOf<Setting>()
         main += Setting.Toggle("nx.fg.on", ADDED, "Smoother movement, a little more delay and heat", on) { p.edit().putBoolean("lsfg", it).commit() }
         main += Setting.Choice(
-            "nx.fg.engine", "Made by", "", listOf(Option("lsfg", "Lossless Scaling", "Needs your own Lossless.dll"), Option("zero", "ZeroFG", "Needs no other file")), if (zero) "zero" else "lsfg",
-        ) { p.edit().putBoolean("zerofg", it == "zero").commit() }
-        if (!zero && !dll) main += Setting.Info("nx.fg.dll", "Lossless.dll", "Missing. Add it in Settings, under Performance")
+            "nx.fg.engine", "Made by", "",
+            listOf(
+                Option("lsfg", "Lossless Scaling", "Needs your own Lossless.dll"), Option("zero", "ZeroFG", "Needs no other file"),
+                Option("native", "The game's own movement", "Needs no other file. Only Fire Emblem: Fortune's Weave has it so far, the others use Lossless Scaling"),
+            ),
+            if (built) "native" else if (zero) "zero" else "lsfg",
+        ) { p.edit().putBoolean("zerofg", it == "zero").putInt(FgChoice.KEY, if (it == "native") FgChoice.NATIVE else FgChoice.LSFG).commit() }
+        if (!zero && !dll) main += Setting.Info("nx.fg.dll", "Lossless.dll", if (built) "Missing. Only games without their own movement need it" else "Missing. Add it in Settings, under Performance")
         val out = mutableListOf(SettingsSection(Topic.PERFORMANCE, "Frame generation", main, "The same for every Switch 2 game."))
         if (!on || !zero && !dll) return out
 

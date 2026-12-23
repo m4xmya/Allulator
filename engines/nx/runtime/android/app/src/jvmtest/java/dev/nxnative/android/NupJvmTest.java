@@ -16,7 +16,7 @@ import java.util.Random;
  * and Pack's DM_ROMFS and DM_AOC_DIR links for a .nup game and a folder game. Compiled with Nup.java, Zstd.java, Pack.java, Profile.java and a stub BuildConfig
  * (NX_PROFILES, NX_DMSH_VK_CHAIN). The fixtures are made by dm/tools/nup_pack.py, a second implementation written from the spec:
  * <ul>
- * <li>{@code <repo> <scratch folder> [<python with zstandard>]}: makes a small dump folder in the scratch folder, packs it raw (python3 -I nup_pack.py --raw)
+ * <li>{@code <repo> <scratch folder> [<python with zstandard>]}: makes a small dump folder in the scratch folder, packs it raw (python3 nup_pack.py --raw; -Dnx.test.python=&lt;python&gt; names another)
  *     and, given that python, with zstd too, then every case; prints "ok <n>" and exits 0, or the first failure and exits 1</li>
  * <li>{@code real <file.nup> <dump folder>}: reads a real .nup made from that dump folder (read only): its packages, each exefs file of each package whole
  *     (checked against the folder's file and its SHA-256) and the first files of each RomFS</li>
@@ -24,6 +24,8 @@ import java.util.Random;
  */
 public final class NupJvmTest {
     private static int n;
+    /** The Python that runs nup_pack.py --raw: -Dnx.test.python (the test runner's own), else python3 (Windows has no python3 command) */
+    static final String PYTHON = System.getProperty("nx.test.python", "python3");
 
     static void check(boolean ok, String what) {
         if (!ok) throw new AssertionError(what);
@@ -96,7 +98,7 @@ public final class NupJvmTest {
     }
 
     static File pack(File repo, File dumpDir, File out, String python, boolean raw, String... more) throws IOException, InterruptedException {
-        List<String> cmd = new ArrayList<>(List.of(python, "-I", new File(repo, "dm/tools/nup_pack.py").getPath(), dumpDir.getPath(), out.getPath()));
+        List<String> cmd = new ArrayList<>(List.of(python, "-E", "-P", new File(repo, "dm/tools/nup_pack.py").getPath(), dumpDir.getPath(), out.getPath()));
         if (raw) cmd.add("--raw");
         cmd.addAll(List.of(more));
         Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
@@ -133,6 +135,33 @@ public final class NupJvmTest {
     }
 
     public static void main(String[] args) throws Exception {
+        if (args[0].equals("lz4b")) {
+            Nup nup = Nup.open(new File(args[1]));
+            Nup.Pkg selected = nup.of(Nup.UPDATE).get(0);
+            Nup.Node data = nup.lookup(selected, "romfs/payload");
+            byte[] expected = new byte[4104];
+            Arrays.fill(expected, 0, 4096, (byte) 'A');
+            System.arraycopy("raw tail".getBytes(StandardCharsets.UTF_8), 0, expected, 4096, 8);
+            check(data != null && Arrays.equals(nup.read(data, -1), expected), "read compressed and raw LZ4B blocks");
+            check(Arrays.equals(nup.read(data, 3), new byte[] {'A', 'A', 'A'}), "read an LZ4B prefix");
+            java.security.MessageDigest hash = java.security.MessageDigest.getInstance("SHA-256");
+            nup.hashTo(data, hash);
+            check(Arrays.equals(hash.digest(), java.security.MessageDigest.getInstance("SHA-256").digest(expected)), "stream the LZ4B hash");
+            System.out.println("ok " + n);
+            return;
+        }
+        if (args[0].equals("program-romfs")) {
+            File file = new File(args[1]);
+            Nup nup = Nup.open(file);
+            Nup.Pkg selected = nup.of(Nup.UPDATE).get(0);
+            Nup.Node data = nup.lookup(selected, "romfs/payload");
+            check(data != null && Arrays.equals(nup.read(data, -1), "update program RomFS".getBytes(StandardCharsets.UTF_8)), "recover the update's program RomFS");
+            String row = "1\t" + file.getName() + ":addon/" + AOC + "/romfs";
+            Pack pack = Pack.read(packDir(file.getParentFile(), "port-pack", file.getName() + ":update/458752/romfs", row));
+            check(file.getAbsolutePath().equals(pack.aocLinks(file).get("1.nup")), "a prepared upgrade DLC row finds its Switch 1 add-on");
+            System.out.println("ok " + n);
+            return;
+        }
         if (args[0].equals("real")) { real(new File(args[1]), new File(args[2])); System.out.println("ok " + n); return; }
         File repo = new File(args[0]), t = new File(args[1]);
         names();
@@ -140,7 +169,7 @@ public final class NupJvmTest {
         Zstd.contentSize(new byte[] {(byte) 0x28, (byte) 0xB5, 0x2F, (byte) 0xFD, 0x20, 0x05, 0x01, 0, 0});   // a header alone parses
         File d = new File(t, "Game");
         dump(d);
-        File raw = pack(repo, d, new File(t, "game-raw.nup"), "python3", true);
+        File raw = pack(repo, d, new File(t, "game-raw.nup"), PYTHON, true);
         reader(raw, d, true);
         damage(raw, t);
         if (args.length > 2) {
@@ -149,9 +178,10 @@ public final class NupJvmTest {
             packRows(z, t);
         }
         packRows(raw, t);
+        combinedRomfs(repo, t);
         picked(raw, d, t);
         // A .nup without the add-on: its aoc row's own .nup (beside it, with the add-on) is linked instead
-        File nodlc = pack(repo, d, new File(t, "NoDlc.nup"), "python3", true, "--only", "base,update");
+        File nodlc = pack(repo, d, new File(t, "NoDlc.nup"), PYTHON, true, "--only", "base,update");
         Pack p = Pack.read(packDir(t, "pack-nodlc", raw.getName() + ":update/458752/romfs", "1	" + raw.getName() + ":addon/" + AOC + "/romfs"));
         check(Nup.open(nodlc).of(Nup.ADDON).isEmpty() && raw.getAbsolutePath().equals(p.aocLinks(nodlc).get("1.nup")), "no add-on in the game's .nup: the row's .nup " + p.aocLinks(nodlc));
         check(p.romfsPath(nodlc).equals(nodlc.getAbsolutePath() + ":update/458752/romfs"), "the game's own RomFS all the same");
@@ -183,9 +213,9 @@ public final class NupJvmTest {
         check(Pack.isDump(b), "the base game alone, with its code and RomFS: a dump (version 0)");
         new File(b, "updates").mkdirs();
         check(Pack.isDump(b), "with an updates/ folder too");
-        File nb = pack(repo, d, new File(t, "BaseOnly.nup"), "python3", true, "--only", "base");
+        File nb = pack(repo, d, new File(t, "BaseOnly.nup"), PYTHON, true, "--only", "base");
         check(Nup.open(nb).of(Nup.UPDATE).isEmpty() && Pack.isDump(nb), "a .nup of the base game alone: a dump (version 0)");
-        File nu = pack(repo, d, new File(t, "UpdateOnly.nup"), "python3", true, "--only", "update");
+        File nu = pack(repo, d, new File(t, "UpdateOnly.nup"), PYTHON, true, "--only", "update");
         check(Nup.open(nu).base() == null && Pack.isDump(nu) && DumpLayout.versions(nu).equals(List.of(458752L)), "an update-only .nup that carries the whole game (its exefs and RomFS): a dump of that update (DumpLayout)");
         check(Pack.isDump(new File(t, "game-raw.nup")), "a .nup with the base and an update: a dump");
         check(!Pack.isDump(new File(t, "missing.nup")), "a .nup that is not there");
@@ -216,7 +246,8 @@ public final class NupJvmTest {
             check(threw, "refused: " + bad);
         }
         check(Nup.versionSelector(0).equals("base") && Nup.versionSelector(458752).equals("update/458752"), "versionSelector");
-        check(Nup.spec(new File("/s/G.nup"), "update/1", "romfs").equals("/s/G.nup:update/1/romfs") && Nup.spec(new File("/s/G.nup"), "base", "").equals("/s/G.nup:base"), "spec");
+        String g = new File("/s/G.nup").getAbsolutePath();   // "/s/G.nup" on Android and POSIX; the JVM's own spelling elsewhere (a drive and '\\' on Windows)
+        check(Nup.spec(new File("/s/G.nup"), "update/1", "romfs").equals(g + ":update/1/romfs") && Nup.spec(new File("/s/G.nup"), "base", "").equals(g + ":base"), "spec");
         check(Nup.isNup(new File("/nonexistent/G.nup")) && !Nup.isNup(new File("/nonexistent/G.NUP")) && !Nup.isNup(new File("/nonexistent/G")), "isNup by name");
     }
 
@@ -393,6 +424,35 @@ public final class NupJvmTest {
         check(p.romfsPath(nup).equals(abs + ":addon/" + AOC + "/romfs"), tag + "addon selector");
     }
 
+    static void combinedRomfs(File repo, File t) throws Exception {
+        String title = "0400453019AA8001";
+        File game = new File(t, "Combined"), romfs = new File(game, "base/romfs");
+        write(new File(game, "base/exefs/main.npdm"), npdm(Long.parseUnsignedLong(title, 16), 0));
+        write(new File(game, "base/exefs/main"), nso(1, 200));
+        for (String file : List.of("sts.arh", "sts.ard", "stso.arh", "stso.ard"))
+            write(new File(romfs, file), new byte[] {1});
+        File archive = pack(repo, game, new File(t, "Combined.nup"), PYTHON, true);
+        File dir = new File(t, "combined-pack");
+        write(new File(dir, "main.patched.bin"), new byte[1]);
+        File manifest = new File(dir, "pack.tsv");
+        String rows = "format\t1\ntarget\tandroid\ntitle_id\t" + title + "\nname\tGame\nversion\t0\nromfs\tbase/romfs\nmodules\tmain\n";
+        Files.writeString(manifest.toPath(), rows);
+        Pack p = Pack.read(dir);
+        check(p.romfsProgramPaths(game).equals(Map.of(0, romfs.getPath())), "legacy folder pack maps combined RomFS to index 0");
+        check(p.romfsProgramPaths(archive).equals(Map.of(0, Nup.spec(archive, "base", "romfs"))), "legacy .nup pack maps combined RomFS to index 0");
+        Files.delete(new File(romfs, "sts.ard").toPath());
+        check(p.romfsProgramPaths(game).isEmpty(), "legacy folder pack needs both programs' archive pairs");
+        Files.writeString(manifest.toPath(), rows.replace(title, "040015100B514001"));
+        check(Pack.read(dir).romfsProgramPaths(archive).isEmpty(), "another program-1 title gets no implicit index 0");
+        Files.writeString(manifest.toPath(), rows + "romfs_program\t0\tbase/romfs\n");
+        check(Pack.read(dir).romfsProgramPaths(archive).equals(Map.of(0, Nup.spec(archive, "base", "romfs"))), "explicit shared row follows the main row across formats");
+        write(new File(game, "original/romfs/file"), new byte[] {1});
+        Files.writeString(manifest.toPath(), rows + "romfs_program\t0\toriginal/romfs\n");
+        write(new File(romfs, "sts.ard"), new byte[] {1});
+        check(Pack.read(dir).romfsProgramPaths(game).equals(Map.of(0, new File(game, "original/romfs").getPath())), "an explicit separate index-0 RomFS wins");
+        check(Pack.read(dir).romfsProgramPaths(archive).isEmpty(), "a missing explicit index-0 RomFS stays missing");
+    }
+
     /**
      * A .nup used where it is (PickedNup, PickedPath): named by a stand-in path in app storage where nothing is, read through Nup.opener (here: the fixture file by
      * its channel, as the phone reads the provider's descriptor); the host's and the packer's forms of its paths; a file the opener can no longer open
@@ -470,8 +530,10 @@ public final class NupJvmTest {
         List<String> bad = Pack.makeAocLinks(dir, l, x -> x, real);
         File one = new File(dir, "1");
         check(bad.isEmpty() && !new File(dir, "7").exists() && Files.isSymbolicLink(one.toPath()) && one.isDirectory(), "aoc link 1 → the DLC folder: " + bad);
-        bad = Pack.makeAocLinks(dir, Map.of("1.nup", "x.nup"), x -> "fd:9/" + x, real);
-        check(bad.isEmpty() && Files.readSymbolicLink(new File(dir, "1.nup").toPath()).toString().equals("fd:9/x.nup") && !one.exists(), "a mapped target (fd:<n>/<name>) and the old link gone");
+        // the link as the launcher's linker (Os.symlink) gets it: the mapped target as a string, which no java.nio Path need spell (Windows refuses "fd:9/x.nup")
+        Map<String, String> made = new java.util.HashMap<>();
+        bad = Pack.makeAocLinks(dir, Map.of("1.nup", "x.nup"), x -> "fd:9/" + x, (target, path) -> made.put(path, target));
+        check(bad.isEmpty() && made.equals(Map.of(new File(dir, "1.nup").getPath(), "fd:9/x.nup")) && !one.exists(), "a mapped target (fd:<n>/<name>) and the old link gone: " + made);
         bad = Pack.makeAocLinks(dir, Map.of("1", "/x", "2", "/y"), x -> x, (target, path) -> { throw new IOException("EPERM (symlink failed)"); });
         check(bad.size() == 2 && bad.get(0).contains("EPERM") && bad.get(0).contains(" -> /"), "each refused link is a line: " + bad);
         Pack.removeDir(dir);

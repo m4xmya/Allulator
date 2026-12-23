@@ -98,13 +98,13 @@ uint32_t vcap_subs(const vka_img *im, cap_tsub **subs, uint64_t *total) {
 }
 VkDeviceSize vcap_sub_off(const cap_tsub *subs, uint32_t i) { VkDeviceSize o = 0; for (uint32_t j = 0; j < i; j++) o += (subs[j].bytes + 15) & ~15ull; return o; }
 void vcap_img_copy(VkCommandBuffer cb, vka_img *im, const cap_tsub *subs, uint32_t nsub, VkBuffer b, int to_image) {
+    if (to_image && !vka_tex_own(im, cb)) return;
     VkBufferImageCopy *c = calloc(nsub ? nsub : 1, sizeof *c); VkDeviceSize off = 0;
     for (uint32_t i = 0; i < nsub; i++) {
         uint32_t bw, bh; VkImageAspectFlags a; plane_block(im, (int)subs[i].plane, &bw, &bh, &a);
         c[i] = (VkBufferImageCopy){off, 0, 0, {a, subs[i].level, subs[i].slice, 1}, {0, 0, 0}, {subs[i].w, subs[i].h, subs[i].d}};
         off += (subs[i].bytes + 15) & ~15ull;
     }
-    if (to_image) vka_tex_own(im, cb);   // (a zero-shared image gets memory of its own first)
     vka_barrier(cb);
     if (to_image) vk.vkCmdCopyBufferToImage(cb, b, im->img, VK_IMAGE_LAYOUT_GENERAL, nsub, c);
     else vk.vkCmdCopyImageToBuffer(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, b, nsub, c);
@@ -243,6 +243,15 @@ static int nvn_cap_enabled(void) {
     if (f) CLOG("capturing frame %d into %s", f, g_cap_path); else CLOG("capturing the first frame after %.1f s into %s", s, g_cap_path);
     return 1;
 }
+// "framecapture <path>" (DM_CTL, vka_ctl.c): the next frame into path, as DM_NVN_CAPTURE=@<now>:1:<path> would, for something that shows for a second at a time no
+// script can aim at (Orbitals' smoke particles turning into squares in its opening scene). One capture a run: 0 when one was asked already
+int vka_capture_arm(const char *path) {
+    nvn_cap_enabled();
+    if (g_cap_frame > 0 || g_cap_at_s > 0 || g_cap_done || !path || !*path) return 0;
+    strlcpy(g_cap_path, path, sizeof g_cap_path); g_cap_at_s = 1e-9;   // (the path first: the present thread reads it once this is set)
+    CLOG("capturing the next frame into %s (DM_CTL framecapture)", g_cap_path);
+    return 1;
+}
 static uint64_t cap_hash_block(const uint8_t *p, size_t n) {
     uint64_t h = 0x9E3779B97F4A7C15ull ^ n, v; size_t i = 0;
     for (; i + 8 <= n; i += 8) { memcpy(&v, p + i, 8); h = (h ^ v) * 0xff51afd7ed558ccdull; h ^= h >> 32; }
@@ -341,7 +350,9 @@ static int cap_enc_obj(void *ctx, int kind, uint64_t *field, uint8_t *payload, u
             const prog_t *p = (const prog_t *)(uintptr_t)v; uint64_t k[2] = {v, p->serial};
             void *have = nvn_hm_get(&g_cap_prog, k); if (have) { *field = cap_obj(CAP_K_PROG, (uint64_t)(uintptr_t)have - 1); return 1; }
             uint32_t idx = g_cap_nprog++; nvn_hm_put(&g_cap_prog, k, (void *)(uintptr_t)(idx + 1));
-            cap_prog o = {idx, p->nstage, p->serial, {{0}}, 0, {0}, {0}};
+            cap_prog o = {.index = idx, .nstage = p->nstage, .serial = p->serial};
+            uint16_t tess[2] = {vka_program_tess_decl(p, 3), vka_program_tess_decl(p, 4)};
+            memcpy(o.tess, tess, sizeof o.tess);
             for (unsigned s = 0; s < p->nstage && s < 6; s++) if (prog_key(p, s, o.key[s])) o.ok |= (uint8_t)(1u << s);
             vcap_iface(p, o.iface);
             cap_buf_put(&g_cap_progb, &o, sizeof o); *field = cap_obj(CAP_K_PROG, idx); return 1;
@@ -435,15 +446,15 @@ static void cap_tex_read(const tex_t *t, int rec) {
 static void cap_registries(uint32_t submit) {
     cap_buf tb = {0}, sb = {0}; tex_t *reads = NULL; int nreads = 0, nt = 0, ns = 0;
     tex_t t; view_t v; uint8_t has_v, img; samp_par sp;
-    vka_cap_treg(-1, &t, &v, &has_v, &img, &nt); vka_cap_sreg(-1, &sp, &ns);
+    vka_cap_treg(-1, &t, &v, &has_v, &img, &nt, NULL); vka_cap_sreg(-1, &sp, &ns);
     if (g_cap_ntreg0 < nt) { g_cap_treg0 = realloc(g_cap_treg0, (size_t)nt * sizeof *g_cap_treg0); memset(g_cap_treg0 + g_cap_ntreg0, 0, (size_t)(nt - g_cap_ntreg0) * sizeof *g_cap_treg0); g_cap_ntreg0 = nt; }
     reads = malloc((size_t)MAX(nt, 1) * sizeof *reads);
     for (int i = 0; i < nt; i++) {
         memset(&t, 0, sizeof t); memset(&v, 0, sizeof v); has_v = img = 0;
-        int ok = vka_cap_treg(i, &t, &v, &has_v, &img, NULL); treg_seen *o = &g_cap_treg0[i];
+        int id, ok = vka_cap_treg(i, &t, &v, &has_v, &img, NULL, &id); treg_seen *o = &g_cap_treg0[i];
         if (ok == o->ok && (!ok || (has_v == o->has_v && img == o->img && !memcmp(&t, &o->t, sizeof t) && (!has_v || !memcmp(&v, &o->v, sizeof v))))) continue;
         *o = (treg_seen){(uint8_t)ok, has_v, img, t, v};
-        cap_treg e = {i, (uint8_t)ok, has_v, 0, img, t, v};   // pad: 1 = RegisterImage
+        cap_treg e = {id, (uint8_t)ok, has_v, 0, img, t, v};   // pad: 1 = RegisterImage
         // Storage in no live pool: the ID was registered before its pool was finalized (the Vulkan replay keeps such entries and their images, where nvn_mtl.m drops their views:
         // treg_drop_pool_views). gone = 1 says so; the entry stays registered at replay, without storage
         if (ok && !cap_in_pool(&t)) { e.gone = 1; g_cap_gone++; }   // kept registered (its image's content is captured by serial), without storage (cap_tex_enc)
@@ -601,7 +612,7 @@ void vka_capture_trigger(void) {
 }
 
 // Hook: nvnQueuePresentTexture, before the present is queued
-void nvn_cap_present(const tex_t *t, const int crop[4]) {
+void nvn_cap_present(const tex_t *t, const int crop[4], int origin_ll) {
     if (!nvn_cap_enabled()) return;
     g_cap_presents++;
     if (!g_cap_frame) {   // @seconds: the next frame is the one
@@ -618,9 +629,11 @@ void nvn_cap_present(const tex_t *t, const int crop[4]) {
     if (t) { p.tex = cap_tex_obj(t); cap_flush_objs(g_cap_cur_submit); cap_reg_write(g_cap_cur_submit); }
     if (crop) memcpy(p.crop, crop, sizeof p.crop);
     p.frame = (uint32_t)g_cap_frame;
-    if (!t || !vcap_digest(t, p.sha256, &p.bytes, &p.width, &p.height, &p.pixfmt, png, vka_origin_ll(), &px)) cap_fail("the presented texture could not be read back");
+    if (!t || !vcap_digest(t, p.sha256, &p.bytes, &p.width, &p.height, &p.pixfmt, png, origin_ll, &px)) cap_fail("the presented texture could not be read back");
     g_cap_ns += now_ns() - t0; p.capture_ms = g_cap_ns / 1e6;
     cap_put(&g_cap_w, CAP_PRES, g_cap_cur_submit, &p, sizeof p, 0);
+    uint8_t present_origin = origin_ll != 0;
+    cap_put(&g_cap_w, CAP_PORG, g_cap_cur_submit, &present_origin, sizeof present_origin, 0);
     if (px.n) cap_put(&g_cap_w, CAP_LPIX, g_cap_cur_submit, px.p, px.n, 0);
     cap_buf_free(&px);
     {

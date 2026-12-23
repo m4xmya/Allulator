@@ -83,7 +83,7 @@ int nxhost_vk_selftest(ANativeWindow *w, int frames) {
     // The window texture, at the pool's start
     tex_t t; memset(&t, 0, sizeof t);
     t.magic = MAGIC('T', 'E', 'X', 0); t.d.target = NVN_TEXTURE_TARGET_2D; t.d.format = NVN_FORMAT_RGBA8; t.d.flags = NVN_TEXTURE_FLAGS_DISPLAY | NVN_TEXTURE_FLAGS_COMPRESSIBLE;
-    t.d.width = 1280; t.d.height = 720; t.d.depth = 1; t.d.levels = 1;
+    t.d.width = 1280; t.d.height = 720; t.d.depth = 1; t.d.levels = 1; t.d.gob_order = vka_gob_order();
     nvn_tex_layout(&t.d, &t.L); t.mem = base; t.serial = nvn_new_serial(); mtl_tex_init(&t);
     uint8_t *rb = base + (32u << 20); volatile uint32_t *ev = (volatile uint32_t *)(base + (48u << 20));
 
@@ -93,7 +93,7 @@ int nxhost_vk_selftest(ANativeWindow *w, int frames) {
     for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++) { uint32_t v = ((x >> 3) + (y >> 3)) & 1 ? 0x00000000u : 0xffffffffu; memcpy(texmem + 4 * (64 * y + x), &v, 4); }
     tex_t ct; memset(&ct, 0, sizeof ct);
     ct.magic = MAGIC('T', 'E', 'X', 0); ct.d.target = NVN_TEXTURE_TARGET_2D; ct.d.format = NVN_FORMAT_RGBA8; ct.d.flags = NVN_TEXTURE_FLAGS_LINEAR; ct.d.stride = 256;
-    ct.d.width = 64; ct.d.height = 64; ct.d.depth = 1; ct.d.levels = 1;
+    ct.d.width = 64; ct.d.height = 64; ct.d.depth = 1; ct.d.levels = 1; ct.d.gob_order = vka_gob_order();
     nvn_tex_layout(&ct.d, &ct.L); ct.mem = texmem; ct.serial = nvn_new_serial(); mtl_tex_init(&ct);
     mtl_tex_cpu_written(&ct); mtl_reg_tex(300, &ct, NULL);
     samp_par sp; memset(&sp, 0, sizeof sp); sp.minf = NVN_MIN_FILTER_NEAREST; sp.magf = NVN_MAG_FILTER_NEAREST; sp.ws = sp.wt = sp.wr = NVN_WRAP_MODE_REPEAT; sp.lod_max = 1000; sp.aniso = 1;
@@ -101,6 +101,11 @@ int nxhost_vk_selftest(ANativeWindow *w, int frames) {
     // uv = position / 2 + 0.8125: the triangle's centre (the origin, the window's centre) samples texel (52, 52), the middle of an even cell
     static const float tri[3][2] = {{-0.7f, -0.6f}, {0.7f, -0.6f}, {0.0f, 0.8f}};
     for (int i = 0; i < 3; i++) { float v[4] = {tri[i][0], tri[i][1], tri[i][0] * 0.5f + 0.8125f, tri[i][1] * 0.5f + 0.8125f}; memcpy(vbuf + 16 * i, v, 16); }
+
+    // A restart drops the incomplete run before the real triangle.
+    uint8_t *ibuf = vbuf + 64;
+    const uint16_t restart_indices[] = {0, UINT16_MAX, 0, 1, 2};
+    memcpy(ibuf, restart_indices, sizeof restart_indices);
 
     // The library (kept for the process: the shaders made from it point into it) and its program objects
     static uint8_t *limg; static size_t lsz; static vka_shlib L; static int lib_ok = -1; char err[200] = "";
@@ -158,7 +163,15 @@ int nxhost_vk_selftest(ANativeWindow *w, int frames) {
         p = rec(p, OP_SET_RT, &rt, sizeof rt); p = rec(p, OP_SCISSOR, &all, sizeof all); p = rec(p, OP_CLEAR_COLOR, &cc, sizeof cc);
         p = rec(p, OP_SCISSOR, &sq, sizeof sq); p = rec(p, OP_CLEAR_COLOR, &cw, sizeof cw); p = rec(p, OP_SCISSOR, &all, sizeof all);
         p = rec(p, OP_BIND_PROGRAM, &bp, sizeof bp); p = rec(p, OP_BIND_VATTR, &va, sizeof va); p = rec(p, OP_BIND_VSTREAM, &vs, sizeof vs); p = rec(p, OP_BIND_VBUF, &vb, sizeof vb);
-        p = rec(p, OP_BIND_STATE, &cs_, 4 + sizeof col); p = rec(p, OP_ALPHA_REF, &ar, sizeof ar); p = rec(p, OP_BIND_UBO, &ub, sizeof ub); p = rec(p, OP_BIND_TEX, &th, sizeof th); p = rec(p, OP_VIEWPORTS, &vp, sizeof vp); p = rec(p, OP_DRAW, &dr, sizeof dr);
+        p = rec(p, OP_BIND_STATE, &cs_, 4 + sizeof col); p = rec(p, OP_ALPHA_REF, &ar, sizeof ar); p = rec(p, OP_BIND_UBO, &ub, sizeof ub); p = rec(p, OP_BIND_TEX, &th, sizeof th); p = rec(p, OP_VIEWPORTS, &vp, sizeof vp); if (f == 0) {
+            p_prim_restart restart = {1, UINT16_MAX};
+            p_draw_idx indexed = {.prim = NVN_DRAW_PRIMITIVE_TRIANGLES, .itype = 1,
+                .count = sizeof restart_indices / sizeof *restart_indices, .instances = 1, .ibuf = (uintptr_t)ibuf};
+            p = rec(p, OP_PRIM_RESTART, &restart, sizeof restart);
+            p = rec(p, OP_DRAW_IDX, &indexed, sizeof indexed);
+            restart.on = 0;
+            p = rec(p, OP_PRIM_RESTART, &restart, sizeof restart);
+        } else p = rec(p, OP_DRAW, &dr, sizeof dr);
         if (f == 0) {
             p = rec(p, OP_BIND_PROGRAM, &bc, sizeof bc); p = rec(p, OP_BIND_SSBO, &sb, sizeof sb); p = rec(p, OP_DISPATCH, &dp, sizeof dp);
             p = rec(p, OP_COPY_T2B, &r1, sizeof r1); p = rec(p, OP_COPY_T2B, &r2, sizeof r2); p = rec(p, OP_COPY_T2B, &r3, sizeof r3); p = rec(p, OP_COPY_T2B, &r4, sizeof r4);
@@ -185,7 +198,13 @@ int nxhost_vk_selftest(ANativeWindow *w, int frames) {
             VLOG("selftest: kept staging upload: texel (10,10) %08x (want %08x, the kept bytes; %08x would be the reused guest bytes)", k_, kept_px, reused_px);
             bad += k_ != kept_px;
         }
-        uint64_t tk = mtl_present(&t, 1 / 60.0, NULL);
+        uint64_t render_fence;
+        uint64_t tk = mtl_present_fenced(&t, 1 / 60.0, NULL, vka_origin_ll(), &render_fence);
+        if (render_fence != fence) {
+            VRED("selftest: present ticket %llu has render fence %llu, expected %llu",
+                 (unsigned long long)tk, (unsigned long long)render_fence, (unsigned long long)fence);
+            bad++;
+        }
         if (last) mtl_present_wait(last);   // at most two presents in flight, as a double-buffered game
         last = tk;
     }

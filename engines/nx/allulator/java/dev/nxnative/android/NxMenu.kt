@@ -188,7 +188,7 @@ internal class NxMenu(private val a: GameActivity, private val controls: TouchCo
     }
 
     private fun added(page: Setting.Page) = Setting.Page(page.key, page.title, page.note, page.value) { c ->
-        val parts = page.sections.read(c).map { s -> SettingsSection(s.topic, s.title, s.items.map { if (it.key in ADDED_LATER) later(it) else NxRows.live(it) { Lsfg.push(a) } }, s.note) }
+        val parts = page.sections.read(c).map { s -> SettingsSection(s.topic, s.title, s.items.map { if (it.key in ADDED_LATER) later(it) else NxRows.live(it) { Lsfg.push(a, id) } }, s.note) }
         val now = when (Native.frameGenStatus().substringBefore(' ').toIntOrNull()) {
             1 -> "Frames are being added."
             2 -> "On. No frames are added at the moment."
@@ -240,7 +240,7 @@ internal class NxMenu(private val a: GameActivity, private val controls: TouchCo
         Setting.Range("nx.touch.opacity", "How visible the buttons are", "", 10, 100, 5, controls.opacityPercent(), "%") { controls.setStyle(it, controls.sizePercent()) },
         Setting.Range("nx.touch.size", "Size of the buttons", "", 60, 150, 5, controls.sizePercent(), "%") { controls.setStyle(controls.opacityPercent(), it) },
         Setting.Toggle("nx.touch.vibrate", "Vibrate when a button is touched", "", controls.haptics()) { controls.setHaptics(it) },
-        rows["nx.touch.button"]?.let { NxRows.live(it) { controls.setToggleButton(TouchControls.toggleButton(a)) } },
+        rows["nx.touch.button"]?.let { NxRows.live(it) { controls.readToggleButton() } },
         Setting.Action("nx.touch.layout", "Move the buttons", "Drag the buttons and the picture to where you want them") { controls.startEditLayout() },
         Setting.Action("nx.touch.reset", "Buttons as they were", "Their look, size and vibration. They stay where they are") { controls.resetStyle() },
     )
@@ -295,7 +295,7 @@ internal class NxMenu(private val a: GameActivity, private val controls: TouchCo
     }
 
     private fun details(): List<Setting> = listOf(
-        Setting.Toggle("nx.touch.log", "Show the log over the game", "What the game writes, for finding errors", TouchControls.showLog(a)) { TouchControls.showLog(a, it); a.clean(Prefs.clean(a)) },
+        Setting.Toggle("nx.touch.log", "Show the log over the game", "What the game writes, for finding errors", TouchControls.showLog(a, id)) { TouchControls.lookBool(a, null, "log", it); a.clean(Prefs.clean(a)) },
         Setting.Info("nx.about", "This game", "GPU driver: ${GpuDriver.selected(a, id)?.label() ?: NxDrivers.PHONE}. Number of the game: $id"),
     )
 

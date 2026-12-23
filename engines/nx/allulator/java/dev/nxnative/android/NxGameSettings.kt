@@ -520,7 +520,7 @@ internal object NxGameSettings {
 
     /** The table of the host's switches. [id] null: for every game */
     fun switchesPage(ctx: Context, id: String?): Setting {
-        val n = if (id == null) AdvancedSettings.count(ctx, null) else switches(ctx, id).count { AdvancedSettings.own(ctx, it.name, id) != null }
+        val n = if (id == null) AdvancedSettings.count(ctx, null) else AdvancedSettings.active(ctx, id, null).values.count { it[1] == "game" }
         return Setting.Page("nx.switches", "More switches", if (id == null) "For Switch 2 games without their own choice" else "Graphics, memory and diagnostics", if (n == 0) "" else "$n changed") { c ->
             val table = switches(c, id)
             val out = AdvancedTable.AREAS.mapNotNull { area ->

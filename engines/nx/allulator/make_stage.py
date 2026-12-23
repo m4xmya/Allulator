@@ -6,7 +6,7 @@ reads every pin (hashes, the MaliBridge revision) from that file, so build-stand
 written:
 
   stage/lib/       libpython3.14, libnxpack, libzbicdec, libcra, libdmsh_xlate and libSPIRV-Tools-shared from the
-                   Banana Native v0.3.54 release; liber_dcx.so built from engines/nx/decoder (Rust);
+                   Banana Native r0.4.0-preview release; liber_dcx.so built from engines/nx/decoder (Rust);
                    libVkLayer_malibridge_compat.so built from MaliBridge with Elden's changes
   stage/python/    the Python home of that release (its assets/pack/python.zip)
   stage/turnip-assets/   APK assets: drivers/ (the two Turnip archives), MaliBridge-source.zip, lsfg/libthorflow_skel.so
@@ -40,7 +40,7 @@ STANDALONE = NX / "build-standalone.py"
 NDK_VERSION = "28.2.13676358"                       # engines/nx/runtime/android/app/build.gradle ndkVersion
 CMAKE_VERSION = "3.22.1"
 
-BANANA_URL = "https://git.eden-emu.dev/Wick3dPhant0m/BananaNative/releases/download/v0.3.54/banana-native-v0.3.54.apk"
+BANANA_URL = "https://git.eden-emu.dev/Wick3dPhant0m/BananaNative/releases/download/r0.4.0-preview/banana-native-0.4.0-preview.apk"
 ELDEN_URL = "https://github.com/0xm3trix/elden-native/releases/download/v0.30/Elden-Native.apk"
 ELDEN_SHA256 = "086a88f08867a821d6475327a1258885ca9895d1dd0e2a92af4145e48fb54d45"   # the v0.30 release, 2026-12-21
 MALIBRIDGE_GIT = "https://github.com/ASEbrahim/MaliBridge.git"
@@ -181,7 +181,7 @@ def main() -> int:
     work = a.cache / "work"
     work.mkdir(parents=True, exist_ok=True)
 
-    # The packer's native side and its Python home, from the Banana Native release Elden Native is built on.
+    # The packer's native side and its Python home, from the Banana Native release that is merged into runtime/ (P59).
     with zipfile.ZipFile(fetch(BANANA_URL, p["banana"], a.cache)) as z:
         for lib in PACK_LIBS:
             (libs / f"lib{lib}.so").write_bytes(z.read(f"lib/arm64-v8a/lib{lib}.so"))

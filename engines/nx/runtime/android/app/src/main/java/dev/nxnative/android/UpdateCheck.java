@@ -6,6 +6,7 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Locale;
@@ -14,7 +15,7 @@ import java.util.regex.Pattern;
 
 /**
  * The in-app updater's decisions, plain Java (no Android; checked on the JVM by dm/tools/tests/test_android_update.py with UpdateCheckJvmTest): where releases
- * are published (SOURCES: GitHub, then the Forgejo mirror at git.eden-emu.dev), their releases APIs' JSON as Release objects (parse), which release is newer than
+ * are published (Forgejo in production, configurable sources for test builds), their releases APIs' JSON as Release objects (parse), which release is newer than
  * this app across every source that answered (pick), the version numbers, the asset's host (only the source's own download hosts) and its SHA-256 digest (the
  * notes: ReleaseNotes).
  */
@@ -53,17 +54,12 @@ final class UpdateCheck {
                 "https://" + FORGEJO_HOST + "/" + repo + "/releases", FORGEJO_HOST);
     }
 
-    static final String REPO = "moceure/BananaNative";
+    static final String REPO = "Wick3dPhant0m/BananaNative";
     static final String PROJECT = "0xm3trix/elden-native";
     static final String PROJECT_URL = "https://" + GITHUB_HOST + "/" + PROJECT;
     static final Source ELDEN = github(PROJECT);
 
-    /**
-     * Every source the release app asks, in order. The same release is published on each; all are asked and the highest version wins, so a source that is down
-     * or behind never hides a newer release, and on a tie the earlier source is taken. GitHub first (its digest lets the download be checked by SHA-256);
-     * git.eden-emu.dev since GitHub suspended the moceure account (2026-11-08), so an app keeps finding updates while either one is unreachable.
-     */
-    static final List<Source> SOURCES = Arrays.asList(github(REPO), forgejo(REPO));
+    static final List<Source> SOURCES = Collections.singletonList(forgejo(REPO));
 
     /** One release: tag_name, draft, prerelease, body and its assets, and the source that listed it */
     static final class Release {
@@ -144,18 +140,18 @@ final class UpdateCheck {
         final Release release; final int[] version; final Asset apk; final String sha256;   // sha256: lower-case hex, null when the asset has no digest
         Update(Release r, int[] v, Asset a, String sha256) { release = r; version = v; apk = a; this.sha256 = sha256; }
         String tag() { return release.tag; }
-        /** The version as players read it: the tag without its v ("0.3.47", "0.3.47-preview") */
-        String label() { String t = release.tag.trim(); return t.startsWith("v") || t.startsWith("V") ? t.substring(1) : t; }
+        /** The version as players read it: the tag without its r or v ("0.3.47", "0.3.47-preview") */
+        String label() { String t = release.tag.trim(); return t.startsWith("r") || t.startsWith("v") ? t.substring(1) : t; }
     }
 
-    private static final String VERSION = "[vV]?(\\d{1,6})\\.(\\d{1,6})";
+    private static final String VERSION = "[vVr]?(\\d{1,6})\\.(\\d{1,6})";   // (r: Banana Native's newer releases)
     private static final String PATCH = "\\.(\\d{1,6})";
     private static final Pattern TAG = Pattern.compile(VERSION + "(?:" + PATCH + ")?");
     private static final Pattern PREVIEW_TAG = Pattern.compile(TAG.pattern() + "-preview");
     private static final Pattern APP = Pattern.compile(VERSION + PATCH + "(?:[^0-9].*)?");
     private static final Pattern HEX = Pattern.compile("[0-9a-fA-F]{64}");
 
-    /** X.Y and X.Y.Z release tags, optionally prefixed with v. */
+    /** X.Y and X.Y.Z release tags, optionally prefixed with v or r. */
     static int[] tagVersion(String tag) { return match(TAG, tag); }
 
     /** Keep legacy three-part build suffixes, but exclude the unversioned 0.1-bringup test build. */
@@ -164,7 +160,7 @@ final class UpdateCheck {
         return version != null ? version : match(previewTag(name) ? PREVIEW_TAG : APP, name);
     }
 
-    /** Whether a release tag is a preview one (vX.Y.Z-preview) */
+    /** Whether a release tag is a preview one (rX.Y.Z-preview) */
     static boolean previewTag(String tag) { return tag != null && PREVIEW_TAG.matcher(tag.trim()).matches(); }
 
     /** Whether the app itself is a preview build (versionName X.Y.Z-preview): the release X.Y.Z is then newer than it */
@@ -223,7 +219,7 @@ final class UpdateCheck {
 
     /**
      * The newest release above the app's version (current), or null: drafts are skipped, pre-releases count (every release of this app is one), tags that are not
-     * vX.Y or vX.Y.Z are skipped, and so is a release without an APK. The highest version wins whatever the list's order; on a tie the first in the list (Updater lists
+     * X.Y or X.Y.Z (or an eligible -preview of one), with or without a v or r before them, are skipped, and so is a release without an APK. The highest version wins whatever the list's order; on a tie the first in the list (Updater lists
      * the sources in SOURCES order).
      */
     static Update pick(List<Release> releases, int[] current) { return pick(releases, current, false, HOTFIX); }
@@ -247,7 +243,7 @@ final class UpdateCheck {
     static Update pick(List<Release> releases, int[] current, boolean skipHotfix) { return pick(releases, current, false, skipHotfix ? STABLE : HOTFIX); }
 
     /**
-     * The newest release the channel offers (offers) above the app's version. A preview of X.Y.Z (vX.Y.Z-preview) comes before the release X.Y.Z: an app
+     * The newest release the channel offers (offers) above the app's version. A preview of X.Y.Z (rX.Y.Z-preview) comes before the release X.Y.Z: an app
      * that is that preview (currentPreview) is offered X.Y.Z, and on a tie the release wins over the preview
      */
     static Update pick(List<Release> releases, int[] current, boolean currentPreview, String channel) {
@@ -294,7 +290,7 @@ final class UpdateCheck {
     /** Whether a channel passes hotfix releases over (pick's skipHotfix) */
     static boolean skipsHotfix(String channel) { return STABLE.equals(channel); }
 
-    /** Whether a channel offers a release of this kind: Stable major and critical; Hotfix also hotfix; Preview every release, also previews (tags vX.Y.Z-preview) */
+    /** Whether a channel offers a release of this kind: Stable major and critical; Hotfix also hotfix; Preview every release, also previews (tags rX.Y.Z-preview) */
     static boolean offers(String channel, String kind) {
         if ("preview".equals(kind)) return PREVIEW.equals(channel);
         if ("hotfix".equals(kind)) return !STABLE.equals(channel);

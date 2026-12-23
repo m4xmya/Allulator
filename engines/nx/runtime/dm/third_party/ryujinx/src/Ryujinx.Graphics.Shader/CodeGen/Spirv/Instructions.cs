@@ -4,6 +4,7 @@ using Ryujinx.Graphics.Shader.Translation;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Numerics;
 using static Spv.Specification;
 
@@ -12,7 +13,7 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
     using SpvInstruction = Spv.Generator.Instruction;
     using SpvLiteralInteger = Spv.Generator.LiteralInteger;
 
-    static class Instructions
+    static partial class Instructions
     {
         private const MemorySemanticsMask DefaultMemorySemantics =
             MemorySemanticsMask.ImageMemory |
@@ -53,6 +54,7 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
             Add(Instruction.BitwiseNot,               GenerateBitwiseNot);
             Add(Instruction.BitwiseOr,                GenerateBitwiseOr);
             Add(Instruction.Call,                     GenerateCall);
+            Add(Instruction.RayQueryTrace,            GenerateRayQueryTrace);
             Add(Instruction.Ceiling,                  GenerateCeiling);
             Add(Instruction.Clamp,                    GenerateClamp);
             Add(Instruction.ClampU32,                 GenerateClampU32);
@@ -93,6 +95,7 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
             Add(Instruction.FindMSBU32,               GenerateFindMSBU32);
             Add(Instruction.Floor,                    GenerateFloor);
             Add(Instruction.FusedMultiplyAdd,         GenerateFusedMultiplyAdd);
+            Add(Instruction.HalfFusedMultiplyAdd,     GenerateHalfFusedMultiplyAdd);
             Add(Instruction.GroupMemoryBarrier,       GenerateGroupMemoryBarrier);
             Add(Instruction.ImageAtomic,              GenerateImageAtomic);
             Add(Instruction.ImageLoad,                GenerateImageLoad);
@@ -599,6 +602,19 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
         private static OperationResult GenerateFusedMultiplyAdd(CodeGenContext context, AstOperation operation)
         {
             return GenerateTernary(context, operation, context.Delegates.GlslFma, null);
+        }
+
+        private static OperationResult GenerateHalfFusedMultiplyAdd(CodeGenContext context, AstOperation operation)
+        {
+            context.AddCapability(Capability.Float16);
+            SpvInstruction half = context.TypeFloat(16);
+            SpvInstruction a = context.FConvert(half, context.GetFP32(operation.GetSource(0)));
+            SpvInstruction b = context.FConvert(half, context.GetFP32(operation.GetSource(1)));
+            SpvInstruction c = context.FConvert(half, context.GetFP32(operation.GetSource(2)));
+            SpvInstruction result = context.GlslFma(half, a, b, c);
+
+            // Widen the already rounded result exactly for the existing half-pair modifiers and packing.
+            return new OperationResult(AggregateType.FP32, context.FConvert(context.TypeFP32(), result));
         }
 
         private static OperationResult GenerateGroupMemoryBarrier(CodeGenContext context, AstOperation operation)
@@ -1980,8 +1996,140 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
             return true;
         }
 
+        // nxnative: read indexed fragment inputs directly from per-location Input vec4 variables instead
+        // of a 256-byte local array (avoids Apple AGX FB25954515: thread-stack allocas > 128 B read 0.0f
+        // in fragment discard paths on both Metal 3 and Metal 4, void and colour-returning shaders).
+        private static bool TryGenerateIndexedVaryingAccess(CodeGenContext context, AstOperation operation, bool isStore, out OperationResult result)
+        {
+            result = OperationResult.Invalid;
+            bool output = context.Definitions.Stage != ShaderStage.Fragment;
+            int count = operation.SourcesCount - (isStore ? 1 : 0);
+            if (context.IndexedVaryings == null ||
+                operation.StorageKind != (output ? StorageKind.Output : StorageKind.Input) ||
+                count is < 2 or > 3 ||
+                operation.GetSource(0) is not AstOperand { Type: OperandType.Constant, Value: (int)IoVariable.UserDefined })
+            {
+                return false;
+            }
+
+            SpvInstruction[] varyings = context.IndexedVaryings;
+            AggregateType scalarType = context.IndexedVaryingScalarType;
+            SpvInstruction scalarSpvType = context.GetType(scalarType);
+            SpvInstruction vecSpvType = context.IndexedVaryingElemType;
+            // For a dynamic component, extract once after the switch instead of
+            // repeating an access chain in every load case.
+            bool hasComponent = count == 3;
+            bool extract = hasComponent && !isStore && operation.GetSource(2) is not AstOperand { Type: OperandType.Constant };
+            bool scalar = hasComponent && !extract;
+            AggregateType type = scalar ? scalarType : AggregateType.Vector4 | scalarType;
+            SpvInstruction spvType = scalar ? scalarSpvType : vecSpvType;
+            StorageClass storage = output ? StorageClass.Output : StorageClass.Input;
+
+            SpvInstruction ZeroScalar() => scalarType switch
+            {
+                AggregateType.FP32 => context.Constant(scalarSpvType, 0f),
+                AggregateType.S32 => context.Constant(scalarSpvType, 0),
+                _ => context.Constant(scalarSpvType, 0u),
+            };
+
+            SpvInstruction ZeroVec()
+            {
+                SpvInstruction z = ZeroScalar();
+                return context.ConstantComposite(vecSpvType, z, z, z, z);
+            }
+
+            SpvInstruction Zero() => scalar ? ZeroScalar() : ZeroVec();
+
+            // Evaluate operands once, in the block dominating every case.
+            if (hasComponent && operation.GetSource(2) is AstOperand { Type: OperandType.Constant } c && (uint)c.Value >= 4u)
+            {
+                if (!isStore)
+                {
+                    result = new OperationResult(scalarType, ZeroScalar());
+                }
+                return true;
+            }
+
+            SpvInstruction component = hasComponent ? context.Get(AggregateType.S32, operation.GetSource(2)) : null;
+            SpvInstruction value = isStore ? context.Get(type, operation.GetSource(count)) : null;
+
+            OperationResult Loaded(SpvInstruction loaded) => extract
+                ? new OperationResult(scalarType, context.VectorExtractDynamic(scalarSpvType, loaded, component))
+                : new OperationResult(type, loaded);
+
+            SpvInstruction Access(int location)
+            {
+                SpvInstruction pointer = varyings[location];
+                if (scalar)
+                {
+                    pointer = context.AccessChain(context.TypePointer(storage, scalarSpvType), pointer, component);
+                }
+                return isStore ? context.Store(pointer, value) : context.Load(spvType, pointer);
+            }
+
+            if (operation.GetSource(1) is AstOperand { Type: OperandType.Constant } loc)
+            {
+                if ((uint)loc.Value < (uint)varyings.Length)
+                {
+                    SpvInstruction access = Access(loc.Value);
+                    if (!isStore)
+                    {
+                        result = Loaded(access);
+                    }
+                }
+                else if (!isStore)
+                {
+                    result = Loaded(Zero());
+                }
+                return true;
+            }
+
+            SpvInstruction index = context.Get(AggregateType.S32, operation.GetSource(1));
+            SpvInstruction fallback = context.Label();
+            SpvInstruction merge = context.Label();
+            SpvInstruction[] labels = new SpvInstruction[varyings.Length];
+            Spv.Generator.IOperand[] targets = new Spv.Generator.IOperand[labels.Length * 2];
+            for (int i = 0; i < labels.Length; i++)
+            {
+                labels[i] = context.Label();
+                targets[i * 2] = (SpvLiteralInteger)i;
+                targets[i * 2 + 1] = labels[i];
+            }
+
+            context.SelectionMerge(merge, SelectionControlMask.MaskNone);
+            context.Switch(index, fallback, targets);
+            SpvInstruction[] phi = isStore ? null : new SpvInstruction[targets.Length + 2];
+            for (int i = 0; i < labels.Length; i++)
+            {
+                context.AddLabel(labels[i]);
+                SpvInstruction access = Access(i);
+                if (!isStore)
+                {
+                    phi[i * 2] = access;
+                    phi[i * 2 + 1] = labels[i];
+                }
+                context.Branch(merge);
+            }
+
+            context.AddLabel(fallback);
+            context.Branch(merge);
+            context.AddLabel(merge);
+            if (!isStore)
+            {
+                phi[^2] = Zero();
+                phi[^1] = fallback;
+                result = Loaded(context.Phi(spvType, phi));
+            }
+            return true;
+        }
+
         private static OperationResult GenerateLoadOrStore(CodeGenContext context, AstOperation operation, bool isStore)
         {
+            if (TryGenerateIndexedVaryingAccess(context, operation, isStore, out OperationResult indexedAccess))
+            {
+                return indexedAccess;
+            }
+
             // nxnative (after azmasm/switch2mac, MIT): a Switch 2 mesh program's store into its per-vertex / per-primitive planes goes straight into the mesh outputs
             // (CodeGenContext.MeshPlaneStore, written by SpirvGenerator.GenerateMeshEntry), so the values are not held twice
             if (isStore && operation.StorageKind == StorageKind.SharedMemory && context.Properties.Mesh is { IsMesh: true } mesh && operation.SourcesCount == 3 &&
@@ -2146,12 +2294,26 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
                 context.Constant(s32, 0),
                 context.Constant(s32, sizeIndex >> 2),
                 context.Constant(s32, sizeIndex & 3));
-            SpvInstruction sizeWords = context.ShiftRightLogical(u32, context.Load(u32, sizePointer), context.Constant(u32, 2u));
-
+            SpvInstruction size = context.Load(u32, sizePointer);
             SpvInstruction vec = context.Get(AggregateType.S32, vecNode);
             SpvInstruction elem = context.Get(AggregateType.S32, elemNode);
-            SpvInstruction word = context.BitwiseOr(u32, context.ShiftLeftLogical(u32, context.Bitcast(u32, vec), context.Constant(u32, 2u)), context.Bitcast(u32, elem));
-            SpvInstruction inBounds = context.ULessThan(context.TypeBool(), word, sizeWords);
+            SpvInstruction row = context.Bitcast(u32, vec);
+            SpvInstruction inBounds;
+
+            if (UniformElementInRow(elemNode))
+            {
+                // The host's size table is rounded to 256 bytes, so every
+                // row is entirely in or out of bounds. The direct comparison
+                // also prevents the word calculation from wrapping.
+                SpvInstruction sizeRows = context.ShiftRightLogical(u32, size, context.Constant(u32, 4u));
+                inBounds = context.ULessThan(context.TypeBool(), row, sizeRows);
+            }
+            else
+            {
+                SpvInstruction sizeWords = context.ShiftRightLogical(u32, size, context.Constant(u32, 2u));
+                SpvInstruction word = context.BitwiseOr(u32, context.ShiftLeftLogical(u32, row, context.Constant(u32, 2u)), context.Bitcast(u32, elem));
+                inBounds = context.ULessThan(context.TypeBool(), word, sizeWords);
+            }
 
             SpvInstruction pointer = context.AccessChain(
                 context.TypePointer(StorageClass.Uniform, type),
@@ -2169,6 +2331,24 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
 
             result = new OperationResult(varType, context.Select(type, inBounds, context.Load(type, pointer), zero));
             return true;
+        }
+
+        private static bool UniformElementInRow(IAstNode elem)
+        {
+            if (elem is AstOperand { Type: OperandType.Constant } constant)
+            {
+                return (uint)constant.Value < 4;
+            }
+
+            if (elem is AstOperand { Type: OperandType.LocalVariable, AddressTaken: false } local &&
+                local.Defs.Count == 1 && local.Defs.First() is AstAssignment assignment)
+            {
+                elem = assignment.Source;
+            }
+
+            return elem is AstOperation { Inst: Instruction.BitwiseAnd, SourcesCount: 2 } mask &&
+                (mask.GetSource(0) is AstOperand { Type: OperandType.Constant, Value: >= 0 and <= 3 } ||
+                 mask.GetSource(1) is AstOperand { Type: OperandType.Constant, Value: >= 0 and <= 3 });
         }
 
         private static SpvInstruction GetStoragePointer(CodeGenContext context, AstOperation operation, out AggregateType varType)

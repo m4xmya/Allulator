@@ -18,6 +18,7 @@ Every fact in sections 1 and 2 was read from the cloned repos at these commits:
 | StevenMXZ/Winlator-Ludashi | `88d076d` | 2026-12-13 |
 | Raphix91/BananaNative | `1d1f9fb` | 2026-11-05 |
 | 0xm3trix/elden-native | `e615918` | 2026-12-20 |
+| Wick3dPhant0m/BananaNative r0.4.0-preview (merged in P59) | `3b3805f` | 2026-12-19 |
 | K1rAQu/Machlator | `9bcc0bd` | 2026-12-21 |
 
 Anything not confirmed from code is marked **VERIFY**. It gets checked inside the patch that needs it, before code is written against it.
@@ -38,7 +39,7 @@ Anything not confirmed from code is marked **VERIFY**. It gets checked inside th
 | Game process | main + `:vr_process`, `:labs_gpu_test` | `:game`, `:pack`, `:readiness`, `:selftest` | same + `:ps4`, `:ps4restart` | `:game`, `:steam` |
 
 ### BananaNative vs Elden Native
-Elden Native is built on Banana Native v0.3.54 (`elden-native/BUILDING.md`). Its `runtime/` folder is that whole tree plus Elden's changes.
+Elden Native is built on Banana Native v0.3.54 (`elden-native/BUILDING.md`). Its `runtime/` folder is that whole tree plus Elden's changes. P59 merged Banana Native r0.4.0-preview into it.
 - 55 of Banana's Java files exist in Elden under the same package and class names.
 - Elden's `dm/games` has **every** profile BananaNative has (Donkey Kong Bananza `040074A01BF12000`, Mario Kart World `0400C3F00006E000`, Pokopia `0400A3A01EE4C000`) plus 18 more Switch 2 profiles, Elden Ring `0400F5802371E000` among them.
 - The only Banana-only Java file is `Fsr.java` (FSR 1). Elden covers the same switch (`DM_VK_FSR`) in `GameUpscaler.java:106`.
@@ -388,6 +389,20 @@ Rules for every patch:
 
 - **P58 Elden Ring, cooler.** One switch, "Keep the phone cooler", first in the game's settings (`NxCool`): 720p, 62.5 % 3D resolution and a limit of 30, the
   values the owner played with in Elden Native. Off brings back what was set before. It is off by itself until it has been measured on the phone (section 7).
+
+- **P59 Banana Native 0.4.0.** Its release r0.4.0-preview (19 December 2026, `3b3805f`) is merged into `engines/nx/runtime`, with v0.3.54 as the common
+  base. Elden Native has not moved (0.30), so its changes and Allulator's are carried over by hand: `engines/PATCHES.md` says what stayed and what the new
+  release replaced. The daily code after that release is left out: the packer comes from a release's APK, and there is none for it.
+  - One `libnxhost.so` holds every game's profile, was one library per game. The app now knows all 117 games Banana Native builds for Android (8 supported,
+    109 experimental, Elden Ring among them), was 13.
+  - The format of the shaders changed. Games prepared before are on the new host's list of older formats it plays (`vka_abi_compat.h`).
+  - In the app: `.nx` files can be added, frame generation can be made from the game's own movement (one game has it so far), and the lists of processes and licences
+    have the new parts.
+  - Version 0.3.0 (code 4). 0.2.1 was never published, so 0.3.0's text names its switch too.
+  - Not in the app's settings yet: volume, frame generation and overlay for one game alone, a folder of games, gifts and events from files, amiibo, a button map
+    for each controller, a second screen.
+  - Not seen on a phone yet. Look first at Elden Ring: its textures now get their real storage class (`DM_ER_TEXTURE_CLASS` sets another for a test), and
+    the number of submission slots follows the load after a start of 12.
 
 *Done* means: written, and its unit tests pass on a computer. What P57 does not name has not been seen on a phone.
 

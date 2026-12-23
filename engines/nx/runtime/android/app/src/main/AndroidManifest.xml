@@ -8,6 +8,11 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- The in-app updater installs a newer release's APK through PackageInstaller (Updater); Android asks the player to allow it and to confirm each install -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Foreground service in the game's process while a game runs (GameKeepAlive): a suspended game in the background is not the first one Android's low memory
+         killer ends. The notification permission only shows its notification; the service runs without it -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-feature android:name="android.hardware.vulkan.version" android:version="0x402000" android:required="false" />
     <!-- allowNativeHeapPointerTagging off: the host hands malloc'd blocks to guest code, which must see untagged pointers (also turned off in nxhost_main) -->
     <!-- hasFragileUserData: the app's storage holds the saves and the packs (AppStorage); uninstalling asks whether to keep it -->
@@ -18,7 +23,6 @@
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:theme="@android:style/Theme.DeviceDefault"
-        android:extractNativeLibs="false"
         android:allowNativeHeapPointerTagging="false"
         android:largeHeap="true"
         android:appCategory="game"
@@ -37,7 +41,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <!-- Emulator frontends (FRONTENDS.md): reached only by the exported alias <application ID>.Launch (dev.bananative.android/.Launch); draws nothing of its own -->
+        <!-- Emulator frontends (FRONTENDS.md): reached only by the exported alias <application ID>.Launch (dev.bananative.app/.Launch); draws nothing of its own -->
         <activity
             android:name=".FrontendLaunch"
             android:exported="false"
@@ -80,6 +84,33 @@
             android:screenOrientation="sensorLandscape"
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density" />
+        <!-- GameKeepAlive: in the game's process, so the process it keeps is the game's -->
+        <service
+            android:name=".GameKeepAlive"
+            android:exported="false"
+            android:process=":nx_game"
+            android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="A suspended game kept in memory until the player returns to it" />
+        </service>
+        <!-- The other screen of a two-screen phone while a game runs (SecondScreenActivity): in the game's process, a task of its own, kept out of Recents -->
+        <activity
+            android:name=".SecondScreenActivity"
+            android:exported="false"
+            android:process=":nx_game"
+            android:launchMode="singleInstance"
+            android:taskAffinity="${applicationId}.secondscreen"
+            android:excludeFromRecents="true"
+            android:noHistory="false"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density" />
+        <!-- Allulator: starts the next program of a game of several programs (ProgramSwitch), once the process of the one before is gone. Invisible -->
+        <activity
+            android:name=".NxRelaunch"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:configChanges="orientation|screenSize|screenLayout|keyboard|keyboardHidden|navigation|smallestScreenSize|uiMode|density|fontScale|locale|layoutDirection|colorMode" />
         <!-- The graphics selftest (nxhost_vk_selftest), in a process of its own so it never meets a running game's Vulkan device -->
         <activity
             android:name=".SelftestActivity"

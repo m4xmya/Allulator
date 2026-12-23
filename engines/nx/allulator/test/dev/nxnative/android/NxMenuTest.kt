@@ -45,7 +45,7 @@ class ShadowNative {
 
         private fun tell(what: String, vararg v: Any) { told += (listOf(what) + v).joinToString(" ") }
 
-        @Implementation @JvmStatic fun load(titleId: String) = Unit
+        @Implementation @JvmStatic fun load(titleId: String, program: Int) = Unit
         @Implementation @JvmStatic fun hasInput() = true
         @Implementation @JvmStatic fun deviceAdded(device: Int, name: String, labelled: Boolean) = 0
         @Implementation @JvmStatic fun deviceFirst(device: Int, name: String) = 0.also { tell("first", device) }
@@ -411,7 +411,7 @@ class NxMenuTest : NxTest() {
 
     @Test fun theDeadZoneIsThereAtTheStartAndChangesWhenTheMenuCloses() {
         val a = play()
-        fun start() = mutableListOf<String>().also { env -> GameActivity::class.java.getDeclaredMethod("settingsEnv", String::class.java, List::class.java).run { isAccessible = true; invoke(a, one, env) } }
+        fun start() = mutableListOf<String>().also { env -> GameActivity::class.java.getDeclaredMethod("settingsEnv", String::class.java, File::class.java, List::class.java).run { isAccessible = true; invoke(a, one, ownPack(one), env) } }
         assertTrue("the engine's own", start().none { it.startsWith("DM_PAD_DEADZONE") })
         shared(Pads.DEAD_ZONE, "25")
         assertTrue(start().toString(), "DM_PAD_DEADZONE=0.25" in start())

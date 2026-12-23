@@ -28,9 +28,9 @@ if dual:
     stage_ps4 = runpy.run_path(str(root / "runtime/android/prepare_ps4.py"))["stage"]()
     extra.append(f"-PnxPs4Stage={stage_ps4}")
 (out / "native-stage/lib").mkdir(parents=True, exist_ok=True)
-# Original v0.3.54 release, downloaded from the checkout's upstream repository.
-if hashlib.sha256(apk.read_bytes()).hexdigest() != "462157f548bbbd12fb632720333985899afcfc89e667e44beace58e508116ebc":
-    raise ValueError("Expected the same Banana Native v0.3.54 Android release used for this build")
+# Banana Native's r0.4.0-preview release (banana-native-0.4.0-preview.apk), the one merged into runtime/ (Allulator, P59).
+if hashlib.sha256(apk.read_bytes()).hexdigest() != "712b0cd014522d8625639f71ada6b07b9374c95e0f8fc1019fa7075dd6b9ec91":
+    raise ValueError("Expected the same Banana Native r0.4.0-preview Android release used for this build")
 libs = stage / "lib"
 drivers = {
     "Turnip_Gen8_V39.zip": "572e415c11b636ea2a4c4968c60a9b24e459302549c8ea38e814dbd07e40654d",

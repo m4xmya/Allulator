@@ -22,10 +22,11 @@ class Grouping(unittest.TestCase):
     def test_defaults_group(self):
         b = settings_body()
         self.assertIn('LinearLayout perf = defaultsGroup(content);', b)
-        # rows added to the group: only the defaults a game's page can override and that are not input
+        # rows added to the group: only the defaults a game's page can override (the in-game panel's settings among them: frame generation, Display, Picture size, the
+        # on-screen controls' look, Motion sensitivity, Pause on return); the input rows that were per game before stay in Controls
         in_group = set(re.findall(r'perf\.addView\(new Ui\.Setting\(this, "[^"]+", "([^"]+)"', b))
         in_group |= set(re.findall(r'perf\.addView\((\w+)Row\.view', b))
-        self.assertEqual(in_group, {'Use fast cores', 'res', 'cap', 'ups', 'sharp', 'drs'})
+        self.assertEqual(in_group, {'Use fast cores', 'res', 'cap', 'ups', 'sharp', 'drs', 'lsfg', 'disp', 'size', 'look', 'motion', 'Pause on return'})
 
     def test_top_level_rows(self):
         b = settings_body()
@@ -62,7 +63,7 @@ class PerGameInput(unittest.TestCase):
     def test_game_start_reads_game_value(self):
         # Allulator: panel_pad is not read any more; which buttons open the shared menu is set once for every game
         a = (SRC / 'GameActivity.java').read_text(encoding='utf-8')
-        for c in ('TouchControls.mode(this, id)', 'Prefs.rotationAuto(this, titleId())', 'Prefs.rumble(', 'Prefs.xboxButtons(this, id)', 'Prefs.padMap(this, id)'):
+        for c in ('TouchControls.mode(this, id)', 'Prefs.rotationAuto(a, titleId)', 'Prefs.rumble(', 'Prefs.xboxButtons(this, id)', 'Prefs.padMap(this, id)'):
             if c.startswith('Prefs.rumble'): continue
             self.assertIn(c, a)
 

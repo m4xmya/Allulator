@@ -181,7 +181,6 @@ final class Readiness {
         return new Check(Words.s("ready_status_on_android", "Status on Android"), Status.INFO, status, null);
     }
 
-    /** Of a game's environment (KEY=VALUE, in start's order), the lines that pick its GPU driver: what the readiness facts must be read on */
     /**
      * The game's environment for the check, as start() will set it (KEY=VALUE lines in start's order, the last of a key winning), less the keys in skip (the paths
      * start sets itself). A driver reads some variables once, when its first device is made (Mesa's FD_DEV_FEATURES, TU_DEBUG): the check makes that device in the
@@ -234,6 +233,18 @@ final class Readiness {
     static String unknownLine(String name, String from, java.util.Set<String> known) {
         String near = closest(name, known);
         return "[RED] " + name + " (" + from + Words.s("ready_is_not_a_switch_of", ") is not a switch of this build: nothing reads it") + (near != null ? Words.s("ready_did_you_mean", "; did you mean ") + near + "?" : "") + Words.s("ready_docs_env_switches_tsv_lists", " (docs/env_switches.tsv lists the switches)");
+    }
+
+    private static final java.util.regex.Pattern LOG_SOURCE = java.util.regex.Pattern.compile("env\\.txt|the game's settings|env-[0-9A-Fa-f]{16}\\.txt");
+
+    /**
+     * unknownLine for the log, which players share: the key's text never (a name the player typed may hold anything), the entry's number among the unknown names, the source as a
+     * fixed label (else <source>), and the nearest known switch, a name of this build. The toast keeps unknownLine
+     */
+    static String unknownLogLine(String name, int entry, String from, java.util.Set<String> known) {
+        String near = closest(name, known);
+        return "[RED] <unknown-setting> (" + (from != null && LOG_SOURCE.matcher(from).matches() ? from : "<source>") + ", entry " + entry + Words.s("ready_is_not_a_switch_of", ") is not a switch of this build: nothing reads it")
+                + (near != null ? Words.s("ready_did_you_mean", "; did you mean ") + near + "?" : "") + Words.s("ready_docs_env_switches_tsv_lists", " (docs/env_switches.tsv lists the switches)");
     }
 
     static String[] driverEnv(List<String> env) {

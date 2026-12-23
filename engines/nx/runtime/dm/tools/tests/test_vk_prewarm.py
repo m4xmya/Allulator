@@ -1,5 +1,6 @@
 """dm/tools/vk_prewarm.py: prewarm lists (dm/gfx/vk_android/vka_pwlist.h) merged into a profile's seed, each record once in first-seen order, lists of another key
 layout refused; and dm/games/game.py seed, which compiles a profile's seed into the Android host's vk_prewarm_seed.h byte for byte."""
+import gzip
 import re
 import struct
 import subprocess
@@ -54,6 +55,16 @@ class Formats(unittest.TestCase):
         _, _, recs = vk_prewarm.parse(lst([bytes(bad)]))
         self.assertEqual(recs, [], 'a record marked bad is left out')
 
+    def test_record_count_includes_bad_records(self):
+        # stop at the declared count and require every declared record header.
+        bad = bytearray(rec(1, [1])); bad[1] = 1
+        good = rec(1, [2])
+        for magic in (vk_prewarm.MAGIC1, vk_prewarm.MAGIC2):
+            self.assertEqual(vk_prewarm.parse(lst([bad], magic=magic) + good)[2], [])
+            for missing in (1, len(good)):
+                with self.subTest(magic=magic, missing=missing), self.assertRaisesRegex(vk_prewarm.Error, 'header for record 2 of 2'):
+                    vk_prewarm.parse(lst([bad, good], magic=magic)[:-missing])
+
     def test_refusals(self):
         a = rec(0, [1], 16)
         with self.assertRaisesRegex(vk_prewarm.Error, 'key layout'):
@@ -77,6 +88,24 @@ class Formats(unittest.TestCase):
             self.assertEqual(r.returncode, 1)
 
 
+class MetalImport(unittest.TestCase):
+    def test_compute_order_stage_filter_and_gzip(self):
+        first, second, vertex = 'aabbccddeeff0001', '1234567890abcdef', '1234567890abcdee'
+        rows = (f'R\t{vertex}\nC\t{first.upper()}_b\nC\t{second}\nC\t{first}\n'
+                f'C\t{vertex}_b\nC\t{second}_other\nM\t-\tignored\n')
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d)
+            shader_map = p / 'shader_map.tsv'
+            shader_map.write_text(f'a.bin\t0\tcompute\t{first}\tsource\n'
+                                  f'a.bin\t1\tcompute\t{second}\tsource\n'
+                                  f'a.bin\t2\tvertex\t{vertex}\tsource\n')
+            plain, compressed = p / 'pso_manifest.tsv', p / 'pso_manifest.tsv.gz'
+            plain.write_text(rows)
+            compressed.write_bytes(gzip.compress(rows.encode()))
+            for manifest in (plain, compressed):
+                self.assertEqual(vk_prewarm.import_compute(manifest, shader_map), ([first, second], 1))
+
+
 class SeedHeader(unittest.TestCase):
     def test_header_bytes(self):
         """game.py seed: the profile's vk_prewarm.bin byte for byte, or an empty seed for a profile without one"""
@@ -92,6 +121,9 @@ class SeedHeader(unittest.TestCase):
                 vk_prewarm.parse(p.read_bytes(), str(p))   # readable (the C test t_android_pwlist checks its key layout against the host's)
             else:
                 self.assertEqual(n, 0, g.id)
+            compute = g.dir / game.COMPUTE_SEED
+            expected = [line for line in compute.read_text().splitlines() if line and not line.startswith('#')] if compute.is_file() else []
+            self.assertEqual(re.findall(r'UINT64_C\(0x([0-9a-f]{16})\)', text), expected, g.id)
 
 
 if __name__ == '__main__':

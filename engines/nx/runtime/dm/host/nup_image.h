@@ -48,6 +48,7 @@ size_t ZSTD_decompressStream(ZSTD_DStream *zds, ZSTD_outBuffer *output, ZSTD_inB
 static inline uint64_t dm_now_ns_nup(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec; }
 
 #define IMG_ENT_ZSTD 4   // in memory only (a NUP image): a = index in nup_z
+#define IMG_ENT_LZ4B 0x40 // in memory only: a = extent index in nup_aux.z
 #define NUP_NONE 0xFFFFFFFFu
 
 typedef struct {
@@ -65,6 +66,57 @@ typedef struct {
     char what[160];        // "<file> package <selector>", for messages
 } nup_aux;
 
+static int nx_lz4(const uint8_t *src, size_t sn, uint8_t *dst, size_t dn);
+
+static int nup_lz4b_read(romfs_img *m, uint64_t index, uint64_t off, void *dst, size_t size) {
+    const nup_aux *aux = m->aux;
+    const nup_z *z = &aux->z[index];
+    uint8_t h[16], offsets[16];
+    if (!size) return 1;
+    if (off >= z->size || size > z->size - off) return 0;
+    if (z->stored < sizeof h || !romfs_image_read(m->fd, h, sizeof h, (off_t)z->off)) return 0;
+    uint32_t shift, count, flags;
+    memcpy(&shift, h + 4, 4); memcpy(&count, h + 8, 4); memcpy(&flags, h + 12, 4);
+    if (memcmp(h, "LZ4B", 4) || shift < 12 || shift > 16 || flags) return 0;
+    uint64_t block_size = 1u << shift, table = 16 + 8ull * (count + 1ull);
+    uint64_t first, last;
+    if (count != (z->size - 1) / block_size + 1 || table > z->stored ||
+        !romfs_image_read(m->fd, &first, 8, (off_t)(z->off + 16)) ||
+        !romfs_image_read(m->fd, &last, 8, (off_t)(z->off + table - 8)) ||
+        first != table || last != z->stored) return 0;
+
+    uint8_t *scratch = NULL, *out = dst;
+    int ok = 0;
+    while (size) {
+        uint64_t i = off / block_size, inside = off % block_size;
+        uint64_t raw = z->size - i * block_size;
+        if (raw > block_size) raw = block_size;
+        if (!romfs_image_read(m->fd, offsets, sizeof offsets, (off_t)(z->off + 16 + 8 * i))) goto done;
+        uint64_t start, end;
+        memcpy(&start, offsets, 8); memcpy(&end, offsets + 8, 8);
+        if (start < table || end <= start || end > z->stored || end - start > raw) goto done;
+        size_t take = raw - inside < size ? (size_t)(raw - inside) : size;
+        if (!scratch && !(scratch = malloc(2 * block_size))) goto done;
+        // A copy into guest memory can fault into the dirty-page handler if a texture upload
+        // protected the destination again. A pread into that same page would return EFAULT.
+        const uint8_t *bytes = scratch;
+        if (end - start == raw) {
+            if (!romfs_image_read(m->fd, scratch, take, (off_t)(z->off + start + inside))) goto done;
+        } else {
+            uint8_t *decoded = scratch + block_size;
+            if (!romfs_image_read(m->fd, scratch, (size_t)(end - start), (off_t)(z->off + start)) ||
+                nx_lz4(scratch, (size_t)(end - start), decoded, (size_t)raw)) goto done;
+            bytes = decoded + inside;
+        }
+        memcpy(out, bytes, take);
+        out += take; off += take; size -= take;
+    }
+    ok = 1;
+done:
+    free(scratch);
+    return ok;
+}
+
 static void nup_aux_free(void *p) {
     nup_aux *a = p; if (!a) return;
     for (uint64_t i = 0; i < a->nz; i++) { if (a->z[i].mapped) munmap(a->z[i].buf, a->z[i].size ? (size_t)a->z[i].size : 1); else free(a->z[i].buf); }
@@ -72,20 +124,23 @@ static void nup_aux_free(void *p) {
 }
 
 // "<file>.nup[:<selector>[/romfs]]" → the file's path in file (NUL-terminated) and the selector in sel ("" for none, "/romfs" dropped). 0 for a
-// spec that does not name a .nup.
+// spec that does not name a .nup. A plaintext NSP ("<file>.nsp...", nsp_toc.h) and an NX archive ("<file>.nx...", nx_image.h) are named the same way
 static int nup_split(const char *spec, char *file, size_t fn, char *sel, size_t sn) {
-    const char *c = NULL;
-    for (const char *p = spec; *p; p++) if (!strncmp(p, ".nup:", 5) || !strncmp(p, ".nsp:", 5)) c = p;   // a plaintext NSP is read as a NUP file (nsp_toc.h)
+    const char *c = NULL; size_t xl = 0;   // xl: the extension's length with its dot
+    for (const char *p = spec; *p; p++) {
+        if (!strncmp(p, ".nup:", 5) || !strncmp(p, ".nsp:", 5)) { c = p; xl = 4; }
+        else if (!strncmp(p, ".nx:", 4)) { c = p; xl = 3; }
+    }
     size_t L = strlen(spec);
     if (!c) {
-        if (L < 4 || (strcmp(spec + L - 4, ".nup") && strcmp(spec + L - 4, ".nsp"))) return 0;
+        if (!((L >= 4 && (!strcmp(spec + L - 4, ".nup") || !strcmp(spec + L - 4, ".nsp"))) || (L >= 3 && !strcmp(spec + L - 3, ".nx")))) return 0;
         if (L >= fn) return 0;
         memcpy(file, spec, L + 1); if (sn) sel[0] = 0; return 1;
     }
-    size_t flen = (size_t)(c - spec) + 4;
-    if (flen >= fn || strlen(c + 5) >= sn) return 0;
+    size_t flen = (size_t)(c - spec) + xl;
+    if (flen >= fn || strlen(c + xl + 1) >= sn) return 0;
     memcpy(file, spec, flen); file[flen] = 0;
-    strlcpy(sel, c + 5, sn);
+    strlcpy(sel, c + xl + 1, sn);
     size_t s = strlen(sel);
     while (s && sel[s - 1] == '/') sel[--s] = 0;
     if (s >= 6 && !strcmp(sel + s - 6, "/romfs")) sel[s - 6] = 0;
@@ -114,6 +169,53 @@ static int nup_open_file(const char *file) {
 
 static uint32_t nup_u32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
 static uint64_t nup_u64(const uint8_t *p) { uint64_t v; memcpy(&v, p, 8); return v; }
+// An NX archive (nx_image.h, included at the end of this file): a file that begins with "NXAR" is opened there, whatever its name
+static romfs_img *nx_image_open_fd(int fd, uint64_t fsize, const char *file, const char *sel, char *why, size_t wn);
+
+// Only bounded directory records are needed to infer an omitted program RomFS.
+typedef struct {
+    const uint8_t *dirs, *kids, *pool;
+    uint64_t nd, nkids, pool_size;
+} nup_dirs;
+
+static int nup_dir_children(const nup_dirs *t, uint32_t id, uint64_t *first, uint64_t *count) {
+    if (id >= t->nd) return 0;
+    const uint8_t *d = t->dirs + 0x18ull * id;
+    *first = nup_u32(d + 8); *count = nup_u32(d + 12);
+    return *first <= t->nkids && *count <= t->nkids - *first;
+}
+
+static uint32_t nup_child_dir(const nup_dirs *t, uint32_t parent, const char *name) {
+    uint64_t first, count;
+    if (!nup_dir_children(t, parent, &first, &count)) return NUP_NONE;
+    size_t len = strlen(name);
+    uint32_t match = NUP_NONE;
+    for (uint64_t i = 0; i < count; i++) {
+        uint32_t id = nup_u32(t->kids + 4 * (first + i));
+        if (id >= t->nd) continue;
+        const uint8_t *d = t->dirs + 0x18ull * id;
+        uint32_t off = nup_u32(d);
+        if (nup_u32(d + 4) != len || off > t->pool_size || len > t->pool_size - off ||
+            memcmp(t->pool + off, name, len)) continue;
+        if (match != NUP_NONE) return NUP_NONE;
+        match = id;
+    }
+    return match;
+}
+
+static uint32_t nup_program_romfs(const nup_dirs *t, uint32_t root, uint32_t exefs) {
+    if (exefs >= t->nd) return NUP_NONE;
+    uint32_t programs = nup_child_dir(t, root, "program"), match = NUP_NONE;
+    uint64_t first, count;
+    if (!nup_dir_children(t, programs, &first, &count)) return NUP_NONE;
+    for (uint64_t i = 0; i < count; i++) {
+        uint32_t id = nup_u32(t->kids + 4 * (first + i));
+        if (nup_child_dir(t, id, "exefs") != exefs) continue;
+        if (match != NUP_NONE) return NUP_NONE;
+        match = id;
+    }
+    return nup_child_dir(t, match, "romfs");
+}
 
 // Opens spec as an image; NULL with errno set (EINVAL for a file that is not a valid NUP or a selector naming no package) and a reason in why.
 static romfs_img *nup_image_open(const char *spec, char *why, size_t wn) {
@@ -124,6 +226,7 @@ static romfs_img *nup_image_open(const char *spec, char *why, size_t wn) {
     if ((fd = nup_open_file(file)) < 0) { e = errno; NUP_BAD("cannot open %s", file); }
     if (fstat(fd, &st) || !S_ISREG(st.st_mode) || !romfs_image_read(fd, sb, sizeof sb, 0)) { e = errno ? errno : EINVAL; NUP_BAD("cannot read the superblock (not a file?)"); }
     e = EINVAL;
+    if (!memcmp(sb, "NXAR", 4)) { int f = fd; fd = -1; return nx_image_open_fd(f, (uint64_t)st.st_size, file, sel, why, wn); }   // (nothing else is allocated yet)
     int nsp = !memcmp(sb, "PFS0", 4);   // a plaintext NSP: its TOC is made from it, its files are extents of it at any alignment (nsp_toc.h)
     if (!nsp && memcmp(sb, "NUP\x01", 4)) NUP_BAD("not a NUP file (magic)");
     uint16_t hsize; memcpy(&hsize, sb + 4, 2);
@@ -152,7 +255,8 @@ static romfs_img *nup_image_open(const char *spec, char *why, size_t wn) {
     const uint8_t *pool = toc + pool_off;
 
     // The package
-    int64_t pick = -1; uint32_t best_ver = 0; int want_kind = -1; uint64_t want_tid = 0; uint32_t want_ver = 0; int aoc = -1;
+    nup_dirs dirs = {toc + o_dir, toc + o_kids, pool, nd, nkids, pool_size};
+    int64_t pick = -1; uint32_t best_ver = 0, root = NUP_NONE; int want_kind = -1; uint64_t want_tid = 0; uint32_t want_ver = 0; int aoc = -1;
     if (!sel[0]) want_kind = -2;   // the highest-version update, else the base
     else if (!strcmp(sel, "base")) want_kind = 0;
     else if (!strncmp(sel, "update/", 7) && sel[7] && strspn(sel + 7, "0123456789") == strlen(sel + 7)) { want_kind = 1; want_ver = (uint32_t)strtoul(sel + 7, NULL, 10); }
@@ -162,14 +266,19 @@ static romfs_img *nup_image_open(const char *spec, char *why, size_t wn) {
     for (uint32_t i = 0; i < npk; i++) {
         const uint8_t *p = toc + o_pk + 0x40ull * i; uint8_t kind = p[0x18];
         if (kind >= 5) NUP_BAD("package %u: unknown kind %u", i, kind);
-        if (nup_u32(p + 0x10) == NUP_NONE) continue;   // no RomFS
+        uint32_t romfs = nup_u32(p + 0x10);
+        if (romfs == NUP_NONE && kind <= 1) romfs = nup_program_romfs(&dirs, nup_u32(p + 8), nup_u32(p + 12));
+        if (romfs == NUP_NONE) continue;
         uint64_t tid = nup_u64(p); uint32_t ver = nup_u32(p + 0x14);
-        if (want_kind == -2) { if (kind == 1 && (pick < 0 || toc[o_pk + 0x40 * pick + 0x18] != 1 || ver > best_ver)) { pick = i; best_ver = ver; }
-                               else if (kind == 0 && pick < 0) pick = i; }
-        else if (kind == want_kind && (want_kind == 0 || (want_kind == 1 && ver == want_ver) || (want_kind == 2 && (aoc >= 0 ? (int)(tid & 0xfff) == aoc : tid == want_tid)))) { pick = i; break; }
+        if (want_kind == -2) { if (kind == 1 && (pick < 0 || toc[o_pk + 0x40 * pick + 0x18] != 1 || ver > best_ver)) { pick = i; best_ver = ver; root = romfs; }
+                               else if (kind == 0 && pick < 0) { pick = i; root = romfs; } }
+        else if (kind == 2 && want_kind == 2 && (aoc >= 0 ? (int)(tid & 0xfff) == aoc : tid == want_tid)) {
+            // an add-on: its newest version (a container can hold an add-on and a later version of it; Horizon installs only the newest, which replaces the older)
+            if (pick < 0 || ver > best_ver) { pick = i; best_ver = ver; root = romfs; }
+        }
+        else if (kind == want_kind && want_kind != 2 && (want_kind == 0 || (want_kind == 1 && ver == want_ver))) { pick = i; root = romfs; break; }
     }
     if (pick < 0) NUP_BAD("no package %s with a RomFS", sel[0] ? sel : "(update or base)");
-    uint32_t root = nup_u32(toc + o_pk + 0x40 * pick + 0x10);
     if (root >= nd) NUP_BAD("package romfs_dir out of range");
 
     // Breadth-first walk from the RomFS root: entry 0 is the root, each directory's children are one run of entries (romfs_image_open's shape)
@@ -195,10 +304,10 @@ static romfs_img *nup_image_open(const char *spec, char *why, size_t wn) {
               if (id < nd) { if (seen[id]) NUP_BAD("a directory is reached twice"); seen[id] = 1; queue[qt++] = id; }
               else {
                   uint64_t size = nup_u64(r + 8), xo = nup_u64(r + 0x10), xs = nup_u64(r + 0x18); uint8_t codec = r[0x40];
-                  if (codec > 1) NUP_BAD("unknown codec %u", codec);
+                  if (codec > 2) NUP_BAD("unknown codec %u", codec);
                   if (size && (xo < blob || (xo % 16 && !nsp) || xs > fsize - xo || xo > fsize)) NUP_BAD("a file's extent is out of bounds");
                   if (!codec && xs != size) NUP_BAD("a raw file's extent is not its size");
-                  if (codec == 1) { if (!xs) NUP_BAD("an empty zstd extent"); nz++; }
+                  if (codec) { if (!xs || !size || r[0x41]) NUP_BAD("an invalid compressed extent"); nz++; }
               }
               n++; names += nl;
           }
@@ -235,7 +344,10 @@ static romfs_img *nup_image_open(const char *spec, char *why, size_t wn) {
               if (id < nd) { ent_of[qt] = k; queue[qt++] = id; }
               else {
                   x->type = 1; x->b = nup_u64(r + 8);
-                  if (r[0x40] == 1) { nup_z *z = &aux->z[zi]; z->off = nup_u64(r + 0x10); z->stored = nup_u64(r + 0x18); z->size = x->b; x->a = zi++; x->flags = IMG_ENT_ZSTD; }
+                  if (r[0x40]) {
+                      nup_z *z = &aux->z[zi]; z->off = nup_u64(r + 0x10); z->stored = nup_u64(r + 0x18); z->size = x->b;
+                      x->a = zi++; x->flags = r[0x40] == 2 ? IMG_ENT_LZ4B : IMG_ENT_ZSTD;
+                  }
                   else x->a = nup_u64(r + 0x10);
               }
           }
@@ -353,3 +465,4 @@ static void nup_z_put(romfs_img *m, uint64_t zi) {
     if (a->z[zi].refs) a->z[zi].refs--;
     nup_z_trim(a); pthread_mutex_unlock(&a->lock);
 }
+#include "nx_image.h"   // NX archives (android/NX.md): nx_image_open_fd, IMG_ENT_NX, nx_read

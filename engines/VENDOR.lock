@@ -28,7 +28,19 @@
       "license": "MIT (GPL-3.0 parts: LSFG, dmsh_xlate)",
       "clone_dir": "elden-native",
       "files": 4352,
-      "digest": "5b6a1443ab8f8e0a186b7143480b570bef08897878487a23f2cb0e8879888a91"
+      "digest": "5b6a1443ab8f8e0a186b7143480b570bef08897878487a23f2cb0e8879888a91",
+      "merged": [
+        {
+          "name": "Banana Native r0.4.0-preview",
+          "url": "https://git.eden-emu.dev/Wick3dPhant0m/BananaNative.git",
+          "commit": "3b3805f29b14a73b9a6439ebe146bc70f9886d0b",
+          "license": "MIT (GPL-3.0 parts: LSFG, dmsh_xlate)",
+          "into": "runtime",
+          "base": "41b24b42ee94b833e90d25be37cd73d75e5926d5",
+          "files": 5186,
+          "digest": "55b0f66575d3e2753b2b2196a598599172b3561729dc2acd3de69c2b595a5cba"
+        }
+      ]
     },
     "mac": {
       "name": "Machlator",

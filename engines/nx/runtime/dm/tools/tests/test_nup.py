@@ -31,6 +31,17 @@ def have_zstd():
     except nup.Error: return False
 
 
+def named(p):
+    """A path in a package as android/NUP.md names it, `<file>.nup:<rest>` with '/' in the rest: a romfs.Path (a WindowsPath on Windows) writes '\\' after the
+    colon, which nup.split reads as '/' (the same name; unchanged on POSIX)"""
+    f, rest = nup.split(str(p))
+    return f'{f}:{rest}'
+
+
+def stdout():   # a quiet sys.stdout that is a text stream as a console's is: pack_android.py reconfigure()s it on Windows (io.StringIO has no reconfigure)
+    return io.TextIOWrapper(io.BytesIO(), encoding='utf-8')
+
+
 def npdm(tid):
     d = bytearray(0x100)
     d[:4] = b'META'
@@ -77,6 +88,93 @@ def write_nup(src, out, *args):
     r = subprocess.run([sys.executable, str(REPO / 'dm/tools/nup_pack.py'), str(src), str(out), *args], capture_output=True, text=True)
     if r.returncode: raise AssertionError(r.stdout + r.stderr)
     return out
+
+
+def lz4b_fixture(folder, damaged=False):
+    source = folder / 'source'
+    dump(source)
+    payload = b'A' * 4096 + b'raw tail'
+    rom = source / f'updates/{VER}/romfs'
+    (rom / 'payload').write_bytes(payload)
+    original = write_nup(source, folder / 'original.nup', '--raw')
+    path = folder / 'port.nup'
+    n = nup.open_nup(original)
+    node = n.node(f'update/{VER}/romfs/payload')
+    raw = bytearray(original.read_bytes())
+    # One literal, an overlapping repeat, then the five terminal literals required by LZ4.
+    coded = b'\x1fA\x01\0' + b'\xff' * 15 + b'\xf6\x50AAAAA'
+    extent = struct.pack('<4sIIIQQQ', b'LZ4B', 12, 2, 0, 40, 41 if damaged else 40 + len(coded), 40 + len(coded) + 8)
+    extent += coded + b'raw tail'
+    raw += bytes(-len(raw) % 16)
+    offset = len(raw)
+    raw += extent
+    toc = bytearray(n.toc)
+    f = n.o_file + nup.FILE.size * (node - n.nd)
+    struct.pack_into('<QQ', toc, f + 0x10, offset, len(extent))
+    toc[f + 0x40] = 2
+    raw[nup.SB.size:nup.SB.size + len(toc)] = toc
+    raw[0x18:0x38] = hashlib.sha256(toc).digest()
+    struct.pack_into('<Q', raw, 0x40, len(raw))
+    path.write_bytes(raw)
+    return path, rom
+
+
+class Lz4bFixture(unittest.TestCase):
+    def test_lz4b_seek_and_verify(self):
+        with tempfile.TemporaryDirectory() as root:
+            path, _ = lz4b_fixture(Path(root))
+            n = nup.open_nup(path)
+            node = n.node(f'update/{VER}/romfs/payload')
+            with n.open(node) as stream:
+                stream.seek(4094)
+                self.assertEqual(stream.read(6), b'AAraw ')
+                stream.seek(0)
+                self.assertEqual(stream.read(2), b'AA')
+            self.assertTrue(n.verify(node))
+            with romfs.open(romfs.Path(f'{path}:update/{VER}/romfs/payload'), 'rb') as stream:
+                with romfs.mmap.mmap(stream.fileno(), 0, access=romfs.mmap.ACCESS_READ) as mapped:
+                    self.assertEqual(mapped[-8:], b'raw tail')
+
+    def test_bad_lz4b_offset(self):
+        with tempfile.TemporaryDirectory() as root:
+            path, _ = lz4b_fixture(Path(root), damaged=True)
+            n = nup.open_nup(path)
+            with self.assertRaisesRegex(nup.Error, 'LZ4B extent'):
+                n.read(n.node(f'update/{VER}/romfs/payload'))
+
+
+def program_romfs_fixture(folder):
+    source = folder / 'source'
+    dump(source)
+    (source / f'dlc/{DLC:016x}').rename(source / f'dlc/{DLC - (3 << 56):016x}')
+    program = source / f'updates/{VER}/romfs/program/01'
+    (program / 'exefs').mkdir(parents=True)
+    (program / 'romfs').mkdir()
+    (program / 'romfs/payload').write_bytes(b'update program RomFS')
+    original = write_nup(source, folder / 'original.nup', '--raw')
+    path = folder / 'port.nup'
+    n = nup.open_nup(original)
+    p = n.select(f'update/{VER}')
+    exefs = n.find('program/01/exefs', p.romfs)
+    toc = bytearray(n.toc)
+    struct.pack_into('<III', toc, n.o_pkg + nup.PKG.size * p.index + 8, p.romfs, exefs, nup.NONE)
+    raw = bytearray(original.read_bytes())
+    raw[nup.SB.size:nup.SB.size + len(toc)] = toc
+    raw[0x18:0x38] = hashlib.sha256(toc).digest()
+    path.write_bytes(raw)
+    return path, program / 'romfs'
+
+
+class ProgramRomfsFixture(unittest.TestCase):
+    def test_program_romfs_recovered(self):
+        with tempfile.TemporaryDirectory() as root:
+            path, _ = program_romfs_fixture(Path(root))
+            n = nup.open_nup(path)
+            self.assertEqual(n.read(n.node(f'update/{VER}/romfs/payload')), b'update program RomFS')
+            self.assertTrue(n.read(n.node(f'addon/{DLC - (3 << 56):016x}/romfs/dlcfile')).startswith(b'dlc '))
+            _, versions, addons = pack_dump.scan(path)
+            self.assertIn(VER, versions)
+            self.assertEqual(list(addons), [DLC])
 
 
 class Fixture(unittest.TestCase):
@@ -143,6 +241,18 @@ class Read(Fixture):
         self.assertEqual(romfs.Path(f'{self.nup}:addon/{DLC:016x}/romfs/dlcfile').read_text(), 'dlc ' * 10)
         self.assertEqual(romfs.os.listdir(f'{self.nup}:addon/{DLC:016x}'), ['romfs'])   # an add-on has no exefs
 
+    def test_addon_versions(self):
+        # an add-on and a later version of it in one container (an .nx of a console's install): addon/<title id> is the newest, listed once; one version twice is ambiguous
+        import copy
+        n = copy.copy(nup.open_nup(self.nup))   # (a copy: open_nup's object is shared with the other tests)
+        old = n.packages[-1]; self.assertEqual(old.kind, nup.ADDON)
+        new = nup.Package(old.index, old.title_id, old.root, old.exefs, old.romfs, 131072, nup.ADDON, 0)
+        n.packages = [n.packages[0], new, n.packages[1], old]   # (the order of the records does not matter)
+        self.assertIs(n.select(f'addon/{DLC:016x}'), new)
+        self.assertEqual(n.children('addon'), [(f'{DLC:016x}', ('pkg', old.index))])
+        n.packages.append(nup.Package(old.index, old.title_id, old.root, old.exefs, old.romfs, 131072, nup.ADDON, 0))
+        with self.assertRaisesRegex(nup.Error, '2 packages addon'): n.select(f'addon/{DLC:016x}')
+
     def test_streams_seek_and_mmap(self):
         for small in (nup.SMALL, 1000):   # in memory, and streamed (a seek back starts the frame again)
             with mock.patch.object(nup, 'SMALL', small):
@@ -203,6 +313,21 @@ class RawOnly(Fixture):
         self.assertEqual(int(r.stdout), sum(f.stat().st_size for f in (self.dump / f'updates/{VER}/romfs').rglob('*') if f.is_file()))
         n = nup.open_nup(self.nup)
         self.assertEqual({nup.FILE.unpack_from(n.toc, n.o_file + nup.FILE.size * i)[6] for i in range(n.nf)}, {nup.RAW})
+
+
+class UpgradeAddon(unittest.TestCase):
+    def test_nacp_less_switch_2_nup_accepts_matching_switch_1_addon(self):
+        with tempfile.TemporaryDirectory() as td:
+            folder = Path(td) / 'dump'
+            dump(folder)
+            original = DLC - (3 << 56)
+            (folder / f'dlc/{DLC:016x}').rename(folder / f'dlc/{original:016x}')
+            container = write_nup(folder, Path(td) / 'Game.nup', '--raw')
+            app, _, addons = pack_dump.scan(container)
+            self.assertEqual(app, TID)
+            self.assertEqual(list(addons), [DLC])
+            self.assertEqual(pack_dump.dlc_index(DLC, app), 1)
+            self.assertEqual((addons[DLC] / 'dlcfile').read_text(), 'dlc ' * 10)
 
 
 class Damaged(Fixture):
@@ -268,9 +393,9 @@ class Damaged(Fixture):
 class Tools(Fixture):
     def test_pack_dump_scan(self):
         app, vers, dlc = pack_dump.scan(self.nup)
-        self.assertEqual((app, {v: str(p) for v, p in vers.items()}, {t: str(p) for t, p in dlc.items()}),
+        self.assertEqual((app, {v: named(p) for v, p in vers.items()}, {t: named(p) for t, p in dlc.items()}),
                          (TID, {VER: f'{self.nup}:update/{VER}'}, {DLC: f'{self.nup}:addon/{DLC:016x}/romfs'}))
-        self.assertEqual(str(pack_dump.version_dir(self.nup, vers, 0)), f'{self.nup}:base')
+        self.assertEqual(named(pack_dump.version_dir(self.nup, vers, 0)), f'{self.nup}:base')
         self.assertEqual(pack_dump.scan(self.dump)[0], app)
 
     def test_program_1_nup(self):   # BananaNative #356: a .nup of a folder whose base/ is a Switch 2 Edition's program 1 is that program's, as the folder is; its add-ons index as the folder's
@@ -309,7 +434,7 @@ class Tools(Fixture):
         for tag, src in (('folder', self.dump), ('nup', self.nup)):
             out = self.root / f'pack-{tag}'; self.addCleanup(shutil.rmtree, out, True)
             argv = ['pack_android.py', str(src), '--out', str(out), '--no-shaders', '--in-process']
-            with mock.patch.object(sys, 'argv', argv), mock.patch.object(pack_android, 'rewrite', fake_rewrite), mock.patch('sys.stdout', io.StringIO()):
+            with mock.patch.object(sys, 'argv', argv), mock.patch.object(pack_android, 'rewrite', fake_rewrite), mock.patch('sys.stdout', stdout()):
                 pack_android.main()
             packs[tag] = out
         rows = {t: (p / 'pack.tsv').read_text().splitlines() for t, p in packs.items()}
@@ -328,7 +453,7 @@ class Descriptor(Fixture):
     def setUp(self):
         self.stand = self.root / 'picked' / '0123456789abcdef' / 'Game.nup'
         self.stand.parent.mkdir(parents=True, exist_ok=True)
-        self.fd = os.open(self.nup, os.O_RDONLY)
+        self.fd = os.open(self.nup, nup.O_RDONLY)   # O_BINARY on Windows, where os.open is in text mode otherwise (as the phone's descriptor, a binary one)
         self.addCleanup(os.close, self.fd)
         env = mock.patch.dict(os.environ, {'DM_NUP_FD': f'{self.fd}:{self.stand}'})
         env.start(); self.addCleanup(env.stop)
@@ -349,7 +474,7 @@ class Descriptor(Fixture):
 
     def test_tools(self):
         app, vers, dlc = pack_dump.scan(self.stand)
-        self.assertEqual((app, {v: str(p) for v, p in vers.items()}, {t: str(p) for t, p in dlc.items()}),
+        self.assertEqual((app, {v: named(p) for v, p in vers.items()}, {t: named(p) for t, p in dlc.items()}),
                          (TID, {VER: f'{self.stand}:update/{VER}'}, {DLC: f'{self.stand}:addon/{DLC:016x}/romfs'}))
         self.assertEqual(romfs.Path(f'{self.stand}:update/{VER}/exefs/main').read_bytes(), (self.dump / f'updates/{VER}/exefs/main').read_bytes())
 
@@ -364,6 +489,18 @@ class Descriptor(Fixture):
         with mock.patch.dict(os.environ, {'DM_NUP_FD': f'x:{self.stand}'}): self.assertIsNone(nup.fd_of(self.stand))
         self.assertEqual(nup.fd_of(self.root / 'picked' / '0123456789abcdef' / '.' / 'Game.nup'), self.fd)   # the same path, spelled otherwise
 
+    def test_several_files(self):   # a games folder read through the provider: the game and the files beside it, one line each; beside() lists them in their folder
+        other = self.stand.parent / 'Update.nup'
+        fd2 = os.open(self.nup, nup.O_RDONLY)
+        self.addCleanup(os.close, fd2)
+        with mock.patch.dict(os.environ, {'DM_NUP_FD': f'{self.fd}:{self.stand}\n{fd2}:{other}'}):
+            self.assertEqual((nup.fd_of(self.stand), nup.fd_of(other)), (self.fd, fd2))
+            self.assertTrue(nup.is_nup(other))
+            self.assertEqual(nup.beside(self.stand.parent), sorted([str(self.stand), str(other)]))
+            self.assertEqual(nup.beside(self.root), sorted(str(p) for p in self.root.glob('*.nup')))   # another folder: only its own files
+            app, vers, dlc = pack_dump.scan(self.stand)
+            self.assertEqual((app, sorted(vers)), (TID, [VER]))
+
     def test_pack_android_same_pack(self):   # the phone's rewrite and pack steps from the stand-in path: the pack of the file itself
         try: import capstone, lz4.block   # noqa: F401
         except ImportError: self.skipTest('no capstone / lz4 (android/environment.yml)')
@@ -375,7 +512,7 @@ class Descriptor(Fixture):
         for tag, src in (('file', self.nup), ('fd', self.stand)):
             out = self.root / f'pack-{tag}'; self.addCleanup(shutil.rmtree, out, True)
             argv = ['pack_android.py', str(src), '--out', str(out), '--no-shaders', '--in-process']
-            with mock.patch.object(sys, 'argv', argv), mock.patch.object(pack_android, 'rewrite', fake_rewrite), mock.patch('sys.stdout', io.StringIO()):
+            with mock.patch.object(sys, 'argv', argv), mock.patch.object(pack_android, 'rewrite', fake_rewrite), mock.patch('sys.stdout', stdout()):
                 pack_android.main()
             packs[tag] = out
         rows = {t: [r for r in (p / 'pack.tsv').read_text().splitlines() if not r.startswith('packer\t')] for t, p in packs.items()}
@@ -404,13 +541,21 @@ public final class BuildConfig {
         t = Path(tempfile.mkdtemp(prefix='nupjvm_'))
         try:
             (t / 'BuildConfig.java').write_text(self.STUB)
-            subprocess.run(['javac', '-d', str(t / 'classes')] + [str(src / f'{c}.java') for c in ('Nup', 'Nsp', 'Zstd', 'Pack', 'DumpLayout', 'BuildCheck', 'RomfsCheck', 'Profile', 'ShaderLibs', 'PickedPath', 'CopyPlan', 'Words')]
+            subprocess.run(['javac', '-d', str(t / 'classes')] + [str(src / f'{c}.java') for c in ('Nup', 'Nsp', 'Nx', 'Zstd', 'Pack', 'DumpLayout', 'BuildCheck', 'RomfsCheck', 'Profile', 'ShaderLibs', 'PickedPath', 'CopyPlan', 'Words')]
                            + [str(REPO / 'android/app/src/jvmtest/java/dev/nxnative/android/NupJvmTest.java'), str(t / 'BuildConfig.java')], check=True, capture_output=True, text=True)
             (t / 'run').mkdir()
-            r = subprocess.run(['java', '-cp', str(t / 'classes'), 'dev.nxnative.android.NupJvmTest', str(REPO), str(t / 'run')] + ([sys.executable] if have_zstd() else []),
-                               capture_output=True, text=True)
+            # -Dnx.test.python: nup_pack.py --raw runs in this Python (Windows has no python3 command)
+            r = subprocess.run(['java', f'-Dnx.test.python={sys.executable}', '-cp', str(t / 'classes'), 'dev.nxnative.android.NupJvmTest', str(REPO), str(t / 'run')]
+                               + ([sys.executable] if have_zstd() else []), capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout[-2000:] + r.stderr[-2000:])
             self.assertRegex(r.stdout, r'^ok \d+')
+            fixtures = (('lz4b', lz4b_fixture), ('program-romfs', program_romfs_fixture))
+            for mode, fixture in fixtures:
+                path, _ = fixture(t / mode)
+                r = subprocess.run(['java', '-cp', str(t / 'classes'), 'dev.nxnative.android.NupJvmTest', mode, str(path)],
+                                   capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
         finally: shutil.rmtree(t, ignore_errors=True)
 
 

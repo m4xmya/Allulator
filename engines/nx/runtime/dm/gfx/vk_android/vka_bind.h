@@ -8,15 +8,16 @@
 #include "../nvn/dmsh_abi_vk.h"
 
 #define VKA_NTEX (DMSH_SEPTEX_SLOT0 + DMSH_C2_SEP_SLOTS)   // texture slots of a stage: combined 0-127, separate 128-255 (nvn_obj.h NVN_SEPTEX_SLOT0)
+#define VKA_IMAGE_UNIFORM_INDEX 0x80  // host-only IMG_UBO mirror of a shader's clamped uniform image index
 #define VKA_NSTAGE 8                                         // NVN stages: 0 vertex, 1 fragment, 2 geometry, 3 tess control, 4 tess evaluation, 5 compute, 6 task, 7 mesh (NVN2)
 
 typedef struct { uint64_t addr, size; } vka_range;
 // What the draw path keeps of the NVN bindings, by NVN stage (the stage field of the bind records, as hle_nvn.c records them)
 typedef struct {
     vka_range ubo[VKA_NSTAGE][16], ssbo[VKA_NSTAGE][16];
-    uint64_t tex[VKA_NSTAGE][VKA_NTEX], samp[VKA_NSTAGE][128], img[VKA_NSTAGE][32];   // handles as bound: texture ID | sampler ID << 20, the pool bases already added (hle_nvn.c bind_handles)
+    uint64_t tex[VKA_NSTAGE][VKA_NTEX], samp[VKA_NSTAGE][128], img[VKA_NSTAGE][32];   // pool-local guest handles, including patched and deferred binds
     uint8_t push[2][DMSH_PUSH_SIZE];   // NVN2 pushed constants: graphics, compute
-    int tex_base, samp_base;           // the bound pools' bases, for handles read from memory at replay (nvn_mtl.m ubo_tex_id)
+    int tex_base, samp_base;           // the executing queue's selected pools
     uint32_t base_instance;            // the draw's base instance (c0 + DMSH_C0_BASE_INSTANCE)
     uint32_t dispatch[3];              // the dispatch's group counts (c0 + DMSH_C0_DISPATCH, and with nvn2 also c0 + DMSH_C0_DISPATCH_NVN2)
     uint32_t nvn2;                     // a Switch 2 game (NVN2): its compute reads the group counts at c0 + DMSH_C0_DISPATCH_NVN2. Set by the replay (vka_nvn2), not here: this file stays host-free
@@ -34,17 +35,19 @@ enum {
     VKA_R_C1,         // the shader's own c1 bytes
     VKA_R_SUPPORT,    // Ryujinx's support buffer
     VKA_R_DRV,        // a driver segment the replay fills (bank 0, 2 or DMSH_PUSH_BANK: vka_drv_fill)
-    VKA_R_TEX,        // texture ID tid (0 = none) with sampler ID sid (0 = none), read through a view of shape dim
+    VKA_R_TEX,        // texture ID tid (0 = none) with sampler ID sid (0 = none, VKA_SID_POOL_ZERO = a pool's slot 0), read through a view of shape dim
     VKA_R_IMG,        // image of texture ID tid, storage
     VKA_R_TBUF,       // buffer texture of texture ID tid
     VKA_R_GMEM_MAP,   // the guest → device address table of raw global memory
     VKA_R_GMEM_LOG,   // that memory's write log, cleared per draw or dispatch
     VKA_R_SHARED_SPILL,   // a compute program's shared memory past the device's limit (DMSH_VK_KIND_SHARED_SPILL): size = bytes of one workgroup's slice
 };
+#define VKA_SID_POOL_ZERO (-1)   // vka_res.sid: slot 0 of the bound sampler pool, which the NVN driver fills (vka_samp_pool_zero)
 typedef struct {
     uint8_t what, desc, flags, dim;    // VKA_R_*, VkDescriptorType, DMSH_VK_BF_*, DMSH_VK_DIM_*
     uint16_t binding, elem;            // set 0 binding and array element
     int16_t bank;                      // VKA_R_DRV
+    uint8_t kind;                      // DMSH_VK_KIND_* of the binding record
     int32_t tid, sid;
     uint64_t addr, size;
 } vka_res;

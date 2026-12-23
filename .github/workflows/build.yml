@@ -135,6 +135,9 @@ jobs:
         with:
           path: .deps
           key: deps-${{ hashFiles('engines/nx/build-standalone.py', 'engines/nx/allulator/make_stage.py', 'engines/mac/tools/zink_libs.py') }}
+      - name: nx online sources (P59)
+        # mbedTLS and nghttp2, each checked against its pinned SHA-256: the host links them
+        run: python3 engines/nx/runtime/scripts/fetch_online_deps.py
       - name: nx packer stage (P05)
         run: python3 engines/nx/allulator/make_stage.py
       # P41: the owner's key, from the repository's secrets (docs/SIGNING.md). A fork without them signs with a debug key.
@@ -160,10 +163,10 @@ jobs:
           unzip -Z1 app/build/outputs/apk/release/app-release.apk > files.txt
           missing=0
           has() { grep -qxF "$1" files.txt || { echo "missing: $1"; missing=1; }; }
-          # P03: Machlator's libraries and Zink. P04-P06: the Switch 2 hosts, the GPU driver loader and its hooks, the real packer.
+          # P03: Machlator's libraries and Zink. P04-P06, P59: the Switch 2 host (one for all games), the GPU driver loader and its hooks, the real packer.
           # P07: Winlator's libraries.
           for so in libmachlator libmlr_vkhook libmlr_lsfg libmlr_fsr4lite libEGL_mesa \
-              libnxhost_0400F5802371E000 libnxlaunch_0400F5802371E000 libnxhost_040074A01BF12000 \
+              libnxhost libnxlaunch libnxpack_decoder \
               libnxadreno libnxhook_impl libnxmain_hook libnxpack libpython3.14 libdmsh_xlate liber_dcx libVkLayer_malibridge_compat \
               libwinlator libvulkan_renderer libludashix11 libhook_impl libmain_hook; do
             has "lib/arm64-v8a/$so.so"
@@ -172,7 +175,7 @@ jobs:
               imagefs.tar.zst proton-11.0-7-arm64ec.tar.zst graphics_driver/opengl_freedreno.zip; do
             has "assets/$f"
           done
-          [ "$(grep -c '^lib/arm64-v8a/libnxhost_' files.txt)" = 13 ] || { echo "not 13 Switch 2 games"; missing=1; }
+          ! grep '^lib/arm64-v8a/libnxhost_' files.txt || { echo "a Switch 2 host for one game only"; missing=1; }
           exit $missing
       - name: One file per native library name in the APK (P12)
         run: |

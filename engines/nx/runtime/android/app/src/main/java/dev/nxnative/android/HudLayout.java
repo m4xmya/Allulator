@@ -104,10 +104,18 @@ final class HudLayout {
         }
     }
 
+    /** A switch's value: "<key>" for every game, or a game's own "<key>@<title ID>" (Prefs.gameKey), which follows the other until it is set */
+    private static boolean on(android.content.Context c, SharedPreferences prefs, String key) {
+        int at = key.indexOf('@');
+        String all = at < 0 ? key : key.substring(0,at);
+        boolean value = all.equals("overlay") ? Prefs.overlay(c) : prefs.getBoolean(all,true);
+        return at < 0 ? value : prefs.getBoolean(key,value);
+    }
+
     private static void toggle(LinearLayout box, SharedPreferences prefs, int title, String key, Runnable refresh) {
         CheckBox button = new CheckBox(box.getContext());
         button.setText(title);
-        button.setChecked(key.equals("overlay") ? Prefs.overlay(box.getContext()) : prefs.getBoolean(key,true));
+        button.setChecked(on(box.getContext(),prefs,key));
         button.setOnCheckedChangeListener((view,checked) -> {
             prefs.edit().putBoolean(key,checked).apply();
             refresh.run();
@@ -137,11 +145,13 @@ final class HudLayout {
         });
     }
 
-    static void launcherRows(LinearLayout box) {
-        SharedPreferences prefs = Prefs.of(box.getContext());
-        toggle(box,prefs,R.string.game_hud_show,"overlay",() -> {});
-        toggle(box,prefs,R.string.game_hud_version,"overlay_tag",() -> {});
-        styleRows(box,Overlay.style(prefs),index -> Overlay.style(prefs,index));
+    /** titleId null: the defaults of every game, else that game's own */
+    static void launcherRows(LinearLayout box, String titleId) {
+        android.content.Context c = box.getContext();
+        SharedPreferences prefs = Prefs.of(c);
+        toggle(box,prefs,R.string.game_hud_show,OwnSetting.key("overlay",titleId),() -> {});
+        toggle(box,prefs,R.string.game_hud_version,OwnSetting.key("overlay_tag",titleId),() -> {});
+        styleRows(box,Overlay.style(c,titleId),index -> Overlay.style(c,titleId,index));
     }
 
     static int styleName(int detail) {

@@ -1,7 +1,10 @@
 """shader_split: the budgets of archives in archives (scan_blob, NEST). A Yaz0 member that expands is not overlap (GitHub issue #640: Mario Kart 8 Deluxe's UI/<lang>/race.sarc,
 one layout archive that expands 9 times, was left out), while members that overlap and Yaz0 members that expand without end are still stopped early. No game files needed."""
+import shutil
 import struct
+import subprocess
 import sys
+import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -75,6 +78,116 @@ class Nesting(unittest.TestCase):
         self.assertEqual(dec.call_count, 0)
 
 
+class NestedZstd(unittest.TestCase):
+    def pack(self, payload, *, unknown=False):
+        zstd = ss.zstd_mod()
+        options = {zstd.CompressionParameter.content_size_flag: 0} if unknown else None
+        return zstd.compress(payload, options=options)
+
+    def scan(self, data):
+        out = []
+        ss.scan_blob(data, '/models.pack', out)
+        return out
+
+    def test_nested_frames_reach_shader_reader_through_file_prefilter(self):
+        inner = fz.sarc([(b'shader.bnsh', fz.bnsh())])
+        for unknown in (False, True):
+            with self.subTest(unknown=unknown):
+                packed = self.pack(inner, unknown=unknown)
+                outer = fz.sarc([(b'model.zs', packed), (b'padding', b'\1' * len(inner))])
+                self.assertNotIn(b'BNSH' + bytes(4), outer)
+                with tempfile.TemporaryDirectory() as tmp:
+                    path = Path(tmp) / 'models.pack'; path.write_bytes(outer)
+                    _, shaders, _, unreadable = ss.scan_file((str(path), 'models.pack'))
+                self.assertFalse(unreadable)
+                self.assertEqual({s[1] for s in shaders.values()}, {'vs', 'ps'})
+                self.assertTrue(all('/models.pack/model.zs/shader.bnsh' in s[0] for s in shaders.values()))
+
+    def test_concatenated_frames_decode_within_shared_budget(self):
+        inner = fz.sarc([(b'shader.bnsh', fz.bnsh())])
+        mid = len(inner) // 2
+        packed = self.pack(inner[:mid]) + self.pack(inner[mid:])
+        outer = fz.sarc([(b'model.zs', packed), (b'padding', b'\1' * len(inner))])
+        self.assertEqual({s[1] for s in self.scan(outer)}, {'vs', 'ps'})
+        bomb = self.pack(bytes(512 << 10)) + self.pack(bytes(512 << 10))
+        with self.assertRaisesRegex(SystemExit, 'zstd archive members expand'):
+            self.scan(fz.sarc([(b'bomb.zs', bomb)]))
+
+    def test_decoded_container_traversal_is_not_another_expansion(self):
+        inner = fz.sarc([(b'shader.bnsh', fz.bnsh()), (b'padding', bytes(32768))])
+        for _ in range(3): inner = fz.sarc([(b'inner.sarc', inner)])
+        for pack in (self.pack, yaz0):
+            with self.subTest(pack=pack.__name__):
+                outer = fz.sarc([(b'layout', pack(inner)), (b'padding', b'\1' * (len(inner) // 10))])
+                self.assertEqual({s[1] for s in self.scan(outer)}, {'vs', 'ps'})
+
+    def test_decoded_member_does_not_credit_sibling_overlap(self):
+        # A compressed non-archive sibling must not enlarge the enclosing archive's traversal budget for overlapping members.
+        overlap = fanout(bytes(0x4000), n=17)
+        blob = self.pack(bytes(len(overlap) * 4))
+        outer = fz.sarc([(b'blob.zs', blob), (b'overlap.sarc', overlap)])
+        with self.assertRaisesRegex(SystemExit, r'members add up to more than 16 times the file \(members that overlap\)'):
+            self.scan(outer)
+
+    def test_top_level_high_ratio_zstd_is_not_capped_at_nested_ratio(self):
+        inner = fz.sarc([(b'shader.bnsh', fz.bnsh()), (b'pad.bin', bytes(1 << 20))])
+        packed = self.pack(inner)
+        self.assertGreater(len(inner), ss.NEST * len(packed))
+        self.assertEqual({s[1] for s in self.scan(packed)}, {'vs', 'ps'})
+
+    def test_expansion_budget_applies_with_and_without_declared_size(self):
+        for unknown in (False, True):
+            with self.subTest(unknown=unknown):
+                outer = fz.sarc([(b'bomb.zs', self.pack(bytes(1 << 20), unknown=unknown))])
+                with self.assertRaisesRegex(SystemExit, 'zstd archive members expand'):
+                    self.scan(outer)
+
+    def test_incomplete_trailing_or_corrupt_frames_fail_cleanly(self):
+        packed = self.pack(b'payload')
+        for bad in (packed[:-1], packed + b'junk', packed + packed[:-1]):
+            with self.subTest(bad=bad):
+                with self.assertRaisesRegex(SystemExit, 'incomplete or trailing data'):
+                    self.scan(fz.sarc([(b'bad.zs', bad)]))
+        corrupt = ss.ZSTD_MAGIC + b'\x00\x58\x07\x00\x00\xff\xff\xff\xff'
+        with self.assertRaisesRegex(SystemExit, r'^\[RED\] .*invalid nested zstd frame'):
+            self.scan(fz.sarc([(b'corrupt.zs', corrupt)]))
+
+    def test_missing_dictionary_is_reported(self):
+        packed = self.pack(b'payload')
+        # Add a one-byte dictionary ID to a single-segment synthetic frame.
+        self.assertTrue(packed[4] & 32)
+        packed = packed[:4] + bytes([packed[4] | 1, 7]) + packed[5:]
+        with mock.patch.object(ss, 'ZDICTS', {}):
+            with self.assertRaisesRegex(SystemExit, 'needs zstd dictionary 7'):
+                self.scan(fz.sarc([(b'model.zs', packed)]))
+
+    @unittest.skipUnless(shutil.which('zstd'), 'requires the existing zstd CLI to train a synthetic dictionary')
+    def test_named_dictionary_decodes_nested_shaders(self):
+        inner = fz.sarc([(b'shader.bnsh', fz.bnsh())])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); samples = []
+            for i in range(32):
+                sample = root / f'sample{i}'
+                sample.write_bytes(inner + (f'synthetic sample {i} '.encode() * 64))
+                samples.append(str(sample))
+            dictionary = root / 'dictionary'
+            subprocess.run(['zstd', '--train', '--maxdict=1024', '--dictID=7', '-o', str(dictionary), *samples], check=True, capture_output=True)
+            data = dictionary.read_bytes(); zstd = ss.zstd_mod()
+            packed = zstd.compress(inner, zstd_dict=zstd.ZstdDict(data))
+        self.assertEqual(ss.zs_dict_id(packed), 7)
+        with mock.patch.object(ss, 'ZDICTS', {7: data}), mock.patch.object(ss, '_ZD', {}):
+            outer = fz.sarc([(b'model.zs', packed), (b'padding', b'\1' * len(inner))])
+            self.assertEqual({s[1] for s in self.scan(outer)}, {'vs', 'ps'})
+
+    def test_overlapping_compressed_members_still_stop(self):
+        data = bytes(0x4000)
+        for _ in range(6): data = fanout(self.pack(data), pad=0x4000)
+        with mock.patch.object(ss, 'scan_blob', wraps=ss.scan_blob) as calls:
+            with self.assertRaisesRegex(SystemExit, 'more than 16 times the file'):
+                self.scan(data)
+            self.assertLess(calls.call_count, 200)
+
+
 class MemberNames(unittest.TestCase):
     def test_names_and_time(self):   # each name ends at its own NUL; splitting the rest of the archive per member made Fire Emblem Fortune's Weave's 9.8 MB layout SARC take 6 minutes
         members = [(b'tex%04d.bntx' % i, bytes(0x4000)) for i in range(800)]
@@ -82,6 +195,25 @@ class MemberNames(unittest.TestCase):
         t = time.monotonic(); got = list(ss.sarc_members(archive)); took = time.monotonic() - t
         self.assertEqual(got, [(n.decode(), m) for n, m in members])
         self.assertLess(took, 1.0)
+
+
+class Rouleau(unittest.TestCase):
+    def test_bare_network_in_sarc(self):
+        control = bytearray(0xD8)
+        struct.pack_into('<4sII', control, 0, ss.CTL_MAGIC, 0xC9, 7)
+        struct.pack_into('<Q', control, 0x30, len(control))
+        struct.pack_into('<I', control, 0x44, 0x100)
+        control[0x56] = 5
+        data = struct.pack('<8I', 1, 1, 0x20, 0, 0x20, len(control), 0x100, 0) + control + bytes(0x100)
+        archive = fz.sarc([(b'roulibr_nvn.dat', data)])
+        self.assertTrue(ss.may_hold_shaders(archive))
+        found = []
+        ss.scan_blob(archive, '/rouleau.sarc', found)
+        self.assertEqual([(label, stage) for label, stage, _, _ in found],
+                         [('/rouleau.sarc/roulibr_nvn.dat#ROULIBR@0x20', 'cs')])
+        broken = bytearray(data)
+        struct.pack_into('<I', broken, 0x14, len(control) + 1)
+        self.assertFalse(ss.roulibr_table(broken))
 
 
 if __name__ == '__main__':

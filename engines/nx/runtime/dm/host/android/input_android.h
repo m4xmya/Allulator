@@ -3,6 +3,7 @@
 // device: Android's InputDevice id. The host gives each device a player (pad_slots.h: player 1 first, a device that comes back gets its player back).
 #pragma once
 #include <stdint.h>
+#include <stddef.h>
 #include <stdbool.h>
 #include "input_map.h"
 #define NXHOST_API __attribute__((visibility("default")))
@@ -11,7 +12,9 @@
 // A device is connected by its first event too; added only names it (for its player when it comes back) and says whether its face buttons carry Nintendo's labels in Android's names
 NXHOST_API int nxhost_input_device_added(int device, const char *name, int labelled);   // the player (0..7), -1 with every player taken
 NXHOST_API void nxhost_input_device_removed(int device);
+NXHOST_API void nxhost_input_device_map(int device, const char *spec);   // per-device button map (NULL/"" falls back to DM_PAD_MAP)
 NXHOST_API int nxhost_input_device_player(int device);   // -1 when the device has no player
+NXHOST_API int nxhost_input_player_named(const char *name);   // the player of a connected device of that name, -1 when none has one
 // The device becomes player 1 (connected first if it was not; name as for added): player 1's holder moves to the device's old player (pad_slot_first). Both players' buttons
 // and sticks are let go. 0, or -1 with every player taken
 NXHOST_API int nxhost_input_device_first(int device, const char *name);
@@ -35,6 +38,8 @@ NXHOST_API bool nxhost_input_motion(int device, const float acc_ms2[3], const fl
 NXHOST_API void nxhost_input_touch(int action, int id, float x, float y);
 // The view's size in pixels and where the game's picture lies in it (normalized; 0, 0, 1, 1 when the picture fills the view)
 NXHOST_API void nxhost_touch_layout(float view_w, float view_h, float pic_x, float pic_y, float pic_w, float pic_h);
+NXHOST_API void nxhost_touch_mouse(bool on);   // the launcher's Touch input is Mouse (a profile with touch_mouse): every touch drives the emulated mouse (dm_mouse_mode); before the start too
+NXHOST_API void nxhost_touch_mouse_config(int keep, int hold, int window_ms);   // the launcher's Mouse settings (dm_mouse_config): keep last position, tap and hold, the window in ms
 NXHOST_API void nxhost_touch_controls_enable(bool on);   // on by default; off sends every touch to the game (a gamepad is in use, say)
 // The on-screen controls to draw: their count, and each one's kind / buttons / centre / radius / label (input_map.h). pressed: what each holds now, stick: deflection (-1..1, y up)
 NXHOST_API int nxhost_touch_controls(nxhost_touch_control *out, int max);
@@ -85,6 +90,13 @@ NXHOST_API int nxhost_ctrl_state(char *buf, int n);
 enum { NXHOST_CTRL_CANCEL = 0, NXHOST_CTRL_OK = 1, NXHOST_CTRL_JOIN_TOUCH = 2 };
 NXHOST_API void nxhost_ctrl_button(int what);
 int android_controller_support(const void *arg, int *count);   // host-internal (front_android.c): -2 without a callback
+// A program switch (oe::ExecuteProgram, oe::RequestToRelaunchApplication; dm/host/plat/front_android.c): the host calls fn(ctx, index, prev, note) from the guest thread once the program's
+// index and parameters are in the launcher's DM_EXEC_OUT file, and ends when fn returns: the launcher starts the game again with program index (DM_PROGRAM), the parameters in a file of
+// their own (DM_LAUNCH_PARAM) and prev as DM_PREV_PROGRAM (prev -1: a relaunch, DM_RELAUNCH=1). note: NULL, or why the program that ends could not run (UTF-8), for the player.
+// Without a callback the program just ends
+typedef void (*nxhost_program_fn)(void *ctx, int index, int prev, const char *note);
+NXHOST_API void nxhost_program_callback(nxhost_program_fn fn, void *ctx);
+NXHOST_API unsigned nxhost_program_open_users(void);
 
 // ---- Lifecycle ----
 // event: 0 onPause, 1 onStop, 2 onStart (after onStop), 3 onResume, 4 pause, 5 continue. The app is suspended while it is stopped (1 until 2) or paused (4 until 5):
@@ -96,6 +108,11 @@ NXHOST_API int nxhost_paused(void);
 NXHOST_API void nxhost_audio_interrupt(bool on);
 // The audio device changed (AudioDeviceCallback: headphones in or out); the streams are opened again on the new route. The host also notices a disconnected stream by itself
 NXHOST_API void nxhost_audio_route_changed(void);
+// App-wide output gain (0.0 muted .. 1.0 full), applied in pull_x() (hle_audio.c dm_audio_set_volume)
+NXHOST_API void nxhost_audio_volume(float gain);
+NXHOST_API int nxhost_amiibo_state(void);          // 0 unavailable, 1 reader ready, 2 tag present
+NXHOST_API int nxhost_amiibo_scan(const uint8_t *data, size_t size);
+NXHOST_API void nxhost_amiibo_remove(void);
 // ---- Frame rate cap (the in-game panel) ----
 // fps: 0 = the game's own frame rate, else 15, 20, 30, 40, 45 or 60, applied while the game runs (hle_fpslock.c dm_fps_target_set); DM_FPS_TARGET sets it at start.
 // The status fills buf with "<cap> <rates> <the game's frame rate now>": the cap in effect, the caps this game's limiters hold (a bit each for 15, 20, 30, 40, 45, 60;

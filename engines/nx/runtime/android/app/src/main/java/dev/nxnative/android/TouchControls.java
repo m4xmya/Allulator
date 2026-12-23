@@ -65,6 +65,7 @@ final class TouchControls extends View {
         idleLook();
         poll();
     };
+    private final String game;   // the running game (Prefs.gameOf; null in the self-test): its own look (opacity, size, the tick, the log, the show / hide button), else the main screen's
 
     // The layout in pixels, as the host has it
     private int n;
@@ -168,10 +169,11 @@ final class TouchControls extends View {
         super(c);
         this.input = input;
         this.pad = pad;
+        game = pad != null ? null : Prefs.gameOf(c);
         mobile = pad != null || mobile(c);
         readStyle();
         sensitivity = Math.max(25, Math.min(250, prefs().getInt("look_speed", 100)));
-        haptics = prefs().getBoolean("haptics", true);
+        haptics = haptics(c, game);
         shown = prefs().getBoolean("shown", true);
         line.setStyle(Paint.Style.STROKE);
         text.setTextAlign(Paint.Align.CENTER);
@@ -219,19 +221,46 @@ final class TouchControls extends View {
         if (m == null) e.remove(Prefs.gameKey("mode", titleId)); else e.putInt(Prefs.gameKey("mode", titleId), m);
         e.commit();
     }
-    /** Settings › Show / hide button: the small button at the top centre that shows or hides the controls (on by default), for every game */
+    /** Settings › Show / hide button: the small button at the top centre that shows or hides the controls (off by default), the default of every game */
     static boolean toggleButton(Context c) { return Prefs.open(c, "touch_controls").getBoolean("button", false); }
     static boolean mobile(Context c) { return Prefs.open(c, "touch_controls").getBoolean("mobile", true); }
     static void mobile(Context c, boolean on) { Prefs.open(c, "touch_controls").edit().putBoolean("mobile", on).commit(); }
-    private String styleKey(String name) { return mobile ? "mobile_" + name : name; }
+    // The two layouts (like a phone game, like a controller) keep their opacity and size apart
+    private static String styleKey(boolean mobile, String name) { return mobile ? "mobile_" + name : name; }
+    private static float opacity(Context c, String titleId, boolean mobile) { return OwnSetting.real(store(c), styleKey(mobile, "opacity"), titleId, mobile ? .9f : .6f); }
+    private static float scale(Context c, String titleId, boolean mobile) { return OwnSetting.real(store(c), styleKey(mobile, "scale"), titleId, 1f); }
     private void readStyle() {
-        opacity = prefs().getFloat(styleKey("opacity"), mobile ? .9f : .6f);
-        scale = prefs().getFloat(styleKey("scale"), 1f);
+        opacity = opacity(getContext(), game, mobile);
+        scale = scale(getContext(), game, mobile);
     }
     static void toggleButton(Context c, boolean on) { Prefs.open(c, "touch_controls").edit().putBoolean("button", on).commit(); }
-    /** The in-game panel's switch: kept, and applied at once */
+
+    // ---- The controls' look: the main screen's defaults (Settings › On-screen controls look, and the Show / hide button row), then each game's own values (its Game
+    // settings › On-screen controls look, the in-game panel's Controls rows), "<key>@<title ID>" in this file. titleId null: the defaults ----
+    static final String[] LOOK_KEYS = {"opacity", "scale", "mobile_opacity", "mobile_scale", "haptics", "log", "button"};
+    private static String lookKey(String key, String titleId) { return OwnSetting.key(key, titleId); }
+    private static SharedPreferences file(Context c) { return Prefs.open(c, "touch_controls"); }
+    private static OwnSetting.Store store(Context c) { return Prefs.store(file(c)); }
+    /** Opacity 0.1..1 (default 0.6, 0.9 for the phone-game layout) */
+    static float opacity(Context c, String titleId) { return opacity(c, titleId, mobile(c)); }
+    /** Size 0.6..1.5 (default 1) */
+    static float scale(Context c, String titleId) { return scale(c, titleId, mobile(c)); }
+    /** A short vibration on each press (on by default) */
+    static boolean haptics(Context c, String titleId) { return OwnSetting.bool(store(c), "haptics", titleId, true); }
+    static boolean toggleButton(Context c, String titleId) { return OwnSetting.bool(store(c), "button", titleId, false); }
+    /** Writes one look value: the default (titleId null) or the game's own */
+    static void look(Context c, String titleId, float opacity, float scale, boolean haptics) { look(c, titleId, mobile(c), opacity, scale, haptics); }
+    private static void look(Context c, String titleId, boolean mobile, float opacity, float scale, boolean haptics) {
+        file(c).edit().putFloat(lookKey(styleKey(mobile, "opacity"), titleId), opacity).putFloat(lookKey(styleKey(mobile, "scale"), titleId), scale).putBoolean(lookKey("haptics", titleId), haptics).commit();
+    }
+    static void lookBool(Context c, String titleId, String key, boolean on) { file(c).edit().putBoolean(lookKey(key, titleId), on).commit(); }
+    static boolean ownLook(Context c, String titleId) { return OwnSetting.own(store(c), LOOK_KEYS, titleId); }
+    /** The game follows the main screen's look again */
+    static void lookDefault(Context c, String titleId) { Prefs.remove(file(c), OwnSetting.ownKeys(LOOK_KEYS, titleId)); }
+
+    /** The in-game panel's switch: kept (the running game's own value), and applied at once */
     void setToggleButton(boolean on) {
-        toggleButton(getContext(), on);
+        lookBool(getContext(), game, "button", on);
         button = on;
         Native.note("on-screen controls: show / hide button " + (on ? "on" : "off"));
         apply();
@@ -290,7 +319,7 @@ final class TouchControls extends View {
     private void layout(int w, int h) {
         if (w <= 0 || h <= 0) return;
         float dp = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 1, getResources().getDisplayMetrics()), u = unit();
-        String key = styleKey(Math.round(w / u / 40) + "x" + Math.round(h / u / 40));
+        String key = styleKey(mobile, Math.round(w / u / 40) + "x" + Math.round(h / u / 40));
         if (!key.equals(prof)) { prof = key; load(); }   // a new screen shape (a fold, an unfold): its own layout
         float effX = effectivePlaceX();
         float[] p = PictureFit.rect(w, h, effX, placeY, stretch, pictureSize, aspect);
@@ -499,7 +528,7 @@ final class TouchControls extends View {
     }
 
     private void load() {
-        button = pad == null && toggleButton(getContext());
+        button = pad == null && toggleButton(getContext(), game);
         for (int g = 0; g < (mobile ? GROUPS : GROUP_NAME.length); g++) {
             String[] v = prefs().getString("group" + g + "@" + prof, "0 0 1").split(" ");
             try { gdx[g] = Float.parseFloat(v[0]); gdy[g] = Float.parseFloat(v[1]); gsc[g] = Float.parseFloat(v[2]); }
@@ -921,25 +950,30 @@ final class TouchControls extends View {
     Runnable openSettings;
     private void settings() { if (openSettings != null) openSettings.run(); }
 
-    /** The on-screen controls' rows of the in-game panel: Auto / On / Off, opacity, size, the haptic tick, the log over the game, Reset and the layout editor; each applies at once (kept for every game) */
-    // Allulator: what controlRows changes, for the shared menu (NxMenu): each is kept and shown at once
+    // Allulator: what controlRows changes, for the shared menu (NxMenu): each is kept and shown at once. Its rows are "for every Switch 2 game", so they go to the defaults;
+    // a game that has its own look (Game settings) keeps them as its own
+    private String kept() { return ownLook(getContext(), game) ? game : null; }
     boolean mobile() { return mobile; }
     void setMobile(boolean on) { mobile = on; mobile(getContext(), on); readStyle(); relayout(); invalidate(); }
     int lookSpeed() { return sensitivity; }
     void setLookSpeed(int percent) { sensitivity = percent; prefs().edit().putInt("look_speed", percent).apply(); configureLook(); }
     int opacityPercent() { return Math.round(opacity * 100); }
     int sizePercent() { return Math.round(scale * 100); }
-    void setStyle(int opacityPercent, int sizePercent) { opacity = opacityPercent / 100f; scale = sizePercent / 100f; save(); relayout(); invalidate(); }
+    void setStyle(int opacityPercent, int sizePercent) { opacity = opacityPercent / 100f; scale = sizePercent / 100f; save(kept()); relayout(); invalidate(); }
     boolean haptics() { return haptics; }
-    void setHaptics(boolean on) { haptics = on; save(); }
-    void resetStyle() { setStyle(mobile ? 90 : 60, 100); setHaptics(true); setToggleButton(false); if (mobile) setLookSpeed(100); }
+    void setHaptics(boolean on) { haptics = on; save(kept()); }
+    /** The show / hide button as it is set now (NxMenu's row has written it) */
+    void readToggleButton() { button = pad == null && toggleButton(getContext(), game); apply(); }
+    void resetStyle() { setStyle(mobile ? 90 : 60, 100); setHaptics(true); lookBool(getContext(), kept(), "button", false); readToggleButton(); if (mobile) setLookSpeed(100); }
 
+    /** The on-screen controls' rows of the in-game panel: Auto / On / Off, opacity, size, the haptic tick, the log over the game, Reset and the layout editor; each applies at once,
+     *  kept as the running game's own (Settings' stay the default of the others); the layout itself is kept per screen shape */
     void controlRows(Context ctx, LinearLayout box) {
         RadioGroup mg = new RadioGroup(ctx);
         mg.setOrientation(RadioGroup.HORIZONTAL);
         for (int i = 0; i < MODE_NAMES.length; i++) { RadioButton b = new RadioButton(ctx); b.setId(4000 + i); b.setText(Tx.arr(dev.nxnative.android.R.array.arr_touch_mode)[i]); mg.addView(b); }
         mg.check(4000 + mode);
-        mg.setOnCheckedChangeListener((g, id) -> { mode(ctx, id - 4000); setMode(id - 4000); });
+        mg.setOnCheckedChangeListener((g, id) -> { if (game != null) mode(ctx, game, id - 4000); else mode(ctx, id - 4000); setMode(id - 4000); });
         box.addView(mg);
         TextView preset = new TextView(ctx);
         preset.setText(Tx.s(dev.nxnative.android.R.string.touch_preset));
@@ -985,7 +1019,7 @@ final class TouchControls extends View {
         ss.setMax(90); ss.setProgress(Math.round(scale * 100) - 60);     // 60..150 %
         os.setKeyProgressIncrement(5); ss.setKeyProgressIncrement(5);   // the D-pad's left / right: 5 % a press
         hb.setText(Tx.s(dev.nxnative.android.R.string.game_vibrate_on_press)); hb.setChecked(haptics);
-        lb.setText(Tx.s(dev.nxnative.android.R.string.game_show_the_log_over_the)); lb.setChecked(showLog(ctx));
+        lb.setText(Tx.s(dev.nxnative.android.R.string.game_show_the_log_over_the)); lb.setChecked(showLog(ctx, game));
         tb.setText(Tx.s(dev.nxnative.android.R.string.game_show_hide_button_top_centre)); tb.setChecked(button);
         tb.setOnCheckedChangeListener((b, v) -> setToggleButton(v));
         Runnable labels = () -> { ol.setText(Tx.s(dev.nxnative.android.R.string.game_opacity_pct, os.getProgress() + 10)); sl.setText(Tx.s(dev.nxnative.android.R.string.game_size_percent, ss.getProgress() + 60)); };
@@ -1020,7 +1054,7 @@ final class TouchControls extends View {
             relayout();
         });
         hb.setOnCheckedChangeListener((b, v) -> { haptics = v; save(); });
-        lb.setOnCheckedChangeListener((b, v) -> prefs().edit().putBoolean("log", v).commit());
+        lb.setOnCheckedChangeListener((b, v) -> lookBool(ctx, game, "log", v));
         android.widget.Button reset = new android.widget.Button(ctx);
         reset.setText(Tx.s(dev.nxnative.android.R.string.game_reset_the_controls));
         reset.setOnClickListener(v -> {
@@ -1034,9 +1068,39 @@ final class TouchControls extends View {
         box.addView(ed);
     }
 
-    /** Whether GameActivity keeps the newest log lines over the picture once the game draws (off by default; the settings dialog's last box) */
-    static boolean showLog(Context c) { return Prefs.open(c, "touch_controls").getBoolean("log", false); }
-    static void showLog(Context c, boolean on) { Prefs.open(c, "touch_controls").edit().putBoolean("log", on).commit(); }
+    /**
+     * The look's rows outside a game: Settings › On-screen controls look (titleId null: the defaults of every game; the show / hide button has its own Settings row) and a
+     * game's Game settings › On-screen controls look (titleId: the game's own values, written at the first change)
+     */
+    static void lookRows(Context c, LinearLayout box, String titleId) {
+        TextView ol = new TextView(c), sl = new TextView(c);
+        SeekBar os = new SeekBar(c), ss = new SeekBar(c);
+        CheckBox hb = new CheckBox(c), lb = new CheckBox(c), tb = new CheckBox(c);
+        os.setMax(90); os.setProgress(Math.round(opacity(c, titleId) * 100) - 10);   // 10..100 %
+        ss.setMax(90); ss.setProgress(Math.round(scale(c, titleId) * 100) - 60);     // 60..150 %
+        os.setKeyProgressIncrement(5); ss.setKeyProgressIncrement(5);
+        hb.setText(Tx.s(dev.nxnative.android.R.string.game_vibrate_on_press)); hb.setChecked(haptics(c, titleId));
+        lb.setText(Tx.s(dev.nxnative.android.R.string.game_show_the_log_over_the)); lb.setChecked(showLog(c, titleId));
+        tb.setText(Tx.s(dev.nxnative.android.R.string.game_show_hide_button_top_centre)); tb.setChecked(toggleButton(c, titleId));
+        Runnable labels = () -> { ol.setText(Tx.s(dev.nxnative.android.R.string.game_opacity_pct, os.getProgress() + 10)); sl.setText(Tx.s(dev.nxnative.android.R.string.game_size_percent, ss.getProgress() + 60)); };
+        labels.run();
+        Runnable save = () -> look(c, titleId, (os.getProgress() + 10) / 100f, (ss.getProgress() + 60) / 100f, hb.isChecked());
+        SeekBar.OnSeekBarChangeListener l = new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar b, int v, boolean user) { labels.run(); if (user) save.run(); }
+            @Override public void onStartTrackingTouch(SeekBar b) {}
+            @Override public void onStopTrackingTouch(SeekBar b) {}
+        };
+        os.setOnSeekBarChangeListener(l); ss.setOnSeekBarChangeListener(l);
+        hb.setOnCheckedChangeListener((b, v) -> save.run());
+        lb.setOnCheckedChangeListener((b, v) -> lookBool(c, titleId, "log", v));
+        tb.setOnCheckedChangeListener((b, v) -> lookBool(c, titleId, "button", v));
+        box.addView(ol); box.addView(os); box.addView(sl); box.addView(ss); box.addView(hb); box.addView(lb);
+        if (titleId != null) box.addView(tb);
+    }
 
-    private void save() { prefs().edit().putFloat(styleKey("opacity"), opacity).putFloat(styleKey("scale"), scale).putBoolean("haptics", haptics).commit(); }
+    /** Whether GameActivity keeps the newest log lines over the picture once the game draws (off by default): the game's own, else the main screen's */
+    static boolean showLog(Context c, String titleId) { return OwnSetting.bool(store(c), "log", titleId, false); }
+
+    private void save() { save(game); }
+    private void save(String titleId) { look(getContext(), titleId, mobile, opacity, scale, haptics); }
 }

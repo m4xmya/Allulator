@@ -15,6 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 REPO = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(REPO / 'dm/gfx/tools'))
 _had = os.environ.get('DM_GAME'); os.environ['DM_GAME'] = '01007BB017812000'   # shader_split loads a profile at import; other tests expect no default game
 import shader_split as ss   # its magics and skey; the splits below run it as a program, on this test's own profile
@@ -81,14 +82,15 @@ class Targeted(unittest.TestCase):
     def game_tsv(self, build):
         (self.prof / 'game.tsv').write_text(f'title_id\t{GAME}\nbuild\tv0\t1.0.0\tmain={build}\nshader_groups\t/Shader/=shader\nshader_note\tTest shaders\n')
 
-    def split(self, name, targeted, resume=None, files=None):
+    def split(self, name, targeted, resume=None, files=None, inputs=None):
         out = self.tmp / name
         env = dict(os.environ, DM_GAME=GAME, DM_GAMES_DIR=str(self.tmp / 'profiles'), J='1', DM_SPLIT_SELECTED='0')
         for k in ('DM_SPLIT_RESUME', 'DM_SPLIT_TARGETED', 'DM_SPLIT_FILES'): env.pop(k, None)
         if files: env['DM_SPLIT_FILES'] = str(files)
         if targeted: env['DM_SPLIT_TARGETED'] = '1'
         if resume: env['DM_SPLIT_RESUME'] = str(resume)
-        r = subprocess.run([sys.executable, REPO / 'dm/gfx/tools/shader_split.py', self.rom, self.main, out / 'pkg', *[out / t for t in TABLES]],
+        rom, main = inputs if inputs is not None else (self.rom, self.main)
+        r = subprocess.run([sys.executable, REPO / 'dm/gfx/tools/shader_split.py', rom, main, out / 'pkg', *[out / t for t in TABLES]],
                            capture_output=True, text=True, env=env)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return out, r.stdout
@@ -130,12 +132,14 @@ class Targeted(unittest.TestCase):
         scan = self.tmp / 'scan'
         t, said = self.split('targeted', True, scan)
         self.assertIn("not taken, the targeted scan made a shader_pairs.tsv that differs from the profile's: every file is scanned", said)
+        self.assertIn('full split: reusing 2 file scan(s) from the targeted split', said)
         self.assertIn('progress: 24/24', said)
         self.same(full, t)
         self.assertEqual(sorted(os.listdir(scan)), ['full', 'targeted', 'targeted.failed'])
         t2, said = self.split('again', True, scan)   # a rerun (the phone's after a stop) goes straight to the full scan, from its kept results
         self.assertIn('an earlier run on these inputs found the targeted scan', said)
-        self.assertIn('resuming the split: 24 file(s) already scanned', said)
+        self.assertIn('resuming the split: 22 file(s) already scanned', said)
+        self.assertIn('full split: reusing 2 file scan(s) from the targeted split', said)
         self.assertNotIn('only these are scanned', said)
         self.same(full, t2)
 
@@ -148,6 +152,27 @@ class Targeted(unittest.TestCase):
         self.assertIn('targeted split: 4 of 24 RomFS files hold the shaders', said)
         self.assertIn("its tables are the profile's, byte for byte", said)
         self.same(full, t)
+
+    def test_archive_list_is_shared_by_folder_nup_and_nx(self):
+        from test_nup import npdm, write_nup
+        from test_nx import write_nx
+
+        self.write('Zdup/cross.bnsh', bnsh(vs(1), ps(2)))
+        full, _ = self.split('full', False, files=self.prof / 'shader_files.tsv')
+        self.profile_from(full)
+        folder = self.tmp / 'dump'
+        shutil.copytree(self.rom, folder / 'base/romfs')
+        exefs = folder / 'base/exefs'
+        exefs.mkdir()
+        shutil.copyfile(self.main, exefs / 'main')
+        (exefs / 'main.npdm').write_bytes(npdm(int(GAME, 16)))
+        for archive in (write_nup(folder, self.tmp / 'dump.nup', '--raw'),
+                        write_nx(folder, self.tmp / 'dump.nx', '--codec', 'raw')):
+            with self.subTest(format=archive.suffix):
+                inputs = (f'{archive}:base/romfs', f'{archive}:base/exefs/main')
+                targeted, said = self.split(archive.suffix[1:], True, inputs=inputs)
+                self.assertIn("targeted split: its tables are the profile's, byte for byte", said)
+                self.same(full, targeted)
 
     def test_another_build_takes_the_full_scan(self):
         full, _ = self.split('full', False); self.profile_from(full)
@@ -190,6 +215,31 @@ class Targeted(unittest.TestCase):
         big, todo = ss.scan_jobs(files, {'Shader/a.bnsh'})   # the missing files would raise if they were opened
         self.assertEqual((big, [f[1] for f in todo]), ([], ['Shader/a.bnsh']))
         with self.assertRaises(FileNotFoundError): ss.scan_jobs(files)
+
+    def test_legacy_pairs_require_the_complete_scanned_set(self):
+        mesh = {('m', 'p', 'mesh'), ('m', 'q', 'mesh'), ('t', 'm', 'task')}
+        current = ['v\tp']
+        expected = ['m\tp', 'm\tq', 'v\tp']
+        self.assertTrue(ss.matches_legacy_pairs(expected, current, mesh))
+        for wrong in (expected[1:], expected[:-1], expected + ['x\tp'], ['m\tp', 'm\tr', 'v\tp']):
+            self.assertFalse(ss.matches_legacy_pairs(wrong, current, mesh))
+
+    def test_archive_probes_bound_romfs_reads(self):
+        import ttdat
+        reads = []
+
+        class Raw(io.BytesIO):
+            def readinto(self, buf):
+                reads.append(len(buf))
+                return super().readinto(buf)
+
+        def virtual_open(path, mode, buffering=io.DEFAULT_BUFFER_SIZE):
+            return io.BufferedReader(Raw(bytes(256)), buffering)
+
+        with mock.patch.object(ss, 'open', virtual_open), mock.patch.object(ttdat, 'open', virtual_open):
+            for probe in (ss.cra_jobs, ss.zip_jobs, ss.pdat_jobs, ss.mvgl_jobs, ss.ttdat_jobs):
+                self.assertEqual(probe([('plain', 'plain')]), ([], set()))
+        self.assertEqual(reads, [4, 4, 4, 4, 8])
 
     def test_the_full_zip_probe_prints_progress(self):   # the full scan's probe of every file counts them for the phone's card ('progress: <done>/<total>')
         files = [(str(self.rom / 'Shader/a.bnsh'), f'f{i}') for i in range(1000)]

@@ -15,10 +15,13 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parents[3]
 WORDS = REPO / 'android/app/src/main/java/dev/nxnative/android/Words.java'   # the pure classes' text (Words), compiled with them
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(REPO / 'dm/gfx/tools'))
+import javatext  # noqa: E402
 import vk_android_delta as delta   # noqa: E402
 
 try: from compression import zstd
@@ -82,6 +85,65 @@ def write_lib(path, version, game=GAME, abi='', shaders=(), codec=1, inputs='5dd
     data += b'\0' * (blo - len(data)) + blob
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     Path(path).write_bytes(data)
+
+
+@unittest.skipIf(os.name == 'nt', 'split layer publication requires POSIX file mappings')
+class LayerPublication(unittest.TestCase):
+    def test_append_and_compact(self):
+        source = (REPO / 'dm/gfx/tools/vk_android_build.py').read_text(encoding='utf-8')
+        names = {'_write_library', 'stored_bytes', 'key_int', 'Stored'}
+        nodes = [n for n in ast.parse(source).body if getattr(n, 'name', '') in names]
+        ns = dict(delta=delta, re=re, os=os, sys=sys, struct=struct, VK=VK, GAME=type('Game', (), {'id': GAME})(),
+                  CHAIN='a139922bad5c', VKV='111111111111', INPUTS='5dd843bed8d1', ABI='0123456789ab', BLOB_MAX=1 << 48,
+                  ANSWERS=dict(subgroup_size=64, ssbo_align=64), stage=lambda *args: None, sync_layer_directory=lambda path: None,
+                  entry_parts=lambda k, refl, n: (entry(k, nb=1, c1=b'1234'), bind(0), b'1234'))
+        exec(compile(ast.Module(body=nodes, type_ignores=[]), 'vk_android_build.py', 'exec'), ns)
+        write = ns['_write_library']
+        with tempfile.TemporaryDirectory() as d:
+            path = str(Path(d) / 'dmsh_vk.lib')
+            a, b = '0' * 15 + 'a', '0' * 15 + 'b'
+            ma, mb = spirv(12, 1), spirv(15, 2)
+
+            def result(key, uid, payload):
+                return key, 'ok', '', ({'_layer_id': uid * 32}, [(0, len(payload), payload, VK['CODEC_RAW'], None)])
+
+            r1, r2 = result(a, '1', ma), result(b, '2', mb)
+            write([r1], path, True, None)
+            old = delta.Library(path)
+            payload = Path(delta.blob_path(path, old.generation))
+            before = payload.read_bytes()
+            old.close()
+            with payload.open('ab') as f: f.write(b'bytes from an unpublished batch' * 100)
+            old = delta.Library(path)
+            self.assertEqual(old.entry(0)[-1][0][2], ma)
+            # A reused shader has no readable input payload, so rewriting it fails this test.
+            r1_reused = result(a, '1', ma)
+            r1_reused[3][1][0] = (0, len(ma), ns['Stored']('must not read', 0, len(ma)), VK['CODEC_RAW'], None)
+            try: write([r1_reused, r2], path, True, old)
+            finally: old.close()
+            lib = delta.Library(path)
+            self.assertEqual(delta.blob_path(path, lib.generation), str(payload))
+            self.assertTrue(payload.read_bytes().startswith(before))
+            self.assertLess(payload.stat().st_size, len(before) + 128)
+            self.assertEqual(lib.entry(lib.index[b])[-1][0][2], mb)
+            real_open = open
+            compacted = False
+
+            def open_during_compaction(name, *args, **kwargs):
+                nonlocal compacted
+                if name == str(payload) and not compacted:
+                    compacted = True
+                    write([r2], path, True, None)
+                return real_open(name, *args, **kwargs)
+
+            with patch.object(delta, 'open', open_during_compaction, create=True):
+                compact = delta.Library(path)   # the old index opened before the old payload was unlinked
+            self.assertTrue(compacted)
+            self.assertEqual(lib.entry(lib.index[a])[-1][0][2], ma)
+            lib.close()
+            self.assertEqual(list(compact.index), [b])
+            self.assertEqual(compact.entry(0)[-1][0][2], mb)
+            compact.close()
 
 
 @unittest.skipIf(zstd is None, 'no zstd in this Python')
@@ -285,6 +347,56 @@ class KeyList(unittest.TestCase):
         self.assertEqual(delta.phone_keys(mapk, seen, pairs, build_keys), {self.A, self.D}, 'A with its pixel shader D (E is no shader of the map)')
         with self.assertRaises(ValueError): delta.phone_keys(mapk, 'key\tstage\n', pairs, build_keys)
 
+    def test_version_exclusions_survive_pair_expansion(self):
+        # one-version splits of multi-version profiles (Super Mario Bros. Wonder 1.2.1, Mario Kart 8 Deluxe 4.0.0 and 4.0.1): expanding the pairs over the whole profile adds back
+        # pixel shaders the split lacks; package_keys keeps them out
+        load_pairs, build_keys = borrowed('load_pairs', 'build_keys')
+        cases = (('010015100B514000', 'v327680'), ('0100152000022000', 'v1441792'), ('0100152000022000', 'v1507328'))
+        for title, version in cases:
+            with self.subTest(title=title, version=version):
+                profile = REPO / 'dm/games' / title
+                rows = (profile / 'shader_map.tsv').read_text().splitlines()
+                locations = {c[3]: c[4] for c in (r.split('\t') for r in rows) if c[0].endswith('.bin')}
+                if version == 'v1441792':
+                    absent = {k for k, src in locations.items() if src.startswith('/v1507328/')}
+                else:
+                    optional = (profile / 'shader_optional.tsv').read_text().splitlines()
+                    absent = {r.split('\t')[0] for r in optional if r and not r.startswith('#') and version not in r}
+                game = type('Game', (), {'table': lambda self, t: profile / t})()
+                pairs = load_pairs(game, str(profile / 'shader_map.tsv'))
+                wanted = locations.keys() - absent
+                self.assertTrue(wanted and absent)
+                self.assertTrue(set(build_keys(wanted, locations, pairs)) & absent)
+                self.assertEqual(set(delta.package_keys(wanted, locations, pairs, absent, build_keys)), wanted)
+                self.assertEqual(set(delta.package_keys(set(), locations, pairs, absent, build_keys)), wanted)
+
+    def test_no_absences_build_the_keys_as_before(self):
+        # a full dump (no DMSH_VK_ABSENT_FILE): package_keys is build_keys itself, the same keys in the same order, so the library is the one the tools made before
+        # (vk_android_same.tsv keeps its version)
+        load_pairs, build_keys = borrowed('load_pairs', 'build_keys')
+        for title in ('040074A01BF12000', '0400C3F00006E000', '0100152000022000', '010015100B514000'):
+            with self.subTest(title=title):
+                profile = REPO / 'dm/games' / title
+                rows = (profile / 'shader_map.tsv').read_text().splitlines()
+                locations = {c[3]: c[4] for c in (r.split('\t') for r in rows) if c[0].endswith('.bin')}
+                game = type('Game', (), {'table': lambda self, t: profile / t})()
+                pairs = load_pairs(game, str(profile / 'shader_map.tsv'))
+                for want in (set(locations), set()):
+                    for absent in (set(), None):
+                        self.assertEqual(delta.package_keys(want, locations, pairs, absent, build_keys), build_keys(want, locations, pairs))
+
+    def test_selected_vertex_keeps_required_pixel(self):
+        # a lacking pixel shader does not take its vertex shader's other pixel shader with it
+        build_keys, = borrowed('build_keys')
+        locations = dict.fromkeys(('vertex', 'required', 'optional', 'unrelated'))
+        pairs = {'vertex': {'optional', 'required'}}
+        self.assertEqual(delta.package_keys({'vertex'}, locations, pairs, {'optional'}, build_keys),
+                         ['required', 'vertex'])
+        self.assertEqual(delta.package_keys({'vertex'}, locations, pairs, set(), build_keys),
+                         ['optional', 'required', 'vertex'])
+        with self.assertRaises(ValueError):
+            delta.package_keys({'optional'}, locations, pairs, {'optional'}, build_keys)
+
     def test_selected_profiles(self):
         """Every profile with a selected set: its phone keys are the selection with the pixel shaders its pairs name (Pokopia: 8,161)"""
         for seen in sorted((REPO / 'dm/games').glob('*/' + delta.SELECTED)):
@@ -337,7 +449,8 @@ class Launcher(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = Path(tempfile.mkdtemp(prefix='shlibs_'))
-        subprocess.run(['javac', '-Xlint:all', '-Werror', '-d', str(cls.tmp / 'classes'), str(SRC), str(WORDS), str(TEST)], check=True, capture_output=True, text=True)
+        config = javatext.build_config(cls.tmp)
+        subprocess.run(['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', str(cls.tmp / 'classes'), str(SRC), str(SRC.with_name('Profile.java')), str(WORDS), str(config), str(TEST)], check=True)
 
     @classmethod
     def tearDownClass(cls): shutil.rmtree(cls.tmp, ignore_errors=True)
@@ -377,7 +490,9 @@ class Launcher(unittest.TestCase):
         p = self.tmp / 'h/v-222222222222/dmsh_vk.lib'
         write_lib(p, '222222222222', abi='0123456789ab', shaders=[('00000000000000aa', [spirv(10, 1)], b'')])
         L = delta.Library(str(p))
-        self.assertEqual(self.java('header', p), '\t'.join([L.chain, L.version, L.game, L.inputs, L.abi]))
+        want = '\t'.join([L.chain, L.version, L.game, L.inputs, L.abi])
+        L.close()   # Windows refuses to rewrite a file while it is mapped
+        self.assertEqual(self.java('header', p), want)
         write_lib(p, '222222222222', shaders=[])
         self.assertEqual(self.java('header', p).split('\t')[4], '')
         p.write_bytes(b'not a library' * 20)
@@ -704,9 +819,7 @@ class RequireAll(unittest.TestCase):
         self.assertEqual(delta.not_built_there(None, ['00000000000000bb']), set(), 'no manifest of this version: every shader must build')
 
     def test_manifest_of_a_game_with_unbuilt_shaders_is_of_the_current_chain(self):
-        """Mario Kart World's compute 078997bf631992c5 does not build (Ampere 0x481). A manifest of an older version excuses nothing (load_manifest: not of this version), so
-        the phone's step stopped at 96 % with "1 of 11603 shaders did not build" once the chain moved (0.3.25, Forgejo #339). A game whose manifest has a "-" row needs one
-        of the current chain; it may hold nothing but those rows (the entries a phone can reuse need a full Mac build)"""
+        """A manifest of an older chain cannot excuse failed translations. Prepare needs current results for profiles that have known unbuilt shaders."""
         chain = re.search(r'DMSH_VK_CHAIN "([0-9a-f]{12})"', (REPO / 'dm/gfx/nvn/dmsh_chain_vk.h').read_text()).group(1)
         for f in sorted((REPO / 'dm/games').glob('*/vk_delta.tsv')):
             m = delta.parse_manifest(f.read_text())
@@ -728,15 +841,18 @@ class RequireAll(unittest.TestCase):
         self.assertIn("_excuse = MANIFEST or load_manifest()[0]", src, 'a key list\'s build takes them from the manifest too')
         self.assertIn("MANIFEST, _why = (None, 'DMSH_VK_RAW') if RAW else load_manifest()", src, 'a key list uses the manifest (no "a key list" exception)')
         self.assertIn('delta.check(MANIFEST, keys, _hashes)', src)
-        self.assertIn('delta.reuse_candidates(MANIFEST, keys, heads)', src)
+        self.assertIn('delta.reuse_candidates(MANIFEST, ORDER, heads)', src)
         req = next(l for l in src.splitlines() if "os.environ.get('DMSH_VK_REQUIRE_ALL') == '1'" in l and l.startswith('if '))
         self.assertNotIn('want', req, 'REQUIRE_ALL holds for a key list (a selected set) too: Pokopia\'s card said Ready with 3,384 failed shaders')
         self.assertIn('if not entry_as_manifest(', (REPO / 'dm/gfx/tools/vk_android_delta.py').read_text(), 'the delta check takes a "-" shader not built as the manifest has it')
 
-    def test_mkw_manifest(self):
-        """Mario Kart World's manifest: its one shader that builds nowhere is "-", so a phone build of that version is complete without it"""
-        m = delta.parse_manifest((REPO / 'dm/games/0400C3F00006E000/vk_delta.tsv').read_text())
-        self.assertEqual(sorted(k for k, h in m['hashes'].items() if h == '-'), ['078997bf631992c5'])
+    def test_mkw_false_bahs_entry_needs_no_exception(self):
+        profile = REPO / 'dm/games/0400C3F00006E000'
+        false_entry = '078997bf631992c5'
+        self.assertNotIn(false_entry, (profile / 'shader_map.tsv').read_text(encoding='utf-8'))
+        manifest = profile / 'vk_delta.tsv'
+        if manifest.is_file():
+            self.assertNotIn(false_entry, delta.parse_manifest(manifest.read_text(encoding='utf-8'))['hashes'])
 
 
 if __name__ == '__main__':

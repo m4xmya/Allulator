@@ -25,7 +25,7 @@ final class LayerWatch {
     /** The intent extras: the layer's quota (LayerGuard.quota) and the packer's workers (LayerGuard.procs) */
     static final String EXTRA_MAX_BYTES = "max_bytes", EXTRA_PROCS = "procs", EXTRA_WARM_OK = "warm_ok";
     /** The game file and version the packer seeds the layer from at a first start with no library (LayerService.seed) */
-    static final String EXTRA_SEED_DUMP = "seed_dump", EXTRA_SEED_VERSION = "seed_version";
+    static final String EXTRA_SEED_DUMP = "seed_dump", EXTRA_SEED_VERSION = "seed_version", EXTRA_SEED_PACK = "seed_pack";
     /** The kept library's folder (a sample kept it: ShaderLibs.kept) the service's builds leave the verification of to verify runs, and whether this run is one (shader_layer.py --kept, --verify) */
     static final String EXTRA_KEPT = "kept", EXTRA_VERIFY = "verify";
     /** A verify run starts at most this often, and not before the game has run this long (the verification is the background's: after the picture has settled) */
@@ -105,13 +105,14 @@ final class LayerWatch {
      * The first start of a game with no shader library: ask the packer once to write the requests of the game's starter set (dm/games/<id>/shader_first.tsv) from the game's own
      * file before the game asks for them, so they are built while its title loads. Nothing happens when the profile has no list or the layer was seeded already (LayerService)
      */
-    void seed(String dump, String gameVersion) {
+    void seed(String dump, String gameVersion, String pack) {
         if (seedAsked || dump == null) return;
         seedAsked = true;
         try {
             ctx.startService(new Intent().setComponent(new ComponentName(ctx, SERVICE)).putExtra(LayerPending.EXTRA_GAME, titleId).putExtra(LayerPending.EXTRA_ROOT, root.getPath())
                     .putExtra(EXTRA_MAX_BYTES, quota).putExtra(EXTRA_PROCS, LayerGuard.procs(Runtime.getRuntime().availableProcessors(), thermal(ctx), LayerGuard.MANY_PENDING, headroom(ctx)))
-                    .putExtra(EXTRA_WARM_OK, true).putExtra(EXTRA_SEED_DUMP, dump).putExtra(EXTRA_SEED_VERSION, gameVersion));
+                    .putExtra(EXTRA_WARM_OK, true).putExtra(EXTRA_SEED_DUMP, dump)
+                    .putExtra(EXTRA_SEED_VERSION, gameVersion).putExtra(EXTRA_SEED_PACK, pack));
             lastStart = android.os.SystemClock.elapsedRealtime();   // (the clock tick() compares it with: the wall clock here kept every later run from ever being due)
         } catch (RuntimeException e) {
             Native.note("shader layer: the starter set cannot be asked for: " + e);
@@ -183,6 +184,7 @@ final class LayerWatch {
         quotaAt = now; measuring = true;
         new Thread(() -> {
             try {
+                LayerDir.recoverPublication(new File(new File(root, "lib"), "v-" + version));
                 long u = LayerGuard.usage(root, version), q = LayerGuard.quota(root, version, u);
                 used = u; quota = q;
                 LayerGuard.noteFull(root, u, q);
@@ -217,7 +219,7 @@ final class LayerWatch {
         long wait = emptyRuns > 0 ? RETRY_SLOW_MS : RETRY_MS;
         int retryIn = busy || lastStart == 0 || emptyRuns == 0 ? 0 : (int) Math.max(1, (wait - (now - lastStart) + 999) / 1000);
         // (Off hides the label only: the build below goes on; a screen that throws while it draws the label must not take the tick, and so the build, with it)
-        String label = gaveUp ? null : LayerStatus.shown(Prefs.layerLabel(ctx), n, nPaused, lastStart != 0 || busy, busy, retryIn, nNote);
+        String label = gaveUp ? null : LayerStatus.shown(Prefs.layerLabel(ctx, titleId), n, nPaused, lastStart != 0 || busy, busy, retryIn, nNote);
         ui.post(() -> { if (!on) return; try { shown.show(label); } catch (RuntimeException e) { android.util.Log.w("nxnative", "shader label: " + e); } });   // the label is the main thread's
         if (LayerStatus.buildDue(n, gaveUp, full, paused, busy, now, lastStart, wait)) {
             int s = LayerPending.settled(root, version);

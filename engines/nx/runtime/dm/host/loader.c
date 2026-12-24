@@ -1036,21 +1036,29 @@ static void elden_timing(module_t *m) {
     LOG("ER timing: modes 4 and 13 use 60 fps instead of 30 and 40");
 }
 
-// PR #14's Odin 3 budget, on the private copy only. Older and newly
-// prepared packs can use the same trial without rebuilding the pack.
-static void elden_pool_trial(module_t *m) {
-    const char *trial = getenv("DM_ER_POOL_2032");
-    if (!trial || strcmp(trial, "1") || strcmp(m->build_id, "ae47a0f46afa8322153bc8541855a908")) return;
+// The two graphics pools of Tarnished Edition 1.0.1, on the private copy only: packs of any age are right without being prepared again.
+// A prepared pack holds 896 + 1792 MiB (dm/games/0400F5802371E000/patches.py), made when every texture reported storage class 0 and
+// went to pool 3. Textures now report their real class (hle_nvn.c er_tex_class) and most go to pool 1: at 896 MiB it ran full while a
+// save loaded, the next buffer of a particle effect was not made, and the game cleared it all the same (null + 0x38 at main+0x2ef0f64).
+// So the game gets its own 2176 + 512 MiB back. DM_ER_TEXTURE_CLASS=0 brings the old routing back for a test and keeps the pack's split;
+// DM_ER_POOL_2032=1 is PR #14's Odin 3 budget, 656 + 2032 MiB, which needs that old routing too.
+static void elden_pools(module_t *m) {
+    if (strcmp(m->build_id, "ae47a0f46afa8322153bc8541855a908")) return;
+    const char *trial = getenv("DM_ER_POOL_2032"), *cls = getenv("DM_ER_TEXTURE_CLASS");
+    const int odin = trial && !strcmp(trial, "1");
+    if (!odin && cls && !atoi(cls)) return;
     const size_t a = 0x2a69608, b = 0x2a6966c;
     if (m->file_image_len < b + 4) return;
     uint32_t *one = (uint32_t *)(m->base + a), *three = (uint32_t *)(m->base + b);
-    if (*one != 0x52a7000fu || *three != 0x52ae000cu) {
-        LOG("[RED] ER pools: unexpected allocation instructions, keeping original split");
+    const int own = *one == 0x52b1000fu && *three == 0x52a4000cu;   // a pack without the cut
+    if (own && !odin) return;
+    if (!own && (*one != 0x52a7000fu || *three != 0x52ae000cu)) {
+        LOG("[RED] ER pools: unexpected allocation instructions, keeping the split");
         return;
     }
-    *one = 0x52a5200fu;
-    *three = 0x52afe00cu;
-    LOG("ER pools: 656 + 2032 MiB");
+    *one = odin ? 0x52a5200fu : 0x52b1000fu;     // mov w15, #size, lsl #16
+    *three = odin ? 0x52afe00cu : 0x52a4000cu;   // mov w12, #size, lsl #16
+    LOG("ER pools: %s MiB", odin ? "656 + 2032" : "2176 + 512");
 }
 
 // Tarnished Edition 1.0.1. Apply to the private launch image only. The prepared
@@ -1259,7 +1267,7 @@ static void window_apply(module_t *m) {
     elden_resolution(m);
     elden_timing(m);
     elden_quality_trial(m);
-    elden_pool_trial(m);
+    elden_pools(m);
     elden_cutscene_guard(m);
     elden_shadow_guard(m);
 #if defined(__ANDROID__)

@@ -87,4 +87,8 @@ static inline int vkpace_span_pct(int set, int any_floor, int floor_on, int floo
 // (floor_host: "highest" only, so any floor there is the highest clock the system allows) unless Keep GPU clock up is on (any_floor: DM_VK_ADPF_SPAN_ANY=1). With
 // vkpace_span_pct that switch is the floor there and the span reports where the floor is on already
 static inline int vkpace_floor_def(int floor_host, int any_floor) { return floor_host && !any_floor ? 0 : 100; }
+// The CPU clock limit (allowed over highest, 0: unknown) as a sign of heat for the GPU clock floor (vka_dev.c vka_gpu_floor): only where the chip's temperature (die, in C)
+// cannot be read, 0 (not counted) otherwise. A phone limits its middle cores on a cool chip too: an Adreno 840 phone held them at 1113 of 3628 MHz (0.31) for a whole game at
+// a die of 50-66 C, the floor was let go as if at 88 C, and the GPU's time a frame went from 7 to 19 ms with one frame in five late (Elden Ring, 2026-12-24)
+static inline float vkpace_heat_cap(float die, float cap) { return die > 0.0f ? 0.0f : cap; }
 #endif

@@ -72,6 +72,11 @@ int main(void) {
         CHECK(vkpace_span_pct(-1, keep, on, 1, 0) == 100, "the ADPF floor, switch %d: the span", keep);
     }
 
+    // the CPU clock limit counts as heat for the GPU clock floor only without a die temperature (vkpace_heat_cap): a cool chip's cores are limited too
+    CHECK(vkpace_heat_cap(56.0f, 0.31f) == 0.0f && vkpace_heat_cap(90.0f, 0.31f) == 0.0f, "a die temperature: the limit is not counted, the temperature decides");
+    CHECK(vkpace_heat_cap(0.0f, 0.31f) == 0.31f, "no die temperature: the limit is the sign there is");
+    CHECK(vkpace_heat_cap(0.0f, 0.0f) == 0.0f, "neither can be read: no sign of heat");
+
     if (fails) { printf("t_android_pace: %d failed\n", fails); return 1; }
     printf("t_android_pace: ok\n");
     return 0;

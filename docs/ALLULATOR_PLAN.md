@@ -409,6 +409,13 @@ Rules for every patch:
 - **P60 Touch buttons that fit the game.** Every Switch and Switch 2 game opened with the buttons made for Elden Ring (upstream's default kind). They are Elden Ring's alone
   now; the others get the controller with two sticks, and "Like a phone game" has a plain look and places of its own there. "What fits the game" is the first
   choice and the default. Drawn in a test (`NxTouchTest`, `build/screens`), not seen on a phone yet. Version 0.3.1 (code 5).
+- **P61 Elden Ring loads its saves again, and every touch button moves by itself.** 0.3.0 and 0.3.1 crashed each time Elden Ring's world loaded: its textures got their real
+  storage class (P59) while its prepared data still held the small memory pool made for the old one. The game gets its own split back at launch. Seen on the phone with the two
+  words changed by hand in the prepared data (the save that crashed 3 of 3 times loaded, then about five minutes of play); the build itself has not been on a phone yet.
+  Elden Ring holds 30 evenly: our heat rule (P45) took the phone's CPU clock limit for heat at 50 degrees and let the graphics clock go. Late frames in the same place: 18 to 20 %
+  with the rule, 0.2 to 0.7 % without it, at the same battery current (Elden Native: 0.9 to 4.3 %). Measured with a live switch, not with the build.
+  "Move and resize the buttons" in the menu over a Switch game now takes one button at a time in both kinds, with Smaller, Bigger and Hide. Windows and Mac games had that already.
+  Version 0.3.2 (code 6).
 
 *Done* means: written, and its unit tests pass on a computer. What P57 does not name has not been seen on a phone.
 
@@ -421,9 +428,12 @@ Rules for every patch:
   The cause is not known. The textures' limit (`vka_texlimit.h`) is the first place to look.
 - **Elden Ring runs hot as it comes.** At its own 1080p, limited to 30, the graphics chip stood at 104 to 105 degrees, took about 26 ms a frame, and the phone held the
   middle cores at 1228 MHz (23 December 2026). The owner played it cool in Elden Native at 720p, 62.5 % 3D resolution and a limit of 30: 18.5 ms a frame. The same rows are in
-  the game's settings here, but the owner's choices did not come over with the game. "Keep the phone cooler" (P58) now sets them at once. Next: measure it here, then
-  choose what a phone starts with. All ten logs of Elden Native also had `DM_VK_GPU_FLOOR_AUTO=1` (the graphics clock's floor follows what a frame needs; without it the floor
-  is fixed), which is not set here: measure with and without it. It can be changed while the game runs.
+  the game's settings here, but the owner's choices did not come over with the game. "Keep the phone cooler" (P58) now sets them at once. Measured on 24 December 2026, build 0.3.1, the Stranded Graveyard, limit 30:
+  at 1080p, "Balanced": 26 fps on average, 25.4 ms of GPU a frame, 3.4 % of the frames dropped, the chips at 99 to 104 degrees. At those cooler values: 29.7 fps, 18.4 ms, 0.4 %, as in
+  Elden Native (29.9 fps, 17.6 ms, 0.3 %). It was still uneven, which P61 puts right. The heat comes from the resolution: at 900p and 100 % the chips went from 79 to 88 degrees in
+  a minute, at 720p and 62.5 % they stayed at 50 to 59 on the battery. After a hot session the phone held the middle cores at 1113 MHz until the app was closed for good.
+  The two lines the owner had in Elden Native's `env.txt` were tried: `DM_VK_ENC_SPIN=0` changes nothing, `DM_VK_GPU_FLOOR_AUTO=1` is less even than the fixed clock.
+  Next: the open world for ten minutes from a cold phone, then choose what a phone starts with.
 - **PlayStation controllers** have been tried in tests only: rumble and the light over Bluetooth; the fine vibration and the triggers with a cable.
 - **Look first at**, on the phone:
   - Mac games that flicker or have broken effects: the barrier changes of P45 (`MACHLATOR_HOST_PROLOGUE=1` puts the first one back).

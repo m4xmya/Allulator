@@ -87,6 +87,10 @@ Copy the saves out first.
 |---|---|---|
 | 51 | Without a controller: Elden Ring, then another Switch 2 game. | Elden Ring has its own pictures. The other game has a plain controller with two sticks, and a tap on the picture reaches a game that uses the touchscreen. |
 | 52 | In the other game's menu, Controls, Kind of buttons: "Like a phone game", then "What fits the game". | At once: plain buttons and a swipe that turns the camera, then the controller again. Elden Ring's buttons stay where they were moved to. |
+| 53 | Elden Ring: load a save in the open world three times, each after a new start of the game. | It loads each time. |
+| 54 | Elden Ring, then another Switch 2 game: menu, Controls, "Move and resize the buttons". Drag one button, tap it, Bigger, Hide, Hide again, Done. | Only that button changes. It is there and works where it is drawn, also after a new start. |
+| 55 | The other game, the same page: "Groups", then drag A B X Y. | The four move together. A button that was moved by itself stays. |
+| 56 | Elden Ring with "Keep the phone cooler" on, ten minutes in the open world from a cool phone. | It holds 30 without small jumps. The log has no "die thermal release" below 88 degrees. |
 
 ## If something fails
 

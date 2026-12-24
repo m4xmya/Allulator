@@ -1654,13 +1654,14 @@ void vka_gpu_floor(void) {
     int th = vka_thermal_cached(&hr);   // cached for a second (vka_perf.c), so this per-frame call does not reach the thermal service
     float cap = vka_cpu_cap_ratio_cached();   // OEM thermal CPU capping (e.g. OxygenOS clamping mid cores while reporting thermal=0)
     float die = vka_die_temp_cached();        // peak CPU/GPU die temp in C (0.0 if unreadable)
+    float hcap = vkpace_heat_cap(die, cap);   // that cap as a sign of heat: only without a die temperature, since phones cap a cool chip's cores too
     static int was_trelief, was_hard;
     // Proactive silicon thermal guard:
-    //  - die >= 88 C (off below 82 C) or severe CPU cap <= 0.55: release KGSL floor completely (0%) so GMU DCVS cools before hitting the 104 C emergency cliff.
-    //  - die >= 80 C (off below 74 C) or CPU cap <= 0.78 or Android thermal >= LIGHT: cap KGSL floor at 50% (die/severe) or 75% and aim floor_auto at the capped frame period (e.g. 33.3 ms at 30 FPS).
+    //  - die >= 88 C (off below 82 C), or with no die temperature a severe CPU cap <= 0.55: release KGSL floor completely (0%) so GMU DCVS cools before hitting the 104 C emergency cliff.
+    //  - die >= 80 C (off below 74 C), or with no die temperature a CPU cap <= 0.78, or Android thermal >= LIGHT: cap KGSL floor at 50% (die/severe) or 75% and aim floor_auto at the capped frame period (e.g. 33.3 ms at 30 FPS).
     int hard_hot = VKA_ENV("DM_VK_GPU_FLOOR_THERMAL", 1) && s > 0 &&
-                   ((die > 0.0f && (was_hard ? die >= 82.0f : die >= 88.0f)) || (cap > 0.0f && (was_hard ? cap < 0.65f : cap <= 0.55f)));
-    int cpu_hot = cap > 0.0f && (was_trelief ? (cap < 0.86f) : (cap <= 0.78f));
+                   ((die > 0.0f && (was_hard ? die >= 82.0f : die >= 88.0f)) || (hcap > 0.0f && (was_hard ? hcap < 0.65f : hcap <= 0.55f)));
+    int cpu_hot = hcap > 0.0f && (was_trelief ? (hcap < 0.86f) : (hcap <= 0.78f));
     int die_hot = die > 0.0f && (was_trelief ? (die >= 74.0f) : (die >= 80.0f));
     int trelief = VKA_ENV("DM_VK_GPU_FLOOR_THERMAL", 1) && s > 0 &&
                   (hard_hot || die_hot || cpu_hot ||
@@ -1681,7 +1682,7 @@ void vka_gpu_floor(void) {
         double cur_per_ms = (emp >= 4.0 && emp <= 200.0) ? emp
                           : (cur_ns >= 4000000 && cur_ns <= 200000000) ? cur_ns / 1e6
                           : fper_ns / 1e6;
-        int cap_lim = (die >= 80.0f || (cap > 0.0f && cap <= 0.65f)) ? 50 : 75;
+        int cap_lim = (die >= 80.0f || (hcap > 0.0f && hcap <= 0.65f)) ? 50 : 75;
         int tcap = s > cap_lim ? cap_lim : s;
         if (!was_trelief) {
             was_trelief = 1;

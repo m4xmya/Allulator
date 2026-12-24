@@ -132,14 +132,22 @@ final class TouchControls extends View {
         layout(getWidth(), getHeight()); invalidate();
     }
     private final RectF[] gbox = new RectF[GROUPS];
-    // The layout editor (startEditLayout): touches move the groups and the picture instead of going to the host
+    // The layout editor (startEditLayout): touches move the controls and the picture instead of going to the host
     private boolean editing;
-    private int dragG = -1, dragId = -1, pinchId = -1;   // dragG: a group, GROUPS for the picture
+    private int dragG = -1, dragId = -1, pinchId = -1;   // dragG: a group, GROUPS for the picture, ONE + i for a control
     private float lastX, lastY, pinchD0, pinchS0, downX, downY;
-    private int tapI = -1;         // the control under the first touch of the editor: a tap without a drag hides or shows it (TouchHidden)
     private boolean moved;         // the touch moved past the tap slop: it drags the group, no tap
-    private final RectF[] tool = new RectF[5];   // the editor's buttons: Top, Centre, Bottom, Reset, Done
+    final RectF[] tool = new RectF[9];   // the editor's buttons: Top, Centre, Bottom, Reset, Done, then OWN_TOOL
     private static final String[] TOOL = {"Top", "Centre", "Bottom", "Reset", "Done"};
+    // Allulator: every control is moved and sized by itself, in the controller layout too, whose groups moved as one ("Groups" still does that). What is held (dragG) or chosen
+    // (sel) is a group, GROUPS for the picture, or ONE + i for control i of the controller layout. own: the controls changed by themselves, "dx dy size alone" by their key:
+    // with alone set, (dx, dy) units from where the automatic layout puts the control, and its group no longer takes it along
+    private static final int ONE = 100, SMALLER = 5, BIGGER = 6, HIDE = 7, TOGETHER = 8;
+    private static final String[] OWN_TOOL = {"Smaller", "Bigger", "Hide", "Groups"};
+    private final java.util.Map<String, float[]> own = new java.util.TreeMap<>();
+    private final float[] autoX = new float[MAX], autoY = new float[MAX], pushX = new float[GROUPS], pushY = new float[GROUPS];
+    private int sel = -1, toolI = -1;   // toolI: the editor's button under the first touch; it answers at the release, so a control below it can still be dragged away
+    private boolean together;
 
     private final long[] pressed = new long[MAX], prev = new long[MAX];
     private final float[] sticks = new float[4];
@@ -513,15 +521,6 @@ final class TouchControls extends View {
         n = j;
     }
 
-    /** The control under a point in the editor, or -1 (the shoulders are wider than tall) */
-    private int controlAt(float x, float y) {
-        for (int i = n - 1; i >= 0; i--) {
-            float dx = Math.abs(x - cx[i]), dy = Math.abs(y - cy[i]);
-            if (shape[i] == SHAPE_SHOULDER ? dx <= r[i] && dy <= r[i] * 0.62f : dx * dx + dy * dy <= r[i] * r[i]) return i;
-        }
-        return -1;
-    }
-
     // ---- The user's layout: groups moved and scaled, the picture placed, kept per screen shape ----
     private int groupOf(int i) {
         if (mobile) return i;
@@ -537,30 +536,119 @@ final class TouchControls extends View {
 
     /** Moves and scales each group as the user left it, around the centre of where the automatic layout put it, kept inside the view; gbox gets each group's bounds */
     private void groups(int w, int h, float u) {
+        for (int i = 0; i < n; i++) { autoX[i] = cx[i]; autoY[i] = cy[i]; }
         for (int g = 0; g < GROUPS; g++) {
             float sx = 0, sy = 0; int k = 0;
             for (int i = 0; i < n; i++) if (groupOf(i) == g) { sx += cx[i]; sy += cy[i]; k++; }
-            if (k == 0) { gbox[g] = null; continue; }
+            gbox[g] = null; pushX[g] = 0; pushY[g] = 0;
+            if (k == 0) continue;
             float mx = sx / k, my = sy / k, sc = gsc[g];
             float x0 = Float.MAX_VALUE, y0 = Float.MAX_VALUE, x1 = -Float.MAX_VALUE, y1 = -Float.MAX_VALUE;
             for (int i = 0; i < n; i++) {
                 if (groupOf(i) != g) continue;
-                cx[i] = mx + (cx[i] - mx) * sc + gdx[g] * u; cy[i] = my + (cy[i] - my) * sc + gdy[g] * u; r[i] *= sc;
+                float[] o = ownOf(i);
+                if (alone(o)) {   // where the player put it, whatever its group does
+                    r[i] *= o[2];
+                    cx[i] = Math.max(r[i], Math.min(w - r[i], cx[i] + o[0] * u)); cy[i] = Math.max(r[i], Math.min(h - r[i], cy[i] + o[1] * u));
+                    continue;
+                }
+                cx[i] = mx + (cx[i] - mx) * sc + gdx[g] * u; cy[i] = my + (cy[i] - my) * sc + gdy[g] * u; r[i] *= sc * (o == null ? 1 : o[2]);
                 x0 = Math.min(x0, cx[i] - r[i]); y0 = Math.min(y0, cy[i] - r[i]); x1 = Math.max(x1, cx[i] + r[i]); y1 = Math.max(y1, cy[i] + r[i]);
             }
+            if (x0 > x1) continue;   // each of its controls stands alone
             if (art() && kind[g] == BUTTON) {
                 x1 += .13f * r[g]; y0 -= .13f * r[g]; // keep the top-right badge on screen
             }
             float ox = x0 < 0 ? -x0 : x1 > w ? w - x1 : 0, oy = y0 < 0 ? -y0 : y1 > h ? h - y1 : 0;   // off the view: back inside
-            if (ox != 0 || oy != 0) for (int i = 0; i < n; i++) if (groupOf(i) == g) { cx[i] += ox; cy[i] += oy; }
+            if (ox != 0 || oy != 0) for (int i = 0; i < n; i++) if (groupOf(i) == g && !alone(ownOf(i))) { cx[i] += ox; cy[i] += oy; }
+            pushX[g] = ox; pushY[g] = oy;
             gbox[g] = new RectF(x0 + ox, y0 + oy, x1 + ox, y1 + oy);
         }
     }
 
+    // ---- Allulator: one control by itself ----
+    private float[] ownOf(int i) { return mobile ? null : own.get(controlKey(i)); }   // the phone-game layout has a group for each control
+    private static boolean alone(float[] o) { return o != null && o[3] != 0; }
+
+    private float sizeOf(int t) {
+        if (t < ONE) return gsc[t];
+        float[] o = ownOf(t - ONE);
+        return (alone(o) ? 1 : gsc[groupOf(t - ONE)]) * (o == null ? 1 : o[2]);
+    }
+
+    private void size(int t, float to) {
+        to = Math.max(0.5f, Math.min(2f, to));
+        if (t < ONE) { gsc[t] = to; return; }
+        float[] o = own.computeIfAbsent(controlKey(t - ONE), k -> new float[] {0, 0, 1, 0});
+        o[2] = to / (alone(o) ? 1 : gsc[groupOf(t - ONE)]);
+    }
+
+    private void moveBy(int t, float dx, float dy) {
+        if (t < ONE) { gdx[t] += dx; gdy[t] += dy; return; }
+        int i = t - ONE; float u = unit();
+        float[] o = own.computeIfAbsent(controlKey(i), k -> new float[] {0, 0, 1, 0});
+        if (!alone(o)) { o[0] = (cx[i] - autoX[i]) / u; o[1] = (cy[i] - autoY[i]) / u; o[2] *= gsc[groupOf(i)]; o[3] = 1; }
+        o[0] += dx; o[1] += dy;
+    }
+
+    /** The finger is up: what was dragged past the screen's edge is kept at the edge, where it is drawn, so the next drag starts at once */
+    private void settle(int t) {
+        float u = unit();
+        if (t >= ONE) { float[] o = ownOf(t - ONE); if (alone(o)) { o[0] = (cx[t - ONE] - autoX[t - ONE]) / u; o[1] = (cy[t - ONE] - autoY[t - ONE]) / u; } }
+        else if (t >= 0 && t < GROUPS) { gdx[t] += pushX[t] / u; gdy[t] += pushY[t] / u; pushX[t] = 0; pushY[t] = 0; }
+    }
+
+    private String ownText() {
+        StringBuilder b = new StringBuilder();
+        for (java.util.Map.Entry<String, float[]> e : own.entrySet()) {
+            float[] o = e.getValue();
+            b.append(b.length() > 0 ? ";" : "").append(e.getKey()).append('=').append(o[0]).append(' ').append(o[1]).append(' ').append(o[2]).append(' ').append(Math.round(o[3]));
+        }
+        return b.toString();
+    }
+
+    private void ownFrom(String stored) {
+        own.clear();
+        for (String e : stored.split(";")) {
+            int q = e.indexOf('=');
+            if (q < 0 || !allKeys().contains(e.substring(0, q))) continue;
+            String[] v = e.substring(q + 1).split(" ");
+            try {
+                float[] o = {Float.parseFloat(v[0]), Float.parseFloat(v[1]), Math.max(0.25f, Math.min(4f, Float.parseFloat(v[2]))), Float.parseFloat(v[3])};
+                if (!Float.isNaN(o[0] + o[1] + o[2] + o[3]) && !Float.isInfinite(o[0] + o[1])) own.put(e.substring(0, q), o);
+            } catch (RuntimeException x) { /* not ours: the control stays where the layout puts it */ }
+        }
+    }
+
+    /** What a touch of the editor takes: the control under it or the nearest one within 10 units, with "Groups" on its whole group; -1 for none */
+    private int targetAt(float x, float y, float pad) {
+        if (together && !mobile)
+            for (int g = 0; g < GROUPS; g++)
+                if (gbox[g] != null && x >= gbox[g].left - pad && x <= gbox[g].right + pad && y >= gbox[g].top - pad && y <= gbox[g].bottom + pad) return g;
+        int at = -1; float best = pad;
+        for (int i = n - 1; i >= 0; i--) {
+            if (together && !mobile && !alone(ownOf(i))) continue;
+            float dx = Math.abs(x - cx[i]), dy = Math.abs(y - cy[i]);
+            float far = shape[i] == SHAPE_SHOULDER ? Math.max(dx - r[i], dy - r[i] * 0.62f) : (float) Math.hypot(dx, dy) - r[i];
+            if (far <= 0) { at = i; break; }
+            if (far < best) { best = far; at = i; }
+        }
+        return at < 0 || mobile ? at : ONE + at;
+    }
+
+    /** The control of a target, or -1 for a group of several and for the picture */
+    private int controlOf(int t) { return t >= ONE ? t - ONE : mobile && t >= 0 && t < GROUPS ? t : -1; }
+    private String nameOf(int t) {
+        int i = controlOf(t);
+        if (i < 0) return GROUP_NAME[t];
+        return kind[i] == DPAD ? "D-pad" : kind[i] != STICK ? label[i] : mobile ? "Stick" : stick[i] == 0 ? "Left stick" : "Right stick";
+    }
+    private boolean can(int k) { return k < SMALLER || k == TOGETHER || (k == HIDE ? controlOf(sel) >= 0 : sel >= 0); }
+
     private boolean custom() {
         for (int g = 0; g < (mobile ? GROUPS : GROUP_NAME.length); g++)
             if (gdx[g] != 0 || gdy[g] != 0 || gsc[g] != 1) return true;
-        return placeX != 0.5f || placeY != defY() || !hidden.isEmpty();
+        return placeX != 0.5f || placeY != defY() || !hidden.isEmpty() || !own.isEmpty();
     }
 
     private void load() {
@@ -571,6 +659,7 @@ final class TouchControls extends View {
             catch (RuntimeException e) { gdx[g] = 0; gdy[g] = 0; gsc[g] = 1; }
         }
         hidden = TouchHidden.parse(prefs().getString("hidden@" + prof, ""), allKeys());
+        ownFrom(mobile ? "" : prefs().getString("own@" + prof, ""));
         String[] v = prefs().getString("picture@" + prof, "0.5 " + defY()).split(" ");
         try { placeX = Float.parseFloat(v[0]); placeY = Float.parseFloat(v[1]); } catch (RuntimeException e) { placeX = 0.5f; placeY = defY(); }
     }
@@ -579,6 +668,7 @@ final class TouchControls extends View {
         SharedPreferences.Editor e = prefs().edit();
         for (int g = 0; g < (mobile ? GROUPS : GROUP_NAME.length); g++) e.putString("group" + g + "@" + prof, gdx[g] + " " + gdy[g] + " " + gsc[g]);
         e.putString("hidden@" + prof, TouchHidden.encode(hidden));
+        if (!mobile) e.putString("own@" + prof, ownText());
         e.putString("picture@" + prof, placeX + " " + placeY).commit();   // commit: the game process may end right after (Stop)
     }
 
@@ -600,11 +690,12 @@ final class TouchControls extends View {
 
     boolean editing() { return editing; }
 
-    /** The layout editor: drag a group of controls to move it, pinch it to resize it, drag the picture to move it into the black bars; Done keeps it for this screen shape */
+    /** The layout editor: drag a control to move it, tap it and then Smaller, Bigger or Hide (or pinch it), drag the picture to move it into the black bars; Done keeps it for this
+     *  screen shape */
     void startEditLayout() {
         if (editing || prof == null) return;
         if (onEditStart != null) onEditStart.run();
-        editing = true; shown = true; gamepad = false;
+        editing = true; shown = true; gamepad = false; sel = -1; toolI = -1; together = false;
         Native.note("on-screen controls: the layout editor is open (screen " + prof + ")");
         relayout();   // every control, the hidden ones too, so a tap can show them
         apply();
@@ -617,6 +708,7 @@ final class TouchControls extends View {
     }
 
     private void resetLayout() {
+        own.clear(); sel = -1;
         Arrays.fill(gdx, 0); Arrays.fill(gdy, 0); Arrays.fill(gsc, 1); placeX = 0.5f; placeY = defY(); hidden = new java.util.LinkedHashSet<>();
         relayout(); saveLayout();
     }
@@ -646,21 +738,19 @@ final class TouchControls extends View {
         float x = e.getX(i), y = e.getY(i);
         switch (act) {
             case MotionEvent.ACTION_DOWN: {
-                for (int k = 0; k < tool.length; k++) if (tool[k] != null && tool[k].contains(x, y)) { toolTap(k); return true; }
-                dragG = mobile ? controlAt(x, y) : -1;
-                float pad = 10 * unit();
-                for (int g = 0; dragG < 0 && g < GROUPS; g++)
-                    if (gbox[g] != null && x >= gbox[g].left - pad && x <= gbox[g].right + pad && y >= gbox[g].top - pad && y <= gbox[g].bottom + pad) { dragG = g; break; }
-                if (dragG < 0 && x >= picX * getWidth() && x <= (picX + picW) * getWidth() && y >= picY * getHeight() && y <= (picY + picH) * getHeight()) dragG = GROUPS;
-                dragId = id; lastX = x; lastY = y; downX = x; downY = y; moved = false; tapI = controlAt(x, y);
+                toolI = -1;
+                for (int k = 0; k < tool.length; k++) if (tool[k] != null && tool[k].contains(x, y)) toolI = k;
+                dragG = targetAt(x, y, toolI < 0 ? 10 * unit() : 0);
+                if (dragG < 0 && toolI < 0 && x >= picX * getWidth() && x <= (picX + picW) * getWidth() && y >= picY * getHeight() && y <= (picY + picH) * getHeight()) dragG = GROUPS;
+                dragId = id; lastX = x; lastY = y; downX = x; downY = y; moved = false;
                 invalidate();
                 return true;
             }
             case MotionEvent.ACTION_POINTER_DOWN:
-                if (dragG >= 0 && dragG < GROUPS && pinchId < 0) {
+                if (dragG >= 0 && dragG != GROUPS && toolI < 0 && pinchId < 0) {
                     int j = e.findPointerIndex(dragId);
                     if (j < 0) return true;
-                    pinchId = id; pinchD0 = (float) Math.hypot(x - e.getX(j), y - e.getY(j)); pinchS0 = gsc[dragG];
+                    pinchId = id; pinchD0 = (float) Math.hypot(x - e.getX(j), y - e.getY(j)); pinchS0 = sizeOf(dragG); sel = dragG;
                 }
                 return true;
             case MotionEvent.ACTION_MOVE: {
@@ -669,13 +759,14 @@ final class TouchControls extends View {
                 float mx = e.getX(j), my = e.getY(j), u = unit();
                 if (!moved && pinchId < 0) {   // a tap stays put: the drag starts only past a slop of 8 units, from there
                     if (Math.hypot(mx - downX, my - downY) < 8 * u) return true;
-                    moved = true; lastX = mx; lastY = my;
+                    moved = true; toolI = -1; lastX = mx; lastY = my;
+                    if (dragG != GROUPS) sel = dragG;
                 }
                 if (pinchId >= 0) {
                     int q = e.findPointerIndex(pinchId);
-                    if (q >= 0 && pinchD0 > 0) gsc[dragG] = Math.max(0.5f, Math.min(2f, pinchS0 * (float) Math.hypot(mx - e.getX(q), my - e.getY(q)) / pinchD0));
-                } else if (dragG < GROUPS) {
-                    gdx[dragG] += (mx - lastX) / u; gdy[dragG] += (my - lastY) / u;
+                    if (q >= 0 && pinchD0 > 0) size(dragG, pinchS0 * (float) Math.hypot(mx - e.getX(q), my - e.getY(q)) / pinchD0);
+                } else if (dragG != GROUPS) {
+                    moveBy(dragG, (mx - lastX) / u, (my - lastY) / u);
                 } else {
                     float fx = getWidth() * (1 - picW), fy = getHeight() * (1 - picH);
                     if (fx > 1) placeX = snap(placeX + (mx - lastX) / fx);
@@ -687,13 +778,15 @@ final class TouchControls extends View {
             }
             case MotionEvent.ACTION_POINTER_UP:
                 if (id == pinchId) { pinchId = -1; moved = true; }
-                else if (id == dragId) { dragG = -1; dragId = -1; pinchId = -1; }
+                else if (id == dragId) { settle(dragG); dragG = -1; dragId = -1; pinchId = -1; }
                 return true;
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
-                if (act == MotionEvent.ACTION_UP && !moved && tapI >= 0) toggleHidden(tapI);
+                if (act == MotionEvent.ACTION_UP && !moved && toolI >= 0) { dragG = -1; dragId = -1; int k = toolI; toolI = -1; toolTap(k); return true; }
+                if (act == MotionEvent.ACTION_UP && !moved && dragId >= 0) sel = dragG == GROUPS ? -1 : dragG;   // a tap chooses the control; beside them it chooses none
+                settle(dragG);
                 if (dragG == GROUPS) { placeX = snapEnd(placeX); placeY = snapEnd(placeY); relayout(); }
-                dragG = -1; dragId = -1; pinchId = -1; tapI = -1;
+                dragG = -1; dragId = -1; pinchId = -1; toolI = -1;
                 saveLayout(); invalidate();
                 return true;
             default:
@@ -708,7 +801,7 @@ final class TouchControls extends View {
         return v;
     }
 
-    /** A tap on a control in the editor: hide it, or show it again (the last visible one stays); kept with the layout of this screen shape at Done and at each tap */
+    /** Hide in the editor: hide the chosen control, or show it again (the last visible one stays); kept with the layout of this screen shape at Done and at each tap */
     private void toggleHidden(int i) {
         java.util.Set<String> now = TouchHidden.toggle(hidden, controlKey(i), allKeys());
         if (now.equals(hidden)) return;
@@ -719,8 +812,12 @@ final class TouchControls extends View {
     }
 
     private void toolTap(int k) {
+        if (!can(k)) return;
         if (haptics) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-        if (k <= 2) { placeY = k * 0.5f; relayout(); saveLayout(); }
+        if (k == SMALLER || k == BIGGER) { size(sel, Math.round(sizeOf(sel) * 10 + (k == BIGGER ? 1 : -1)) / 10f); relayout(); settle(sel); saveLayout(); }
+        else if (k == HIDE) toggleHidden(controlOf(sel));
+        else if (k == TOGETHER) { together = !together; sel = -1; }
+        else if (k <= 2) { placeY = k * 0.5f; relayout(); saveLayout(); }
         else if (k == 3) resetLayout();
         else { endEditLayout(); Native.note("on-screen controls: layout kept for screen " + prof + (custom() ? "" : " (the automatic one)")); }
         invalidate();
@@ -900,7 +997,7 @@ final class TouchControls extends View {
         }
     }
 
-    /** The editor: the picture's outline, each group's frame (the one held filled), the buttons along the top and what to do */
+    /** The editor: the picture's outline, a frame around everything that can be held (the one held or chosen filled), the buttons along the top and what to do */
     private void drawEditor(Canvas c, float dp) {
         int w = getWidth(), h = getHeight();
         float u = unit();
@@ -908,33 +1005,52 @@ final class TouchControls extends View {
         rect.set(picX * w, picY * h, (picX + picW) * w, (picY + picH) * h);
         if (dragG == GROUPS) { fill.setColor(Color.argb(50, 255, 210, 60)); c.drawRect(rect, fill); }
         c.drawRect(rect, line);
-        for (int g = 0; g < GROUPS; g++) {
-            if (gbox[g] == null) continue;
-            line.setColor(g == dragG ? Color.argb(255, 255, 210, 60) : Color.argb(160, 255, 255, 255));
-            rect.set(gbox[g]); rect.inset(-4 * u, -4 * u);
-            if (g == dragG) { fill.setColor(Color.argb(60, 255, 210, 60)); c.drawRoundRect(rect, 8 * u, 8 * u, fill); }
-            c.drawRoundRect(rect, 8 * u, 8 * u, line);
+        if (mobile || together) for (int g = 0; g < GROUPS; g++) if (gbox[g] != null) { rect.set(gbox[g]); drawFrame(c, g, u); }
+        if (!mobile) for (int i = 0; i < n; i++) {
+            if (together && !alone(ownOf(i))) continue;
+            float tall = shape[i] == SHAPE_SHOULDER ? r[i] * 0.62f : r[i];
+            rect.set(cx[i] - r[i], cy[i] - tall, cx[i] + r[i], cy[i] + tall);
+            drawFrame(c, ONE + i, u);
         }
+        if (dragG >= 0 && moved) return;   // nothing in the way while something is dragged
         if (mobile) u = Math.min(u, w / 795f);
+        u = Math.min(u, w / 420f);   // an upright screen
         float bw = 74 * u, bh = 34 * u, gap = 8 * u, x = (w - (TOOL.length * bw + (TOOL.length - 1) * gap)) / 2, y = 14 * u;
         text.setTextSize(15 * u);
-        for (int k = 0; k < TOOL.length; k++, x += bw + gap) {
-            if (tool[k] == null) tool[k] = new RectF();
-            tool[k].set(x, y, x + bw, y + bh);
-            boolean cur = k <= 2 && Math.abs(placeY - k * 0.5f) < 0.01f;
-            fill.setColor(k == 4 ? Color.argb(230, 255, 210, 60) : cur ? Color.argb(230, 255, 255, 255) : Color.argb(200, 40, 40, 40));
-            c.drawRoundRect(tool[k], 8 * u, 8 * u, fill);
-            line.setColor(Color.argb(220, 255, 255, 255));
-            c.drawRoundRect(tool[k], 8 * u, 8 * u, line);
-            text.setColor(k == 4 || cur ? Color.BLACK : Color.WHITE);
-            c.drawText(Tx.arr(dev.nxnative.android.R.array.arr_touch_tool)[k], tool[k].centerX(), tool[k].centerY() - (text.descent() + text.ascent()) / 2, text);
-        }
+        for (int k = 0; k < TOOL.length; k++, x += bw + gap)
+            drawTool(c, k, x, y, bw, bh, u, Tx.arr(dev.nxnative.android.R.array.arr_touch_tool)[k], k == 4 ? 2 : k <= 2 && Math.abs(placeY - k * 0.5f) < 0.01f ? 1 : 0);
+        int own = mobile ? OWN_TOOL.length - 1 : OWN_TOOL.length;   // the phone-game layout has no groups
+        x = (w - (own * bw + (own - 1) * gap)) / 2; y += bh + gap;
+        for (int k = 0; k < own; k++, x += bw + gap)
+            drawTool(c, SMALLER + k, x, y, bw, bh, u, SMALLER + k == HIDE && controlOf(sel) >= 0 && hid[controlOf(sel)] ? "Show" : OWN_TOOL[k], SMALLER + k == TOGETHER && together ? 1 : 0);
         text.setTextSize(13 * u);
         text.setColor(Color.argb(230, 255, 255, 255));
-        String hint = dragG >= 0 && dragG < GROUPS ? Tx.s(dev.nxnative.android.R.string.game_group_drag_to_move, mobile ? controlKey(dragG) : GROUP_NAME[dragG], Math.round(gsc[dragG] * 100))
-                : dragG == GROUPS ? Tx.s(dev.nxnative.android.R.string.game_picture_drag_into_the_black) : Tx.s(dev.nxnative.android.R.string.game_drag_a_control_or_the);
-        c.drawText(hint, w / 2f, y + bh + 22 * u, text);
-        c.drawText(Tx.s(dev.nxnative.android.R.string.game_tap_a_control_to_hide_or_show), w / 2f, y + bh + 42 * u, text);
+        y += bh + 22 * u;
+        if (sel < 0) {
+            c.drawText(together && !mobile ? "Drag a group to move it, tap it to choose it" : "Drag a button to move it, tap it to choose it", w / 2f, y, text);
+            c.drawText("The picture can be dragged too", w / 2f, y + 20 * u, text);
+        } else c.drawText(nameOf(sel) + ": " + Math.round(sizeOf(sel) * 100) + " %", w / 2f, y, text);
+    }
+
+    private void drawFrame(Canvas c, int t, float u) {
+        boolean on = t == dragG || t == sel;
+        line.setColor(on ? Color.argb(255, 255, 210, 60) : Color.argb(160, 255, 255, 255));
+        rect.inset(-4 * u, -4 * u);
+        if (on) { fill.setColor(Color.argb(60, 255, 210, 60)); c.drawRoundRect(rect, 8 * u, 8 * u, fill); }
+        c.drawRoundRect(rect, 8 * u, 8 * u, line);
+    }
+
+    /** look: 0 plain, 1 on (white), 2 the one that ends it (yellow); faint while it has nothing to act on */
+    private void drawTool(Canvas c, int k, float x, float y, float bw, float bh, float u, String name, int look) {
+        if (tool[k] == null) tool[k] = new RectF();
+        tool[k].set(x, y, x + bw, y + bh);
+        int a = can(k) ? 255 : 110;
+        fill.setColor(look == 2 ? Color.argb(230, 255, 210, 60) : look == 1 ? Color.argb(230, 255, 255, 255) : Color.argb(200 * a / 255, 40, 40, 40));
+        c.drawRoundRect(tool[k], 8 * u, 8 * u, fill);
+        line.setColor(Color.argb(220 * a / 255, 255, 255, 255));
+        c.drawRoundRect(tool[k], 8 * u, 8 * u, line);
+        text.setColor(look > 0 ? Color.BLACK : Color.argb(a, 255, 255, 255));
+        c.drawText(name, tool[k].centerX(), tool[k].centerY() - (text.descent() + text.ascent()) / 2, text);
     }
 
     private void drawStick(Canvas c, int i) {

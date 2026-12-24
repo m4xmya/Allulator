@@ -22,14 +22,15 @@ A Switch 2 game: base build `v0` (display version 1.0.1), SDK 19.3.9 built for t
 | `vrs_passes` + `option DM_VK_VRS_COARSE` | `game.tsv` | enables dynamic `VK_KHR_fragment_shading_rate` on the lighting, translucency and post-processing passes (`c0:122 c1:122 d:129`, `c0:122 c1:122`, `c0:97 c1:76 d:129`, `c0:37 d:129`) behind the live **Lighter shading** toggle (off by default); saves ~1.0-1.1 ms GPU docked and ~3.6 ms GPU handheld on Adreno 830 |
 | `status bring-up` + hardware rows | [`readiness.tsv`](readiness.tsv) | launcher readiness rows from `dm/tools/library_caps.py` (draw parameters, tessellation, geometry, storage image read/write without format, BDA/int64, BC textures, 4,096 B max compute shared memory) and the 16 GB tested-memory notice |
 
-[`patches.py`](patches.py) (Elden Native) moves the game's own split of its graphics memory: pool 1 from 2,176 to 896 MiB and pool 3 from 512 to 1,792 MiB, the same 2,688 MiB together. The texture pool filled at 512 MiB before New Game's 128x128 HDR target could be made.
+[`patches.py`](patches.py) (Elden Native) moves the game's own split of its graphics memory: pool 1 from 2,176 to 896 MiB and pool 3 from 512 to 1,792 MiB, the same 2,688 MiB together. The texture pool filled at 512 MiB before New Game's 128x128 HDR target could be made. That was needed while every texture reported storage class 0 and went to pool 3. Textures now report their real class and go to pool 1, so the host gives the game its own split back when it starts (`loader.c` `elden_pools`). The cut stays in the pack, so that no pack has to be prepared again.
 
 ## In Allulator
 
 This profile joins Elden Native 0.30's, which was tested on a phone, with Banana Native 0.4.0's:
 
 - **60 fps for everyone** (`fps_target 60`), as upstream. With "Aim for 60 fps" off in the game's settings the launcher passes `DM_FPS_TARGET=0`, and the game keeps its own 40 / 30 fps cap. With it on the launcher also passes `DM_ER_TIMING=60` (`loader.c` `elden_timing`): a pack from before 0.4.0 does not name `CSFlipper`'s table, and there it changes modes 4 and 13.
-- **Changes made to the launch image, never to the pack**, all bound to `main` `ae47a0f46afa8322153bc8541855a908` (`loader.c`, `elden_*`): the output size (`DM_ER_OUTPUT`), a fixed 3D scale (`DM_ER_SCENE`), quality rows (`DM_ER_QUALITY_TRIAL`), another pool split (`DM_ER_POOL_2032`), and three guards for crashes in the game's code (Melina's cutscene skip, a missing shadow resource, a malformed binding).
+- **Changes made to the launch image, never to the pack**, all bound to `main` `ae47a0f46afa8322153bc8541855a908` (`loader.c`, `elden_*`): the output size (`DM_ER_OUTPUT`), a fixed 3D scale (`DM_ER_SCENE`), quality rows (`DM_ER_QUALITY_TRIAL`), the graphics pool split (the game's own; `DM_ER_POOL_2032` tests another), and three guards for crashes in the game's code (Melina's cutscene skip, a missing shadow resource, a malformed binding).
+- **Loading a save crashed in 0.3.0 and 0.3.1** (resolved): `SIGSEGV` at null + 0x38, `main+0x2ef0f64`, each time the world loaded. Cause: real storage classes (0.4.0) with the pack's smaller pool 1 (896 MiB), which ran full. The second buffer of a GPU particle effect (`main+0x2d26e6c`) was not made, and the clear at `main+0x2d273b8` runs before the game looks at the effect's "disabled" flag. Checked on an Adreno 840 (24 December 2026): the same save crashed 3 of 3 times, and loaded with `DM_ER_TEXTURE_CLASS=0` and with the game's own split.
 - **Kraken files are decoded in the shader job itself** by `liber_dcx.so` when the app carries it (`shader_split.py` `er_decode`), else by the game's own decoder as below.
 
 ## Shaders
@@ -67,6 +68,7 @@ Measured on AYN Odin 3 (Adreno 830, 1100 MHz GPU, 16 GB RAM) in open Limgrave (~
 - [Occlusion queries begun for draws no report reads (Vulkan replay)](../../../docs/reference/rendering.md#occlusion-queries-begun-for-draws-no-report-reads-vulkan-replay): first-report handling for paired occlusion queries.
 - [Cube views count their layers in cubes](../../../docs/reference/rendering.md#cube-views-count-their-layers-in-cubes): layer-count fix for IBL cube views.
 - [A depth clear outside a render pass keeps a stale LRZ on Adreno (Android)](../../../docs/reference/rendering.md#a-depth-clear-outside-a-render-pass-keeps-a-stale-lrz-on-adreno-android): `DM_VK_DS_CLEAR_PASS` routes whole depth/stencil clears through a dynamic-rendering pass on Qualcomm's driver.
+- [A CPU clock limit on a cool phone read as heat lets the GPU clock floor go (Android)](../../../docs/reference/frame-rate.md#a-cpu-clock-limit-on-a-cool-phone-read-as-heat-lets-the-gpu-clock-floor-go-android): one frame in five late at a 30 fps limit.
 - [Every submission slot kept by a game that needs a few (Android)](../../../docs/reference/memory.md#every-submission-slot-kept-by-a-game-that-needs-a-few-android): dynamic submission slot growth and idle retirement.
 
 ## Open

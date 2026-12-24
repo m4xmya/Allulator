@@ -17,8 +17,8 @@ android {
         // 28 on purpose: the Windows engine runs Wine / Box64 binaries from app storage, which Android
         // blocks for apps that target 29 or newer (engines/wine/app/build.gradle keeps 28 for this). C2 in the plan.
         targetSdk = 28
-        versionCode = 5
-        versionName = "0.3.1"
+        versionCode = 6
+        versionName = "0.3.2"
 
         ndk { abiFilters += listOf("arm64-v8a") }
     }

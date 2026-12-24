@@ -1,5 +1,5 @@
 """Hiding single on-screen controls in the layout editor (#539): TouchHidden on the JVM (android/app/src/jvmtest's TouchHiddenJvmTest) and that TouchControls is wired to it:
-a tap in the editor toggles, the hidden set is kept with the layout of the screen shape, Reset clears it, play leaves the hidden controls out of the host's layout. Nothing
+Hide in the editor toggles the chosen control, the hidden set is kept with the layout of the screen shape, Reset clears it, play leaves the hidden controls out of the host's layout. Nothing
 hidden is the default. Skipped without a JDK (the JVM part)."""
 import shutil
 import subprocess
@@ -34,8 +34,8 @@ class TouchHiddenWiring(unittest.TestCase):
         self.assertIn('e.putString("hidden@" + prof, TouchHidden.encode(hidden));', self.tc)
         self.assertIn('hidden = new java.util.LinkedHashSet<>();\n        relayout(); saveLayout();', self.tc, 'Reset the controls shows every control again')
 
-    def test_editor_taps_toggle_and_play_leaves_them_out(self):
-        self.assertIn('if (act == MotionEvent.ACTION_UP && !moved && tapI >= 0) toggleHidden(tapI);', self.tc)
+    def test_editor_hides_and_play_leaves_them_out(self):
+        self.assertIn('else if (k == HIDE) toggleHidden(controlOf(sel));', self.tc)   # Allulator: a tap chooses the control, Hide hides it
         self.assertIn('if (!editing) hideFromLayout();', self.tc)
         self.assertIn('relayout();   // every control, the hidden ones too', self.tc, 'the editor opens with all of them')
 

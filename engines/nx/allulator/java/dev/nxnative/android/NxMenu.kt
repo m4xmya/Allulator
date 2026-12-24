@@ -242,7 +242,7 @@ internal class NxMenu(private val a: GameActivity, private val controls: TouchCo
         Setting.Range("nx.touch.size", "Size of the buttons", "", 60, 150, 5, controls.sizePercent(), "%") { controls.setStyle(controls.opacityPercent(), it) },
         Setting.Toggle("nx.touch.vibrate", "Vibrate when a button is touched", "", controls.haptics()) { controls.setHaptics(it) },
         rows["nx.touch.button"]?.let { NxRows.live(it) { controls.readToggleButton() } },
-        Setting.Action("nx.touch.layout", "Move the buttons", "Drag the buttons and the picture to where you want them") { controls.startEditLayout() },
+        Setting.Action("nx.touch.layout", "Move and resize the buttons", "Drag a button to move it. Tap it to make it bigger or smaller, or to hide it") { controls.startEditLayout() },
         Setting.Action("nx.touch.reset", "Buttons as they were", "Their look, size and vibration. They stay where they are") { controls.resetStyle() },
     )
 

@@ -408,12 +408,12 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
   - cut `+0x2a6966c`: Graphics pool 3 default: 512 to 1792 MiB
   - host [hle_fpslock.c:1291](../../dm/host/hle_fpslock.c#L1291): build check
   - host [loader.c:1027](../../dm/host/loader.c#L1027): build check
-  - host [loader.c:1043](../../dm/host/loader.c#L1043): build check
-  - host [loader.c:1059](../../dm/host/loader.c#L1059): build check
-  - host [loader.c:1130](../../dm/host/loader.c#L1130): build check
-  - host [loader.c:1162](../../dm/host/loader.c#L1162): build check
-  - host [loader.c:1194](../../dm/host/loader.c#L1194): build check
-  - host [loader.c:1223](../../dm/host/loader.c#L1223): build check
+  - host [loader.c:1046](../../dm/host/loader.c#L1046): build check
+  - host [loader.c:1067](../../dm/host/loader.c#L1067): build check
+  - host [loader.c:1138](../../dm/host/loader.c#L1138): build check
+  - host [loader.c:1170](../../dm/host/loader.c#L1170): build check
+  - host [loader.c:1202](../../dm/host/loader.c#L1202): build check
+  - host [loader.c:1231](../../dm/host/loader.c#L1231): build check
 
 ### FANTASY LIFE i: The Girl Who Steals Time
 

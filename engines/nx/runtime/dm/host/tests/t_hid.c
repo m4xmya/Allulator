@@ -1061,6 +1061,59 @@ static void t_nmouse(void) {
     CHECK(!dm_mouse_active() && !h_hid_NmouseStd(&h), "neither: off");
 }
 
+// A cancelled touch (Android's ACTION_CANCEL, for example when the display changes under a finger): the front end calls dm_mouse_cancel, then sends no fingers
+// (input_android.c). No click of any kind comes from it; a held drag is let go
+static void nm_cancel_lift(void) { dm_mouse_cancel(); nm_lift(); }
+static void t_nmouse_cancel(void) {
+    g_nm_mode = 0; dm_mouse_mode(1); dm_mouse_config(0, 1, 150);
+    uint64_t h = 0; CHECK(dm_mouse_active() && h_hid_NmouseStd(&h) && h == NM_HANDLE, "cancel: the mouse is on");
+    nm_game g = {960, 540}; nm_frames(&g, 2);
+    int d0, u0, r0;
+    // Tap and hold: the lift 40 ms after the touch down is a click at once; a cancel there is none
+    d0 = g.downs; motion_now += 1000000000ull; nm_touch(0.6f, 0.6f); motion_now += 40000000; nm_lift(); nm_frames(&g, 10);
+    CHECK(g.downs == d0 + 1 && g.ups == g.downs, "cancel, hold: (the same touch lifted is one click)");
+    d0 = g.downs; u0 = g.ups; motion_now += 1000000000ull; nm_touch(0.6f, 0.6f); motion_now += 40000000; nm_cancel_lift(); nm_frames(&g, 10);
+    CHECK(g.downs == d0 && g.ups == u0 && !g.lb, "cancel, hold: cancelled 40 ms after the touch down: no click");
+    nm_frames(&g, 30); CHECK(g.downs == d0 && !g.lb, "cancel, hold: no click later either");
+    // Tap and hold: a held drag, then a cancel: the button goes up, no click after it
+    d0 = g.downs; u0 = g.ups; motion_now += 1000000000ull; nm_touch(0.4f, 0.4f); nm_frames(&g, 12);
+    CHECK(g.downs == d0 + 1 && (g.lb & 1), "cancel, hold: a drag is held");
+    nm_touch(0.45f, 0.4f); nm_frames(&g, 2); nm_cancel_lift(); nm_frames(&g, 30);
+    CHECK(g.downs == d0 + 1 && g.ups == u0 + 1 && !g.lb, "cancel, hold: a held drag is let go, no extra click");
+    // Tap and hold: the drag's press is waiting (no read since the window ended), then a cancel: the press is dropped, the game sees no click
+    d0 = g.downs; u0 = g.ups; motion_now += 1000000000ull; nm_touch(0.4f, 0.4f); motion_now += 200000000; nm_touch(0.4f, 0.4f);
+    CHECK(g_nm.drag && g_nm.qn == 1, "cancel, hold: the drag's press is queued, not reported");
+    nm_cancel_lift(); nm_frames(&g, 30);
+    CHECK(g.downs == d0 && g.ups == u0 && !g.lb && !g_nm.qn, "cancel, hold: a press not reported yet is dropped with the drag: no click");
+    // Double tap then drag: a touch cancelled 40 ms after its down gives no deferred click after the window
+    dm_mouse_config(0, 0, 150);
+    d0 = g.downs; motion_now += 1000000000ull; nm_touch(0.2f, 0.7f); motion_now += 40000000; nm_cancel_lift(); nm_frames(&g, 30);
+    CHECK(g.downs == d0 && !g_nm.pend, "cancel, double tap: no deferred click");
+    // Double tap then drag: a tap, then a second touch near it, cancelled: no click from the tap, no double click
+    d0 = g.downs; motion_now += 1000000000ull; nm_touch(0.2f, 0.7f); motion_now += 40000000; nm_lift(); nm_frames(&g, 3);
+    nm_touch(0.201f, 0.7f); motion_now += 40000000; nm_cancel_lift(); nm_frames(&g, 30);
+    CHECK(g.downs == d0 && !g_nm.pend && !g_nm.second, "cancel, double tap: the second touch cancelled drops the tap's click");
+    // Double tap then drag: a held drag, then a cancel: the button goes up, no click after it
+    d0 = g.downs; u0 = g.ups; motion_now += 1000000000ull; nm_touch(0.5f, 0.3f); motion_now += 40000000; nm_lift(); nm_frames(&g, 2);
+    nm_touch(0.5f, 0.3f); nm_frames(&g, 1); nm_touch(0.55f, 0.3f); nm_frames(&g, 3);
+    CHECK(g.downs == d0 + 1 && (g.lb & 1), "cancel, double tap: a drag is held");
+    nm_cancel_lift(); nm_frames(&g, 30);
+    CHECK(g.downs == d0 + 1 && g.ups == u0 + 1 && !g.lb, "cancel, double tap: a held drag is let go, no extra click");
+    // Two fingers, then a cancel: no right click (lifted, the same touch is one)
+    { dm_touch two[2] = {{0, 0.2f, 0.2f}, {1, 0.3f, 0.3f}};
+      r0 = g.rdowns; motion_now += 1000000000ull; dm_mouse_set(two, 1); nm_frames(&g, 1); dm_mouse_set(two, 2); nm_frames(&g, 2); nm_lift(); nm_frames(&g, 24);
+      CHECK(g.rdowns == r0 + 1, "cancel, two fingers: (the same touch lifted is a right click)");
+      r0 = g.rdowns; d0 = g.downs; motion_now += 1000000000ull; dm_mouse_set(two, 1); nm_frames(&g, 1); dm_mouse_set(two, 2); nm_frames(&g, 2); nm_cancel_lift(); nm_frames(&g, 24);
+      CHECK(g.rdowns == r0 && g.downs == d0 && !g.lb, "cancel, two fingers: no right click, no left click"); }
+    // After a cancel the mouse works as before
+    d0 = g.downs; motion_now += 1000000000ull; nm_touch(0.3f, 0.6f); nm_frames(&g, 2);
+    CHECK(abs(g.px - (int32_t)(0.3f * 1920)) <= 1 && abs(g.py - (int32_t)(0.6f * 1080)) <= 1, "cancel: the next touch moves the pointer");
+    nm_lift(); nm_frames(&g, 24);
+    CHECK(g.downs == d0 + 1 && g.ups == g.downs, "cancel: the next tap clicks");
+    // Off: a cancel changes nothing
+    dm_mouse_mode(0); dm_mouse_cancel();
+    CHECK(!dm_mouse_active(), "cancel: off, back to the defaults");
+}
 // The launcher's Mouse settings (dm_mouse_config, hle_nmouse.h nm_cfg): Mouse position (snap / keep), Drag and drop action (double tap / hold), the window (100..500 ms)
 static int32_t nmx(float v) { return (int32_t)(v * (float)1920); }
 static int32_t nmy(float v) { return (int32_t)(v * (float)1080); }
@@ -1206,6 +1259,7 @@ int main(void) {
         CHECK(!h_hidbus_GetBusHandle(&handle, &id, 2), "an external controller bus handle is unavailable");
         CHECK(handle == UINT64_MAX, "a failed bus lookup leaves the handle untouched");
     }
+    t_nmouse_cancel();
     printf("hid players: %d checks, %d failed\n", checks, fails);
     return fails != 0;
 }

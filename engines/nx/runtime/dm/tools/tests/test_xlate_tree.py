@@ -94,6 +94,11 @@ class Wiring(unittest.TestCase):
         jni = g[g.index("tasks.register('nxPackJni', Sync)"):]
         self.assertIn('dependsOn xlateCheck', jni[:jni.index('}')], 'the library is checked before it is packed')
         self.assertIn('dependsOn pyZip, toolsCheck', g)
+        for flag, macro in (('--version', 'DMSH_VK_CHAIN'), ('--abi', 'DMSH_VK_ABI')):
+            self.assertIn(f"'{flag}': defineOf('dm/gfx/nvn/dmsh_chain_vk.h', '{macro}')", g)
+        check = g.split("tasks.register('nxPackToolsCheck')")[1].split("tasks.register('nxPackAssets')")[0]
+        self.assertIn('vkVersions.each', check)
+        self.assertIn('if (actual != expected) throw new GradleException', check)
 
     def test_stage_build_checks_what_it_copies(self):
         sh = (REPO / 'android/ondevice/build.sh').read_text(encoding='utf-8')

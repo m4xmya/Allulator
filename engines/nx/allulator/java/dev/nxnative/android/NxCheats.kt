@@ -37,21 +37,23 @@ internal object NxCheats {
         val id = g.titleId
         if (!Prefs.cheatsGame(id)) return emptyList()
         val added = Cheats.importedFiles(folder(ctx, id)).size
-        return listOf(
-            Setting.Toggle("nx.cheats", "Cheats", "Pick them in the menu of the running game. Back up the save first: what a cheat changed stays", Prefs.cheats(ctx, id)) { Prefs.cheats(ctx, id, it) },
-            Setting.Page("nx.cheats.files", "Cheat files", "Add your own to the ones that come with Allulator", if (added == 0) "" else "$added added") { c -> page(c, key) },
+        val own = Profile.of(id)?.cheats == true
+        return listOfNotNull(
+            if (!own && added == 0 && !Prefs.cheats(ctx, id)) null else Setting.Toggle("nx.cheats", "Cheats", "Pick them in the menu of the running game. Back up the save first: what a cheat changed stays", Prefs.cheats(ctx, id)) { Prefs.cheats(ctx, id, it) },
+            Setting.Page("nx.cheats.files", "Cheat files", if (own) "Add your own to the ones that come with Allulator" else "", if (added == 0) "" else "$added added") { c -> page(c, key) },
         )
     }
 
     private fun page(ctx: Context, key: String): List<SettingsSection> {
-        val g = NxLibrary.of(ctx, key) ?: return emptyList()
+        val g = NxLibrary.of(ctx, key)?.let { Edition.forSettings(ctx, it) } ?: return emptyList()
         val id = g.titleId
         val builds = builds(g)
         val own = Cheats.parse(shipped(ctx, id, builds.firstOrNull(), File(g.packDir))).count { it.toggles() }
         val added = Cheats.importedFiles(folder(ctx, id))
-        val rows = mutableListOf<Setting>(Setting.Info(
+        val rows = mutableListOf<Setting>()
+        if (Profile.of(id)?.cheats == true) rows += Setting.Info(
             "nx.cheats.own", "With Allulator", when (own) { 0 -> "None for this version of the game."; 1 -> "1 cheat for this version of the game."; else -> "$own cheats for this version of the game." },
-        ))
+        )
         rows += Setting.Task(
             "nx.cheats.add", "Add a cheat file", "A .txt file made for this version of the game: ${builds.firstOrNull() ?: "not known yet"}", pick = FilePick("Pick the cheat file", false, listOf(".txt")),
         ) { c, input, _ ->

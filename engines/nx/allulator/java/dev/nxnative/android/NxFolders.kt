@@ -31,7 +31,7 @@ internal object NxFolders {
 
     private fun sections(ctx: Context): List<SettingsSection> {
         val all = list(ctx)
-        val rows = mutableListOf<Setting>(Setting.Task("nx.folders.add", "Add a games folder", "Every game in it joins your library", pick = FilePick("Pick the folder with your games", true)) { c, input, p ->
+        val rows = mutableListOf<Setting>(Setting.Task("nx.folders.add", "Add a games folder", "", pick = FilePick("Pick the folder with your games", true)) { c, input, p ->
             add(c, input.path?.let(::File) ?: return@Task TaskResult.failed("Pick a folder."), p::step)
         })
         if (all.isNotEmpty()) rows += Setting.Task("nx.folders.look", "Look for new games now", "Also adds games that you removed from the library") { c, _, p ->

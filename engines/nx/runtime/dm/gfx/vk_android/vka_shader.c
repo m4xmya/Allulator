@@ -620,7 +620,29 @@ static void fs_nan_zero(uint64_t key, uint32_t **w, size_t *nb) {
 // vertex shader: every module of it is made from its words with those inputs flat (vka_memu_fs_flat), so the variants and retypes made from them are too; likewise a
 // pixel shader's early discards made demotions (kill_demote). A pixel shader the profile names in fs_nan_zero has its colour outputs made finite here for
 // the same reason (fs_nan_zero)
+// The profile identifies a depth-only fragment shader whose entire operation
+// is a 2D sample at location 0. Check the descriptor ABI on older libraries too.
+int vka_depth_copy_module(const vka_shlib *lib, const dmsh_vk_entry *e) {
+    if (!V.qcom_old || !DM_GAME_DEPTH_COPY_FS || !e || e->key != DM_GAME_DEPTH_COPY_FS ||
+        e->stage != DMSH_VK_STAGE_FS || e->bind_count != 2) return 0;
+    const dmsh_vk_bind *b = vka_shlib_binds(lib, e);
+    return b && !b[0].set && !b[1].set && b[0].count == 1 && b[1].count == 1 &&
+           b[0].binding == 256 && b[0].kind == DMSH_VK_KIND_SUPPORT && b[0].desc == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER &&
+           b[1].binding == 257 && b[1].kind == DMSH_VK_KIND_TEX && b[1].desc == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+}
+
 static uint32_t *lib_words(const vka_shlib *L, const dmsh_vk_entry *e, const dmsh_vk_module *m, size_t *nb, char *err, size_t errn) {
+    if (vka_depth_copy_module(L, e)) {
+        static const uint32_t code[] =
+#include "depth_copy_words.h"
+        ;
+        uint32_t *copy = malloc(sizeof code);
+        if (!copy) { snprintf(err, errn, "out of memory for depth copy shader"); return NULL; }
+        memcpy(copy, code, sizeof code);
+        *nb = sizeof code;
+        VLOG("depth copy %016llx: viewport coordinates for the screen triangle", (unsigned long long)e->key);
+        return copy;
+    }
     uint32_t *w = vka_shlib_spirv(L, m, nb, err, errn);
     if (w && e && e->stage == DMSH_VK_STAGE_FS && fs_nan_zero_key(e->key)) fs_nan_zero(e->key, &w, nb);
     if (w && e && e->stage == DMSH_VK_STAGE_CS) {
@@ -688,16 +710,50 @@ static uint32_t *lib_words(const vka_shlib *L, const dmsh_vk_entry *e, const dms
             static _Atomic int n; if (!atomic_fetch_add(&n, 1)) VLOG("shaderInt64: none on this device: modules that use 64-bit integers only for buffer addresses are made without them, as SPIR-V 1.5 (the first: %016llx)", key);
         } else { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("shader %016llx: uses 64-bit integers %s and the device has no shaderInt64: its pipelines are refused", key, e2[0] ? e2 : "beyond buffer addresses"); }
     }
+    if (w && e && e->stage == DMSH_VK_STAGE_CS && V.qcom_old && *nb >= 256*1024) {
+        size_t on = 0;
+        uint32_t *flat = vka_spv_local_selects(w, *nb / 4, &on);
+        if (flat) {
+            VLOG("compute %016llx: flattened local selections (%zu to %zu words)", (unsigned long long)e->key, *nb / 4, on);
+            free(w); w = flat; *nb = on * 4;
+        }
+    }
+    if (w && e && e->stage == DMSH_VK_STAGE_CS && e->shared) {
+        size_t on = 0;
+        uint32_t *fixed = vka_spv_reduction_barriers(w, *nb / 4, &on);
+        if (fixed) {
+            free(w); w = fixed; *nb = on * 4;
+        }
+    }
     if (w && e && e->stage == DMSH_VK_STAGE_FS) kill_demote(e->key, &w, nb);   // early discards ahead of implicit derivatives made demotions, in every module of a pixel shader
+    if (w && e && vka_tbuf_mask(e, vka_shlib_binds(L, e))) {   // texel buffers read past the elements their views start early by, in every module of the shader (vka_tbuf.c vka_tbuf_view)
+        size_t on = 0; char e2[160] = ""; uint32_t *o = NULL;
+        if (vka_spv_tbuf_skip(w, *nb / 4, VKA_TB_SKIP_BINDING(e->stage), &o, &on, e2, sizeof e2) < 0) {
+            vka_tbuf_refuse(e->key);
+            static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("shader %016llx: its texel buffers cannot start before the game's (%s): one between two aligned offsets is not bound", (unsigned long long)e->key, e2);
+        } else if (o) { free(w); w = o; *nb = on * 4; }
+    }
     return w;
 }
 static void resolve_uniform_images(vka_shader *s, uint32_t *w, size_t nw, int only_lower);
-static VkShaderModule spv_module_(const vka_shlib *L, const dmsh_vk_entry *e, const dmsh_vk_module *m, uint64_t key, const char **why, char *err, size_t errn, uint8_t *fcomp, vka_shader *compute) {
+static VkShaderModule spv_module_(const vka_shlib *L, const dmsh_vk_entry *e, const dmsh_vk_module *m, uint64_t key, const char **why, char *err, size_t errn, uint8_t *fcomp, vka_shader *compute, VkShaderModule *depth_color) {
     size_t nb = 0; uint32_t *w = lib_words(L, e, m, &nb, err, errn);
     if (!w) { *why = err; return VK_NULL_HANDLE; }
     if (compute) resolve_uniform_images(compute, w, nb / 4, 0);
     if (fcomp && vka_spv_fout_comps(w, nb / 4, fcomp)) memset(fcomp, 0xf, 8);   // a pixel shader's output components (the colour write mask: vka_draw.c)
     prep_words(e, key, &w, &nb);
+    if (depth_color) {
+        size_t count;
+        uint32_t *aux = vka_spv_depth_color(w, nb / 4, &count);
+        if (aux) {
+            VkShaderModuleCreateInfo info = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = count * 4, .pCode = aux};
+            if (vk.vkCreateShaderModule(V.dev, &info, NULL, depth_color)) {
+                *depth_color = VK_NULL_HANDLE;
+                VRED_ONCE("could not create the depth-only colour variant");
+            }
+            free(aux);
+        }
+    }
     if (compute && e->mod_count == 1) compute->empty_compute = vka_spv_compute_empty(w, nb / 4);
     VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = nb, .pCode = w};
     VkShaderModule mod = VK_NULL_HANDLE; VkResult r = vk.vkCreateShaderModule(V.dev, &ci, NULL, &mod);
@@ -705,7 +761,7 @@ static VkShaderModule spv_module_(const vka_shlib *L, const dmsh_vk_entry *e, co
     if (r) { snprintf(err, errn, "vkCreateShaderModule %d (variant %u of %016llx)", r, m->variant, (unsigned long long)key); *why = err; return VK_NULL_HANDLE; }
     return mod;
 }
-static VkShaderModule spv_module(const vka_shlib *L, const dmsh_vk_entry *e, const dmsh_vk_module *m, uint64_t key, const char **why, char *err, size_t errn) { return spv_module_(L, e, m, key, why, err, errn, NULL, NULL); }
+static VkShaderModule spv_module(const vka_shlib *L, const dmsh_vk_entry *e, const dmsh_vk_module *m, uint64_t key, const char **why, char *err, size_t errn) { return spv_module_(L, e, m, key, why, err, errn, NULL, NULL, NULL); }
 // An instanced variant (vka_draw.c's instanced runs): the base module with the uniform block at `binding` read at data[i + d] (vka_spv_instance), made from the
 // library's SPIR-V; the caller caches it. VK_NULL_HANDLE (the reason logged a few times) when the shader cannot take it
 VkShaderModule vka_shader_inst_module(vka_shader *s, uint32_t binding, uint32_t loc) {
@@ -1034,7 +1090,7 @@ int vka_shader_tex_range(const vka_shader *s) {
 }
 VkShaderModule vka_shader_tex_module(vka_shader *s, const vka_texmod_key *key) {
     vka_texmod_key k; memset(&k, 0, sizeof k); k.variant = key->variant; k.vin_u = key->vin_u; k.vin_s = key->vin_s; k.fout_u = key->fout_u; k.fout_s = key->fout_s;
-    k.frz = key->frz; k.tex_u = key->tex_u; k.tex_s = key->tex_s; k.tess_mode = key->tess_mode;
+    k.frz = key->frz; k.tex_u = key->tex_u; k.tex_s = key->tex_s; k.tess_mode = key->tess_mode; k.early_bounds = key->early_bounds;
     pthread_mutex_lock(&g_mu);
     for (struct vka_texmod *v = s->tex; v; v = v->next) if (!memcmp(&v->k, &k, sizeof k)) { VkShaderModule m = v->mod; pthread_mutex_unlock(&g_mu); return m; }
     pthread_mutex_unlock(&g_mu);
@@ -1045,6 +1101,10 @@ VkShaderModule vka_shader_tex_module(vka_shader *s, const vka_texmod_key *key) {
     if (w && (k.vin_u | k.vin_s)) { o = vka_spv_vin_retype(w, nb / 4, k.vin_u, k.vin_s, &on, err, sizeof err); free(w); w = o; nb = on * 4; }
     if (w && (k.fout_u | k.fout_s)) { o = vka_spv_fout_retype(w, nb / 4, k.fout_u, k.fout_s, &on, err, sizeof err); free(w); w = o; nb = on * 4; }
     if (w && k.frz >= 0) { o = vka_spv_spec_freeze(w, nb / 4, DMSH_VK_SPEC_GL_DEPTH, (uint32_t)k.frz, &on); if (o) { free(w); w = o; nb = on * 4; } }
+    if (w && k.early_bounds) {
+        o = vka_spv_early_bounds(w, nb / 4, &on);
+        if (o) { free(w); w = o; nb = on * 4; }
+    }
     if (w && k.tess_mode && !tess_words(&w, &nb, k.tess_mode)) {
         free(w); w = NULL;
         snprintf(err, sizeof err, "invalid tessellation evaluation module or allocation failure");
@@ -1120,13 +1180,15 @@ static vka_shader *make_new(const vka_shlib *L, uint64_t key) {
     if (!e) why = "not in the shader library";
     else {
         s->e = e; s->b = vka_shlib_binds(L, e); s->chash = vka_shlib_entry_hash(L, e);
+        s->tb_mask = vka_tbuf_mask(e, s->b);
         why = refusal(L, e);
         const dmsh_vk_module *m = why ? NULL : vka_shlib_module(L, e, DMSH_VK_MOD_BASE);
         if (!why && !m) why = "no base module";
         vka_shader *compute = e->stage == DMSH_VK_STAGE_CS && !vka_shlib_module(L, e, DMSH_VK_MOD_SHUFFLE_LDS) ? s : NULL;
         memset(s->fcomp, 0xf, sizeof s->fcomp);
         if (m && V.memu && (e->stage == DMSH_VK_STAGE_TS || e->stage == DMSH_VK_STAGE_MS)) {}   // drawn through compute: its converted modules are made at its first draw (vka_memu.c)
-        else if (m) s->mods[DMSH_VK_MOD_BASE] = spv_module_(L, e, m, key, &why, err, sizeof err, e->stage == DMSH_VK_STAGE_FS && VKA_ENV("DM_VK_FOUT_COMPS", 1) ? s->fcomp : NULL, compute);
+        else if (m) s->mods[DMSH_VK_MOD_BASE] = spv_module_(L, e, m, key, &why, err, sizeof err, e->stage == DMSH_VK_STAGE_FS && VKA_ENV("DM_VK_FOUT_COMPS", 1) ? s->fcomp : NULL, compute,
+                V.qcom_old && e->stage == DMSH_VK_STAGE_FS && !e->fout_mask && !vka_depth_copy_module(L, e) ? &s->depth_color : NULL);
         if (!why && e->stage == DMSH_VK_STAGE_GS && VKA_ENV("DM_VK_GS_CLAIM", 1)) {   // memory writes: made once per primitive (vka_spv_gs_claim)
             char e2[256] = ""; s->gs_fx = gs_words(s, NULL, NULL, e2, sizeof e2);
             if (s->gs_fx < 0) VRED("geometry shader %016llx: memory writes not put under a claim (%s): drawn as it is, its writes repeated by the device's runs of each primitive", (unsigned long long)key, e2);
@@ -1147,6 +1209,7 @@ static vka_shader *sh_settle(uint64_t key, const vka_shlib *tag, uint64_t ch, vk
         vka_shader *existing = h ? h->sh : NULL;
         pthread_mutex_unlock(&g_mu);
         if (s->mods[0]) vk.vkDestroyShaderModule(V.dev, s->mods[0], NULL);
+        if (s->depth_color) vk.vkDestroyShaderModule(V.dev, s->depth_color, NULL);
         free(s->resolved_binds);
         free(s);
         if (own) { vka_shlib_close(own); free(own); }
@@ -1160,6 +1223,7 @@ static vka_shader *sh_settle(uint64_t key, const vka_shlib *tag, uint64_t ch, vk
             memcpy(s->c1.ptr, vka_shlib_c1(s->lib, s->e), s->c1_len);
         } else {
             s->bad = 1;
+            if (s->depth_color) { vk.vkDestroyShaderModule(V.dev, s->depth_color, NULL); s->depth_color = VK_NULL_HANDLE; }
             if (s->mods[0]) { vk.vkDestroyShaderModule(V.dev, s->mods[0], NULL); s->mods[0] = VK_NULL_HANDLE; }
         }
     }
@@ -1217,7 +1281,17 @@ vka_shader *vka_shader_by_key(uint64_t key) {
     }
     return ok ? vka_shader_make(&g_lib, key) : NULL;
 }
-int vka_shader_lib_has(uint64_t key) { int ok = lib_ready(); return ok && (vka_shlib_find(&g_lib, key) || mod_find(key) || sibling_find(key)); }
+int vka_shader_lib_stage(uint64_t key) {
+    if (!lib_ready()) return -1;
+    const dmsh_vk_entry *e = vka_shlib_find(&g_lib, key);
+    if (!e) e = mod_find(key);
+    if (!e) {
+        const vka_shlib *lib = sibling_find(key);
+        if (lib) e = vka_shlib_find(lib, key);
+    }
+    return e ? (int)e->stage : -1;
+}
+int vka_shader_lib_has(uint64_t key) { return vka_shader_lib_stage(key) >= 0; }
 // key names no shader this run can make: a library is there and neither it nor its module and sibling libraries have key, and key is no compute or vertex form of a
 // task / mesh shader drawn through compute. With no library (g_lib_empty) every shader comes from the run-time layer, which may still gain it: never absent then.
 // The prewarm threads ask before vka_shader_by_key, so a record of an earlier game or shader library version is dropped with a line saying so, instead of make_new's

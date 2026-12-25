@@ -90,6 +90,7 @@ object Processes {
         "win_game" to setOf(Engine.WINE),        // wine XServerDisplayActivity, NotificationService. Never "wine" or "exe" in this name: Winlator ends what has them
         "labs_gpu_test" to setOf(Engine.WINE),   // wine GpuTestWorkerService
         "nx_game" to setOf(Engine.NX),           // nx GameActivity
+        "nx_secondary" to setOf(Engine.NX),      // nx SecondScreenActivity: the black window on the screen that the game does not use
         "mac_game" to emptySet(),                // Machlator GameActivity, GameKeepAliveService: Machlator has no Application
         "retro_game" to emptySet(),              // RetroActivity, VitaActivity: the consoles' cores have nothing to start before them
         "vita_tool" to emptySet(),               // VitaTool: the PS Vita's core installs a game, without a window

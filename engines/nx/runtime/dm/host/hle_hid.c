@@ -1203,6 +1203,14 @@ void dm_mouse_set(const dm_touch *t, int n) {
     if (r || was != g_nm.down) nm_logf(r ? "gesture" : "touch", &g_nm);
     pthread_mutex_unlock(&g_nm_mu);
 }
+void dm_mouse_cancel(void) {
+    if (!dm_mouse_active()) return;
+    pthread_mutex_lock(&g_nm_mu);
+    if (atomic_load_explicit(&g_nm_leaving, memory_order_acquire)) { pthread_mutex_unlock(&g_nm_mu); return; }   // left Mouse since the check above
+    int was = g_nm.down, r = nm_cancel(&g_nm);
+    if (r || was) nm_logf("cancelled touch, no click", &g_nm);
+    pthread_mutex_unlock(&g_nm_mu);
+}
 
 // Merged mouse pointer (Nmouse, Switch 2 SDKs; Pokemon Pokopia, main+0x11251dc). The SDK opens the hid service itself in InitializeNmouse, which the host does not serve (abort 0xe15). No device
 // reports here: GetNmouseHandles finds none and the merged handle, which exists without a device on the console, has no states. The game skips its mouse code on those answers (main+0x112638c, +0x11262b4)

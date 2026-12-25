@@ -1,5 +1,6 @@
 package dev.nxnative.android
 
+import android.app.Activity
 import android.app.ActivityManager
 import android.app.ActivityManager.RunningAppProcessInfo
 import android.app.ApplicationExitInfo
@@ -15,6 +16,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowActivityManager
 import java.io.File
@@ -437,8 +439,8 @@ class NxLibraryTest : NxTest() {
     @Test fun shadersMadeWhilePlayingAreExplainedOnce() {
         val g = ready(shaders = false)
         assertEquals(GameStatus.READY, g.status)
-        assertTrue(NxBridge.play(ctx, g) is Launch.Ask)
-        Prefs.markLayerExplained(ctx, one)
+        val ask = NxBridge.play(ctx, g) as Launch.Ask
+        ask.run.run(Robolectric.buildActivity(Activity::class.java).setup().get())
         assertTrue(NxBridge.play(ctx, g) is Launch.Start)
     }
 

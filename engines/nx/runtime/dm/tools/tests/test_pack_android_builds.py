@@ -125,6 +125,14 @@ class SplitAbsent(unittest.TestCase):
             with self.assertRaises(pa.Error) as e: self.run_split([], [], keys, note='Some Game shaders (provisional profile; none read yet)')
             self.assertIn('the shader split read no shader', str(e.exception)); self.assertIn('--no-shaders packs the code alone', str(e.exception))
 
+    def test_empty_embedded_split_reports_first_read_failure(self):
+        with tempfile.TemporaryDirectory() as root:
+            log = Path(root) / 'split.log'
+            log.write_text('progress\nunreadable: Game.utoc: decoder unavailable\nunreadable: another file\n')
+            msg = pa.empty_split(None, 'romfs', root, log)
+            self.assertIn('Game.utoc: decoder unavailable', msg)
+            self.assertNotIn('another file', msg)
+
     def test_a_game_without_nvn_shaders_packs_an_empty_split(self):
         for kw in ({'note': 'Hades has no NVN shaders (its SPIR-V shaders go through the Vulkan layer)'}, {'capture': 'gl_capture.tsv'}, {'capture': 'vk_capture.tsv'}):
             self.assertTrue(self.run_split([], [], (), **kw).is_dir(), kw)
@@ -217,7 +225,7 @@ class SplitOtherVersions(unittest.TestCase):
         self.assertEqual(len(pa.other_version_keys(g, 1441792)), 135)
         self.assertEqual(len(pa.map_keys(g.dir / 'shader_map.tsv')), 29785)
         self.assertEqual(pa.other_version_keys(g, 1507328), set(), 'what 4.0.1 dropped of 4.0.0 is not in the tags: its shader_optional.tsv names those')
-        named = {l.split('\t')[0] for l in (g.dir / 'shader_optional.tsv').read_text().splitlines() if '4.0.1 only' in l}
+        named = {l.split('\t')[0] for l in (g.dir / 'shader_optional.tsv').read_text().splitlines() if l.endswith('(v1507328) only')}
         self.assertEqual(pa.other_version_keys(g, 1441792), named, 'the tags agree with the profile\'s own list of 4.0.1\'s shaders')
 
     def test_super_mario_bros_wonder_names_both_sides(self):   # its shader_optional.tsv already names each version's own keys: the tags agree with it

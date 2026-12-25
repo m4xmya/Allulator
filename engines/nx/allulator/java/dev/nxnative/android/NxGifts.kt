@@ -19,7 +19,7 @@ internal object NxGifts {
     fun page(ctx: Context, key: String, g: Game): Setting {
         val kind = BcatImport.giftExtension(g.titleId)
         return Setting.Page(
-            "nx.gifts", "Gifts and events", if (kind != null) "Mystery gifts and events from files" else "Only for a game that had events over the internet", count(ctx, g.titleId).let { if (it == 0) "None" else NxSaves.files(it) },
+            "nx.gifts", "Gifts and events", if (kind != null) "" else "Only for a game that had events over the internet", count(ctx, g.titleId).let { if (it == 0) "None" else NxSaves.files(it) },
         ) { c -> sections(c, key) }
     }
 

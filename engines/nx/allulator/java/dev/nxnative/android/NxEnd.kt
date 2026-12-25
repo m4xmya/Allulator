@@ -48,8 +48,8 @@ internal object NxEnd {
         }
         if (v.kind == "cut_short" && end.reason == ExitNotice.PERMISSION_CHANGE) return "Android closed the game because a permission of Allulator was changed. Start it again."
         return when (v.rule) {
-            "gpu-hang", "fence-stuck", "upload-stuck" -> "The graphics chip stopped answering, so the game had to close. $DRIVER"
-            "device-lost" -> "The graphics driver stopped working, so the game had to close. $DRIVER"
+            "gpu-hang", "fence-stuck", "upload-stuck" -> "The GPU stopped answering, so the game had to close. $DRIVER"
+            "device-lost" -> "The GPU driver stopped working, so the game had to close. $DRIVER"
             "graceful-late" -> "The game took too long to end, so it was closed. There is nothing you need to do."
             "game-abort" -> "The game stopped itself, because something did not work the way it expects. $AGAIN"
             "romfs-missing" -> "The game's files are missing or damaged. Check that they are still where they were, or copy the game to the phone again. Your saves stay."
@@ -59,7 +59,7 @@ internal object NxEnd {
             "save-journal" -> "The game's save was being replaced when that was interrupted, so the game did not touch it. Restore a backup in the game's settings, under Saves."
             "crash-bus" -> "The game could not read its files or the memory. Check that the phone has free space and that the game was copied completely, then start it again."
             else -> when (v.kind) {
-                "driver_lost" -> "The graphics driver stopped working, so the game had to close. $DRIVER"
+                "driver_lost" -> "The GPU driver stopped working, so the game had to close. $DRIVER"
                 "hang", "anr" -> "The game stopped responding, so it was closed. $AGAIN"
                 "host_fatal" -> "The game needed something that Allulator cannot do yet. An update of Allulator may fix it. The log says what it was."
                 "java_crash" -> "The part of Allulator that shows the game stopped because of an error. $AGAIN"

@@ -80,14 +80,17 @@ internal object NxLaunch {
 
         val dir = File(g.packDir)
         val id = g.titleId
+        if (question == null && NxLibrary.untried(ctx, id)) question = "Nobody has tested ${g.name} on a phone yet. It may crash, look wrong or stop at some point."
         val isDump = Pack.isDump(dump)
-        val run = start(g, NxLibrary.title(ctx, card), question != null)
+        val run = start(g, NxLibrary.title(ctx, card), question != null && build.kind != BuildCheck.Kind.OK)
         if (Pack.libraryProblem(dir, id) == null) return ask(question, "Play anyway", run)
         if (Pack.shadersOnDemand(dir, id, Prefs.layerEnv(ctx, id))) {
-            if (Prefs.layerExplained(ctx, id)) return ask(question, "Play anyway", run)
+            val pack = File(dir, "pack.tsv")
+            val made = "${pack.absolutePath}@${pack.lastModified()}@${BuildConfig.NX_DMSH_VK_CHAIN}@missing"
+            if (Prefs.layerExplained(ctx, id, made)) return ask(question, "Play anyway", run)
             val first = "The game builds its shaders while you play. The first start can show a black or incomplete picture for some minutes, and the game may stutter in new places. It gets better as you play."
             return Launch.Ask(listOfNotNull(question, first).joinToString("\n\n"), "Play") {
-                Prefs.markLayerExplained(it, id)
+                Prefs.markLayerExplained(it, id, made)
                 run.run(it)
             }
         }
@@ -144,6 +147,7 @@ internal object NxLaunch {
     /** MainActivity.start */
     private fun start(g: Game, title: String, agree: Boolean) = ActivityAction { a ->
         if (agree) agreed += g.gameDir
+        NxLibrary.tried(a, g.titleId)
         Ondevice.playTakesLead(a)
         Game.touch(a, g)
         GameReturn.remember(a, g.titleId, title, g.gameDir, g.packDir)

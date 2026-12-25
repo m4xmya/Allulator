@@ -14,7 +14,7 @@ internal object NxPacks {
     private const val MB = 1L shl 20
 
     fun exportRow(key: String, title: String = "Export prepared data") = Setting.Task(
-        "nx.pack.export", title, "One file to import on another phone, so the game need not be prepared there. It holds no save and not the game itself.",
+        "nx.pack.export", title, "For another phone, so the game need not be prepared there. Without your save and the game itself",
         pick = FilePick("Pick a folder for the file", true),
     ) { ctx, input, progress ->
         val to = input.path?.let(::File) ?: return@Task TaskResult.failed("Pick a folder.")
@@ -37,7 +37,7 @@ internal object NxPacks {
     }
 
     fun importRow(key: String, title: String = "Import prepared data") = Setting.Task(
-        "nx.pack.import", title, "A file that Allulator exported for the same version of this game.", pick = NxPrepareRows.PACK_PICK,
+        "nx.pack.import", title, "From another phone, for the same version of this game", pick = NxPrepareRows.PACK_PICK,
     ) { ctx, input, progress ->
         val from = input.path?.let(::File) ?: return@Task TaskResult.failed("Pick a file.")
         if (!NxLibrary.mayRead(ctx, from)) return@Task TaskResult.failed(NxLibrary.NO_ACCESS)
@@ -85,7 +85,7 @@ internal object NxPacks {
     }
 
     fun importShadersRow(key: String, title: String = "Import shaders") = Setting.Task(
-        "nx.pack.shaders", title, "A shader file (dmsh_vk.lib) that was made for this game on a computer.", pick = FilePick("Pick the shader file", false, listOf(".lib")),
+        "nx.pack.shaders", title, "The file dmsh_vk.lib, made for this game on a computer", pick = FilePick("Pick the shader file", false, listOf(".lib")),
     ) { ctx, input, progress ->
         val from = input.path?.let(::File) ?: return@Task TaskResult.failed("Pick a file.")
         if (!NxLibrary.mayRead(ctx, from)) return@Task TaskResult.failed(NxLibrary.NO_ACCESS)

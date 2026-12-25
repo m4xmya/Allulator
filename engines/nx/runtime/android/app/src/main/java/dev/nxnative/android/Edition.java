@@ -55,9 +55,9 @@ final class Edition {
     static boolean isProgram1(Game g) { return g.titleId.equals(program1(new File(g.gameDir))); }
 
     /** The program whose metadata belongs on the card. Reads the dump off the main thread. */
-    static int metadataProgram(Game g, boolean switched) {
+    static String metadataTitle(Game g, boolean switched) {
         String p1 = program1(new File(g.gameDir));
-        return p1 != null && (p1.equals(g.titleId) || switched && Profile.of(p1) != null) ? 1 : 0;
+        return p1 != null && (p1.equals(g.titleId) || switched && Profile.of(p1) != null) ? p1 : null;
     }
 
     static File controlDir(File game, int program) {
@@ -88,6 +88,17 @@ final class Edition {
         for (File d : places)
             if (new File(d, "pack.tsv").isFile()) return new Game(p1, name(g), g.gameDir, d.getPath());
         return null;
+    }
+
+    /**
+     * The game whose settings a card's page shows: the one Play starts, so with the switch on, program 1 under its own title ID (GameActivity reads the running program's
+     * settings; a setting saved under the card's ID never reached the edition). Without a pack yet, program 1 with the pack folder Prepare will make
+     */
+    static Game forSettings(Context c, Game g) {
+        if (!on(c, g.titleId) || !offered(g)) return g;
+        Game e = forPlay(c, g);
+        String p1 = program1(new File(g.gameDir));
+        return e != null ? e : new Game(p1, name(g), g.gameDir, AppStorage.pack(c, p1).getPath());
     }
 
     /** Program 1's name on the card: the game's with the edition */

@@ -259,6 +259,7 @@ if NAME == 'main' and BUILD_ID not in PATCHES['FRAME_STEP']:
 # Ordinary matched stubs do not declare a frame step. Keep their FPS dependency
 # separate: finding the engine interval alone does not prove every consumer scales.
 STUB_RULES = PATCHES['MATCH_STUBS'].get(os.path.basename(os.environ.get('DM_GAME', '').rstrip('/')), {}).get(NAME, [])
+STUB_RULES = [r for r in STUB_RULES if r.get('build_id', BUILD_ID) == BUILD_ID]
 assert all(isinstance(r.get('fps_required', False), bool) for r in STUB_RULES), 'fps_required must be a bool'
 NATIVE_FPS_BLOCKED = any(r.get('fps_required', False) for r in STUB_RULES)
 STUB_MATCH = None
@@ -374,10 +375,11 @@ elif ue_region_why.startswith('[RED] '): print(f'[RED] {NAME}: {ue_region_why[6:
 # ---- sead's frame-rate controller (main: nso_code.sead_find finds its sdiv of 60 by the interval by the controller's own code, without a build ID) ----
 # For a profile that opts in (game.tsv fps_decouple sead, read with the build rows: pack_android.py build_rows keys them), observation gate OBS_SEAD_RATE goes on that sdiv
 # (below), its registers in the gate number's upper bits: the host makes the rate the measured one there (hle_fpslock.c sead_rate), so the game keeps its speed at any frame
-# rate. Another game's main is searched too and the site logged, its code left as it is: whether a game steps its world by that rate is checked per game. A build's own OBS
+# rate: whether a game steps its world by that rate is checked per game. Every other main with the controller gets gate OBS_SEAD_CTL there, which only tells the host where the
+# controller is, for the frame rate cap and Hold 60 fps (nso_code.py sead_observe); not a main with a frame step (FRAME_STEP), whose interval the host picks. A build's own OBS
 # row for the gate (its patches.py) is taken instead of the search, after the same checks of the place
-from nso_code import OBS_SEAD_RATE, sead_check, sead_find, sead_param
-SEAD_RATE = SEAD_REGS = None
+from nso_code import OBS_SEAD_CTL, OBS_SEAD_RATE, OBS_SEAD_STEP, sead_step_find, sead_check, sead_ctl_param, sead_find, sead_observe, sead_param
+SEAD_STEP = SEAD_RATE = SEAD_REGS = SEAD_CTL = SEAD_CTL_REGS = None
 def profile_rows(key):
     prof = os.path.basename(os.environ.get('DM_GAME', '').rstrip('/'))
     try:
@@ -392,11 +394,16 @@ if NAME == 'main':
         assert sead_on, f'{NAME} {BUILD_ID}: an OBS row for sead\'s frame-rate controller at {o:#x}, but the profile has no fps_decouple sead'
         assert regs and sead_param(regs) == oid >> 8, f'{NAME} {BUILD_ID}: the OBS row for sead\'s frame-rate controller at {o:#x}: {why or "its registers are not the site\'s"}'
         print(f'{NAME}: sead\'s frame-rate controller: 60 / interval at {o:#x} (the build\'s OBS row)')
-    if not own:
-        off, regs, sead_why = sead_find(bytes(IMG), TEXT_END)
+    if TARGET == 'android' and ['step'] in profile_rows('fps_decouple'):
+        SEAD_STEP, why = sead_step_find(IMG, TEXT_END)
+        if why: print(f'[RED] {NAME}: {why}, keeping the original simulation step')
+        else: print(f'{NAME}: floating-point simulation step at {SEAD_STEP:#x}')
+    elif not own:
+        off, regs, sead_why = (sead_find if sead_on else sead_observe)(bytes(IMG), TEXT_END)
         if sead_why.startswith('[RED] '): print(f'[RED] {NAME}: {sead_why[6:]}: the game\'s speed keeps following its present interval' if sead_on else f'{NAME}: {sead_why[6:]}')
         elif off is not None and sead_on: SEAD_RATE, SEAD_REGS = off, regs; print(f'{NAME}: {sead_why}')
-        elif off is not None: print(f'{NAME}: sead rate site found at main+{off:#x}; not used: the profile has no fps_decouple sead')
+        elif off is not None and (BUILD_ID in PATCHES['FRAME_STEP'] or FS_MATCH): print(f'{NAME}: {sead_why}; not used: the host\'s frame step picks the interval')
+        elif off is not None: SEAD_CTL, SEAD_CTL_REGS = off, regs; print(f'{NAME}: {sead_why}; observed for the frame rate cap')
 
 # ---- A frame-counting game's own draw flag (a build's OBS rows of kind OBS_MTF_SKIP in its profile's patches.py) ----
 # For a profile that opts in (game.tsv fps_decouple skip, keyed with the build rows as above): the host skips the submit and present of frames behind real time there
@@ -448,6 +455,12 @@ def emit_tp(reg):
     else: emit(MRS_TPIDRRO(reg))
 
 def emit_slot_addr(base, key_reg, kind):
+    if TARGET == 'android':
+        # On Android, thread slot offsets in plat_slots_t are fixed constants (K18=0, KTLS=8, KTLR=16, KGATE=24):
+        # avoid adrp + ldr KEY_PAGE + add at every rewritten x18 / TLS / gate site.
+        off = KEY_INDEX[kind] * 8
+        if off: emit(ADDI(base, base, off))
+        return
     emit_key_addr(key_reg, kind); emit(ADDR(base, base, key_reg))
 
 # ---- Encoders: dm/tools/nso_asm.py (imported above) ----
@@ -502,6 +515,13 @@ def sp_delta(ins):
     assert not re.match(r'(sp|wsp),', ins.op_str), f'writes sp: {ins.address:x} {ins.op_str}'
     return 0
 
+def x18_readonly(ins):
+    """Instructions guaranteed never to write their x18 operand (pure compares and non-writeback stores)."""
+    m = ins.mnemonic
+    if m in ('cmp', 'cmn', 'tst'): return True
+    if m in ('str', 'strb', 'strh', 'stur', 'sturb', 'sturh', 'stp', 'stnp') and '!' not in ins.op_str and '],' not in ins.op_str: return True
+    return False
+
 def site_plain(ins):
     S, T = pick(regs_in(ins))
     dlt = sp_delta(ins)
@@ -510,7 +530,8 @@ def site_plain(ins):
     start = here()
     emit(STP(S, T, 31, save)); emit_tp(T); emit_slot_addr(T, S, 'K18'); emit(LDRX(S, T))
     emit(subst(ins, S))
-    emit(STRX(S, T))                 # Always write back: capstone can miss reporting a write (the adds w18 instance)
+    if not x18_readonly(ins):
+        emit(STRX(S, T))             # Write back unless guaranteed read-only: capstone can miss reporting a write (the adds w18 instance)
     emit(LDP(S, T, 31, save - dlt)); emit(BX(here(), ins.address + 4))
     return start
 
@@ -791,14 +812,40 @@ def emit_ue_malloc_publication():
 # ---- Exclusive windows ----
 EXCL_LD = ('ldxr', 'ldaxr', 'ldxp', 'ldaxp', 'ldxrb', 'ldaxrb', 'ldxrh', 'ldaxrh')
 EXCL_ST = ('stxr', 'stlxr', 'stxp', 'stlxp', 'stxrb', 'stlxrb', 'stxrh', 'stlxrh')
-
-def split_window(insl, i, by_addr):
-    """An exclusive load that reaches its store-exclusive through an unconditional branch over an unrelated block (Plants vs. Zombies: Battle for Neighborville main+0x4e9064:
-    ldxp x18,x17,[x12]; cmp; b.ne; cmp; b.ne; b 0x4e9094, separated from 0x4e9094: add; stxp; cbnz by a loop-exit block ending in ret). Returns (head, tail) or None."""
-    k = i + 1
+def _excl_kind(m):
+    return m.replace('ldax', 'ldx').replace('stlx', 'stx')[2:]
+def split_window(insl, i, by_addr, out_stores=()):
+    """An exclusive load that reaches a non-adjacent store-exclusive with no fall-through before the tail:
+    1) through an unconditional b over an unrelated block (Plants vs. Zombies: Battle for Neighborville main+0x4e9064:
+       ldxp x18,x17,[x12]; cmp; b.ne; cmp; b.ne; b 0x4e9094, separated from 0x4e9094: add; stxp; cbnz by a loop-exit block ending in ret);
+    2) store-first compare-exchange (Super Mario Party 1.0.0 main+0x36560c: stlxr; cbnz status,load; ...; ldaxr; cmp; b.eq store; b clrex),
+       where the unequal fall-through clears the reservation via clrex or b clrex.
+    Returns (head, head_ft, tail), False when the load is a backward retry of an earlier forward window's store (handled by retry_block), or None."""
+    load = insl[i]
+    k = i + 1; branched = False
     while k < len(insl) and k - i < 16:
         if insl[k].address != insl[k - 1].address + 4: return None
         m = insl[k].mnemonic
+        if m == 'b.eq' and not branched and k - i <= 8:
+            pos = by_addr.get(insl[k].operands[-1].imm)
+            if pos is not None and pos + 1 < i:
+                st, status = insl[pos], insl[pos + 1]
+                if (status.address == st.address + 4 and st.mnemonic in EXCL_ST
+                        and _excl_kind(load.mnemonic) == _excl_kind(st.mnemonic)
+                        and load.operands[-1].mem.base == st.operands[-1].mem.base
+                        and load.reg_name(load.operands[0].reg)[0] == st.reg_name(st.operands[1].reg)[0]
+                        and status.mnemonic == 'cbnz' and status.operands[0].reg == st.operands[0].reg
+                        and status.operands[-1].imm == load.address
+                        and k + 1 < len(insl) and insl[k + 1].address == insl[k].address + 4):
+                    end = insl[k + 1]
+                    if end.mnemonic == 'b':
+                        q = by_addr.get(end.operands[-1].imm)
+                        end = insl[q] if q is not None else None
+                    if end is not None and end.mnemonic == 'clrex':
+                        if st.address in out_stores: return False
+                        if pos > 0 and insl[pos - 1].address + 4 == st.address and insl[pos - 1].mnemonic in ('b', 'ret', 'br', 'udf', 'brk', 'hlt'):
+                            return insl[i:k + 1], insl[k].address + 4, [st, status]
+                        return None
         if m == 'b':
             tgt = insl[k].operands[-1].imm
             pos = by_addr.get(tgt)
@@ -811,21 +858,22 @@ def split_window(insl, i, by_addr):
                 if mj in EXCL_ST:
                     if j + 1 < len(insl) and insl[j + 1].address == insl[j].address + 4 and insl[j + 1].mnemonic in ('cbz', 'cbnz'): j += 1
                     seg1, seg2 = insl[i:k + 1], insl[pos:j + 1]
-                    return None if {x.address for x in seg1} & {x.address for x in seg2} else (seg1, seg2)
-                if mj in EXCL_LD or mj in ('b', 'ret', 'bl', 'br', 'blr', 'udf', 'brk', 'hlt', 'svc'): return None
+                    return None if {x.address for x in seg1} & {x.address for x in seg2} else (seg1, None, seg2)
+                if mj in EXCL_LD or mj in ('clrex', 'b', 'ret', 'bl', 'br', 'blr', 'udf', 'brk', 'hlt', 'svc'): return None
                 j += 1
             return None
         if m in EXCL_ST or m in EXCL_LD or m in ('clrex', 'ret', 'bl', 'br', 'blr', 'udf', 'brk', 'hlt', 'svc'): return None
+        if m in ('cbz', 'cbnz', 'tbz', 'tbnz') or m.startswith('b.'): branched = True
         k += 1
     return None
 
 def find_windows(insl):
-    out, splits, by_addr = [], [], None
+    out, splits, by_addr, out_stores = [], [], None, set()
     for i, ins in enumerate(insl):
         if ins.mnemonic not in EXCL_LD: continue
         if by_addr is None: by_addr = {x.address: idx for idx, x in enumerate(insl)}
-        if (sp := split_window(insl, i, by_addr)) is not None:
-            if any(has18(x) for seg in sp for x in seg): splits.append(sp)
+        if (sp := split_window(insl, i, by_addr, out_stores)) is not None:
+            if sp is not False and any(has18(x) for seg in (sp[0], sp[2]) for x in seg): splits.append(sp)
             continue
         j = i
         while j < len(insl) and insl[j].mnemonic not in EXCL_ST: j += 1
@@ -833,9 +881,10 @@ def find_windows(insl):
         # Another exclusive load before the store: this one has no store of its own (a retry block, see retry_block); spanning both would merge two sequences
         # (Tears of the Kingdom main+0x5a4674: ldxr w18; cmp; b.eq <stxr of 0x5a427c>; ...; 0x5a469c: ldxr w13; and; stxr; cbnz, a loop other code branches to)
         if any(x.mnemonic in EXCL_LD for x in insl[i + 1:j]): continue
+        st_addr = insl[j].address
         if j + 1 < len(insl) and insl[j + 1].mnemonic in ('cbz', 'cbnz'): j += 1
         seg = insl[i:j + 1]
-        if any(has18(x) for x in seg): out.append(seg)
+        if any(has18(x) for x in seg): out.append(seg); out_stores.add(st_addr)
     return out, splits
 
 def window_adrp(x, S, pc):
@@ -1570,12 +1619,12 @@ for n_fn, (fa, fb) in enumerate(funcs):
     for wseg in ws:
         windows.append(wseg); done |= {x.address for x in wseg}
         if any(x.mnemonic == 'b' for x in wseg): newly_accepted.add(wseg[0].address)
-    for seg1, seg2 in sps:
+    for seg1, ft1, seg2 in sps:
         both = seg1 + seg2
         assert not any(x.address in done for x in both), f'split window overlaps a window {seg1[0].address:x}'
         ws.append(both)
         split_windows.append((seg1, seg2))
-        retries.append([(seg1, None), (seg2, seg2[-1].address + 4)])
+        retries.append([(seg1, ft1), (seg2, seg2[-1].address + 4)])
         done |= {x.address for x in both}
         split_mid |= {x.address for x in both[1:]}
     for j, ins in enumerate(insl):
@@ -1638,6 +1687,8 @@ if far_into:   # functions analysed in pieces (pieces above): their far b / bl, 
     win_mid = {x.address for wseg in windows for x in wseg[1:]} | split_mid
     for at, to in far_into: assert to not in win_mid and to not in rmid_all, f'far branch into a window or retry block {at:x}'
     for at, tgt in tabjumps.items(): assert not any(t in win_mid or t in rmid_all for t in tgt), f'jump table target into a window or retry block {at:x}'
+elif split_mid:
+    for at, tgt in tabjumps.items(): assert not any(t in split_mid for t in tgt), f'jump table target into window {at:x}'
 
 # Direct branches from other functions were not part of the per-function entry check above.
 for w in windows:
@@ -1788,10 +1839,19 @@ if UE_REGION is not None:
         assert UE_REGION_X1 not in kinds and not in_windows(UE_REGION_X1), f'engine region size conflicts with a rewrite site {UE_REGION_X1:#x}'
         struct.pack_into('<I', IMG, UE_REGION_X1, 0xAA0003E1 | UE_REGION_REG << 16)
 # sead's frame-rate controller (above): the gate on its sdiv, the dividend, the divisor and the controller's registers in the gate number's upper bits
+if SEAD_STEP is not None:
+    assert SEAD_STEP not in kinds and not in_windows(SEAD_STEP), f'floating-point step conflicts with a rewrite site {SEAD_STEP:#x}'
+    region_obs.append((SEAD_STEP, OBS_SEAD_STEP, f'{struct.unpack_from("<I", IMG, SEAD_STEP)[0]:08x}',
+                       'the framework stores its simulation step from s0 (hle_fpslock.c sead_step)'))
 if SEAD_RATE is not None:
     assert SEAD_RATE not in kinds and not in_windows(SEAD_RATE), f'frame-rate controller gate conflicts with a rewrite site {SEAD_RATE:#x}'
     region_obs.append((SEAD_RATE, OBS_SEAD_RATE | sead_param(SEAD_REGS) << 8, f'{struct.unpack_from("<I", IMG, SEAD_RATE)[0]:08x}',
                        f'sead\'s frame-rate controller: 60 / interval (w{SEAD_REGS[0]} / w{SEAD_REGS[1]}, the controller in x{SEAD_REGS[2]}); the host makes it the measured rate (hle_fpslock.c sead_rate)'))
+if SEAD_CTL is not None and (SEAD_CTL in kinds or in_windows(SEAD_CTL)):
+    print(f'{NAME}: the frame-rate controller at {SEAD_CTL:#x} is inside another rewrite: no frame rate cap through it'); SEAD_CTL = None
+if SEAD_CTL is not None:
+    region_obs.append((SEAD_CTL, OBS_SEAD_CTL | sead_ctl_param(SEAD_CTL_REGS) << 8, f'{struct.unpack_from("<I", IMG, SEAD_CTL)[0]:08x}',
+                       f'sead\'s frame-rate controller in x{SEAD_CTL_REGS[2]}, observed: the host sets its shortest and longest interval (hle_fpslock.c sead_ctl)'))
 for off, oid, ow, why in region_obs:
     replay = emit_ue_malloc_publication if oid == OBS_UE_MALLOC and UE_PUBLISH else None
     use_area(off); put_branch(off, site_obs(off, oid, int(ow, 16), replay)); stat('obs')
@@ -1816,6 +1876,7 @@ obs += region_obs
 # stubs provide (written as CAPABILITIES are)
 FRAME_STEP = PATCHES['FRAME_STEP']
 FS_STATE_OFF = 0
+LIMIT_ONLY = False
 STEP_MAX = 0   # n = the stubs give the game steps of at most n vsyncs (ctx.step_max): the fixups table says so (STEP_MAX n), and the host holds frames at most n vsyncs (nvn_fstep.h smax)
 RENDER_SCALE = 0   # n = the build has a render-scale stub (state +0x10) that takes scales up to n: the fixups table says so (RENDER_SCALE n), the loader holds DM_RENDER_SCALE to it and the launcher offers the setting up to it (dm/games/settings.tsv)
 FS_CAPABILITIES = set()   # capabilities the frame step stubs declare (ctx.capabilities)
@@ -1852,11 +1913,14 @@ def stub_address(off, what, lo_off=None):   # ADRP and its low instruction (adja
 if FS_STATE_OFF:   # the build's stubs (FRAME_STEP of its patches.py), or those placed by their function (MATCH_FRAME_STEP: ctx.base is its start)
     use_area(0); fs = types.SimpleNamespace(here=here, emit=emit, site=lambda off, orig: stub_site(off, orig, 'frame step'),
                                             put=lambda off, words, why: stub_put(off, words, why + (' [function match]' if FS_MATCH else ''), 'frame_step'),
-                                            state=FS_STATE_OFF, render_scale=0, step_max=0, base=FS_MATCH[1] if FS_MATCH else 0, others=FS_MATCH[2] if FS_MATCH else {},
+                                            state=FS_STATE_OFF, limit_only=False, render_scale=0, step_max=0, base=FS_MATCH[1] if FS_MATCH else 0, others=FS_MATCH[2] if FS_MATCH else {},
                                             found=FS_MATCH[3] if FS_MATCH else None, capabilities=set(), address=lambda off, lo_off=None: stub_address(off, 'frame step', lo_off),
                                             counter=lambda reg, off: emit_registered_gate('cntpct', reg, off), build_id=MOD.build_id.hex(), oot_patches=0)
     (FS_MATCH[0]['stub'] if FS_MATCH else FRAME_STEP[BUILD_ID])(fs)
     if stats.get('frame_step'):
+        LIMIT_ONLY = fs.limit_only
+        if LIMIT_ONLY and (fs.render_scale or fs.step_max or fs.oot_patches):
+            raise ValueError('limit-only timing cannot share a frame step state page')
         RENDER_SCALE = fs.render_scale; STEP_MAX = fs.step_max; FS_CAPABILITIES = fs.capabilities; OOT_PATCHES = fs.oot_patches
     else:   # an all-or-nothing matched stub left everything out (a missing other): publish no state page, or the host would present at fps_target without stubs
         FS_STATE_OFF = 0
@@ -2264,8 +2328,10 @@ with open(P('fixups.tsv'), 'w', encoding='utf-8', newline='\n') as f:
     for k in KEY_INDEX: f.write(f'# KEY_{k}_IDX\t{KEY_INDEX[k]}\n')
     if TARGET == 'android': f.write('# TARGET_ANDROID\t1\n')   # the slot base of Targets above: an Apple host refuses this module, an Android host every other
     if TARGET == 'android' and stats.get('exclusive_swap_spill'): f.write('# REQUIRES_LSE\t1\n')
-    if FS_STATE_OFF: f.write(f'# FPS_STATE_OFF\t{FS_STATE_OFF:#x}\n')   # frame step state page (FRAME_STEP): the loader writes the target fps there
+    if LIMIT_ONLY: f.write(f'# FPS_LIMIT_STATE_OFF\t{FS_STATE_OFF:#x}\n')
+    elif FS_STATE_OFF: f.write(f'# FPS_STATE_OFF\t{FS_STATE_OFF:#x}\n')   # frame step state page (FRAME_STEP): the loader writes the target fps there
     if OOT_PATCHES: f.write('# OOT_PATCHES\t1\n')
+    if SEAD_CTL is not None: f.write('# SEAD_CTL\t1\n')   # gate OBS_SEAD_CTL is in: the launcher offers the frame rate cap and Hold 60 fps (Prefs.seadCtl)
     if UE_CALLS: f.write(f'# UE_MALLOC_VT\t{UE_VT:#x}\n# UE_MALLOC_SLOT\t{UE_SLOT:#x}\n')   # Unreal's FMallocBinned3 (ue_malloc.py): its vtable and the slot of its name getter, which names the slot layout
     if FPS_TARGET_PTR is not None: f.write(f'# FPS_TARGET_PTR\t{FPS_TARGET_PTR:#x}\n# FPS_TARGET_FIELD\t{FPS_TARGET_FIELD:#x}\n')   # a target frame rate the game steps by (fps_target.py)
     if FPS_TARGET_F32: f.write('# FPS_TARGET_F32\t0x1\n')

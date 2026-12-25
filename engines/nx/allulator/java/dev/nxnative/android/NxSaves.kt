@@ -30,9 +30,9 @@ internal object NxSaves {
             },
         )
         rows += backupRow(ctx, key, g, "Back up now")
-        rows += Setting.Page("nx.save.restore", "Restore a backup", "The save as it is now is backed up first", list.size.toString()) { c -> restorePage(c, key) }
+        rows += Setting.Page("nx.save.restore", "Restore a backup", "", list.size.toString()) { c -> restorePage(c, key) }
         rows += NxSaveSearch.page(key)
-        rows += Setting.Task("nx.save.export", "Export the save", "One .zip file in a folder you pick", pick = FilePick("Pick a folder for the save", true)) { c, input, p ->
+        rows += Setting.Task("nx.save.export", "Export the save", "", pick = FilePick("Pick a folder for the save", true)) { c, input, p ->
             val to = input.path?.let(::File) ?: return@Task TaskResult.failed("Pick a folder.")
             if (!NxLibrary.mayRead(c, to)) return@Task TaskResult.failed(NxLibrary.NO_ACCESS)
             NxRows.alone(c, key) {
@@ -40,8 +40,8 @@ internal object NxSaves {
                 export(c, key, to)
             }
         }
-        rows += importRow(key, "nx.save.import", "Import a save", "A .zip with a save. The save as it is now is backed up first", FilePick("Pick the save", false, listOf(".zip")))
-        rows += importRow(key, "nx.save.import.dir", "Import a save folder", "For example from another emulator. The save as it is now is backed up first", FilePick("Pick the folder with the save", true))
+        rows += importRow(key, "nx.save.import", "Import a save", "A .zip with a save", FilePick("Pick the save", false, listOf(".zip")))
+        rows += importRow(key, "nx.save.import.dir", "Import a save folder", "For example from another emulator", FilePick("Pick the folder with the save", true))
         if (Prefs.folder(ctx, "save_" + g.titleId) != null) rows += Setting.Task(
             "nx.save.own", "Use Allulator's own save folder", "The save in the folder that was picked stays there", confirm = "${g.name} then starts with the save in Allulator's own folder. The other one is not changed.",
         ) { c, _, _ ->
@@ -50,7 +50,7 @@ internal object NxSaves {
                 TaskResult.done("${g.name} uses Allulator's own save folder now.")
             }
         }
-        return listOf(SettingsSection(Topic.SAVES, "Saves", rows, if (whose == null) "" else "Every row here is about the save of $whose, the player that games start with."))
+        return listOf(SettingsSection(Topic.SAVES, "Saves", rows, if (whose == null) "" else "The saves of $whose, the player that games start with."))
     }
 
     fun backupRow(ctx: Context, key: String, g: Game, title: String) = Setting.Task(
@@ -64,8 +64,8 @@ internal object NxSaves {
 
     fun section(ctx: Context): SettingsSection {
         val games = Game.load(ctx).filter { Profile.of(it.titleId) != null }
-        if (games.isEmpty()) return SettingsSection(Topic.SAVES, "Saves", NxSavesFolder.rows(ctx))   // a folder from before the app was installed anew can be picked first
-        val all = Setting.Task("nx.saves.all", "Back up all saves", "For Switch 2 games. A game that runs is left out") { c, _, p ->
+        if (games.isEmpty()) return SettingsSection(Topic.SAVES, "", NxSavesFolder.rows(ctx))   // a folder from before the app was installed anew can be picked first
+        val all = Setting.Task("nx.saves.all", "Back up all saves", "A game that runs is left out") { c, _, p ->
             val l = Game.load(c)
             var done = 0
             val left = linkedSetOf<String>()
@@ -82,13 +82,13 @@ internal object NxSaves {
                 else -> TaskResult.done(if (done == 1) "1 save backed up." else "$done saves backed up.")
             }
         }
-        val each = Setting.Page("nx.saves", "Switch 2 games", "Back up, restore, export or import the save of one game", games.size.toString()) { c ->
+        val each = Setting.Page("nx.saves", "Saves of one game", "", games.size.toString()) { c ->
             listOf(SettingsSection(Topic.SAVES, "Games", Game.load(c).map { g ->
                 val key = NxLibrary.key(g)
                 Setting.Page("nx.save." + g.titleId, g.name, "", if (hasSave(Folders.userSave(c, g))) "" else "No save yet") { x -> sections(x, key) }
             }))
         }
-        return SettingsSection(Topic.SAVES, "Saves", listOf(all, each) + NxSavesFolder.rows(ctx))
+        return SettingsSection(Topic.SAVES, "", listOf(all, each) + NxSavesFolder.rows(ctx))
     }
 
     private fun restorePage(ctx: Context, key: String): List<SettingsSection> {

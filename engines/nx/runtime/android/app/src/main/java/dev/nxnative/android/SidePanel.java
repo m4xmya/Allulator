@@ -23,7 +23,7 @@ import android.widget.TextView;
 
 /**
  * The in-game menu: one drawer from the left over the running game, which goes on behind it, as Eden's in-game drawer. Its left column is a pinned side menu (buildMenu): the
- * game's name and GPU driver over Pause (Resume while the game is paused), the settings sections and optional Cheats tab, and Stop. Picking a section
+ * game's name and GPU driver over Resume and Pause, the settings sections and optional Cheats tab, and Stop. Picking a section
  * shows its rows in a second column to its right, inside the same drawer (showPage); the section stays marked in the menu. On a screen too narrow for both columns (a phone
  * held upright: stacked) the section takes the menu's place. There is no tab bar: the side menu is the only way between sections (and a controller's L / R).
  * The sections hold the frame rate cap (Native.fpsCapSet), frame generation (Lsfg.rows, Native.frameGenSet), the Upscaler and the dynamic resolution (GameUpscaler.rows, DrsSlider),
@@ -52,6 +52,7 @@ final class SidePanel extends FrameLayout {
     private boolean open;
     private final LinearLayout menu;
     private final ScrollView menuScroll;
+    private final LinearLayout menuColumn, menuFoot;   // the menu's column: its rows, which scroll, over Stop, which does not
     private boolean menuOpen;
     // The menu's rows (menuRow), the section each is (-1: an action, Pause or Stop), and the one a controller has selected (-1: none, touch). The menu steps through them
     // itself (menuStep), outside Android's focus, so a controller moves in it whatever has the focus and whether or not the window is in touch mode
@@ -71,7 +72,6 @@ final class SidePanel extends FrameLayout {
     private static final int TAB_PERF = 0, TAB_DISPLAY = 1, TAB_CONTROLS = 2, TAB_GENERAL = 3, TAB_CHEATS = 4;
     private int tab = TAB_PERF;
     private static final int FOCUS = 0xFFFFD54F;   // a controller's selection in the menu and the focus frame: a banana yellow, dark text on it
-    private static final int FRAME_RADIUS_DP = 14;   // the focus frame's corners, and the press highlight's of a row (rowRipple): one shape
 
     // A controller: its confirm and back keys (padButtons), the held direction and its repeat
     private int confirm = KeyEvent.KEYCODE_BUTTON_B, back = KeyEvent.KEYCODE_BUTTON_A;
@@ -96,7 +96,7 @@ final class SidePanel extends FrameLayout {
     }
 
     // The ids of the choices a rebuild gives the focus back to (restyle)
-    private static final int ID_SIZE = 5000, ID_TEXT = 5100, ID_FIT = 5200, ID_FRAME = 5250, ID_MAP = 5300, ID_ONE = 5400, ID_LABEL = 5450, ID_RES = 5500, ID_RES_PRESET = 5590;
+    private static final int ID_SIZE = 5000, ID_TEXT = 5100, ID_FIT = 5200, ID_FRAME = 5250, ID_MAP = 5300, ID_ONE = 5400, ID_LABEL = 5450, ID_RES = 5500, ID_RES_PRESET = 5590, ID_CONSOLE_MODE = 5591;
 
     SidePanel(Activity a, Rows rows) {
         super(a);
@@ -105,10 +105,12 @@ final class SidePanel extends FrameLayout {
         float dp = getResources().getDisplayMetrics().density;
         scrim = new View(a);
         scrim.setBackgroundColor(0x66000000);
+        scrim.setFocusable(false);
         scrim.setOnClickListener(v -> close());
         addView(scrim, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         drawer = new LinearLayout(a);
         drawer.setOrientation(LinearLayout.HORIZONTAL);
+        drawer.setFocusable(false);
         drawer.setClickable(true);   // a tap on the drawer's empty parts is not the scrim's
         final float rad = 24 * dp;   // the launcher's card corner: the drawer is a rounded card whose left side is off screen
         android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
@@ -122,12 +124,22 @@ final class SidePanel extends FrameLayout {
         menu = new LinearLayout(a);
         menu.setOrientation(LinearLayout.VERTICAL);
         int p = Math.round(16 * dp);
-        menu.setPadding(0, 0, 0, p);
+        menu.setPadding(0, 0, 0, Math.round(8 * dp));
         menuScroll = new ScrollView(a);
         menuScroll.setVerticalScrollBarEnabled(false);
         menuScroll.setFocusable(false);
         menuScroll.addView(menu);
-        drawer.addView(menuScroll, new LinearLayout.LayoutParams(menuWidth(), LinearLayout.LayoutParams.MATCH_PARENT));
+        menuFoot = new LinearLayout(a);
+        menuFoot.setOrientation(LinearLayout.VERTICAL);
+        menuFoot.setPadding(0, Math.round(8 * dp), 0, Math.round(12 * dp));
+        menuColumn = new LinearLayout(a);
+        menuColumn.setOrientation(LinearLayout.VERTICAL);
+        menuColumn.addView(menuScroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        View line = new View(a);
+        line.setBackgroundColor(0x1FFFFFFF);
+        menuColumn.addView(line, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, Math.round(dp))));
+        menuColumn.addView(menuFoot, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        drawer.addView(menuColumn, new LinearLayout.LayoutParams(menuWidth(), LinearLayout.LayoutParams.MATCH_PARENT));
         sheet = new LinearLayout(a);   // the section's column: a hairline against the menu, then its rows
         sheet.setOrientation(LinearLayout.HORIZONTAL);
         View rule = new View(a);
@@ -137,6 +149,7 @@ final class SidePanel extends FrameLayout {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(p, p, p, p);
         scroll = new ScrollView(a);
+        scroll.setFocusable(false);
         scroll.addView(box);
         sheet.addView(scroll, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f));
         sheet.setVisibility(GONE);   // showPage shows it
@@ -153,7 +166,12 @@ final class SidePanel extends FrameLayout {
     }
 
     /** The controller's confirm and back keys (PadPanel.confirmBack: the buttons that are the Switch's A and B in this game) */
-    void padButtons(int[] cb) { confirm = cb[0]; back = cb[1]; }
+    private void padButtons(KeyEvent e) {
+        if (!(act instanceof GameActivity)) return;
+        int[] cb = ((GameActivity) act).panelButtons(e.getDeviceId());
+        confirm = cb[0];
+        back = cb[1];
+    }
 
     /** The drawer shows: the game gets no pad input (GameActivity) */
     boolean isOpen() { return open || menuOpen; }
@@ -221,7 +239,7 @@ final class SidePanel extends FrameLayout {
         removeCallbacks(repeat);
         buildMenu();
         sheet.setVisibility(GONE);
-        menuScroll.setVisibility(VISIBLE);
+        menuColumn.setVisibility(VISIBLE);
         sizes();
         setVisibility(VISIBLE);
         drawer.setVisibility(VISIBLE);
@@ -241,7 +259,7 @@ final class SidePanel extends FrameLayout {
         removeCallbacks(repeat);
         removeCallbacks(tick);
         sheet.setVisibility(GONE);
-        menuScroll.setVisibility(VISIBLE);
+        menuColumn.setVisibility(VISIBLE);
         sizes();
         menuSink.requestFocus();
         menuSelect(isInTouchMode() ? -1 : menuSection.indexOf(tab));
@@ -301,20 +319,21 @@ final class SidePanel extends FrameLayout {
     }
     /** The columns' widths now (the panel's size may have changed, or the screen turned), and the menu hidden while a section shows on a stacked screen */
     private void sizes() {
-        menuScroll.setVisibility(open && stacked() ? GONE : VISIBLE);
+        menuColumn.setVisibility(open && stacked() ? GONE : VISIBLE);
         int mw = menuWidth(), sw = sheetWidth();
-        if (menuScroll.getLayoutParams().width != mw) { menuScroll.getLayoutParams().width = mw; menuScroll.requestLayout(); }
+        if (menuColumn.getLayoutParams().width != mw) { menuColumn.getLayoutParams().width = mw; menuColumn.requestLayout(); }
         if (sheet.getLayoutParams().width != sw) { sheet.getLayoutParams().width = sw; sheet.requestLayout(); }
-        sheet.getChildAt(0).setVisibility(menuScroll.getVisibility());   // the hairline only beside the menu
+        sheet.getChildAt(0).setVisibility(menuColumn.getVisibility());   // the hairline only beside the menu
     }
 
     /**
-     * The menu, laid out as Eden's drawer (a Material 3 navigation drawer): the game's name large at the top, the GPU driver and the title ID under it, then one
-     * line per row with its icon: Pause (Resume while the game is paused), the four sections and Stop. Rows 56 dp high (the panel's row height when that is more),
-     * text in the panel's text size
+     * The menu, laid out as Eden's drawer (a Material 3 navigation drawer): the game's name at the top, then one line per row with its icon: Resume (back to the game,
+     * which goes on if it was paused), Pause, the four sections; Stop at the bottom, always in sight. Rows 52 dp high (the panel's row height when that is more), text in
+     * the panel's text size. The GPU driver and the title ID are at the end of More (about)
      */
     private void buildMenu() {
         menu.removeAllViews();
+        menuFoot.removeAllViews();
         menuRows.clear();
         menuSection.clear();
         menuSel = -1;
@@ -326,9 +345,10 @@ final class SidePanel extends FrameLayout {
         TextView title = new TextView(act);
         String name = act.getIntent().getStringExtra("name");
         title.setText(name != null ? name : game());
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24 * ts);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18 * ts);
+        title.setTypeface(Ui.face(700));
         title.setTextColor(MENU_TEXT);
-        title.setMaxLines(3);
+        title.setMaxLines(2);
         title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         header.addView(title);
         TextView sub = new TextView(act);
@@ -344,18 +364,18 @@ final class SidePanel extends FrameLayout {
         menu.addView(header, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         GameActivity ga = act instanceof GameActivity ? (GameActivity) act : null;
         if (rows instanceof Alternate)
-            menuRow(R.drawable.ic_play, Tx.s(R.string.game_resume_the_game), -1, this::close);
-        if (ga != null) {   // the game suspended (clock, graphics, threads, audio) until a tap on the screen, A / Start, or Resume here: GameActivity.pause
-            if (ga.paused()) menuRow(R.drawable.ic_play, Tx.s(R.string.game_resume_the_game), -1, () -> { close(); ga.unpause(); });
-            else menuRow(R.drawable.ic_pause, Tx.s(R.string.game_pause_the_game), -1, () -> { close(); ga.pause(); });
+            menuRow(menu, R.drawable.ic_play, Tx.s(R.string.game_resume_the_game), -1, this::close);
+        if (ga != null) {   // Pause: the game suspended (clock, graphics, threads, audio) until Resume here or on the Paused screen, or A / Start: GameActivity.pause
+            menuRow(menu, R.drawable.ic_play, Tx.s(R.string.game_resume_the_game), -1, () -> { close(); ga.unpause(); });
+            if (!ga.paused()) menuRow(menu, R.drawable.ic_pause, Tx.s(R.string.game_pause_the_game), -1, () -> { close(); ga.pause(); });
         }
-        for (int k : visibleTabs()) menuRow(TAB_ICONS[k], tabLabel(k), k, () -> showPage(k));
+        for (int k : visibleTabs()) menuRow(menu, TAB_ICONS[k], tabLabel(k), k, () -> showPage(k));
         if (ga != null) {
             int amiibo = Native.amiiboState();
-            if (amiibo > 0) menuRow(R.drawable.ic_add, Tx.s(R.string.game_amiibo_scan), -1, () -> { close(); ga.pickAmiibo(); });
-            if (amiibo > 1) menuRow(R.drawable.ic_exit, Tx.s(R.string.game_amiibo_remove), -1, () -> { close(); Native.amiiboRemove(); });
+            if (amiibo > 0) menuRow(menu, R.drawable.ic_add, Tx.s(R.string.game_amiibo_scan), -1, () -> { close(); ga.pickAmiibo(); });
+            if (amiibo > 1) menuRow(menu, R.drawable.ic_exit, Tx.s(R.string.game_amiibo_remove), -1, () -> { close(); Native.amiiboRemove(); });
         }
-        menuRow(R.drawable.ic_exit, Tx.s(R.string.game_stop_the_game), -1, this::stopDialog);
+        menuRow(menuFoot, R.drawable.ic_exit, Tx.s(R.string.game_stop_the_game), STOP, this::stopDialog);
         paintMenu();
     }
 
@@ -368,8 +388,11 @@ final class SidePanel extends FrameLayout {
         return k == TAB_CHEATS ? Tx.s(R.string.cheats_title) : Tx.arr(R.array.arr_panel_tabs)[k];
     }
 
+    private static final int STOP = -2;   // Stop's row in menuSection: an action, in the danger colour
+    private static final int MENU_DANGER = 0xFFFF9670;   // the launcher's danger colour on dark (values-night bn_danger)
+
     /** One menu row: its icon and name on one line, a pill behind it (paintMenu), a ripple on a tap. Not focusable: menuStep moves. section: the section it shows, or -1 */
-    private void menuRow(int icon, String label, int section, Runnable click) {
+    private void menuRow(LinearLayout into, int icon, String label, int section, Runnable click) {
         float dp = getResources().getDisplayMetrics().density, ts = PanelLook.textScale(Prefs.panelText(act));
         LinearLayout r = new LinearLayout(act);
         r.setOrientation(LinearLayout.HORIZONTAL);
@@ -400,10 +423,10 @@ final class SidePanel extends FrameLayout {
         r.addView(t, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         r.setContentDescription(label);
         r.setOnClickListener(v -> click.run());
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, Math.max(Math.round(56 * dp), PanelLook.rowPx(Prefs.panelSize(act), dp)));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, Math.max(Math.round(52 * dp), PanelLook.rowPx(Prefs.panelSize(act), dp)));
         lp.setMarginStart(Math.round(12 * dp));
         lp.setMarginEnd(Math.round(12 * dp));
-        menu.addView(r, lp);
+        into.addView(r, lp);
         menuRows.add(r);
         menuSection.add(section);
     }
@@ -414,6 +437,7 @@ final class SidePanel extends FrameLayout {
         paintMenu();
         if (menuSel >= 0) {
             View r = menuRows.get(menuSel);
+            if (r.getParent() != menu) return;   // Stop is always in sight
             menuScroll.post(() -> {
                 int top = r.getTop(), bottom = r.getBottom(), y = menuScroll.getScrollY(), h = menuScroll.getHeight();
                 if (top < y) menuScroll.smoothScrollTo(0, menuSel == 0 ? 0 : top);
@@ -426,9 +450,9 @@ final class SidePanel extends FrameLayout {
     private void paintMenu() {
         for (int k = 0; k < menuRows.size(); k++) {
             LinearLayout r = (LinearLayout) menuRows.get(k);
-            boolean sel = k == menuSel, shows = open && menuSection.get(k) == tab;
+            boolean sel = k == menuSel, shows = open && menuSection.get(k) == tab, stop = menuSection.get(k) == STOP;
             ((android.graphics.drawable.GradientDrawable) r.getTag()).setColor(sel ? FOCUS : shows ? MENU_ACTIVE : 0);
-            int fg = sel ? 0xFF000000 : shows ? FOCUS : 0;
+            int fg = sel ? 0xFF000000 : shows ? FOCUS : stop ? MENU_DANGER : 0;
             ((android.widget.ImageView) r.getChildAt(0)).setImageTintList(android.content.res.ColorStateList.valueOf(fg != 0 ? fg : MENU_TEXT2));
             ((TextView) r.getChildAt(1)).setTextColor(fg != 0 ? fg : MENU_TEXT);
             r.setSelected(sel || shows);
@@ -443,14 +467,16 @@ final class SidePanel extends FrameLayout {
     }
 
     /** Stop (the menu's): asks first, the safe choice focused */
-    private void stopDialog() {
-        padDialog(new AlertDialog.Builder(act).setTitle(Tx.s(R.string.game_stop_the_game_2)).setMessage(Tx.s(R.string.game_the_game_ends_unsaved_progress))
+    void stopDialog() {
+        AlertDialog d0 = padDialog(Ui.gameDialog(act).setTitle(Tx.s(R.string.game_stop_the_game_2)).setMessage(Tx.s(R.string.game_the_game_ends_unsaved_progress))
                 .setPositiveButton(Tx.s(R.string.common_stop), (d, w) -> {
                     if (rows instanceof Alternate other) { other.stop(); return; }
                     if (act instanceof GameActivity) { ((GameActivity) act).stop(); return; }   // its screen and task go, and the process with them (GameActivity.endProcess)
-                    Native.note("stopped by the user"); ExitWatch.stopped(); android.os.Process.killProcess(android.os.Process.myPid());
+                    Native.note("stopped by the user"); ExitWatch.stopped(); ExitRequest.then(() -> android.os.Process.killProcess(android.os.Process.myPid()));
                 })
                 .setNegativeButton(Tx.s(R.string.game_keep_running), null).show());
+        d0.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(MENU_DANGER);
+        d0.getButton(AlertDialog.BUTTON_POSITIVE).setBackgroundResource(R.drawable.bn_button_danger);
     }
 
     /**
@@ -459,6 +485,7 @@ final class SidePanel extends FrameLayout {
      * Every key but Back is the drawer's: false lets Back through
      */
     boolean padKey(KeyEvent e) {
+        padButtons(e);
         int k = e.getKeyCode();
         if (k == KeyEvent.KEYCODE_BACK) return false;   // the activity's Back (back())
         boolean press = e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0, up = e.getAction() == KeyEvent.ACTION_UP;
@@ -653,14 +680,10 @@ final class SidePanel extends FrameLayout {
     /** The frame on v: a slider being adjusted gets a stronger fill and a thicker line */
     private void frame(View now) {
         if (lit != null && lit != now) lit.setForeground(null);
-        float dp = getResources().getDisplayMetrics().density;
         boolean adj = now == adjusting;
-        android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
-        d.setColor(adj ? 0x55FFD54F : 0x26FFD54F);
-        d.setStroke(Math.round((adj ? 4f : 2.5f) * dp), FOCUS);
-        d.setCornerRadius(FRAME_RADIUS_DP * dp);
-        now.setDefaultFocusHighlightEnabled(false);   // Android's own (square) focus highlight would show past the frame's corners
-        now.setForeground(d);
+        PadFocus.Frame d = new PadFocus.Frame(now.getContext(), now, adj ? 0x55FFD54F : 0x26FFD54F, FOCUS, adj ? 4f : 2.5f, false);
+        now.setDefaultFocusHighlightEnabled(false);
+        now.setForeground(new PadFocus.FocusFrame(now, d));
         lit = now;
     }
 
@@ -670,6 +693,7 @@ final class SidePanel extends FrameLayout {
      */
     private AlertDialog padDialog(AlertDialog d) {
         d.setOnKeyListener((di, k, e) -> {
+            padButtons(e);
             if (k != confirm && k != back) return false;
             if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
                 if (k == back) di.cancel();
@@ -678,7 +702,7 @@ final class SidePanel extends FrameLayout {
             return true;
         });
         Button no = d.getButton(AlertDialog.BUTTON_NEGATIVE);
-        if (no != null && !isInTouchMode()) no.requestFocus();
+        if (no != null && !isInTouchMode()) PadFocus.hold(d, no);
         return d;
     }
 
@@ -700,14 +724,13 @@ final class SidePanel extends FrameLayout {
             TextView t = (TextView) v;
             if (text != 1f) t.setTextSize(TypedValue.COMPLEX_UNIT_PX, t.getTextSize() * text);
             if (v instanceof Button || v instanceof CompoundButton) t.setMinHeight(row);
-            if (v instanceof CompoundButton && !(v.getBackground() instanceof RowRipple)) {
-                // a check box or radio button: its press highlight in the focus frame's shape over the whole choice (its own was a small circle
-                // around the box), and room after its text so that the frame does not touch it
-                v.setBackground(rowRipple(v.getResources()));
+            if (v instanceof Button && !(v instanceof CompoundButton) && !(v.getBackground() instanceof PadFocus.ChoiceRipple)) {
+                // Plain actions (Clean picture, Reset, Edit layout) share the other rows' idle and pressed states.
+                v.setBackground(new PadFocus.ChoiceRipple(v.getContext()));
+                v.setStateListAnimator(null);
                 v.setDefaultFocusHighlightEnabled(false);
-                int ph = Math.round(12 * v.getResources().getDisplayMetrics().density);
-                v.setPaddingRelative(v.getPaddingStart(), v.getPaddingTop(), ph, v.getPaddingBottom());
             }
+            PadFocus.styleChoice(v);
         } else if (v instanceof SeekBar) v.setMinimumHeight(row);
         if (v instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) v).getChildCount(); i++) look(((ViewGroup) v).getChildAt(i), text, row);
     }
@@ -780,16 +803,17 @@ final class SidePanel extends FrameLayout {
 
         head(Tx.s(R.string.common_frame_rate_cap));   // the game's own frame rate; frame generation (below, its own heading) adds frames on top
         caps = new RadioGroup(act);
-        if (Prefs.limited(game())) {   // a frame limit, no locking (Prefs.PACE_CAPS)
-            int cur = Prefs.paceCap(act, game());
-            for (int i = 0; i < Prefs.PACE_CAPS.length; i++) {
+        if (Prefs.limited(game())) {   // a frame limit, no locking (Prefs.paceCaps: PACE_CAPS, and 120 / 90 for a high_rate game where the display has them)
+            int cur = Prefs.effectivePaceCap(act, game());
+            int[] pc = Prefs.paceCaps(act, game());
+            for (int i = 0; i < pc.length; i++) {
                 RadioButton b = new RadioButton(act);
-                b.setId(3000 + i); b.setText(Prefs.paceLabel(Prefs.PACE_CAPS[i]));
-                if (Prefs.PACE_CAPS[i] == cur) b.setChecked(true);
+                b.setId(3000 + i); b.setText(Prefs.paceLabel(pc[i]));
+                if (pc[i] == cur) b.setChecked(true);
                 caps.addView(b);
             }
             caps.setOnCheckedChangeListener((g, id) -> {
-                int v = Prefs.PACE_CAPS[id - 3000];
+                int v = pc[id - 3000];
                 Prefs.fpsCap(act, game(), v);
                 Native.fpsLimitSet(v > 0 ? v : Prefs.paced(game()) ? 60 : 0);   // 60 fps: a paced game's fastest rate; for another, no limit (the game's own interval)
                 refresh();
@@ -825,7 +849,7 @@ final class SidePanel extends FrameLayout {
             full.setOnCheckedChangeListener((b, on) -> { Prefs.decouple(act, game(), on); Native.decoupleSet(on); });
             box.addView(full);
         }
-        if (Prefs.steps(game())) {   // Hold 60 fps: one step a frame at the cap of 60 (Game settings has the same), live in the host
+        if (Prefs.canHold60(game(), act instanceof GameActivity ? ((GameActivity) act).packDir() : null)) {   // Hold 60 fps: one step a frame at the cap of 60, or sead's controller held at 60 (Game settings has the same), live in the host
             android.widget.CheckBox hold = new android.widget.CheckBox(act);
             hold.setText(Tx.s(R.string.game_hold_60_fps_never_drop));
             hold.setChecked(Prefs.hold60(act, game()));
@@ -1030,6 +1054,19 @@ final class SidePanel extends FrameLayout {
 
     /** Display: Resolution (a render_cfg game: Resolution alone), the picture (Fit / Stretch, size, position) and the overlay's items */
     private void display() {
+        Profile console = Profile.of(game());
+        if (console != null && console.consoleChoice()) {
+            String[] labels = GameSettings.consoleLabels();
+            int selected = Prefs.consoleMode(act, game()) + 1;
+            Button mode = row(ID_CONSOLE_MODE, Tx.s(R.string.game_console_mode), labels[selected]);
+            mode.setOnClickListener(v -> padDialog(Ui.gameDialog(act).setTitle(Tx.s(R.string.game_console_mode))
+                    .setSingleChoiceItems(labels, selected, (d, w) -> {
+                        Prefs.consoleMode(act, game(), w - 1);
+                        d.dismiss();
+                        restyle(ID_CONSOLE_MODE);
+                    }).setNegativeButton(Tx.s(R.string.common_cancel), null).show()));
+            note(Tx.s(R.string.game_console_mode_note));
+        }
         resolutionRow();
 
         picture();
@@ -1046,7 +1083,9 @@ final class SidePanel extends FrameLayout {
     private void controls() {
         playerOneRow();
 
-        head(Tx.s(R.string.common_on_screen_controls));
+        // A game with Touch input (game.tsv touch_mouse): the section is headed Touch input, whose radios come first (TouchControls.controlRows), since in Mouse mode the
+        // on-screen controls are hidden; their own rows keep their On-screen controls label
+        head(Tx.s(TouchControls.touchMouseGame(game()) ? R.string.game_touch_input : R.string.common_on_screen_controls));
         rows.controls(box);
         // Rumble: the game's vibration on the controller or the phone, this game's setting (Game settings › Rumble), applied at once (GameActivity.rumble)
         android.widget.CheckBox rum = new android.widget.CheckBox(act);
@@ -1104,12 +1143,12 @@ final class SidePanel extends FrameLayout {
         layerNow = note(((GameActivity) act).layerLine());
         note(Tx.s(R.string.game_shaders_the_game_lacks_are_3));
         Button lab = row(ID_LABEL, Tx.s(R.string.game_building_shaders_label), Overlay.labelChoices()[Prefs.layerLabel(act, game())]);   // Off / the count / the words: takes effect at the label's next update
-        lab.setOnClickListener(v -> padDialog(new AlertDialog.Builder(act).setTitle(Tx.s(R.string.game_building_shaders_label))
+        lab.setOnClickListener(v -> padDialog(Ui.gameDialog(act).setTitle(Tx.s(R.string.game_building_shaders_label))
                 .setSingleChoiceItems(Overlay.labelChoices(), Prefs.layerLabel(act, game()), (d, w) -> { Prefs.layerLabel(act, game(), w); d.dismiss(); restyle(ID_LABEL); })   // the running game's own label from now on
                 .setNegativeButton(Tx.s(R.string.common_cancel), null).show()));
     }
 
-    /** General: volume, the panel's own look, shaders, Hide everything and Pause when the game comes back */
+    /** More: volume, the panel's own look, shaders, Hide everything and Pause when the game comes back */
     private void general() {
         note(Tx.s(R.string.game_the_game_runs_on_behind));
         volumeRow();
@@ -1133,6 +1172,11 @@ final class SidePanel extends FrameLayout {
         ret.setChecked(Prefs.pauseOnReturn(act, game()));
         ret.setOnCheckedChangeListener((b, on) -> Prefs.pauseOnReturn(act, game(), on));
         box.addView(ret);
+
+        // about: for a report, not for playing (the menu's header had both)
+        GpuDriver.Info drv = GpuDriver.selected(act, game());   // what the launcher passed at the start (a DM_VK_DRIVER line in env.txt would win: the log's [vk] driver line says)
+        TextView about = note(Tx.s(R.string.game_menu_gpu_driver, drv == null ? Tx.s(R.string.game_menu_system_driver) : drv.label()) + "\n" + Tx.s(R.string.game_menu_title_id, game()));
+        about.setPadding(0, Math.round(18 * getResources().getDisplayMetrics().density), 0, 0);
     }
 
     /**
@@ -1148,7 +1192,7 @@ final class SidePanel extends FrameLayout {
         if (p != null && p.windowTable() && !p.wtQuality()) return;   // a window_table game without quality rows: start-only rows in Game settings only
         if (p != null && p.renderCfg()) { renderResolution(p); return; }
         if (p == null || !p.hasResolution()) return;
-        head(Tx.s(R.string.render_res_title));
+        head(Tx.s(p.modes() != null && !p.consoleChoice() ? R.string.game_console_mode : R.string.render_res_title));
         boolean now = p.resolutionLive() && act instanceof GameActivity;
         java.util.List<ResPresets.Preset> ps = ResPresets.presets(p);
         if (!ps.isEmpty()) {
@@ -1161,20 +1205,20 @@ final class SidePanel extends FrameLayout {
                 for (int k = 0; k < ps.size(); k++) labels[k] = ResPresets.itemText(ps.get(k), k == 0, ps.get(k).id.equals(recPreset));
                 if (!simple) labels[ps.size()] = Tx.s(R.string.game_advanced_for_testers_nwindow_and);
                 ResPresets.Preset cur0 = ResPresets.of(ps, Prefs.resolutionChoice(act, game()));
-                new AlertDialog.Builder(act).setTitle(Tx.s(R.string.common_resolution)).setSingleChoiceItems(labels, cur0 != null ? ps.indexOf(cur0) : simple ? -1 : ps.size(), (d, w) -> {
+                padDialog(Ui.gameDialog(act).setTitle(Tx.s(R.string.common_resolution)).setSingleChoiceItems(labels, cur0 != null ? ps.indexOf(cur0) : simple ? -1 : ps.size(), (d, w) -> {
                     Prefs.resPreset(act, game(), w < ps.size() ? ps.get(w).id : ResPresets.ADVANCED);   // the game's own setting: the next start takes it too
                     if (now) {
                         int[] m = p.resolutionLive(Prefs.startWindow(act, game()));
-                        if (m != null && !Native.graphicsSet(m)) Native.note(Tx.s(R.string.render_res_window_not_live));
+                        if (m != null && !((GameActivity) act).applyResolution(m)) Native.note(Tx.s(R.string.render_res_window_not_live));
                     }
                     d.dismiss();
                     restyle(ID_RES_PRESET);
-                }).setNegativeButton(Tx.s(R.string.common_cancel), null).show();
+                }).setNegativeButton(Tx.s(R.string.common_cancel), null).show());
             });
             note(ResPresets.note() + " " + Tx.s(R.string.game_kept_for_game_resolution));
             if (!ResPresets.ADVANCED.equals(rc) || simple) return;
         }
-        String winTitle = ps.isEmpty() ? Tx.s(R.string.home_game_resolution) : Tx.s(R.string.game_advanced_u00b7_window);
+        String winTitle = ps.isEmpty() ? Tx.s(R.string.common_resolution) : Tx.s(R.string.game_advanced_u00b7_window);
         String cur = Prefs.gameWindow(act, game());
         String[] modes = p.modes();
         if (modes != null) {   // a game with one docked and one handheld row (Profile.modes): those two radio buttons only, drawn as the Frame rate cap's
@@ -1186,7 +1230,7 @@ final class SidePanel extends FrameLayout {
                 if (!ps.isEmpty()) Prefs.resPreset(act, game(), ResPresets.ADVANCED);   // a window chosen under Advanced keeps Advanced
                 if (now) {
                     int[] m = p.resolutionLive(Prefs.gameWindow(act, game()));
-                    if (m != null && !Native.graphicsSet(m)) Native.note(Tx.s(R.string.game_res_not_live));
+                    if (m != null && !((GameActivity) act).applyResolution(m)) Native.note(Tx.s(R.string.game_res_not_live));
                 }
                 restyle(id);
             });
@@ -1200,16 +1244,16 @@ final class SidePanel extends FrameLayout {
             labels[0] = Tx.s(R.string.game_default_value, GameSettings.windowChoiceLabel(p, Prefs.defaultWindow(act, game())));
             for (int i = 0; i < ws.length; i++) labels[i + 1] = GameSettings.windowChoiceLabel(p, ws[i]);
             int checked = Prefs.ownWindow(act, game()) ? 1 + Math.max(0, java.util.Arrays.asList(ws).indexOf(Prefs.windowValue(game(), cur))) : 0;
-            new AlertDialog.Builder(act).setTitle(winTitle).setSingleChoiceItems(labels, checked, (d, w) -> {
+            padDialog(Ui.gameDialog(act).setTitle(winTitle).setSingleChoiceItems(labels, checked, (d, w) -> {
                 Prefs.gameWindow(act, game(), w == 0 ? null : ws[w - 1]);   // the game's own setting: the next start takes it too
                 if (!ps.isEmpty()) Prefs.resPreset(act, game(), ResPresets.ADVANCED);   // a window chosen under Advanced keeps Advanced
                 if (now) {
                     int[] m = p.resolutionLive(Prefs.gameWindow(act, game()));
-                    if (m != null && !Native.graphicsSet(m)) Native.note(Tx.s(R.string.game_res_not_live));
+                    if (m != null && !((GameActivity) act).applyResolution(m)) Native.note(Tx.s(R.string.game_res_not_live));
                 }
                 d.dismiss();
                 restyle(ID_RES);
-            }).setNegativeButton(Tx.s(R.string.common_cancel), null).show();
+            }).setNegativeButton(Tx.s(R.string.common_cancel), null).show());
         });
         note(now ? Tx.s(R.string.game_applies_now_resizes_picture)
                 + (p.resolution.contains("/console") ? Tx.s(R.string.game_the_larger_sizes_run_the) : "")
@@ -1294,8 +1338,7 @@ final class SidePanel extends FrameLayout {
         boolean live = ga != null && ga.live();
         boolean st = live ? ga.runStretch() : Prefs.stretch(act, game());   // what the game shows now (an env.txt line may have set it), else what the next start uses
         int sz = live ? ga.runPictureSize() : Prefs.pictureSize(act, game());
-        RadioGroup fit = new RadioGroup(act);
-        fit.setOrientation(RadioGroup.HORIZONTAL);
+        RadioGroup fit = new Ui.RadioRow(act);
         String[] names = {Tx.s(R.string.game_fit), Tx.s(R.string.game_stretch)};
         for (int i = 0; i < names.length; i++) { RadioButton b = new RadioButton(act); b.setId(ID_FIT + i); b.setText(names[i]); fit.addView(b); }
         fit.check(ID_FIT + (st ? 1 : 0));
@@ -1350,8 +1393,7 @@ final class SidePanel extends FrameLayout {
         int[] ids = {ID_SIZE, ID_TEXT}, cur = {Prefs.panelSize(act), Prefs.panelText(act)};
         for (int k = 0; k < 2; k++) {
             TextView l = new TextView(act); l.setText(what[k]); box.addView(l);
-            RadioGroup g = new RadioGroup(act);
-            g.setOrientation(RadioGroup.HORIZONTAL);
+            RadioGroup g = new Ui.RadioRow(act);
             for (int i = 0; i < Tx.arr(R.array.arr_panel_look).length; i++) { RadioButton b = new RadioButton(act); b.setId(ids[k] + i); b.setText(Tx.arr(R.array.arr_panel_look)[i]); g.addView(b); }
             g.check(ids[k] + cur[k]);
             int base = ids[k];
@@ -1398,20 +1440,6 @@ final class SidePanel extends FrameLayout {
         map.setOnClickListener(v -> PadMapUi.forGame(act, ga.game(), () -> restyle(ID_MAP)));
     }
 
-    /** A row's press and focus highlight, in the focus frame's rounded shape (focusMoved): the theme's selectableItemBackground is square and showed past the frame's corners */
-    private static final class RowRipple extends android.graphics.drawable.RippleDrawable {
-        RowRipple(android.graphics.drawable.Drawable mask) { super(android.content.res.ColorStateList.valueOf(0x33FFFFFF), null, mask); }
-        // a check box or radio button keeps its ripple to the box (CompoundButton sets the hotspot bounds to it): here it fills the whole choice, in the frame's shape
-        @Override public void setHotspotBounds(int left, int top, int right, int bottom) {}
-    }
-    private RowRipple rowRipple() { return rowRipple(getResources()); }
-    private static RowRipple rowRipple(android.content.res.Resources r) {
-        android.graphics.drawable.GradientDrawable mask = new android.graphics.drawable.GradientDrawable();
-        mask.setColor(Color.WHITE);
-        mask.setCornerRadius(FRAME_RADIUS_DP * r.getDisplayMetrics().density);
-        return new RowRipple(mask);
-    }
-
     /**
      * One compact row: the label, then the value in grey and a chevron. A borderless Button, so that look() gives it the panel's row height and text size and the
      * D-pad can focus it.
@@ -1420,7 +1448,7 @@ final class SidePanel extends FrameLayout {
         Button map = new Button(act);
         map.setId(id);
         map.setAllCaps(false);
-        map.setBackground(rowRipple());   // a list row with the focus and press highlight, not a raised default Button
+        map.setBackground(new PadFocus.ChoiceRipple(act));   // a list row with the focus and press highlight, not a raised default Button
         map.setStateListAnimator(null);
         map.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         map.setTextColor(new TextView(act).getTextColors());   // the colour of the panel's other rows
@@ -1458,7 +1486,7 @@ final class SidePanel extends FrameLayout {
             names[0] = Tx.s(R.string.game_automatic);
             int checked = 0;
             for (int i = 0; i < pads.size(); i++) { names[i + 1] = pads.get(i).name; if (!chosen.isEmpty() && chosen.equals(pads.get(i).key)) checked = i + 1; }
-            padDialog(new AlertDialog.Builder(act).setTitle(Tx.s(R.string.game_player_1)).setSingleChoiceItems(names, checked, (d, w) -> {
+            padDialog(Ui.gameDialog(act).setTitle(Tx.s(R.string.game_player_1)).setSingleChoiceItems(names, checked, (d, w) -> {
                 ga.choosePlayerOne(w == 0 ? "" : pads.get(w - 1).key);
                 d.dismiss();
                 restyle(ID_ONE);
@@ -1481,7 +1509,7 @@ final class SidePanel extends FrameLayout {
         if (Prefs.limited(game())) {   // the frame limiter's caps are always available
             // The overlay shows the frame rate, the cap is checked above; one line only when the limit holds another rate: a game whose frame step moves in whole
             // vsyncs (hle_fpslock.c dm_fps_limit_step) runs 45 and 40 at 30, at full speed
-            int chosen = Prefs.paceCap(act, game()), held = f.length > 3 ? Integer.parseInt(f[3]) : 0;
+            int chosen = Prefs.effectivePaceCap(act, game()), held = f.length > 3 ? Integer.parseInt(f[3]) : 0;
             boolean other = now > 0 && chosen > 0 && held > 0 && 60 % chosen != 0 && held < chosen;
             fpsNow.setVisibility(other ? VISIBLE : GONE);
             if (other) fpsNow.setText(Tx.s(R.string.game_whole_frames, chosen, held));

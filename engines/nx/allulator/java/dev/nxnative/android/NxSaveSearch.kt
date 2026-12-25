@@ -18,7 +18,7 @@ import java.util.zip.ZipInputStream
  * Allulator's backups and exports, folders and .zip files named by the game's number, and the copies save managers of the console keep by the game's name.
  */
 internal object NxSaveSearch {
-    fun page(key: String) = Setting.Page("nx.save.search", "Search for game saves", "Copies of this game's save on the phone and its memory cards") { sections(it, key) }
+    fun page(key: String) = Setting.Page("nx.save.search", "Search for game saves") { sections(it, key) }
 
     private fun sections(ctx: Context, key: String): List<SettingsSection> {
         val g = NxLibrary.of(ctx, key) ?: return emptyList()

@@ -52,11 +52,11 @@ internal class NxMenu(private val a: GameActivity, private val controls: TouchCo
 
     override val title: String get() = a.intent.getStringExtra("name") ?: id
 
-    override fun status(): String {
+    override fun status(): List<String> {
         val rate = FloatArray(6)
         val frames = if (Native.fps(rate)) rate[0].roundToInt() else 0
         val heat = a.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0
-        return listOfNotNull("$frames FPS".takeIf { frames > 0 && !paused }, "${(heat / 10f).roundToInt()} °C".takeIf { heat > 0 }).joinToString(" · ")
+        return listOfNotNull("$frames FPS".takeIf { frames > 0 && !paused }, "${(heat / 10f).roundToInt()} °C".takeIf { heat > 0 })
     }
 
     override val paused: Boolean get() = a.paused()
@@ -93,8 +93,8 @@ internal class NxMenu(private val a: GameActivity, private val controls: TouchCo
             SettingsSection(Topic.PERFORMANCE, "Graphics of the game", detail(rows)),
             SettingsSection(Topic.PERFORMANCE, "Shaders", shaders(rows)),
             SettingsSection(Topic.CONTROLS, "Touch controls", touch(rows)),
-            SettingsSection(Topic.CONTROLS, "Controller", Pads.settings(a).map { NxRows.live(it) { shared() } }, "The same in every game."),
-            SettingsSection(Topic.CONTROLS, "In this game", controller(rows)),
+            SettingsSection(Topic.CONTROLS, "Controller in every game", Pads.settings(a).map { NxRows.live(it) { shared() } }),
+            SettingsSection(Topic.CONTROLS, "Controller in this game", controller(rows)),
             SettingsSection(Topic.SOUND, "Sound", sound(rows)),
             SettingsSection(Topic.SYSTEM, "Game", amiibo() + listOfNotNull(rows["nx.lang"]?.let(::later), rows["nx.pause"])),
         ) + cheats() + SettingsSection(Topic.ADVANCED, "Details", details())
@@ -104,18 +104,19 @@ internal class NxMenu(private val a: GameActivity, private val controls: TouchCo
 
     private fun resolution(rows: Map<String, Setting>): List<Setting> {
         val now = prof != null && prof.resolutionLive()
-        val window = listOfNotNull(rows["nx.res"], rows["nx.window"]).map { row ->
-            if (!now) later(row) else NxRows.live(row, if (row.key == "nx.res") join(row.note, "The 3D picture changes at the game's next start") else row.note) {
+        val window = listOfNotNull(rows["nx.console"], rows["nx.res"], rows["nx.window"]).map { row ->
+            if (!now || row.key == "nx.console") later(row) else NxRows.live(row, if (row.key == "nx.res") join(row.note, "The 3D picture changes at the game's next start") else row.note) {
                 val size = prof!!.resolutionLive(Prefs.startWindow(a, id))
                 if (size != null && !Native.graphicsSet(size)) Native.note("resolution: this host cannot change it in the running game; it applies at the next start")
             }
         }
         if (prof == null || !prof.renderCfg()) return window
+        if (prof.windowTable()) return window + listOfNotNull(rows["nx.render.out"], rows["nx.render.pct"], rows["nx.render.gfx"]).map(::later)   // read at the game's start only
         val was = Prefs.render(a, prof, id)
         val start = a.startRender()
         val waits = start != null && prof.renderRestartNote(was, start, null, Prefs.lowRam(a))
         return window + listOfNotNull(rows["nx.render.out"], rows["nx.render.pct"], rows["nx.render.gfx"]).map { row ->
-            NxRows.live(if (waits && row.key == "nx.render.pct") Setting.Choice(row.key, row.title, join(row.note, "This much is only drawn from the game's next start"), (row as Setting.Choice).options, row.value, row.set) else row) {
+            NxRows.live(if (waits && row.key == "nx.render.pct") Setting.Choice(row.key, row.title, row.note, (row as Setting.Choice).options, row.value, "Counts from the game's next start", row.set) else row) {
                 val change = prof.renderLive(was, Prefs.render(a, prof, id))
                 if (change != null && !Native.renderSet(change[0], change[1], change[2])) Native.note("resolution: this host cannot change it in the running game; it applies at the next start")
             }
@@ -169,15 +170,15 @@ internal class NxMenu(private val a: GameActivity, private val controls: TouchCo
         val out = mutableListOf<Setting>()
         val row = rows["nx.cap"]
         if (Prefs.limited(id)) {
-            if (row != null) out += NxRows.live(row) { Native.fpsLimitSet(Prefs.paceCap(a, id).let { if (it > 0) it else if (Prefs.paced(id)) 60 else 0 }) }
-            val chosen = Prefs.paceCap(a, id)
+            if (row != null) out += NxRows.live(row) { Native.fpsLimitSet(Prefs.effectivePaceCap(a, id).let { if (it > 0) it else if (Prefs.paced(id)) 60 else 0 }) }
+            val chosen = Prefs.effectivePaceCap(a, id)
             if (cap != null && cap.now > 0 && chosen > 0 && cap.held in 1 until chosen && 60 % chosen != 0) out += Setting.Info("nx.cap.held", "It keeps to ${cap.held} fps", "This game can only go down in whole steps.")
         } else if (cap != null && cap.most < 0) {
             out += Setting.Info("nx.cap", NxAppSettings.CAP, "This game's frame rate cannot be limited.")
         } else if (row is Setting.Choice) {
             val options = row.options.filter { it.value == row.value || cap == null || cap.rates == 0 || RATES[it.value]?.let { bit -> cap.rates shr bit and 1 != 0 } ?: true }
                 .map { if (it.value.isEmpty() && Prefs.fpsCap(a) < 0 && Prefs.rec(a, id, Recommend.FPS_CAP) == null) Option("", it.label, LATER) else it }
-            out += NxRows.live(Setting.Choice(row.key, row.title, row.note, options, row.value, row.set)) { Prefs.fpsCap(a, id).let { if (it >= 0) Native.fpsCapSet(it) } }
+            out += NxRows.live(Setting.Choice(row.key, row.title, row.note, options, row.value, set = row.set)) { Prefs.fpsCap(a, id).let { if (it >= 0) Native.fpsCapSet(it) } }
         } else if (row != null) {
             out += row
         }
@@ -194,7 +195,7 @@ internal class NxMenu(private val a: GameActivity, private val controls: TouchCo
             1 -> "Frames are being added."
             2 -> "On. No frames are added at the moment."
             0 -> "Off."
-            -1 -> "It does not work with this game or this phone's graphics chip."
+            -1 -> "It does not work with this game or this phone's GPU."
             else -> null
         }
         if (now == null) parts else parts + SettingsSection(Topic.PERFORMANCE, "Now", listOf(Setting.Info("nx.fg.now", "In this game", now)))
@@ -235,15 +236,18 @@ internal class NxMenu(private val a: GameActivity, private val controls: TouchCo
     // ---- controls ----
 
     private fun touch(rows: Map<String, Setting>): List<Setting> = listOfNotNull(
+        rows["nx.touch.input"]?.let { NxRows.live(it) { controls.setTouchInput(TouchControls.touchInput(a, id)) } },
+        *listOfNotNull(rows["nx.mouse.pos"], rows["nx.mouse.drag"], rows["nx.mouse.window"]).map { NxRows.live(it) { controls.sendMouseSettings() } }.toTypedArray(),
+    ) + if (TouchControls.touchInput(a, id) != TouchControls.INPUT_PAD) emptyList() else listOfNotNull(
         rows["nx.touch"]?.let { NxRows.live(it) { controls.setMode(TouchControls.mode(a, id)) } },
         rows["nx.touch.kind"]?.let { NxRows.live(it) { controls.readKind() } },
-        if (controls.mobile()) Setting.Range("nx.touch.look", "Speed of looking around", "Swipe beside the buttons to look around", 25, 250, 5, controls.lookSpeed(), "%") { controls.setLookSpeed(it) } else null,
+        if (controls.mobile()) Setting.Range("nx.touch.look", "Speed of looking around", "", 25, 250, 5, controls.lookSpeed(), "%") { controls.setLookSpeed(it) } else null,
         Setting.Range("nx.touch.opacity", "How visible the buttons are", "", 10, 100, 5, controls.opacityPercent(), "%") { controls.setStyle(it, controls.sizePercent()) },
         Setting.Range("nx.touch.size", "Size of the buttons", "", 60, 150, 5, controls.sizePercent(), "%") { controls.setStyle(controls.opacityPercent(), it) },
         Setting.Toggle("nx.touch.vibrate", "Vibrate when a button is touched", "", controls.haptics()) { controls.setHaptics(it) },
         rows["nx.touch.button"]?.let { NxRows.live(it) { controls.readToggleButton() } },
         Setting.Action("nx.touch.layout", "Move and resize the buttons", "Drag a button to move it. Tap it to make it bigger or smaller, or to hide it") { controls.startEditLayout() },
-        Setting.Action("nx.touch.reset", "Buttons as they were", "Their look, size and vibration. They stay where they are") { controls.resetStyle() },
+        Setting.Action("nx.touch.reset", "Reset the look of the buttons", "Their size and vibration too. They stay where they are") { controls.resetStyle() },
     )
 
     private fun controller(rows: Map<String, Setting>): List<Setting> {

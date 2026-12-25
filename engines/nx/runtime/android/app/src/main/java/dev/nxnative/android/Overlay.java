@@ -208,10 +208,12 @@ final class Overlay {
 
     private void askMemory() {
         if (ticks % (sensors ? 2 : 4) != 1 && memTotal > 0) return;   // every 2 s, every 1 s with the temperature sensors
-        synchronized (Overlay.class) {
-            if (memThread == null) memThread = Executors.newSingleThreadExecutor(r -> { Thread t = new Thread(r, "overlay-mem"); t.setDaemon(true); return t; });
-        }
-        memThread.execute(readMem);
+        onMemoryThread(readMem);
+    }
+
+    static synchronized void onMemoryThread(Runnable task) {
+        if (memThread == null) memThread = Executors.newSingleThreadExecutor(r -> { Thread t = new Thread(r, "overlay-mem"); t.setDaemon(true); return t; });
+        memThread.execute(task);
     }
 
     private static long readLong(File f) {

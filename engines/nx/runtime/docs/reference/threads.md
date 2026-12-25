@@ -183,8 +183,8 @@ Guest threads, their synchronization and how the host schedules them. Each entry
 
 - **Symptom:** Tomodachi Life: Living the Dream sometimes crashes during boot in the SDK's font metrics or glyph lookup.
 - **Cause:** NintendoWare keeps one scalable font engine per Horizon core. Two guest threads pinned to the same core can use it concurrently on the host. One can clear the font while the other reads it.
-- **Fix:** Serialize calls into the same engine and retain ownership between calls for same-core threads of equal or lower priority. The owner releases it when it blocks. The SDK still initializes and finalizes the engine, including the host work-buffer lifecycle.
-- **Found on:** [Tomodachi Life: Living the Dream](../../dm/games/010051F0207B2000/README.md).
+- **Fix:** Serialize calls into the same engine and retain ownership between calls for same-core threads of equal or lower priority. The owner releases it when it blocks. The SDK still initializes and finalizes the engine, including the host work-buffer lifecycle. The host's table holds 1,024 engines in use at once (`hle_fontll.c`; `font engines: <n> in use at once` at 64 and each doubling), and a slot belongs to an engine only while a thread owns it, is in it or waits for it. With 64 slots, freed only by Finalize, a boot thread that sets up more engines than that before it blocks filled the table: `[RED] more than 64 font engines: engine … is used without the exclusion of a core`, and every engine after them had no exclusion (Kirby and the Forgotten Land). Check: `make -C dm/host/tests GAME=<id> fontll`.
+- **Found on:** [Tomodachi Life: Living the Dream](../../dm/games/010051F0207B2000/README.md), [Kirby and the Forgotten Land](../../dm/games/01004D300C5AE000/README.md#found-on-this-game) (the table).
 
 ## Synchronization and address arbitration
 
@@ -293,6 +293,13 @@ The yield back-off (`DM_YIELD_BACKOFF`) and the rewriter's spin waits (`patch_ns
 - **Fix:** a yield is progress only when x19–x28 differ from both of the last two yields (`thr_yield` in `hle_thread.c`): a loop that comes back to the registers of the yield before last is waiting, and the run goes on to the back-off. Counters and cursors (Animal Crossing's grid walk, Breath of the Wild's batches) never come back, so they still return at once.
 - **Found on:** [Hades](../../dm/games/0100535012974000/README.md), with [Network requests stay on hold before they settle](services.md#network-requests-stay-on-hold-before-they-settle). Neither change alone was enough: in 60 s of its smoke route the process used 117 s of CPU on `main`, 119 s with only the nifm change (627 million submits, a pass now ended at the second query) and 122 s with only this one (1.38 billion queries, the 50 ms hold still timed out). With both it used 62 s, as with the poll thread's yields turned into sleeps: 216,000 yields, most of them back-off sleeps.
 - **Check:** a temporary per-thread count of the yields only this rule keeps in a run, and of the back-off sleeps those runs then took, on boots and play of other games: Tears of the Kingdom's main thread and ModuleSystem workers about 0.1% of their yields (761 of 926,116 on the main thread in 120 s) and no back-off sleep; Breath of the Wild outdoors at most 7 per thread in 150 s, no back-off sleep; Three Houses up to 95 per thread, Donkey Kong Country: Tropical Freeze about 1,000 on the main thread, neither with a back-off sleep from them; Kirby at most 1; Celeste, BALL x PIT, Bayonetta and Ghost Trick none. Their frame rates matched `main` in runs that kept the window's focus (a run whose window loses focus to another app drops to about 30 fps, on `main` as well).
+
+### Exact 20 µs barrier sleeps and multi-site yield rings
+
+- **Symptom:** Workers keep yielding at a barrier without parking or backing off.
+- **Cause:** The precise sleep loop returns within 20 µs of the deadline, so an exact 20 µs request returned immediately. Repeated sites could evict other signatures from the two-entry yield history.
+- **Fix:** Park directly for short sleeps. Keep four distinct recent yield signatures and include short barrier sleeps in the run. Zero-timeout waits still use only two signatures so a changing wait target counts as progress.
+- **Found on:** [Donkey Kong Bananza](../../dm/games/040074A01BF12000/README.md) and [Ocarina of Time](../../dm/games/0400486024DEC000/README.md) in [nxnative #4351](https://github.com/seedds/nxnative/pull/4351).
 
 ## Events and notifications
 

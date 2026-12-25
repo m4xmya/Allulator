@@ -106,7 +106,7 @@ final class NxIcons {
 
     private static byte[] read(Context c, Game g) throws IOException {
         File dump = new File(g.gameDir);
-        int program = Edition.metadataProgram(g, Edition.on(c, g.titleId));
+        int program = Edition.metadataTitle(g, Edition.on(c, g.titleId)) != null ? 1 : 0;
         String language = Nacp.phoneLanguage();
         if (Nup.isNup(dump)) {   // as GameMeta: a .nup, an .nsp or an .nx
             Nup archive = Nup.peek(dump);

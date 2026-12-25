@@ -15,7 +15,7 @@ internal object NxPlayers {
     fun section(ctx: Context): SettingsSection {
         val all = Users.list(ctx)
         val note = if (all.size == 1) "Each player has their own saves in Switch 2 games" else "Switch 2 games start with this player"
-        return SettingsSection(Topic.SAVES, "Players", listOf(Setting.Page("nx.players", "Players", note, chosen(ctx).name) { page(it) }))
+        return SettingsSection(Topic.SAVES, "", listOf(Setting.Page("nx.players", "Players", note, chosen(ctx).name) { page(it) }))
     }
 
     private fun page(ctx: Context): List<SettingsSection> {

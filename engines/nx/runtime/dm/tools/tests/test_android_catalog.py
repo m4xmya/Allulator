@@ -28,6 +28,8 @@ class Catalog(unittest.TestCase):
             root = Path(d)
             subprocess.run([sys.executable, HOST / 'catalog.py', ','.join(GAMES), d], check=True)
             test = root / 'check.c'
+            recipes = [g for g in GAMES if (ROOT / 'dm/games' / g / 'vk_prewarm.tsv').is_file()]
+            expected = ' || '.join(f'!strcmp(DM_GAME_ID, "{g}")' for g in recipes) or '0'
             test.write_text(r'''
 #include <assert.h>
 #include "catalog.c"
@@ -49,12 +51,33 @@ int main(void) {
         assert(versions[0].build && versions[0].version);
         if (!strcmp(DM_GAME_ID, "0400C3F00006E000")) assert(!strcmp(versions[1].version, "1.9.0"));
         if (!row->multi) assert(!dm_catalog_program(1));
-        assert(dm_vk_prewarm_seed && dm_vk_prewarm_compute);
+        assert(dm_vk_prewarm_seed && dm_vk_prewarm_compute && dm_vk_graphics);
+        for (size_t j = 0; j < dm_vk_graphics_count; ++j) {
+            unsigned sample = dm_vk_graphics[17*j+16] & 15;
+            assert(sample && !(sample & (sample-1)));
+        }
+        assert(dm_vk_compute_first <= dm_vk_prewarm_compute_count);
+        assert(dm_vk_compute_builds);
+#ifdef DM_VK_BUILD_RECIPES
+        int recipes = EXPECT_RECIPES;
+        assert(!!dm_vk_recipes_len == recipes && !!dm_vk_recipes == recipes);
+        assert(!!dm_vk_recipe_module_count == recipes && !!dm_vk_recipe_modules == recipes);
+#endif
     }
 }
-''')
+'''.replace('EXPECT_RECIPES', expected))
             subprocess.run(['cc', '-std=c11', '-Werror', '-I', HOST, '-I', d, test, '-o', root / 'check'], check=True)
             subprocess.run([root / 'check'], check=True)
+
+    def test_key_one_profile_sets(self):   # a profile macro only some profiles write takes the host's default in the others' rows (catalog.py defaults)
+        with tempfile.TemporaryDirectory() as d:
+            subprocess.run([sys.executable, HOST / 'catalog.py', '040074F013262001,0400486024DEC000', d], check=True)   # xfb_gs on / no row
+            head = (Path(d) / 'game_profile.h').read_text(encoding='utf-8')
+            self.assertIn('#define DM_GAME_XFB_GS (dm_selected->p_xfb_gs)', head)
+            for m in ('FG_MV', 'FG_UI_SRC', 'FG_UI_ALPHA'):   # Native FG's rows: XC3 writes them, OoT takes vka_fgprof.c's defaults
+                self.assertIn(f'#define DM_GAME_{m} (dm_selected->p_{m.lower()})', head)
+            rows = re.findall(r'^    \{"([0-9A-F]{16})".*\},$', (Path(d) / 'catalog.inc').read_text(encoding='utf-8'), re.M)
+            self.assertEqual(rows, ['040074F013262001', '0400486024DEC000'])
 
     @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'needs a JDK')
     def test_table_round_trip(self):

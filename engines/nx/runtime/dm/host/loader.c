@@ -421,6 +421,7 @@ static void read_layout(module_t *m, const char *dir) {
         else if (!strcmp(key, "TEXT_END")) m->text_end = v;
         else if (!strcmp(key, "RO_OFF")) m->ro_off = v;
         else if (!strcmp(key, "DATA_OFF")) m->data_off = v;
+        else if (!strcmp(key, "FPS_LIMIT_STATE_OFF")) m->fps_limit_state_off = v;
         else if (!strcmp(key, "FPS_STATE_OFF")) m->fps_state_off = v;
         else if (!strcmp(key, "FRAME_STEP_VARIABLE")) m->fstep_variable = v == 1;
         else if (!strcmp(key, "OOT_PATCHES")) m->oot_patches = v == 1;
@@ -491,7 +492,9 @@ static void read_layout(module_t *m, const char *dir) {
 // target, 0 = the game's own interval logic. The profile's fps_target, overridden by DM_FPS_TARGET (0, 30 or 60); the graphics layer decides the steps and paces presents
 // (hle_nvn.c fstep_tick)
 uint8_t *dm_fps_state;
+uint32_t *dm_fps_limit_state;
 int dm_fps_variable;
+int dm_fps_elapsed_update;   // the loaded update hook measures its own elapsed time independently of the integer window rate
 static int fps_state_variable;
 int dm_fps_step_max;   // the largest step the stubs give the game (STEP_MAX in its fixups table; 0 = FSTEP_MAX): the frame step holds frames and pays back within it (hle_nvn.c)
 static const char *g_fps_mod;   // the module holding the state page (for the log)
@@ -513,6 +516,7 @@ static void oot_patches_apply(void) {
     int pool_x2 = max_res || (pool && !strcmp(pool, "1"));
     int fps_unlock = unlock && !strcmp(unlock, "1");
     uint32_t flags = (uint32_t)(max_res | pool_x2 << 1 | fps_unlock << 2);
+    dm_fps_elapsed_update = PLAT_ANDROID && g_oot_patches && fps_unlock;
     if (!g_oot_patches) {
         if (flags) LOG("[RED] Ocarina add-ons require a rewritten main with OOT_PATCHES support");
         return;
@@ -526,7 +530,10 @@ static void oot_patches_apply(void) {
 __attribute__((weak)) void dm_fps_step_fold(void) {}   // hle_fpslock.c; tests that link the loader alone have no limiter
 void dm_fps_state_apply(void) {
     oot_patches_apply();
-    if (!dm_fps_state) return;
+    if (!dm_fps_state) {
+        if (dm_fps_limit_state) dm_fps_step_fold();
+        return;
+    }
     const char *e = getenv("DM_FPS_TARGET"); int t = e ? atoi(e) : DM_GAME_FPS_TARGET;
     if (t != 0 && t != 30 && t != 60) { LOG("[RED] DM_FPS_TARGET=%s: must be 0, 30 or 60; using the game's own frame step", e); t = 0; }
     const char *elapsed = getenv("DM_VARIABLE_STEP");
@@ -573,6 +580,14 @@ static void install_key_page(module_t *m) {
     for (int k = 0; k < KEY_N; k++) for (int j = 0; j < k; j++) if (page[m->key_idx[k]] == page[m->key_idx[j]]) die("%s: key page entries %d and %d are both %#llx", m->name, j, k, (unsigned long long)page[m->key_idx[k]]);
     if (mprotect(m->base + m->key_page_off, m->key_page_size, PROT_READ)) die("%s key page mprotect", m->name);
     if (m->fps_state_off) install_fps_state(m);
+    if (!strcmp(m->name, "main")) {
+        uint64_t off = m->fps_limit_state_off;
+        uint64_t end = m->patch_off > 0 ? (uint64_t)m->patch_off : m->back_off ? m->back_off : m->image_size;
+        if (off && (m->fps_state_off || off % 0x4000 || off != m->key_page_off + m->key_page_size ||
+                    off >= end || end - off < sizeof(uint32_t) || off >= m->size || m->size - off < sizeof(uint32_t)))
+            die("%s: frame limit state word out of range", m->name);
+        dm_fps_limit_state = off ? (uint32_t *)(m->base + off) : NULL;
+    }
 }
 
 static void register_gates(module_t *m, const char *dir) {
@@ -1321,6 +1336,15 @@ static void window_apply(module_t *m) {
 #define DM_GAME_WINDOW_TABLE {{"", 0, 0, {0}, {0}, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, {{0, 0, 0, 0}}, 0, {0}, 0, 0, {{0, 0, 0, {0}}}}}
 #define DM_GAME_NWINDOW_TABLE 0
 #endif
+static const wtab_row_t *wtab_profile_rows(void) {   // the selected catalog row (one per profile variant), or the build's own macro
+#ifdef DM_GAME_CATALOG
+    static const wtab_row_t rows_all[][DM_WIDTH_WINDOW_TABLE] = DM_GAME_WINDOW_TABLE;
+    return rows_all[DM_INDEX_WINDOW_TABLE];
+#else
+    static const wtab_row_t rows[] = DM_GAME_WINDOW_TABLE;
+    return rows;
+#endif
+}
 static int g_wtab_written, g_wtab_lever, g_wtab_veto;   // veto: the quality rows refused this start's setting, so docked_sr_apply writes no index either
 static int g_wtab_on;                   // this main build matched an enabled row (window_table_apply sets it before it reads the mode)
 static unsigned g_wtab_cw, g_wtab_ch;   // the crop written (docked_sr_apply's line)
@@ -1350,14 +1374,14 @@ int dm_window_table_opmode(void) {
 }
 // 1 when a window_table row for this main build is on: DM_WINDOW_SIZE is its Resolution, not a window_fn or res_levels size (window_apply says nothing then)
 static int wtab_takes_size(const char *build) {
-    static const wtab_row_t rows[] = DM_GAME_WINDOW_TABLE;
+    const wtab_row_t *rows = wtab_profile_rows();
     int r = wtab_row_of(rows, DM_GAME_NWINDOW_TABLE, build);
     return r >= 0 && wtab_enabled(rows[r].def_on);
 }
 int dm_window_table_written(void) { return g_wtab_written; }   // 1 when this run's crop entries were written (hle_render.c: the in-game panel's line)
 int dm_window_lever(void) { return g_wtab_lever; }             // 1 when the DLSS lever is written (vka_draw.c: the game's own NDSR network is not run at these sizes)
 static void window_table_apply(module_t *m) {
-    static const wtab_row_t rows[] = DM_GAME_WINDOW_TABLE;
+    const wtab_row_t *rows = wtab_profile_rows();
     if (strcmp(m->name, "main") || m->nro || !DM_GAME_NWINDOW_TABLE) return;
     int r = wtab_row_of(rows, DM_GAME_NWINDOW_TABLE, m->build_id);
     if (r < 0) { LOG("[RED] [res] window table: the profile's row is for main build %s, not %s: the game's own sizes", rows[0].build, m->build_id); return; }
@@ -1570,7 +1594,7 @@ static void render_factor_apply(module_t *m) {
     if (why) { LOG("[RED] [res] render factor: %s: nothing written, the game's own factor %#x at the window table's crop %ux%u", why, DSR_F_GAME, g_wtab_cw, g_wtab_ch); return; }
     uint32_t wd[2]; dsr_factor_words(g_wtab_fbits, wd);
     p[0] = wd[0]; p[1] = wd[1]; __builtin___clear_cache((char *)p, (char *)p + 8);
-    static const wtab_row_t rows[] = DM_GAME_WINDOW_TABLE; unsigned slot = 0;
+    const wtab_row_t *rows = wtab_profile_rows(); unsigned slot = 0;
     for (unsigned i = 0; DM_GAME_NWINDOW_TABLE && i < rows[0].nf && i < WTAB_NF; i++) if (rows[0].fr[i].pct == g_wtab_fpct) for (unsigned j = 0; j < rows[0].fr[i].n && j < WTAB_NFC; j++) if ((int)rows[0].fr[i].idx[j] == g_wtab_idx) slot = rows[0].fr[i].slot;
     unsigned tw = wtab_tw(g_wtab_th);
     char sl[24]; if (slot) snprintf(sl, sizeof sl, "slot %u", slot); else snprintf(sl, sizeof sl, "no slot (a test value)");

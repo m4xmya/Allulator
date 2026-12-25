@@ -149,7 +149,7 @@ class NxTouchTest : NxTest() {
                 assertSame("$kind: $c went where the finger went", At(p.x + dx, p.y, p.r), now.getValue(c))
                 b.tool(bigger); b.tool(bigger)
                 val big = b.at()
-                assertEquals("$kind: $c is 120 %", p.r * 1.2f, big.getValue(c).r, 1.5f)
+                assertEquals("$kind: $c is 120%", p.r * 1.2f, big.getValue(c).r, 1.5f)
                 b.tool(smaller); b.tool(smaller)
                 for ((o, q) in was) if (o != c) assertSame("$kind: $o stays where it is while $c is changed", q, b.at().getValue(o))
                 b.tool(bigger)

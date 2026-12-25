@@ -18,15 +18,18 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 class NxSettingsTest : NxTest() {
+    /** Every game there is, ready to play. All at once: adding one looks at each that is there */
+    private fun everyGame() = Game.save(ctx, Profile.all().map { p ->
+        val d = dump("game ${p.titleId}", p.titleId)
+        Game(p.titleId, p.name, d.path, pack(ownPack(p.titleId), d, p.titleId, shaders = true).path)
+    })
+
     @Test fun everyGamesRowsKeepWhatIsSet() {
-        for (p in Profile.all()) {
-            val d = dump("game ${p.titleId}", p.titleId)
-            NxLibrary.put(ctx, Game(p.titleId, p.name, d.path, pack(ownPack(p.titleId), d, p.titleId, shaders = true).path), null)
-        }
+        everyGame()
         val games = games()
         assertEquals(Profile.all().size, games.size)
-        // More than a hundred games: one of each kind of rows is enough, and the test stays short
-        for (g in games.distinctBy { all(NxBridge.gameSettings(ctx, it)).keys }) roundTrips { NxBridge.gameSettings(ctx, g) }
+        val seen = HashSet<String>()
+        for (g in games) roundTrips(seen) { NxBridge.gameSettings(ctx, g) }
     }
 
     @Test fun theCommonRowsKeepWhatIsSet() {
@@ -34,12 +37,10 @@ class NxSettingsTest : NxTest() {
     }
 
     @Test fun theTextNamesNoEngineAndIsPlain() {
-        for (p in Profile.all()) {
-            val d = dump("game ${p.titleId}", p.titleId)
-            NxLibrary.put(ctx, Game(p.titleId, p.name, d.path, pack(ownPack(p.titleId), d, p.titleId, shaders = true).path), null)
-        }
+        everyGame()
         val said = games().flatMap { texts(NxBridge.gameSettings(ctx, it)) } + texts(NxBridge.settings(ctx))
-        val bad = said.filter { names.containsMatchIn(it) }.distinct()
+        val games = Profile.all().map { it.name }.sortedByDescending { it.length }   // one is called "... Expansion Pack"
+        val bad = said.distinct().filter { names.containsMatchIn(it) && names.containsMatchIn(games.fold(it) { text, name -> text.replace(name, "") }) }
         assertTrue(bad.joinToString("\n"), bad.isEmpty())
     }
 
@@ -99,10 +100,12 @@ class NxSettingsTest : NxTest() {
         row<Setting.Choice>(read(), "nx.cap").run { set.set(options.last().value) }
         row<Setting.Toggle>(read(), "nx.ram").set.set(true)
         row<Setting.Choice>(read(), "nx.lang").run { set.set(options.last().value) }
+        Prefs.modOff(ctx, one, "A mod", true)
         assertTrue(row<Setting.Task>(read(), "nx.reset").go().ok)
         assertEquals(before, row<Setting.Choice>(read(), "nx.cap").value)
         assertFalse(row<Setting.Toggle>(read(), "nx.ram").value)
-        assertTrue(row<Setting.Choice>(read(), "nx.lang").value.isNotEmpty())
+        assertEquals("", row<Setting.Choice>(read(), "nx.lang").value)
+        assertTrue("A mod" in Prefs.modsOff(ctx, one))
     }
 
     @Test fun addedFramesAreMadeByTheOneThatIsPicked() {

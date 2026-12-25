@@ -14,7 +14,7 @@ import java.util.zip.ZipFile
 /** "Ready-made shaders": what the game has, the files on the phone that fit it, and its own as a file for another phone. Nothing is downloaded. */
 internal object NxReadyShaders {
     fun section(ctx: Context, key: String, g: Game) = SettingsSection(Topic.PERFORMANCE, "Shaders", listOf(
-        Setting.Page("nx.shaders.ready", "Ready-made shaders", "With all of them the game does not stutter in new places", state(ctx, g).value) { sections(it, key) },
+        Setting.Page("nx.shaders.ready", "Ready-made shaders", "Less stutter in new places", state(ctx, g).value) { sections(it, key) },
     ))
 
     // ---- What the game has ----

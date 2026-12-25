@@ -13,7 +13,7 @@ class ProcessesTest {
         assertEquals(setOf(Engine.WINE, Engine.NX), Processes.enginesFor(pkg, pkg))
 
     @Test fun nxProcessesRunOnlyNx() {
-        for (p in listOf("pack", "selftest", "readiness", "nx_game")) assertEquals(p, setOf(Engine.NX), Processes.enginesFor("$pkg:$p", pkg))
+        for (p in listOf("pack", "selftest", "readiness", "nx_game", "nx_secondary")) assertEquals(p, setOf(Engine.NX), Processes.enginesFor("$pkg:$p", pkg))
     }
 
     @Test fun windowsProcessesRunOnlyWine() {
@@ -58,8 +58,8 @@ class ProcessesTest {
         }
         assertTrue(declared.isNotEmpty())
         for (p in declared) assertTrue("process :$p has no row in Processes.table", p in Processes.table)
-        // nx's two checks of the phone have a window too, but no game and nothing for a controller to feel
-        assertEquals("the processes that show a window", windows - setOf("selftest", "readiness"), Processes.windows.keys)
+        // nx's two checks of the phone and its black second screen have a window too, but no game and nothing for a controller to feel
+        assertEquals("the processes that show a window", windows - setOf("selftest", "readiness", "nx_secondary"), Processes.windows.keys)
     }
 
     /** Simple names of the components the app's manifest takes out (tools:node="remove"), e.g. XrActivity's :vr_process */

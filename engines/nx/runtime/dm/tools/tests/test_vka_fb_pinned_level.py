@@ -93,7 +93,7 @@ int main(void) {
 def production_functions(source):
     """fb_samp_pin and fb_view_levels as the production file has them"""
     lod = source.index('static void sampler_lod(')
-    lod_end = source.index('static VkSampler sampler_of(', lod)
+    lod_end = source.index('\n}', lod) + 2
     start = source.index('static int fb_samp_pin(const samp_par *p)')
     end = source.index('static _Thread_local int t_view_sid;')
     return source[lod:lod_end] + source[start:end]

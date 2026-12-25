@@ -13,7 +13,7 @@ graphics to Vulkan. It is an Android port of [nxnative](https://github.com/seedd
 
 ## Games
 
-The APK includes **21 Switch 2 games** and **96 Switch games**. Select a title for its test results and known issues.
+The APK includes **24 Switch 2 games** and **96 Switch games**. Select a title for its test results and known issues.
 Supported games have reached gameplay. [Experimental games](docs/guides/experimental-games.md) may stop at startup or have graphics or performance problems.
 A version starting with `v` is a package revision. The app checks your dump against the listed builds.
 
@@ -25,6 +25,7 @@ A version starting with `v` is a package revision. The app checks your dump agai
 | [Fire Emblem Fortune's Weave](dm/games/04007EF01F8AE000/README.md) | 1.1.0 | Supported | Use Turnip on Adreno 740. Native 4:3 available. |
 | [Hyrule Warriors: Age of Imprisonment](dm/games/04003F40232DE000/README.md) | 1.0.3 | Supported | 35-56 fps in field and battle tests on Turnip. |
 | [Mario Kart World](dm/games/0400C3F00006E000/README.md) | 1.8.0, 1.9.0 | Supported | Use RAM Saver on 12 GB devices. A cooler is recommended. |
+| [Mewgenics](dm/games/04009B802881A000/README.md) | 1.1.21220 | Supported | Needs 8 GB of RAM. Use RAM Saver on devices with 12 GB or less. Up to 120 fps where the display allows it. Touch works as a mouse. |
 | [Pokémon Pokopia](dm/games/0400A3A01EE4C000/README.md) | 2.0.1, 3.0.0 | Supported | About 60 fps on the tested device. |
 | [Star Fox](dm/games/0400E88025B1A000/README.md) | 1.2.0 | Supported | Turnip recommended. |
 | [Xenoblade Chronicles X: Definitive Edition - Nintendo Switch 2 Edition](dm/games/0400453019AA8001/README.md) | 2.0.0 | Supported | Opening at 60 fps in handheld mode. Turnip recommended. |
@@ -35,12 +36,14 @@ A version starting with `v` is a package revision. The app checks your dump agai
 | [Mario Tennis Fever](dm/games/0400D4201C6EA000/README.md) | 1.1.1 | Experimental | 60 fps on Turnip. Some Qualcomm drivers stall. |
 | [Nintendo Switch 2 Welcome Tour](dm/games/040057C02159A000/README.md) | v262144 | Experimental |  |
 | [Orbitals](dm/games/040032B023CA4000/README.md) | 1.1.2.0 | Experimental | Play Local needs two controllers. |
+| [Persona 3 Reload (Nintendo Switch 2)](dm/games/040091C0232EE000/README.md) | v262144 | Experimental | Reached Iwatodai Station with prebuilt shaders. About 30 fps on Turnip and 5 fps on Qualcomm. Lighting issues on Turnip. |
 | [Splatoon Raiders](dm/games/0400380020056000/README.md) | v65536 | Experimental | Boots, but frame rates are too low for play. |
 | [Super Mario Bros. Wonder - Nintendo Switch 2 Edition](dm/games/040015100B514001/README.md) | 1.2.1 | Experimental | First course reached at 30 fps. |
 | [Super Mario Odyssey - Nintendo Switch 2 Edition](dm/games/0400000000010000/README.md) | 1.4.1 | Experimental |  |
 | [The Duskbloods Network Test](dm/games/0400D1D02399A000/README.md) | 0.900.0 | Experimental |  |
 | [The Legend of Zelda: Ocarina of Time](dm/games/0400486024DEC000/README.md) | 1.1.1 | Experimental | First launches can take several minutes while the pipeline cache fills. |
 | [The Legend of Zelda: Tears of the Kingdom - Nintendo Switch 2 Edition](dm/games/0400F2C0115B6001/README.md) | 1.4.3 | Experimental |  |
+| [Xenoblade Chronicles 3 - Nintendo Switch 2 Edition](dm/games/040074F013262001/README.md) | 3.0.0 | Experimental | Turnip recommended. |
 | [Yoshi and the Mysterious Book](dm/games/0400245021D2C000/README.md) | 1.0.2 | Experimental |  |
 
 <details>
@@ -153,7 +156,7 @@ Games use the phone’s language by default. You can override it for each game.
 ## What you need
 
 - An Android 13+ phone with a Snapdragon (Adreno) GPU and at least 12 GB of RAM, 16 GB for Mario Kart World
-  (`0400C3F00006E000`). Tested on a Snapdragon 8 Elite Gen 5 with 16 GB, with the phone's own Qualcomm (system) driver
+  (`0400C3F00006E000`), 8 GB for Mewgenics (`04009B802881A000`) with RAM Saver on. Tested on a Snapdragon 8 Elite Gen 5 with 16 GB, with the phone's own Qualcomm (system) driver
   and Turnip.
 - Your own dump from your console. Choose a [`.nx` archive](android/NX.md), a [`.nup` file](android/NUP.md) or a folder with `base/` and any `updates/<version>/` and `dlc/`, each with `exefs/` and `romfs/`.
 - Recommended: a Windows PC or a Mac, and a phone cooler.

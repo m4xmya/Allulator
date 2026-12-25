@@ -70,6 +70,7 @@ abstract class NxTest {
         preparing(false)
         android(playing = false)
         folder.mkdirs()
+        for (id in listOf(one, two)) NxLibrary.tried(ctx, id)   // the question before a game that nobody has tested has its own test
     }
 
     protected fun space(bytes: Long) {
@@ -288,10 +289,17 @@ abstract class NxTest {
         }
     }
 
-    /** Each value of each row is written, and the page read again shows it */
-    protected fun roundTrips(read: () -> List<SettingsSection>) {
+    /** What a row is: hundreds of games share most of theirs, so each kind is tried in the first game that has it */
+    protected fun kind(path: String, row: Setting): String = "$path ${row.javaClass.simpleName} " + when (row) {
+        is Setting.Choice -> row.options.map { it.value }
+        is Setting.Range -> "${row.min} ${row.max} ${row.step}"
+        else -> ""
+    }
+
+    /** Each value of each row is written, and the page read again shows it. @param seen the kinds of rows that were tried already */
+    protected fun roundTrips(seen: MutableSet<String> = HashSet(), read: () -> List<SettingsSection>) {
         val start = all(read())
-        for ((path, row) in start) when (row) {
+        for ((path, row) in start) if (seen.add(kind(path, row))) when (row) {
             is Setting.Toggle -> for (v in listOf(!row.value, row.value)) {
                 row.set.set(v)
                 val again = all(read())[path] ?: continue   // a switch may take its row away

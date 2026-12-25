@@ -148,6 +148,11 @@ final class NxLibrary {
         Seen(String stamp, long at, Status status) { this.stamp = stamp; this.at = at; this.status = status; }
     }
 
+    /** Whether nobody has tested this game on a phone and it was not started yet in spite of that (NxLaunch asks once) */
+    static boolean untried(Context c, String id) { return ExperimentalGames.contains(id) && !Prefs.of(c).getBoolean(Prefs.gameKey("experimental_ack", id), false); }
+
+    static void tried(Context c, String id) { if (untried(c, id)) Prefs.of(c).edit().putBoolean(Prefs.gameKey("experimental_ack", id), true).commit(); }
+
     /** What nothing on disk tells apart (a file deep inside a folder dump) is looked at again after this long */
     private static final long FRESH_MS = 60_000;
     private static final Map<String, Seen> seen = new HashMap<>();
@@ -228,7 +233,7 @@ final class NxLibrary {
             default: return needs(isDump ? "Prepare it again" : "Its prepared data is for another version");
         }
         if (!hasShaders(c, pd, g.titleId)) return needs(isDump ? "Prepare it again" : "Its prepared data is for another version of Allulator");
-        return new Status(GameStatus.READY, draws(pd, g.titleId) ? "" : DARK);
+        return new Status(GameStatus.READY, !draws(pd, g.titleId) ? DARK : untried(c, g.titleId) ? "Not tested yet" : "");
     }
 
     private static final String DARK = "Black at first: its shaders are made while you play";

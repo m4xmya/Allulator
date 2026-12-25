@@ -56,7 +56,7 @@ typedef struct {
     uint64_t fps_target_ptr;   // a target frame rate the game steps by, an int32 at [main + fps_target_ptr] + fps_target_field (patch_nso.py, fps_target.py; hle_fpslock.c); 0 = none
     uint32_t fps_target_field;
     uint8_t fps_target_f32;
-    struct { char name[48]; uint64_t off; } ue_cvar[16];   // Unreal console variables found by their registered names (patch_nso.py, ue_cvar.py; UE_CVAR:<name>): each one's TAutoConsoleVariable
+    struct { char name[48]; uint64_t off; } ue_cvar[24];   // Unreal console variables found by their registered names (patch_nso.py, ue_cvar.py; UE_CVAR:<name>): each one's TAutoConsoleVariable
     int n_ue_cvar;
     uint64_t monolith_interval; // Monolith's native frame interval, an int32 at main + this (monolith_fps.py; hle_fpslock.c); 0 = not found
     uint64_t fromsoft_flipper_table;   // FromSoftware's CSFlipper target frame-time table, floats of seconds in main's rodata (patch_nso.py, fps_target.py; hle_fpslock.c); 0 = none
@@ -71,6 +71,7 @@ typedef struct {
     uint32_t unity_qs_idx, unity_qs_arr, unity_qs_size, unity_qs_vsync;   // [obj + arr] + (int32)[obj + idx] * size + vsync; 0 = none
     uint32_t step_max;         // the largest step the frame step stubs give the game (the fixups table's STEP_MAX, patch_nso.py ctx.step_max); 0 = FSTEP_MAX
     unsigned fstep_variable;
+    uint64_t fps_limit_state_off;   // selected integer frame limit for UI timers, independent of engine pacing
     uint64_t fps_state_off;   // frame step state page (patch_nso.py FRAME_STEP: Tears of the Kingdom 1.4.3 and Breath of the Wild 1.9.0 main); 0 = none
     unsigned oot_patches;      // this rewrite of Ocarina's main has the optional resolution, pool and timing stubs
     int64_t patch_off;         // patch area relative to the base; negative = before the base (image too large, see patch_nso.py FAR), and size does not include it
@@ -153,7 +154,12 @@ enum { OBS_UE_MALLOC = 21,                                       // Unreal's FMa
        OBS_MTF_GLYPH = 40,                                              // Mario Tennis Fever (nro0 1.1.1): the glyph upload's store that marks the dirty-rect ring consumed (android/mtf_glyph.c)
        OBS_DBFZ_RES = 41,                                               // DRAGON BALL FighterZ (main 1.33): Unreal's r.SetRes just parsed, the window size about to be compared (android/dbfz_aspect.c)
        OBS_FPS_VMODE_IV = 42, OBS_FPS_VMODE_MODE = 43,                  // a game's frame interval setter and 60 fps mode setter, at each one's store: the stored register in the parameter bits 0-4 (hle_fpslock.c vmode_gate)
-       OBS_MAX = 44 };   // 28-30 are Pokopia's camera gates on its own branch (android/pkp_aspect.c)
+       OBS_MEWG_CLOCK = 44,                                             // Mewgenics (main 2b5b50dd): the frame-time function's first read of its vsync clock, x9 the clock (android/mewg_clock.c)
+       OBS_MEWG_RAM = 45,                                               // Mewgenics (main 2b5b50dd): its Flash loader, the parser and the boot loop, the site in the parameter bits (android/mewg_ram.c)
+       OBS_SEAD_CTL = 46,                                               // sead's frame-rate controller, only observed: as OBS_SEAD_RATE, with the interval's offset / 4 from bit 15 (nso_code.py sead_observe, hle_fpslock.c sead_ctl)
+       OBS_SEAD_STEP = 47,                                              // The final str s0 of the framework's floating-point step (nso_code.py sead_step_find)
+       OBS_XC3_WIDE = 48,                                               // Xenoblade Chronicles 3 - Nintendo Switch 2 Edition (main v786432): 3D cameras and centered 2D layout viewports (kind in bits 5 up; android/xc3_wide.c)
+       OBS_MAX = 49 };   // 28-30 are Pokopia's camera gates on its own branch (android/pkp_aspect.c)
 // A gate number's bits from 8 up are a parameter for its callback (OBS_REGION_GOT: the register that holds the address). Callbacks read the registers; a write to x0–x29 takes
 // effect when the gate returns (entry.S restores them from the frame), which OBS_STDALLOC_INIT and OBS_UE_REGION do
 void gate_obs_set(int id, void (*fn)(uint64_t *regs, int param));

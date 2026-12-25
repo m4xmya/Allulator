@@ -34,16 +34,16 @@ final class StorageScan {
     private StorageScan() {}
 
     enum Kind {
-        OLD_SHADERS(Words.s("game_old_shader_library_versions", "Old shader library versions"), true, Words.s("game_libraries_of_earlier_app_versions", "Libraries of earlier app versions in packs that already have this version's library.")),
-        UNFINISHED(Words.s("game_unfinished_copies_and_imports", "Unfinished copies and imports"), true, Words.s("game_left_by_a_copy_pack", "Left by a copy, pack import, driver install or restamp that was stopped part way.")),
+        OLD_SHADERS(Words.s("game_old_shader_library_versions", "Old shader library versions"), true, Words.s("game_libraries_of_earlier_app_versions", "Shaders of earlier app versions in setups that already have this version's.")),
+        UNFINISHED(Words.s("game_unfinished_copies_and_imports", "Unfinished copies and imports"), true, Words.s("game_left_by_a_copy_pack", "Left by a copy, setup import, driver install or library change that was stopped part way.")),
         DOWNLOADS(Words.s("game_downloads", "Downloads"), true, Words.s("game_update_and_driver_downloads_left", "Update and driver downloads left in the cache.")),
         FILEBACK(Words.s("game_ram_saver_files", "RAM saver files"), true, Words.s("game_memory_files_a_game_left", "Memory files a game left behind when it was stopped.")),
         OLD_LOGS(Words.s("game_old_logs", "Old logs"), true, Words.s("game_run_logs_except_the_newest", "Run logs, except the newest of each game.")),
-        LAYER(Words.s("game_shader_cache_built_while_playing", "Shader cache built while playing"), false, Words.s("game_shaders_a_game_asked_for", "Shaders a game asked for that its library lacked, built while you played (each pack's shaders/layer). Rebuilt as you play: the first minutes after may stutter or look incomplete again.")),
+        LAYER(Words.s("game_shader_cache_built_while_playing", "Shader cache built while playing"), false, Words.s("game_shaders_a_game_asked_for", "Shaders a game asked for that its library lacked, built while you played. Rebuilt as you play: the first minutes after may stutter or look incomplete again.")),
         GAME_TEMP(Words.s("game_game_temporary_files", "Game temporary files"), false, Words.s("game_each_game_s_temporary_folder", "Each game's temporary folder and pipeline cache. They come back as you play; the first minutes may stutter again.")),
-        UNUSED_PACKS(Words.s("game_packs_of_games_not_in", "Packs of games not in your list"), false, Words.s("game_adding_such_a_game_again", "Adding such a game again would need Prepare again.")),
+        UNUSED_PACKS(Words.s("game_packs_of_games_not_in", "Setups of games not on Home"), false, Words.s("game_adding_such_a_game_again", "Adding such a game again would need setup again.")),
         UNUSED_COPIES(Words.s("game_game_copies_not_in_your", "Game copies not in your list"), false, Words.s("game_copies_made_with_copy_into", "Copies made with Copy into the app that no game in the list uses.")),
-        GAME_DATA(Words.s("game_game_data", "Game data"), false, Words.s("game_the_game_s_pack_with", "The game's pack with its shaders, temporary files, logs and DLC links. Play then needs Prepare again; saves stay."));
+        GAME_DATA(Words.s("game_game_data", "Game data"), false, Words.s("game_the_game_s_pack_with", "The game's setup with its shaders, temporary files, logs and DLC links. The game then needs setup again; saves stay."));
 
         final String title, about;
         final boolean preselected;
@@ -198,6 +198,23 @@ final class StorageScan {
         try { return a.getCanonicalFile().equals(new File(b).getCanonicalFile()); } catch (IOException e) { return a.getAbsoluteFile().equals(new File(b).getAbsoluteFile()); }
     }
 
+    /** The canonical paths, each looked up once: a library of hundreds of games asks about each of them for each pack and copy */
+    private static List<String> canons(List<Listed> listed, java.util.function.Function<Listed, String> path) {
+        List<String> out = new ArrayList<>();
+        for (Listed g : listed) {
+            String p = path.apply(g);
+            if (p != null) try { out.add(canon(new File(p))); } catch (IOException e) { /* in no folder, as within() says */ }
+        }
+        return out;
+    }
+
+    private static boolean anyWithin(List<String> paths, File dir) {
+        String d;
+        try { d = canon(dir); } catch (IOException e) { return false; }
+        for (String p : paths) if (p.equals(d) || inside(p, d)) return true;
+        return false;
+    }
+
     private static boolean within(String path, File dir) {
         if (path == null) return false;
         try { String p = canon(new File(path)), d = canon(dir); return p.equals(d) || inside(p, d); } catch (IOException e) { return false; }
@@ -210,6 +227,7 @@ final class StorageScan {
     static List<Item> scan(Roots r, List<Listed> listed, String current, File keep) {
         List<Item> out = new ArrayList<>();
         File packs = r.ext == null ? null : new File(r.ext, "packs");
+        List<String> packDirs = canons(listed, g -> g.packDir), gameDirs = canons(listed, g -> g.gameDir);
         // Packs in app storage: unfinished imports, a replaced pack whose successor is in place, old library versions and restamp leftovers, packs of no listed game
         for (File p : list(packs)) {
             String n = p.getName();
@@ -220,8 +238,8 @@ final class StorageScan {
                 continue;
             }
             if (!n.matches(TITLE) || !p.isDirectory()) continue;
-            boolean used = false;
-            for (Listed g : listed) used |= g.titleId.equalsIgnoreCase(n) || within(g.packDir, p);
+            boolean used = anyWithin(packDirs, p);
+            for (Listed g : listed) used |= g.titleId.equalsIgnoreCase(n);
             if (!used) { add(r, out, Kind.UNUSED_PACKS, p, r.ext); continue; }
             File sh = new File(p, "shaders");
             boolean haveCurrent = current != null && !current.isEmpty() && new File(new File(sh, "v-" + current), "dmsh_vk.lib").isFile();
@@ -245,8 +263,7 @@ final class StorageScan {
         // Game copies: a cut copy (<name>.part), and copies no listed game uses
         for (File g : list(r.ext == null ? null : CopyPlan.games(r.ext))) {
             if (g.getName().endsWith(".part")) { add(r, out, Kind.UNFINISHED, g, r.ext); continue; }
-            boolean used = false;
-            for (Listed l : listed) used |= within(l.gameDir, g);
+            boolean used = anyWithin(gameDirs, g);
             if (!used) add(r, out, Kind.UNUSED_COPIES, g, r.ext);
         }
         // Logs: all but the newest of each game (names sort by time: <title ID>-yyyyMMdd-HHmmss.log), each with its digest

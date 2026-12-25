@@ -210,7 +210,7 @@ A decoder hands out as many outputs as it has slots, and while every slot is tak
 
 - **Symptom:** the movie then froze on its first second, its sound decoder full and the game taking no more audio.
 - **Cause:** the player opens an AudioOut of its own (`main+0xe92c2c`), sizes its buffers by the audio decoder's `GetOutputBufferSize`, decodes straight into them (`SetDataAndCapacity` with that size) and appends each whole, advancing its audio clock by size / 4 samples (`main+0xe92a74`). The host answered 128 KB, a bound for any Vorbis packet, so every 4 KB AAC frame played as 0.68 s and the clock crawled (a temporary log of `AppendAudioOutBuffer` showed 131,072-byte buffers).
-- **Fix:** an AAC decoder now reports one frame: 1024 samples per channel, 2048 with SBR (object type 5 or 29 in the AudioSpecificConfig), which is what each output holds; Vorbis keeps the bound, its packets vary in length.
+- **Fix:** an AAC decoder now reports one frame: 1024 samples per channel, 2048 with SBR (object type 5 or 29 in the AudioSpecificConfig; except on the Mac also a track rate twice the configuration's, `aac_asc.h`), which is what each output holds; Vorbis keeps the bound, its packets vary in length.
 - **Found on:** [Mario vs. Donkey Kong](../../dm/games/0100B99019412000/README.md) (1.0.1, the same movie as in [AAC decoders offer at most 32 outputs](#aac-decoders-offer-at-most-32-outputs)).
 
 ## Native-texture output
@@ -314,6 +314,25 @@ A decoder hands out as many outputs as it has slots, and while every slot is tak
 - **Fix:** a Flush closes the Vorbis decoder, and the next packet opens it again from the headers (`md_vorbis_open`), as at the start of a stream. `t_movie_vpx` builds a small Vorbis stream, flushes twice and checks that the same samples come again.
 - **Found on:** [Super Smash Bros. Ultimate](../../dm/games/01006A800016E000/README.md) (13.0.5, iPhone: the opening movie, after the app lost focus once. [#505](https://github.com/seedds/nxnative/issues/505) reported the same silence and was closed after a reinstall, with the app having been backgrounded once in the silent session).
 
+### The Linux host had no H.264 decoder
+
+- **Symptom:** On Linux a game stops at a screen with a movie in it, the music going on and frames still presented:
+  Mario Kart 8 Deluxe after "Single Player" on its menu. The log has `[movie] Configure`, ten
+  `SendInputBufferForDecode` lines and `[RED] movie: the phone has no H.264 decoder (video/avc), no pictures`.
+- **Cause:** The Linux host built `dm/host/plat/movie_avc_android.c` against `linux/shim/shim_media.c`, whose
+  `AMediaCodec_createDecoderByType` returns NULL. The game waits for a picture before it goes on.
+- **Fix:** `dm/host/plat/movie_avc_ffmpeg.c` implements `hle_movie_avc.h` on FFmpeg's libavcodec (software, slice
+  threads), built by `linux/build-ffmpeg.sh` with the H.264 and AAC decoders alone and linked statically. The log then has
+  `[movie] AVC: libavcodec <version> decoding, profile <n>`. `NX_NO_FFMPEG=1` builds the host as before.
+- **Found on:** [Mario Kart 8 Deluxe](../../dm/games/0100152000022000/README.md) 4.0.1 on an AYN Odin 3
+  (Snapdragon 8 Elite, Turnip).
+- **Note:** the movies' AAC sound was silent for the same reason (`[RED] movie: the phone has no AAC decoder (audio/mp4a-latm), outputting silence`);
+  `dm/host/plat/aac_ffmpeg.c` implements `android/aac_android.h` on the same libavcodec.
+- **Note:** SBR that the AudioSpecificConfig does not name (implicit HE-AAC: object type 2 with the core's rate) made libavcodec give 2048 samples a packet
+  while the player took 1024: half the sound stayed in the FIFO, which grew. `dm/host/aac_asc.h` now decides from the track's rate: twice the core's is
+  2048 samples with SBR, the core's own rate is 1024 of the core alone, and `aac_ffmpeg.c` names the choice in the configuration it hands over. A packet
+  that still gives more is refused (`[RED] movie: an AAC packet gives … this stream is not supported, silence`). `dm/tools/tests/test_linux_aac.py` checks it.
+
 ## The Switch 2's decoder API
 
 ### `nn::codec` video decoders taken over
@@ -393,6 +412,15 @@ A decoder hands out as many outputs as it has slots, and while every slot is tak
 - **Found on:** [Xenoblade Chronicles X: Definitive Edition - Nintendo Switch 2 Edition](../../dm/games/0400453019AA8001/README.md): the movie after New Game, in every build (the user's report: frozen in its first seconds or later, the pause menu brings it back).
 - **Open:** the replay after a failure decodes every packet since the stream's key frame at once (600 packets here: about 7 s on libvpx), which leaves the pictures behind the sound for good in a 4K stream; a stream whose key frames are far apart could keep fewer pictures back. When the pictures are more than the room the decoder has at the hand-over, the extra ones are dropped (`more pictures to give again than the host holds`: 2 here). `nn::movie` decoders (`hle_movie.c`) still decode VP9 on libvpx.
 
+### Movie pictures converted to RGBA on one thread (Android)
+
+- **Symptom:** (Android) a large movie plays slower than its picture rate and its sound cuts in and out, while the game holds 60 fps and the decoder keeps up. With `DM_CODEC_STATS=1` the `[codec] VP9 decoder N` lines show packets decoded in 6-7 ms and 12 decoded pictures always waiting, but the game taking a picture every 17 ms with about 60 gaps of 38 ms in 5 s; the `[movie]` lines give `10.00 s of pictures in 12.7 s`. A CPU profile of the game puts the game's movie thread at 89 % in `md_rgba`.
+- **Cause:** `ReadDecoderOutputImageRgba` converts each picture with `md_rgba` on the calling thread, the game's own movie thread. A 2560x1440 picture took about 17 ms there on an AYN Thor (Snapdragon 8 Gen 2), with `hle_movie.c` built at the host's -O1, so a 60 pictures a second movie could be read at about 47 a second; the player paces its sound by its pictures.
+- **Fix:** `md_rgba` converts a picture of 1280x720 or more in 16 bands of rows, on the calling thread and up to three worker threads (`DM_MOVIE_RGBA_THREADS`, default 4; `1` as before). Each band writes only its own rows and reads only their luma and chroma rows, the arithmetic is unchanged, and calls are serialized, so the bytes are the same as one pass. The first band runs alone first, as it also writes the padding of a picture smaller than its target. `hle_movie.c` is built at -O3 on Android (`android/host/CMakeLists.txt`).
+- **Check:** `t_movie_vpx`: banded output equals one pass for 2560x1440, 1921x1081 (full range), 1280x720 into a 1920x1080 target, and 320x240 (one pass, below the threshold). On the phone (AYN Thor, Mario Tennis Fever's title movie, VP9 2560x1440 at 60 fps, libvpx, on a tree from before the hardware VP8 / VP9 decoder): `10.00 s of pictures in 12.7 s` before, 11.8 s with -O3 alone, `10.2 s` with the bands; gaps over 1.5x the median 60 then 4 in 5 s; the audio renderer's frames that were not silent 2,240 then 2,923 of 3,000.
+- **Found on:** [Mario Tennis Fever](../../dm/games/0400D4201C6EA000/README.md): its title movie's sound cut in and out on the phone.
+- **Open:** not run on the phone with the hardware VP8 / VP9 decoder (`DM_CODEC_VPX_HW`), which takes the decode off the CPU but leaves this conversion on the game's thread. `md_nv12` is unchanged.
+
 ### Registered decoder buffers signalled before a picture was decoded
 
 - **Symptom:** `game called nn::diag abort` with Result 0x1c286f (nn::codec 3604) on `VideoDecoderThread`, after a race and before the post-race VP9 picture (2560x1440) is decoded; about 1 time in 5 in Mario Kart World 1.0.0.
@@ -422,3 +450,10 @@ A decoder hands out as many outputs as it has slots, and while every slot is tak
 - **Cause:** The early movie SDK exports Data, Capacity and Size without the const qualifier. Later SDKs use the const forms.
 - **Fix:** Resolve the const signature first, then the matching older symbol.
 - **Found on:** [LEGO CITY UNDERCOVER](../../dm/games/010085500130A000/README.md).
+
+### Movie startup exhausts a small guest stack
+
+- **Symptom:** A movie thread can fail inside Start before decoding a frame.
+- **Cause:** Dispatching decoding to a worker still leaves setup and logging on a guest stack as small as 4 KiB.
+- **Fix:** Route the external movie hooks through HLE_FORCE_BIG.
+- **Found on:** The Binding of Isaac ending movies upstream.

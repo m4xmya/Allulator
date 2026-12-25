@@ -4,6 +4,8 @@ A Switch 2 game: update v131072, SDK 21.4.4 built for the Switch 2 (`Ounce`), NV
 
 **Status on Android (current):** playable by the project's rule (listed as supported, no bring-up warning): it boots and reaches its first scenes on both the system driver and Turnip, and a player played it from start to finish with no complaints reported (user, 2026-11-15; phone and driver not recorded). Upstream plays on Mac (M4 Pro / M5 Max): title, prologue cinematic, and tutorial flight.
 
+**Android prewarm (v131072, 2026-12-24, open).** Turnip captures supplied 29 additional [draw recipes](vk_prewarm.tsv). The frame-path log recorded a link of at least 16 ms for each pair. Each pair matched only one state in its capture. Startup and gameplay impact remain unmeasured.
+
 ## What it needs
 
 | Setting | Where | Why |
@@ -36,6 +38,10 @@ Upstream measured 8.5 GB resident memory, 4 GB of which was allocated on the GPU
 - **Current, 1.2.0 on a 12 GB AYN Thor (Adreno 740, Turnip v27.0.0-R3).** Android ended the default run during the prologue at 6.3 GiB RSS. With RAM saver Strong, the flight tutorial responded to steering. See [The Picture](#the-picture) for actual scene sizes and performance. Sustained play remains untested.
 
 ## The Picture
+
+- Docked NDSR (current, 2026-12-21, AYN Thor, RT off). Network `ddc729bcdb4c8df9` takes RGBA16F on the title and RGBA8 in the opening, both to RGBA8. Linear SGSR 1 preserved the picture. Squaring darkened the title. At 1536×864 to 3072×1728 the Turnip 27.0 R3 title rose from 17 FPS (about 51 ms in the network) to 56 FPS. The Qualcomm system driver went from 4.2 FPS with horizontal artifacts to 55.7 FPS. The opening cinematic still runs well below the title rate. The Turnip opening measured 13.7–19.8 FPS over three five-second windows. Sustained mission performance remains open.
+- Current (2026-12-21, same device): `DM_DISPLAY_RES=auto` now answers the tier of the phone's screen, 1080p here, so the game renders 768x432 instead of 1536x864. The opening ran at 17–28 FPS on the system driver and 18–29 FPS on Turnip 27.0 R3 (one Turnip run of two was ended by Android's low-memory killer at 88 s, footprint 5.2 GB; the other played through at 4.8 GB). A per-draw GPU profile at 2160p put a quarter of the GPU time in depth-only shadow draws (vertex shaders `b36952139cb34eec`, `36a74372d8ba334f`, about a million vertices a frame) and most of the rest in the 1536x864 scene pass (pixel shaders `8f94a8535235ff32`, `fd9a65922ccccac6`, `cc2de495b90ddf70`); none dominates, so the opening stays below 30 FPS (open). Flattening those pixel shaders' single-store branches into selects did not lower their cost.
+- Resolved (2026-12-21, same device): the opening's crash in `vulkan.adreno.so+0x1fd56c` (`vkEndCommandBuffer`), with any network, was the driver's push descriptor path freeing memory it still uses; the draws now bind sets on that driver ([Found on this game](#found-on-this-game)).
 
 **Measured on Android, 1.2.0 (2026-12-19).** On a 12 GB AYN Thor with Turnip v27.0.0-R3, RAM saver Strong and the launcher's `nodynres` choice, the docked display tier affected the DLSS input. The game loads four width and height pairs at `main+0xb4485dc` through `main+0xb448608` (1280x720, 1920x1080, 2560x1440 and 3840x2160). It applies a component-wise minimum at `main+0xb4488c4` after the display query. WindowInitialize still allocated 3840x2160 buffers at all four tiers. The host defaults to 2160p in docked mode (`vi_max_tier` in `dm/gfx/hle_vi.c`). A 1080p panel does not limit that tier.
 
@@ -73,8 +79,18 @@ These calculations assume a 1080p tier. See the phone measurements above for the
 
 **Phone verification (open):** with a choice set, the log should show `game arguments added: -render_resolution_scale_console=0.75 -render_resolution_scale_handheld=0.75`, the engine's `Command line overriding value of 'render.resolution_scale_console'.` (and `_handheld`), and `DLSS network resized to 1440x810` or `1152x648` for 75%.
 
+## Fast Prepare
+
+The v131072 full scan on the AYN Thor matched the profile and found [one shader source file](shader_files.tsv).
+
 ## Found on this game
 
+- Resolved on Android. Compiling network `abef20ad0d9a9b12` cost 6039 ms on Adreno 740 before SGSR replaced it. With [deferred compilation](../../../docs/reference/rendering.md#android-ndsr-output-formats-and-input-encoding), SGSR ran without a compute lookup over 16 ms through frame 1369. Turnip R4 reused 0 of 17 predicted parts. The [repeat startup hold](../../../docs/reference/rendering.md#graphics-library-preparation-from-metal-captures) fell from 3.5 to 0.4 seconds with all 28 observed graphics requests ready.
+- [The automatic docked tier rendered for a 4K screen on a 1080p phone](../../../docs/reference/services.md#the-automatic-docked-tier-rendered-for-a-4k-screen-on-a-1080p-phone-android) (2026-12-21): the opening at 1536x864 for a 3072x1728 output on the Thor's 1080p panel; now 768x432.
+- [Pushed descriptors corrupt the driver's heap on older Qualcomm drivers](../../../docs/reference/rendering.md#pushed-descriptors-corrupt-the-drivers-heap-on-older-qualcomm-drivers-android) (resolved, 2026-12-21): the opening's crashes on the AYN Thor's system driver (512.676), in `vkEndCommandBuffer` or `vkResetCommandBuffer` some time into the cutscene. A guard allocator caught `vkCmdPushDescriptorSetKHR` writing into a block it had freed. With sets instead of pushes, 6 of 6 runs played the opening through (3 at each command buffer reset), against 4 crashes in 4 runs with pushes.
+- [Non-filterable float views in combined samplers](../../../docs/reference/rendering.md#non-filterable-float-views-in-combined-samplers-android) (resolved, 2026-12-21). Qualcomm validation flagged binding 260, `R32_SFLOAT`. The warning disappeared on retest. The opening still crashed.
+
+- [Android NDSR output formats and input encoding](../../../docs/reference/rendering.md#android-ndsr-output-formats-and-input-encoding)
 - [Large memory spike before the x18 scan](../../../docs/reference/rewriter.md#large-memory-spike-before-the-x18-scan) (1.2.0, Android). The main module has 0xbff3380 bytes of text. Android killed the first rewrite at 3.8 GiB RSS on a 12 GB AYN Thor. The automatic restart completed. After the scanner change, a fresh rewrite finished without interruption, peaked at 3.54 GiB sampled RSS and matched all 28 earlier binary and table checksums.
 
 - [GameShare HID feature query opens the service](../../../docs/reference/services.md#gameshare-hid-feature-query-opens-the-service): base v0 aborted at startup on the Mac (upstream nxnative); the host now answers `GetSupportedHidFeatureSet`.
@@ -91,6 +107,7 @@ These calculations assume a 1080p tier. See the phone measurements above for the
 - [The DLSS stand-in ignored sRGB textures](../../../docs/reference/rendering.md#the-dlss-stand-in-ignored-srgb-textures-android): too bright with the Upscaler on FSR. DLSS flags 0x4a (LDR colour, auto exposure), colour image RGBA8 (VkFormat 37, which an sRGB texture also has); fixed by the textures' sRGB, pending the phone check of the new `DLSS stand-in: colour NVN format` line (open until it names the formats).
 - `shader_split.py`: VZIP preamble and LZ4-chained zip members, `viper_shader` single-stage NVN2 program wrapper.
 - [A frame throttle steered by the layer's flips](../../../docs/reference/frame-rate.md#a-frame-throttle-steered-by-the-layers-flips): the throttle sleeping out its own frame, measured upstream headless on the Mac only (prologue cinematic 27.7 → 28.7 fps, frame p50 34.3 → 33.4 ms); on Android the history's grid ticks stand in until display timing reports a frame. Not measured on a phone yet.
+- [Compute shaders missing in a run's first frames, and a black picture for the run (Linux)](../../../docs/reference/shaders.md#compute-shaders-missing-in-a-runs-first-frames-and-a-black-picture-for-the-run-linux): open; on Linux a Quick Prepare builds the starter list first.
 
 ## Open
 

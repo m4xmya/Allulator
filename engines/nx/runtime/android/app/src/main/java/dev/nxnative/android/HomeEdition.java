@@ -91,7 +91,7 @@ public final class HomeEdition {
             boolean access = Environment.isExternalStorageManager();
             String[] choices = access ? new String[]{"A PS4 game folder containing eboot.bin", "A PS4 package (.pkg)"}
                     : new String[]{Tx.s(R.string.home_allow_all_files_access)};
-            new PadFocus.Builder(activity).setTitle(Tx.s(R.string.home_add_game_your_dump_is))
+            new PadFocus.Builder(activity).setTitle(Tx.s(R.string.home_add_game))
                     .setItems(choices, (dialog, which) -> {
                         if (access) open(activity, which == 0 ? "folder" : "package");
                         else activity.openAccessSettings();

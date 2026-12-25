@@ -143,7 +143,8 @@ class NxMenuTest : NxTest() {
             "nx.rumble", "nx.motion", "nx.padmap", "nx.clean", "nx.pause",
         )
         if (!BuildConfig.NX_LSFG) out -= "nx.fg"
-        if (p.renderCfg()) out += listOf("nx.render.out", "nx.render.pct", "nx.render.gfx")
+        if (p.consoleChoice()) out += "nx.console"
+        if (p.renderCfg()) out += if (p.windowTable()) listOf("nx.render.out", "nx.render.gfx") else listOf("nx.render.out", "nx.render.pct", "nx.render.gfx")
         else if (p.hasResolution()) {
             if (presets) out += "nx.res"
             if (!presets || Prefs.resolutionChoice(ctx, id) == ResPresets.ADVANCED && !simple) out += "nx.window"
@@ -160,7 +161,7 @@ class NxMenuTest : NxTest() {
     }
 
     /** Rows of a choice that is made now, what the panel said at its top, and what is new */
-    private val more = setOf("nx.sharp", "nx.clarity", "nx.dlss.sharp", "nx.cap.held", "nx.er.gfx.own", "nx.padmap.clear", "nx.about", "nx.lang", "nx.xbox", "nx.volume", "nx.volume.clear", "nx.amiibo", "nx.amiibo.remove")
+    private val more = setOf("nx.render.pct", "nx.touch.input", "nx.sharp", "nx.clarity", "nx.dlss.sharp", "nx.cap.held", "nx.er.gfx.own", "nx.padmap.clear", "nx.about", "nx.lang", "nx.xbox", "nx.volume", "nx.volume.clear", "nx.amiibo", "nx.amiibo.remove")
 
     @Test fun everyRowOfTheOldPanelIsThereAndNoOther() {
         TouchControls.mobile(ctx, true)
@@ -203,13 +204,15 @@ class NxMenuTest : NxTest() {
     private val window = Regex("nx\\.(overlay|hud.*|touch.*|bars|clean|pause|rumble|player1)")
 
     @Test fun everyRowIsKeptAndTheGameHearsOfIt() {
+        val seen = HashSet<String>()
+        val told = HashSet<String>()
         for (id in kinds()) {
             val menu = play(id).menu
-            roundTrips { menu.sections().filter { it.title != "Controller" } }
-            for (path in all(menu.sections()).keys) {
+            roundTrips(seen) { menu.sections().filter { it.title != "Controller in every game" } }
+            for ((path, row) in all(menu.sections())) {
                 val key = path.substringAfterLast('/')
+                if (!key.startsWith("nx.") || window.matches(key) || !told.add(kind(path, row))) continue
                 val r = all(menu.sections())[path] ?: continue
-                if (!key.startsWith("nx.") || window.matches(key)) continue
                 ShadowNative.told.clear()
                 ctl.writeText("")
                 val v = change(r) ?: continue
@@ -283,13 +286,13 @@ class NxMenuTest : NxTest() {
         ctx.sendStickyBroadcast(Intent(Intent.ACTION_BATTERY_CHANGED).putExtra(BatteryManager.EXTRA_TEMPERATURE, 412))
         val menu = play().menu
         assertEquals("A game", menu.title)
-        assertEquals("while the game loads there is no rate", "41 °C", menu.status())
+        assertEquals("while the game loads there is no rate", listOf("41 °C"), menu.status())
         ShadowNative.cap = "0 63 60"
         ShadowNative.measured = 23.6f
-        assertEquals("what is seen, and not what the game aims at", "24 FPS · 41 °C", menu.status())
+        assertEquals("what is seen, and not what the game aims at", listOf("24 FPS", "41 °C"), menu.status())
         menu.pause(true)
         assertTrue(menu.paused)
-        assertEquals("41 °C", menu.status())
+        assertEquals(listOf("41 °C"), menu.status())
         menu.pause(false)
         assertFalse(menu.paused)
     }
@@ -447,7 +450,7 @@ class NxMenuTest : NxTest() {
 
     @Test fun theDeadZoneIsThereAtTheStartAndChangesWhenTheMenuCloses() {
         val a = play()
-        fun start() = mutableListOf<String>().also { env -> GameActivity::class.java.getDeclaredMethod("settingsEnv", String::class.java, File::class.java, List::class.java).run { isAccessible = true; invoke(a, one, ownPack(one), env) } }
+        fun start() = mutableListOf<String>().also { env -> GameActivity::class.java.getDeclaredMethod("settingsEnv", String::class.java, File::class.java, List::class.java, List::class.java).run { isAccessible = true; invoke(a, one, ownPack(one), env, emptyList<String>()) } }
         assertTrue("the engine's own", start().none { it.startsWith("DM_PAD_DEADZONE") })
         shared(Pads.DEAD_ZONE, "25")
         assertTrue(start().toString(), "DM_PAD_DEADZONE=0.25" in start())

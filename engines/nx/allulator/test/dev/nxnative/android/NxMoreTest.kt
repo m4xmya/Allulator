@@ -2,6 +2,7 @@ package dev.nxnative.android
 
 import com.allulator.core.GameRef
 import com.allulator.core.GameStatus
+import com.allulator.core.Launch
 import com.allulator.core.Setting
 import com.allulator.core.SettingsSection
 import com.allulator.core.Topic
@@ -65,6 +66,73 @@ class NxMoreTest : NxTest() {
         val task = row<Setting.Task>(files(g), "nx.cheats.add")
         assertTrue(NxLibrary.take(cheater))
         try { assertFalse(task.go(path = cheats("mine.txt").path).ok) } finally { NxLibrary.give(cheater) }
+    }
+
+    // ---- What came with Banana Native of December 2026 ----
+
+    @Test fun theAppIsNamedAsItIsInstalled() {
+        val id = Regex("applicationId = \"([^\"]+)\"").find(File(root(), "app/build.gradle.kts").readText())!!.groupValues[1]
+        assertEquals(id, BuildConfig.APPLICATION_ID)
+    }
+
+    private fun root() = generateSequence(File("").absoluteFile) { it.parentFile }.first { File(it, "settings.gradle.kts").exists() }
+
+    @Test fun aGameNobodyHasTestedIsAskedAboutOnce() {
+        val id = Profile.all().first { ExperimentalGames.contains(it.titleId) && it.buildMap().isNotEmpty() && it.romfsChecks.isEmpty() && !ShaderLibs.requiresPreparation(it.titleId) && it.titleId !in setOf(one, two) }.titleId
+        val g = ready("New", id)
+        assertEquals("Not tested yet", g.detail)
+        val ask = NxBridge.play(ctx, g) as Launch.Ask
+        assertTrue(ask.question, "Nobody has tested" in ask.question)
+        NxLibrary.tried(ctx, id)
+        assertTrue(NxBridge.play(ctx, now(g.key)) is Launch.Start)
+        assertFalse(NxLibrary.untried(ctx, EldenResolution.TITLE_ID))   // one that is known to run is never asked about
+    }
+
+    @Test fun cheatsAndModsAreForEveryGame() {
+        for (p in Profile.all().filter { it.buildMap().isNotEmpty() && it.romfsChecks.isEmpty() }.let { listOf(it.first(), it[it.size / 2], it.last()) }) {
+            val s = settings(ready(p.titleId, p.titleId))
+            row<Setting.Page>(s, "nx.cheats.files")
+            row<Setting.Task>(page(s, "nx.mods"), "nx.mod.add")
+        }
+    }
+
+    @Test fun theConsoleModeIsThisGamesOwn() {
+        val id = Profile.all().first { it.consoleChoice() && it.buildMap().isNotEmpty() && it.romfsChecks.isEmpty() }.titleId
+        val g = ready("Console", id)
+        val mode = { row<Setting.Choice>(settings(g), "nx.console") }
+        assertEquals("", mode().value)
+        for ((value, stored) in listOf("docked" to 1, "handheld" to 0, "" to -1)) {
+            mode().set.set(value)
+            assertEquals(value, mode().value)
+            assertEquals(stored, Prefs.consoleMode(ctx, id))
+        }
+    }
+
+    @Test fun theMouseHasItsRowsOnlyWhileAFingerIsOne() {
+        val id = Profile.all().first { TouchControls.touchMouseGame(it.titleId) && it.buildMap().isNotEmpty() && it.romfsChecks.isEmpty() }.titleId
+        val g = ready("Mouse", id)
+        val mouse = { keys(settings(g)).filter { it.startsWith("nx.mouse.") } }
+        row<Setting.Choice>(settings(g), "nx.touch.input").set.set("0")
+        assertEquals(emptyList<String>(), mouse())
+        row<Setting.Choice>(settings(g), "nx.touch.input").set.set("1")
+        assertEquals(3, mouse().size)
+        assertEquals(TouchControls.INPUT_MOUSE, TouchControls.touchInput(ctx, id))
+    }
+
+    @Test fun aGameWithItsOwnSizesOffersOnlyWhatGoesTogether() {
+        val p = Profile.all().first { it.wtQuality() }
+        val g = ready("Table", p.titleId)
+        val at = { key: String -> row<Setting.Choice>(settings(g), key) }
+        for (quality in listOf("quality", "performance")) {
+            at("nx.render.gfx").set.set(quality)
+            for (out in at("nx.render.out").options.map { it.value }) {
+                at("nx.render.out").set.set(out)
+                assertEquals(out, at("nx.render.out").value)
+                val parts = rows(settings(g)).firstOrNull { it.key == "nx.render.pct" } as Setting.Choice? ?: continue
+                assertTrue("$out ${parts.value}", parts.options.any { it.value == parts.value })
+                for (o in parts.options) { at("nx.render.pct").set.set(o.value); assertEquals("$out ${o.value}", out to o.value, at("nx.render.out").value to at("nx.render.pct").value) }
+            }
+        }
     }
 
     // ---- One game's own values ----

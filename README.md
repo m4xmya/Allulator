@@ -6,13 +6,14 @@
 
 **Your Windows, Switch 2, Mac, PlayStation, PlayStation 2, PSP, PS Vita, Nintendo 64, GameCube, DS, 3DS and Game Boy games, on your Android phone. One app, one library.**
 
+[![Website](https://img.shields.io/badge/Website-m4xmya.github.io-8E6BE8?style=for-the-badge&labelColor=1A1A1E)](https://m4xmya.github.io/)
 [![Downloads](https://img.shields.io/github/downloads/m4xmya/Allulator/total?style=for-the-badge&label=Downloads&color=FF6A22&labelColor=1A1A1E)](https://github.com/m4xmya/Allulator/releases)
 [![Build](https://img.shields.io/github/actions/workflow/status/m4xmya/Allulator/build.yml?branch=main&style=for-the-badge&label=Build&labelColor=1A1A1E)](https://github.com/m4xmya/Allulator/actions/workflows/build.yml)
 [![Android 13+](https://img.shields.io/badge/Android-13%2B-A8D020?style=for-the-badge&labelColor=1A1A1E)](#what-you-need)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-2F8FE0?style=for-the-badge&labelColor=1A1A1E)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/m4xmya/Allulator?style=for-the-badge&label=Stars&color=F0306E&labelColor=1A1A1E)](https://github.com/m4xmya/Allulator/stargazers)
 
-[Download](#download) · [Pictures](#on-a-phone) · [What it does](#what-it-does) · [Disclaimer](#disclaimer) · [What you need](#what-you-need) · [What it is made of](#what-it-is-made-of) · [Build it](#build-it) · [Terms of use](docs/TERMS.md)
+[Website](https://m4xmya.github.io/) · [Download](#download) · [Pictures](#on-a-phone) · [What it does](#what-it-does) · [Disclaimer](#disclaimer) · [What you need](#what-you-need) · [What it is made of](#what-it-is-made-of) · [Build it](#build-it) · [Terms of use](docs/TERMS.md)
 
 <img src="docs/pictures/home.jpg" width="860" alt="Home on a phone: a Switch 2, a Windows, a Mac and an Android game in one row">
 
@@ -31,6 +32,8 @@
 
 **[Get the newest APK](https://github.com/m4xmya/Allulator/releases/latest)** from Releases, open it on the phone and allow the installation. The file is about
 700 MB. After that the app tells you when there is a new version. It asks for no account and no sign-in.
+
+More on the website: [requirements and compatibility](https://m4xmya.github.io/requirements/) and the [FAQ](https://m4xmya.github.io/faq/).
 
 ## On a phone
 
@@ -122,6 +125,7 @@ If you hold rights to something and think it should not be here, please [open an
 
 The app you see is Allulator's own: Kotlin, Jetpack Compose, one design for every screen. Running a game is the work of open-source projects
 that are built in as services behind one interface. **Thank you to everyone who made them.**
+Each system in detail: [supported systems](https://m4xmya.github.io/systems/).
 
 | Games | How they run | Built on |
 |---|---|---|

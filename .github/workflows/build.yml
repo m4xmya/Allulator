@@ -97,7 +97,19 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-          cache: gradle
+      # Else every job of every build asks Maven for the same libraries at once, and Maven refuses (429). One changed file does not
+      # empty it: the newest one before is taken. The paths are written out, as in the older caches of setup-java, which count too.
+      - name: Gradle's downloads from an earlier build
+        uses: actions/cache@v4
+        with:
+          path: |
+            /home/runner/.gradle/caches
+            /home/runner/.gradle/wrapper
+          key: gradle-checks-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', 'gradle/libs.versions.toml') }}
+          restore-keys: |
+            gradle-checks-
+            gradle-apk-
+            setup-java-Linux-x64-gradle-
       - name: Android SDK packages
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
@@ -155,6 +167,17 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Gradle's downloads from an earlier build
+        if: steps.earlier.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            /home/runner/.gradle/caches
+            /home/runner/.gradle/wrapper
+          key: gradle-apk-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', 'gradle/libs.versions.toml') }}
+          restore-keys: |
+            gradle-apk-
+            setup-java-Linux-x64-gradle-
       - name: Android SDK packages
         if: steps.earlier.outputs.cache-hit != 'true'
         run: |
@@ -201,7 +224,16 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-          cache: gradle
+      - name: Gradle's downloads from an earlier build
+        uses: actions/cache@v4
+        with:
+          path: |
+            /home/runner/.gradle/caches
+            /home/runner/.gradle/wrapper
+          key: gradle-apk-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', 'gradle/libs.versions.toml') }}
+          restore-keys: |
+            gradle-apk-
+            setup-java-Linux-x64-gradle-
       - name: Android SDK packages
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null

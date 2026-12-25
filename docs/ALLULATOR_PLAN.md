@@ -56,7 +56,7 @@ Elden Native is built on Banana Native v0.3.54 (`elden-native/BUILDING.md`). Its
 | # | Conflict | Evidence | Fix (patch) |
 |---|---|---|---|
 | C1 | Banana and Elden are the same package and classes | see above | One Switch 2 engine from Elden's tree (P04) |
-| C2 | **targetSdk.** Winlator runs Wine/Box64 binaries from app data and stays at targetSdk 28 on purpose. The others target 35. | `Winlator-Ludashi/app/build.gradle:221-222` | The merged app is **targetSdk 28**. Then check Switch 2 and macOS under 28 on a device (P16). |
+| C2 | **targetSdk.** Winlator runs Wine/Box64 binaries from app data and stays at targetSdk 28 on purpose. The others target 35. | `Winlator-Ludashi/app/build.gradle:221-222` | The merged app is **targetSdk 28**. Then check Switch 2 and macOS under 28 on a device (P16): both run. Whether Android's game mode and performance hints work for an app of 28 is check 97 in [`DEVICE_CHECK.md`](DEVICE_CHECK.md), and open. |
 | C3 | minSdk: the Switch 2 engine needs 33 | `elden .../app/build.gradle:42-43` | minSdk 33 (Android 13+) unless you say otherwise |
 | C4 | Two engines use the same process name `:game` and both detect it with `endsWith(":game")`. A running Mac game would look like a running Switch game. | nx: `ExitWatch.java:139,149`, `ReadinessActivity.java:420`, `StorageUi.java:32`. mac: `GameActivity.kt:382`, `GameRemoval.kt:156`, `LibraryActivity.kt:198`, `MainActivity.kt:2667`, `SavesUi.kt:35` | `:nx_game` / `:mac_game` behind one constant, plus a CI grep gate (P11) |
 | C5 | Duplicate native libs `libhook_impl.so`, `libmain_hook.so` | Winlator: submodule `libadrenotools/src/hook/CMakeLists.txt:1,8`. nx: `android/host/CMakeLists.txt:167,175` ("they must keep these names", line 156). PS4: `prepare_ps4.py` HOOKS | Rename nx's set and patch its loader (P12) |
@@ -494,6 +494,15 @@ Rules for every patch:
   - *Waits for their next release*: three corrections of the shader translator, because the app takes it from a release.
   - Its tests in C pass on the owner's phone (one looks for a folder that is not there, in their own version too). Nobody has seen a game run with it. Look first at Elden Ring, then at a game that ran before.
 
+- **P70 The speed review of 25 December 2026.** [`AUDIT_2026-12-25.md`](AUDIT_2026-12-25.md) has it point by point: what was found, changed, done differently and why, and what is open.
+  - Two APKs from one build of the engines, `com.allulator.app` and `com.ludashi.benchmark`. Faster defaults for Windows, Switch 2 and the consoles, each with a row to go back. Performance hints and the game state for the consoles.
+    Heat counts on a Mac game only when it lasts. RAM saver, 720p and a limit of 30 where big Switch 2 games had been too much for a phone.
+  - *Also in it*: Switch games can be prepared again (0.6.0 could not finish it), and an update does not ask for it when complete shaders are there. Prepare has its button with two halves, make or look for a folder.
+    Drivers, `Lossless.dll` and the files for the AI processor are added in one place for every engine. The side bars show a pattern from the start. The motors of a Razer Kishi V3 Pro.
+  - *From the first evening on the owner's phone*: the second name did not lift the clock limits, Android's performance mode for the app did. The app says once before a game, and in Performance, when
+    that mode is off (`Model.performanceOff`). Only the person can turn it on.
+  - *Not measured*: whether any of it is faster. Checks 95 to 107 of `DEVICE_CHECK.md`.
+
 *Done* means: written, and its unit tests pass on a computer. What P57 does not name has not been seen on a phone.
 
 ---
@@ -503,7 +512,7 @@ Rules for every patch:
 - **One phone, one game of each kind** (P57). The rest of `docs/DEVICE_CHECK.md` is still to do, and no other phone has been tried.
 - **Ocarina of Time fills the memory** when saves are loaded again and again in one run: after three, 11 GB with the swap and 2 to 7 fps. A new start of the game puts it right.
   The cause is not known. The textures' limit (`vka_texlimit.h`) is the first place to look.
-- **Elden Ring runs hot as it comes.** At its own 1080p, limited to 30, the graphics chip stood at 104 to 105 degrees, took about 26 ms a frame, and the phone held the
+- **Elden Ring runs hot as it comes.** P70 starts it at 720p with a limit of 30; whether that is enough is check 99. What was measured before: at its own 1080p, limited to 30, the graphics chip stood at 104 to 105 degrees, took about 26 ms a frame, and the phone held the
   middle cores at 1228 MHz (23 December 2026). The owner played it cool in Elden Native at 720p, 62.5 % 3D resolution and a limit of 30: 18.5 ms a frame. The same rows are in
   the game's settings here, but the owner's choices did not come over with the game. "Keep the phone cooler" (P58) now sets them at once. Measured on 24 December 2026, build 0.3.1, the Stranded Graveyard, limit 30:
   at 1080p, "Balanced": 26 fps on average, 25.4 ms of GPU a frame, 3.4 % of the frames dropped, the chips at 99 to 104 degrees. At those cooler values: 29.7 fps, 18.4 ms, 0.4 %, as in

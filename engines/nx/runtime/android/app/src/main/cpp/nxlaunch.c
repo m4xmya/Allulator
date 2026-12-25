@@ -409,6 +409,13 @@ JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_start(JNIEnv *env, jclas
         char *kv = ev.v[i], *eq = strchr(kv, '=');
         if (eq) { *eq = 0; setenv(kv, eq + 1, 1); }
     }
+#ifdef DM_QUIET_BUILD
+    // A quiet build (Gradle -PnxQuiet, on in a release): the periodic diagnostics are off unless the environment above names them (a line of env.txt or an Advanced row turns
+    // one back on for a run). [RED] lines, the build line and what a switch asks for are still written
+    { static const char *const q[] = {"DM_VK_STATS", "DM_LONGFRAME", "DM_LONGFRAME_THREADS", "DM_VK_PACE_LOG", "DM_VK_MEMLOG", "DM_MEM_RSSLOG"};
+      for (size_t i = 0; i < sizeof q / sizeof *q; i++) setenv(q[i], "0", 0);
+      fprintf(stderr, "[nxlaunch] quiet build: statistics, long-frame, pace and memory lines are off unless the environment sets them\n"); }
+#endif
     launch_log_env(stderr, &lv);
     jni_strs_free(&ev); jni_strs_free(&lv);
     pthread_mutex_lock(&g_win_mu);

@@ -74,8 +74,9 @@ internal object NxAppSettings {
     private fun overlay(ctx: Context): SettingsSection {
         val p = Prefs.of(ctx)
         val rows = mutableListOf<Setting>()
-        rows += NxRows.switch(
-            "nx.overlay", "Numbers over the game", "", NxRows.shared(NxRows.onOff(SharedDefaults.overlay(ctx))), if (p.contains("overlay")) Prefs.overlay(ctx) else null,
+        // The row for every game stands on the same page, and each game has its own. This one is only for who had set it apart for the Switch
+        if (p.contains("overlay")) rows += NxRows.switch(
+            "nx.overlay", "Numbers over the game", "", NxRows.shared(NxRows.onOff(SharedDefaults.overlay(ctx))), Prefs.overlay(ctx),
         ) { if (it == null) p.edit().remove("overlay").commit() else Prefs.overlay(ctx, it) }
         if (Prefs.overlay(ctx)) {
             rows += Setting.Choice("nx.hud", "What they show", "", HUD.mapIndexed { i, n -> Option("$i", n) }, Overlay.style(p).toString()) { p.edit().putInt("hud_style", it.toInt()).commit() }
@@ -110,7 +111,7 @@ internal object NxAppSettings {
     private fun preparing(ctx: Context) = SettingsSection(Topic.PERFORMANCE, "", listOf(
         Setting.Toggle(
             "nx.prepare.auto", "Prepare by itself",
-            "Goes on where it was cut off, and makes shaders again after an update. Only while Allulator is open", NxAuto.on(ctx),
+            "Goes on where it was cut off, and makes shaders that are missing after an update. Only while Allulator is open", NxAuto.on(ctx),
         ) { NxAuto.on(ctx, it) },
     ))
 

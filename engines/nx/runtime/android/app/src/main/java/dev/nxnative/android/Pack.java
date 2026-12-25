@@ -202,9 +202,15 @@ final class Pack {
      * the older ABIs its host also plays, DMSH_VK_ABI_COMPAT), null when none; only asked when {@link #libraryProblem} finds this version's missing
      */
     static File playableLibrary(File dir, String titleId) {
-        if (ShaderLibs.requiresPreparation(titleId)) return null;
+        if (ShaderLibs.requiresPreparation(titleId)) {   // Allulator: a complete one of this ABI and these tables; an update of the app must not ask for half an hour of the same work
+            Profile p = Profile.of(titleId);
+            return p == null ? null : ShaderLibs.completeOlder(dir, titleId, BuildConfig.NX_DMSH_VK_CHAIN, BuildConfig.NX_DMSH_VK_ABI, p.shaderInputs, p.shaderTotal);
+        }
         return ShaderLibs.playable(dir, titleId, BuildConfig.NX_DMSH_VK_CHAIN, BuildConfig.NX_DMSH_VK_ABI, BuildConfig.NX_DMSH_VK_ABI_COMPAT);
     }
+
+    /** Allulator: whether nothing but a new library lets the game start: it needs all its shaders first, and the pack holds no older library that has them */
+    static boolean needsLibrary(File dir, String titleId) { return ShaderLibs.requiresPreparation(titleId) && playableLibrary(dir, titleId) == null; }
 
     /** The game page offers a shader update whenever an older version still plays. */
     static boolean shaderUpdateAvailable(File dir, String titleId) {

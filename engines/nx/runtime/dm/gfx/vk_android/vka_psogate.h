@@ -90,6 +90,9 @@ static inline int vkpg_prepare_cap(int play, int preparing, int strong, int requ
 // World lost the device on Turnip V39 twice in two runs (frames 484 and 416, `submission N: -4`), and ran on with DM_VK_PSO_SLOTS=1; the cause is not known (open in
 // docs/reference/rendering.md), so Turnip keeps one background compile at a time until it is
 static inline int vkpg_cap_default(int turnip) { return turnip ? 1 : VKPG_CAP; }
+// Allulator: the same with RAM saver Strong (DM_VK_RAM_SAVER=2), which some games now start with: each compile holds tens to hundreds of MiB, so one at a time on a phone of
+// 12 GB or less (MemTotal in MiB), and two on a larger one, where one alone kept a scene's missing draws waiting behind a shader of seconds
+static inline int vkpg_cap_strong(int turnip, uint64_t mem_mb) { return turnip || mem_mb <= 12288 ? 1 : 2; }
 
 // The asynchronous threads' queue (vka_pso.c as_main): which job a thread takes next. Turnip compiles a library part of most shaders in tens of milliseconds and of a
 // few in 1.6-3.8 s (Ocarina of Time's Castle Town market, cold: 58 of ~270 libraries took 120 of 125 s of library time, pixel shaders of 99-130 KB SPIR-V and vertex
@@ -135,6 +138,12 @@ static inline int vkpg_draw_waits(int writes_mem, int rast_discard, int writes_d
     if (writes_opaque) return VKPG_WAIT_OPAQUE;
     return VKPG_WAIT_NONE;
 }
+// Allulator: whether such a draw is made on the frame path, however long that takes, instead of being left out once its wait ran out (DM_VK_PSO_DROP; vka_pso.c gfx_must_wait):
+//   0  always. One shader of seconds holds the game that long
+//   1  the default: only a draw whose result outlives the frame, one that writes shader memory or feeds back what it transformed. A colour, depth or small target of a pass
+//      that is drawn every frame (a target the game keeps never comes here: vka_pso_redrawn) lacks the draw for the frames its pipeline is made in, after the bounded wait
+//   2  never
+static inline int vkpg_must_wait(int why, int drop) { return drop <= 0 ? why != VKPG_WAIT_NONE : drop == 1 && (why == VKPG_WAIT_MEM || why == VKPG_WAIT_DISCARD); }
 static inline const char *vkpg_wait_why(int w) {
     switch (w) {
     case VKPG_WAIT_MEM: return "shader memory write";

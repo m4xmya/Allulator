@@ -50,6 +50,17 @@ final class ShaderLibs {
         return null;
     }
 
+    /**
+     * Allulator: the library of another version that serves a game which needs all its shaders before it starts, null when there is none. It is the one the host would play
+     * ({@link #playable} without the older ABIs), and it must hold every shader of the profile, made from the profile's own tables: only its version differs
+     */
+    static File completeOlder(File packDir, String titleId, String current, String abi, String inputs, int total) {
+        if (inputs == null || new File(packDir, "shaders/v-" + current + "/dmsh_vk.lib").isFile()) return null;   // the host takes this version's first, whatever it holds
+        File f = playable(packDir, titleId, current, abi);
+        Header h = f == null ? null : header(f);
+        return h != null && preparationProblem(f, titleId, h.vkChain, abi, inputs, total) == null ? f : null;
+    }
+
     static final int MAGIC = 0x4B56534D;   // dmsh_abi_vk.h DMSH_VK_LIB_MAGIC, DMSH_VK_LIB_VERSION
     static final int VERSION = 1;
 

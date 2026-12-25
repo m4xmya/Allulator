@@ -44,8 +44,7 @@ internal object WineSettings {
     fun read(ctx: Context): List<SettingsSection> {
         val app = ctx.applicationContext
         return listOf(
-            SettingsSection(Topic.PERFORMANCE, "", listOf(cool(app))),
-            SettingsSection(Topic.PERFORMANCE, "", listOf(WineComponents.driversPage())),
+            SettingsSection(Topic.PERFORMANCE, "", listOf(cool(app), WineSpeed.row(app))),
             SettingsSection(Topic.CONTROLS, "", controls(app)),
             SettingsSection(Topic.CONTROLS, "", mouse(app)),
             SettingsSection(Topic.SAVES, "", saves(app)),

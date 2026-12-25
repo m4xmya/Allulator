@@ -42,6 +42,8 @@ class AppPrefs(context: Context) {
     /** The day (since 1970) of the last look, and the version the person has been told about. */
     var updateDay by number("update_day")
     var updateTold by text("update_told")
+    /** The person has been told that the phone's performance mode is off. */
+    var performanceTold by flag("performance_told", false)
     /** The folder games were last added from */
     var lastFolder by text("last_folder")
 

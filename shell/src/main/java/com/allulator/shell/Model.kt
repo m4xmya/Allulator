@@ -2,6 +2,7 @@ package com.allulator.shell
 
 import android.app.Activity
 import android.app.Application
+import android.app.GameManager
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.ShortcutInfo
@@ -22,11 +23,13 @@ import com.allulator.core.AddResult
 import com.allulator.core.FilePick
 import com.allulator.core.Found
 import com.allulator.core.GameEnd
+import com.allulator.core.EngineId
 import com.allulator.core.GameEngine
 import com.allulator.core.GameRef
 import com.allulator.core.GameStatus
 import com.allulator.core.Launch
 import com.allulator.core.LibraryIndex
+import com.allulator.core.Preparing
 import com.allulator.core.Progress
 import com.allulator.core.Setting
 import com.allulator.core.SettingsSection
@@ -106,6 +109,9 @@ sealed interface Screen {
     class Art(val search: ArtSearch) : Screen
 }
 
+internal const val PERFORMANCE_OFF = "Performance mode is off"
+internal const val PERFORMANCE_HOW = "Your phone may hold the processor back while you play. Turn performance mode on for Allulator in the phone's game panel, which opens over a running game."
+
 class LegalText(val title: String, val about: String, val asset: String)
 
 /** What only the app module knows. */
@@ -123,6 +129,7 @@ class Model(
     private val http: Http = WebHttp,
     private val updates: Updates = Updates(app, about.source, http),
     val sounds: Sounds = Sounds.None,
+    private val gameMode: () -> Int = { runCatching { app.getSystemService(GameManager::class.java)?.gameMode }.getOrNull() ?: GameManager.GAME_MODE_UNSUPPORTED },
     private val hasAccess: () -> Boolean = Environment::isExternalStorageManager,
 ) {
     val context: Application get() = app
@@ -221,15 +228,15 @@ class Model(
 
     // ---- first start ----
 
-    private var preparing = false
+    private var settingUp = false
 
     /** At every return to the app: storage access, the engines' files, then the library. */
     fun prepare() {
         leavingFor = null
-        if (!agreed || preparing) return
+        if (!agreed || settingUp) return
         if (!hasAccess()) { setup = SetupState.NeedsAccess; return }
         if (setup == SetupState.Done) { arrived(); return }
-        preparing = true
+        settingUp = true
         setup = SetupState.Checking
         on(null, {
             val todo = running.filter { it.needsSetup(app) }
@@ -245,7 +252,7 @@ class Model(
             }
             problem   // the engines after the one that failed are ready all the same
         }) { result ->
-            preparing = false
+            settingUp = false
             val failed = result.fold({ it }, { words(it) })
             if (failed == null) ready() else setup = SetupState.Failed(failed)
         }
@@ -349,8 +356,25 @@ class Model(
 
     fun left() { leavingFor = null }
 
+    /**
+     * The phone's performance mode for games is off for Allulator. Some phones then hold the processor back although they are cool (a OnePlus 15: 1.1 GHz of 3.6).
+     * Only the person can turn it on, no app can.
+     */
+    val performanceOff: Boolean get() = gameMode() in listOf(GameManager.GAME_MODE_STANDARD, GameManager.GAME_MODE_BATTERY)
+
+    /** Said once before a game, and again when it was on in between. @return whether the game waits for the answer */
+    private fun tellPerformance(play: () -> Unit): Boolean {
+        val off = performanceOff
+        if (off && prefs.performanceTold) return false
+        prefs.performanceTold = off
+        if (off) show(Over.Ask(PERFORMANCE_OFF, PERFORMANCE_HOW, "Play", false, play))
+        return off
+    }
+
     /** A game starts. */
     fun launch(game: HomeGame, run: ActivityAction) {
+        // an Android game is an app of its own, with a mode of its own
+        if (game.ref.engine != EngineId.ANDROID && tellPerformance { launch(game, run) }) return
         if (!act(run)) return
         prefs.away = true
         opening = false
@@ -478,6 +502,26 @@ class Model(
             }) { refresh() }
             else { failed(game.ref.title, problem); refresh() }
         }
+    }
+
+    /** What the open game's sheet offers about its preparation. null: not known yet, or nothing. */
+    var preparing by mutableStateOf<Preparing?>(null)
+        private set
+
+    /** Whether the game's sheet has a place for that. */
+    fun prepares(game: HomeGame): Boolean = engineOf(game.ref)?.prepares == true
+
+    /** Reads it, now that the sheet is open or the game changed behind it. */
+    fun readPreparing(game: HomeGame) {
+        val engine = engineOf(game.ref)?.takeIf { it.prepares } ?: return
+        on(engine, { engine.preparing(app, game.ref) }) { r -> if ((over as? Over.OfGame)?.uid == game.ref.uid) preparing = r.getOrNull() }
+    }
+
+    fun forgetPreparing() { preparing = null }
+
+    fun prepare(game: HomeGame, task: Setting.Task) {
+        over = null
+        task(engineOf(game.ref), task, null)
     }
 
     fun openGameSettings(game: HomeGame) {
@@ -669,7 +713,10 @@ class Model(
 
     /** Back: closes what is on top. @return false when only Home is left */
     fun back(): Boolean {
-        if (over != null) over = null else if (screens.removeLastOrNull() == null) return false
+        if (over != null) over = null else {
+            if (screens.removeLastOrNull() == null) return false
+            (screens.lastOrNull() as? Screen.Page)?.page?.let(::load)   // its rows show what was changed on the page above it
+        }
         sounds.play(Cue.BACK)
         return true
     }

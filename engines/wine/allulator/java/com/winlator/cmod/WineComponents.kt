@@ -17,7 +17,6 @@ import com.winlator.cmod.contents.ContentsManager
 import com.winlator.cmod.contents.Downloader
 import com.winlator.cmod.contents.DriverPackageInstaller
 import com.winlator.cmod.contents.OpenGLDriverManager
-import com.winlator.cmod.contents.RemoteDriverCatalog
 import com.winlator.cmod.core.ContainerSessionGate
 import com.winlator.cmod.core.DefaultVersion
 import com.winlator.cmod.core.ProtonPackageManager
@@ -310,26 +309,6 @@ internal object WineComponents {
         return WineLibrary.containers(ctx).flatMap { c ->
             val own = mapOf("dxwrapperConfig" to c.dxWrapperConfig, "fexcoreVersion" to c.fexCoreVersion, "box64Version" to c.box64Version, "freedrenoVersion" to c.getExtra("freedrenoVersion"))
             listOfNotNull(c.name.takeIf { uses { own[it].orEmpty() } }) + WineLibrary.shortcuts(ctx, c).filter { s -> uses { s.getExtra(it) } }.map(WineLibrary::title)
-        }
-    }
-
-    // ---- GPU drivers from the engine's own list ----
-
-    fun driversPage(): Setting.Page = Setting.Page(
-        "win_get_drivers", "Download a GPU driver", "For phones with Adreno graphics. A newer driver can fix a game or make it faster.",
-    ) { ctx ->
-        val have = WineDrivers.list(ctx).flatMap { listOf(it.id, it.name) }.mapTo(HashSet(), WineFiles::lower)
-        val rows = RemoteDriverCatalog.load(ctx).filter { WineFiles.lower(it.name) !in have }.groupBy { it.repository }
-        if (rows.isEmpty()) listOf(SettingsSection(Topic.PERFORMANCE, "Drivers", listOf(
-            Setting.Info("win_get_drivers_none", "Nothing to download", "The list could not be loaded. Check the connection and open this page again."),
-        ))) else rows.map { (source, drivers) ->
-            SettingsSection(Topic.PERFORMANCE, source, drivers.map { d ->
-                Setting.Task("win_get_driver_${d.url}", d.name, run = { c, _, progress ->
-                    progress.step("Downloading", -1)
-                    if (RemoteDriverCatalog.install(c, d.url).isNullOrEmpty()) TaskResult.failed("The driver could not be installed. It may be made for something else, or the connection was lost.")
-                    else TaskResult.done("Installed. Choose it in a game's settings or as the driver for all games.")
-                })
-            })
         }
     }
 }

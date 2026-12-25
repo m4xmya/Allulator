@@ -57,11 +57,8 @@ internal object NxPacks {
         if (theirs != id) return TaskResult.failed("This data is for ${Profile.of(theirs)?.name ?: "another game"}, not for ${g.name}.")
         val packs = AppStorage.packs(ctx)
         val target = AppStorage.pack(ctx, id)
-        NxRows.noRoom(packs, from.length() + 256 * MB)?.let { return it }
-        val job = NxPrepare.current(ctx)
-        if (job != null && job.state() != "done" && SaveStore.same(job.pack(), target)) return TaskResult.failed(
-            if (NxPrepare.running(ctx) != null) "The game is being prepared. Pause that first." else "The game is half prepared. Finish that, or delete its working files first.",
-        )
+        NxRows.noRoom(packs, (if (from.isDirectory) StorageScan.size(from) else from.length()) + 256 * MB)?.let { return it }
+        if (preparing(ctx, key)) return TaskResult.failed("The game is being prepared. Pause that first.")
         step("Importing. This can take some minutes")
         val part = PackZip.stage(from, packs, id)
         try {
@@ -74,6 +71,7 @@ internal object NxPacks {
         } finally {
             if (part.dir.exists()) SaveStore.deleteTree(part.dir)
         }
+        NxPrepare.replaced(ctx, g)
         // the imported data is the app's own; a folder picked earlier would win over it
         val old = Folders.pickedPack(ctx, id)
         Folders.pickedPack(ctx, id, null)

@@ -947,8 +947,9 @@ public final class PackService extends Service {
         }
         if (s.equals("pack") && ShaderLibs.requiresPreparation(j.titleId())) {
             String problem = Pack.libraryProblem(pack, j.titleId());
-            if (problem != null) return problem;
-            if (!ShaderLibs.whole(Pack.libraryOf(pack), j.titleId())) return "Shader library is damaged";
+            File library = problem == null ? Pack.libraryOf(pack) : j.codeOnly() ? Pack.playableLibrary(pack, j.titleId()) : null;   // Allulator: the code alone keeps a complete older one
+            if (library == null) return problem;
+            if (!ShaderLibs.whole(library, j.titleId())) return "Shader library is damaged";
         }
         long t = j.stepTotal(i);
         j.stepProgress(s, t > 0 ? t : 1, t > 0 ? t : 1, "");

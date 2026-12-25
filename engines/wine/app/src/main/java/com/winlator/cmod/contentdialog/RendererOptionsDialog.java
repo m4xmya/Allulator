@@ -132,6 +132,7 @@ public class RendererOptionsDialog extends ContentDialog {
     public static int toVkPresentMode(String mode) {
         if (mode == null) return 2;
         switch (mode) {
+            case "immediate":     return 0;   // Allulator
             case "mailbox":       return 1;
             default:              return 2;
         }

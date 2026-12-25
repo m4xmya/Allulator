@@ -31,8 +31,26 @@ internal class GameWatch {
         return if (seen && empty >= CLOSED_AFTER) End.CLOSED else if (!seen && empty >= NEVER_AFTER) End.NEVER_STARTED else null
     }
 
+    /** The processes of the game that the last whole look found. While one of them is there, nothing else has to be read. */
+    private var known: Map<Int, String> = emptyMap()
+    private var quick = 0
+
+    /**
+     * Whether the game is still there by one small file, in the place of three for every process of the phone.
+     * @param name what a process calls itself now, null when it is gone
+     */
+    fun stillThere(name: (Int) -> String?): Boolean {
+        if (known.isEmpty() || quick >= WHOLE_EVERY) return false
+        quick++
+        return known.any { (pid, own) -> name(pid) == own }
+    }
+
+    fun found(game: Map<Int, String>) { known = game; quick = 0 }
+
     companion object {
         const val STEP_MS = 2000L
+        /** Quick looks between two whole ones: one in a minute. */
+        const val WHOLE_EVERY = 29
         const val CLOSED_AFTER = 4      // a launcher ends before the game that it started is there
         const val NEVER_AFTER = 12
         private const val STARTER = "winhandler.exe"
@@ -54,6 +72,9 @@ internal class GameWatch {
             if (stat.substringAfterLast(')').trim().startsWith("Z")) return emptySet()
             return setOf(own, name(command.substringBefore('\u0000'))).filterTo(HashSet()) { it.isNotEmpty() }
         }
+
+        /** What a process calls itself, null when it has ended. */
+        private fun own(pid: Int): String? = runCatching { File("/proc/$pid/stat").readText() }.getOrNull()?.takeIf { names(it, "").isNotEmpty() }?.run { substringAfter('(').substringBeforeLast(')') }
 
         private fun running(): Map<Int, Set<String>> = ProcessHelper.listRunningWineProcesses().associate { pid ->
             pid.toInt() to runCatching { names(File("/proc/$pid/stat").readText(), File("/proc/$pid/cmdline").readText()) }.getOrDefault(emptySet())
@@ -78,9 +99,11 @@ internal class GameWatch {
                 try {
                     while (!activity.isFinishing && !activity.isDestroyed) {
                         Thread.sleep(STEP_MS)
+                        if (threads == null && watch.stillThere(::own)) continue
                         val programs = running()
                         val end = watch.look(programs.values.toList())
                         val (game, others) = programs.entries.filterNot { isServer(it.value) }.partition { isGame(it.value) }
+                        watch.found(game.mapNotNull { (pid, _) -> own(pid)?.let { pid to it } }.toMap())
                         threads?.look(game.map { it.key }, others.map { it.key }, cores, limit.asInt, frames.asLong, WineThreads.held())
                         if (end == null) {
                             dialog?.let { d -> activity.runOnUiThread { d.dismiss() } }
@@ -88,7 +111,7 @@ internal class GameWatch {
                         } else if (dialog == null) {
                             val missing = if (end == End.CLOSED) emptyList() else WineFiles.program(shortcut)?.let { WineNeeds.missing(activity, shortcut.container, it) }.orEmpty()
                             Log.i("GameWatch", "$end $missing")
-                            dialog = show(activity, end, missing, leave) ?: return@Thread
+                            dialog = show(activity, end, missing, shortcut, leave) ?: return@Thread
                         }
                     }
                 } catch (_: InterruptedException) {
@@ -98,20 +121,24 @@ internal class GameWatch {
             }, "game-watch").apply { isDaemon = true }.start()
         }
 
+        private const val CAREFUL = "Some games need Compatibility, which is slower. The next start of this game uses it if you choose it here."
+
         fun words(end: End, missing: List<String>): Pair<String, String> = when {
             end == End.CLOSED -> "The game has closed" to "Nothing of it is running any more. If you did not close it yourself, something in it went wrong."
             missing.isNotEmpty() -> "The game did not start" to WineNeeds.words(missing)
             else -> "The game did not start" to "Windows closed it right away. Most often a file of the game is missing or damaged. Copy the whole game to the phone again from your own copy."
         }
 
-        private fun show(activity: Activity, end: End, missing: List<String>, leave: Runnable): AlertDialog? {
+        private fun show(activity: Activity, end: End, missing: List<String>, game: Shortcut, leave: Runnable): AlertDialog? {
             var shown: AlertDialog? = null
             val done = java.util.concurrent.CountDownLatch(1)
             activity.runOnUiThread {
                 if (!activity.isFinishing && !activity.isDestroyed) {
                     val (title, text) = words(end, missing)
-                    shown = AlertDialog.Builder(activity).setTitle(title).setMessage(text)
-                        .setPositiveButton("Back to Allulator") { _, _ -> leave.run() }.setNegativeButton("Stay", null).show()
+                    val fast = missing.isEmpty() && !WineSpeed.isCareful(game)
+                    shown = AlertDialog.Builder(activity).setTitle(title).setMessage(if (fast) "$text\n\n$CAREFUL" else text)
+                        .setPositiveButton("Back to Allulator") { _, _ -> leave.run() }.setNegativeButton("Stay", null)
+                        .apply { if (fast) setNeutralButton("Use Compatibility") { _, _ -> WineSpeed.careful(game); leave.run() } }.show()
                 }
                 done.countDown()
             }

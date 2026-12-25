@@ -1,6 +1,7 @@
 package com.K1rAQu.Machlator
 
 import android.content.Context
+import com.allulator.core.AiFiles
 import com.allulator.core.FilePick
 import com.allulator.core.Option
 import com.allulator.core.Progress
@@ -17,11 +18,6 @@ internal object MacAppSettings {
     private val PACKS = listOf(".aar", ".zip", ".tar", ".tzst", ".zst", ".gz", ".xz")
 
     fun sections(ctx: Context): List<SettingsSection> = listOf(
-        SettingsSection(Topic.PICTURE, "", npu(ctx)),
-        SettingsSection(Topic.PERFORMANCE, "", listOf(Setting.Task("driver_folder", "Add drivers from a folder",
-            "Every driver (.zip) in it, and Qualcomm's package (.aar) for the AI processor", pick = FilePick("Pick the folder", true)) { c, input, progress ->
-            input.path?.let { MacInbox.add(c, File(it), progress) } ?: TaskResult.failed("Pick a folder.")
-        })),
         SettingsSection(Topic.STORAGE, "", installing(ctx)),
         SettingsSection(Topic.STORAGE, "", listOf(MacPc.row(ctx))),
         SettingsSection(Topic.STORAGE, "", cleanUp(ctx)),
@@ -30,10 +26,12 @@ internal object MacAppSettings {
 
     // ---- the NPU's files ----
 
-    private fun npu(ctx: Context): List<Setting> {
-        val packs = Components.npuPacks(ctx)
-        if (packs.isEmpty() && !Components.npuPossible()) return emptyList()
-        return listOf(Setting.Page("npu", "Files for the AI processor", "AMD FSR 4 Lite can use it instead of the GPU.", Components.npuPack(ctx)?.let { packName(it) } ?: "None") { c -> npuPage(c) })
+    object Ai : AiFiles {
+        override fun page(ctx: Context): Setting.Page? =
+            if (Components.npuPacks(ctx).isEmpty() && !Components.npuPossible()) null
+            else Setting.Page("npu", "Files for the AI processor", "For AMD FSR 4 Lite, in Mac games", Components.npuPack(ctx)?.let { packName(it) } ?: "None") { c -> npuPage(c) }
+
+        override fun install(ctx: Context, file: File, progress: Progress): TaskResult = addPack(ctx, file, progress)
     }
 
     private fun packName(p: NpuPacks.Pack) = (if (p.version.isEmpty()) "Hexagon V${p.arch}" else "${p.version}, Hexagon V${p.arch}")

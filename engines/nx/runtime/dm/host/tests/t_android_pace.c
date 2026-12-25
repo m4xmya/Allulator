@@ -77,6 +77,32 @@ int main(void) {
     CHECK(vkpace_heat_cap(0.0f, 0.31f) == 0.31f, "no die temperature: the limit is the sign there is");
     CHECK(vkpace_heat_cap(0.0f, 0.0f) == 0.0f, "neither can be read: no sign of heat");
 
+    // the encoder's spin (vkpace_spin_hot) by the same rule: a cool chip with limited cores spins, a warm one does not
+    CHECK(!vkpace_spin_hot(0, NAN, 56.0f, 0.31f) && !vkpace_spin_hot(0, 0.5f, 77.0f, 0.31f), "limited cores on a cool chip: spin");
+    CHECK(vkpace_spin_hot(0, NAN, 78.0f, 1.0f) && vkpace_spin_hot(1, NAN, 40.0f, 1.0f) && vkpace_spin_hot(0, 0.80f, 40.0f, 1.0f), "a warm die, status LIGHT, no headroom: sleep");
+    CHECK(vkpace_spin_hot(0, NAN, 0.0f, 0.85f) && !vkpace_spin_hot(0, NAN, 0.0f, 0.86f) && !vkpace_spin_hot(0, NAN, 0.0f, 0.0f), "no die temperature: the limit decides");
+
+    // what heat takes off the GPU clock floor (vkpace_floor_heat)
+    {
+        vkpace_heat h = {0, 0};
+        // 0: nothing, however hot
+        CHECK(vkpace_floor_heat(&h, 0, 4, 1.2f, 110.0f, 0.2f) == 100 && !h.eased && !h.back, "mode 0");
+        // 1, the default: the marks of the earlier rule (80 and 88 C, LIGHT, 0.80 headroom, limited cores) take nothing
+        CHECK(vkpace_floor_heat(&h, 1, 0, NAN, 80.0f, 0.31f) == 100 && vkpace_floor_heat(&h, 1, 2, 0.95f, 96.9f, 0.31f) == 100, "mode 1 keeps the clock at 80 to 96 C");
+        CHECK(vkpace_floor_heat(&h, 1, 0, NAN, 97.0f, 1.0f) == 75 && vkpace_floor_heat(&h, 1, 0, NAN, 92.0f, 1.0f) == 75 && vkpace_floor_heat(&h, 1, 0, NAN, 91.9f, 1.0f) == 100, "mode 1: 97 C on, below 92 off");
+        CHECK(vkpace_floor_heat(&h, 1, 3, NAN, 60.0f, 1.0f) == 75 && vkpace_floor_heat(&h, 1, 2, NAN, 60.0f, 1.0f) == 100, "mode 1: status SEVERE");
+        CHECK(vkpace_floor_heat(&h, 1, 0, NAN, 0.0f, 0.55f) == 75 && vkpace_floor_heat(&h, 1, 0, NAN, 0.0f, 0.64f) == 75 && vkpace_floor_heat(&h, 1, 0, NAN, 0.0f, 0.65f) == 100, "mode 1 without a die temperature");
+        CHECK(vkpace_floor_heat(&h, 1, 6, 2.0f, 120.0f, 0.1f) == 75, "mode 1 never gives the floor back");
+        // 2, "Keep the phone cooler": the earlier rule
+        h = (vkpace_heat){0, 0};
+        CHECK(vkpace_floor_heat(&h, 2, 0, NAN, 79.9f, 0.31f) == 100 && vkpace_floor_heat(&h, 2, 0, NAN, 80.0f, 1.0f) == 50, "mode 2: 50 %% from 80 C, limited cores alone nothing");
+        CHECK(vkpace_floor_heat(&h, 2, 0, NAN, 74.0f, 1.0f) == 75 && vkpace_floor_heat(&h, 2, 0, NAN, 73.9f, 1.0f) == 100, "mode 2: off below 74 C");
+        CHECK(vkpace_floor_heat(&h, 2, 0, NAN, 88.0f, 1.0f) == 0 && vkpace_floor_heat(&h, 2, 0, NAN, 82.0f, 1.0f) == 0 && vkpace_floor_heat(&h, 2, 0, NAN, 81.9f, 1.0f) == 50, "mode 2: given back from 88 C until 82");
+        h = (vkpace_heat){0, 0};
+        CHECK(vkpace_floor_heat(&h, 2, 1, NAN, 60.0f, 1.0f) == 75 && vkpace_floor_heat(&h, 2, 0, 0.72f, 60.0f, 1.0f) == 75 && vkpace_floor_heat(&h, 2, 0, 0.71f, 60.0f, 1.0f) == 100, "mode 2: LIGHT and the headroom");
+        CHECK(vkpace_floor_heat(&h, 2, 0, NAN, 0.0f, 0.78f) == 75 && vkpace_floor_heat(&h, 2, 0, NAN, 0.0f, 0.65f) == 50 && vkpace_floor_heat(&h, 2, 0, NAN, 0.0f, 0.55f) == 0, "mode 2 without a die temperature");
+    }
+
     if (fails) { printf("t_android_pace: %d failed\n", fails); return 1; }
     printf("t_android_pace: ok\n");
     return 0;

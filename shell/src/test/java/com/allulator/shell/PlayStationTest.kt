@@ -170,6 +170,82 @@ class PlayStationTest : ScreenTest() {
         assertFalse(shared.getString("ps_sent", "")!!.endsWith("LIGHT OFF"))
     }
 
+    /** The Kishi's motors are not Android's: they are asked for by their own interface, at the first vibration, and get nothing but frames. */
+    @Test fun aKishiShakesByItselfAndOnlyThroughItsHaptics() {
+        val usb = shadowOf(app.getSystemService(UsbManager::class.java))
+        val first = kishi("/dev/bus/usb/001/007")
+        Plugged.pads = listOf(pad(20, 0x1532, 0x0724))
+        usb.addOrUpdateUsbDevice(first, false)
+        PadFeel.follow(app, 0xFF00FF)
+        val window = Robolectric.buildActivity(Activity::class.java).setup()
+        settle()
+        assertEquals(1, Socket.questions)
+        assertFalse(PadFeel.rumble(20, 1f, 1f, 0))   // not allowed: the phone vibrates
+        window.pause().resume(); settle()
+        assertEquals(1, Socket.questions)   // once for each plugging in
+        assertEquals("Allow Allulator to use the controller, then try again.", PadFeel.trouble(20))
+        assertEquals(2, Socket.questions)   // unless the person tries it
+
+        usb.addOrUpdateUsbDevice(first, true)
+        window.pause().resume(); settle()
+        assertTrue(Wire.log.isEmpty())   // nothing is taken from other apps before a game vibrates
+        assertTrue(PadFeel.rumble(20, 1f, 1f, 0))
+        val both = "bulk 02 13 00 01 0e 3d fc 57 e2 bf 15 f8 a3 fa 3f d1 fe 8f f4 60"
+        waitFor { Wire.log.count { it == both } >= 2 }
+        assertTrue(PadFeel.hasOwn(20))
+        assertFalse(PadFeel.hasOwn(21))
+        assertTrue(PadFeel.rumble(20, 0f, 0f, 0))
+        val still = "bulk 02 13 00 01 0e 3d 00 50 02 80 14 00 a2 02 30 11 80 8c 04 60"
+        waitFor { Wire.log.lastOrNull { it.startsWith("bulk") } != both }
+        val said = Wire.log.size
+        Thread.sleep(150)
+        assertEquals(said, Wire.log.size)   // at rest nothing is sent, so that it can sleep
+        assertEquals("claim 4", Wire.log.first())
+        assertEquals(1, Wire.log.count { it.startsWith("bulk") && it != both })
+        assertEquals(null, PadFeel.trouble(20))
+
+        // a dull touch and a sharp one are not the same height
+        PadFeel.touch(20, 32 / 63f, 1f)
+        waitFor { "bulk 02 13 00 01 0e 3d 81 1c 08 e0 47 02 33 02 38 11 c0 8e 04 60" in Wire.log }
+
+        // the window goes away: it is quiet and free for others
+        window.pause(); settle()
+        waitFor { Wire.log.last() == "close" }
+        assertEquals("release", Wire.log[Wire.log.size - 2])
+
+        // another app has it
+        Wire.log.clear()
+        Wire.free = false
+        window.resume(); settle()
+        assertFalse(PadFeel.rumble(20, 1f, 1f, 0))
+        assertTrue(PadFeel.trouble(20)!!.startsWith("Another app uses"))
+        assertEquals(1, Wire.log.count { it.startsWith("claim") })
+        Wire.free = true
+
+        // one that does not answer: the phone takes over
+        usb.removeUsbDevice(first)
+        usb.addOrUpdateUsbDevice(kishi("/dev/bus/usb/001/008"), true)
+        window.pause().resume(); settle()
+        Wire.answers = false
+        PadFeel.rumble(20, 1f, 1f, 0)
+        waitFor { !PadFeel.rumble(20, 1f, 1f, 0) }
+        Wire.answers = true
+        waitFor { PadFeel.rumble(20, 1f, 1f, 0) }
+
+        // off: it is left alone
+        (PadFeel.ownRow(app) as Setting.Toggle).set.set(false); settle()
+        assertFalse(PadFeel.rumble(20, 1f, 1f, 0))
+        (PadFeel.ownRow(app) as Setting.Toggle).set.set(true); settle()
+        Plugged.pads = emptyList()
+        assertEquals(null, PadFeel.ownRow(app))
+        window.pause(); settle()
+    }
+
+    private fun waitFor(what: () -> Boolean) {
+        val end = System.nanoTime() + 10_000_000_000
+        while (!what()) { check(System.nanoTime() < end) { Wire.log.takeLast(5).joinToString("\n") }; Thread.sleep(10) }
+    }
+
     private fun settle() {
         shadowOf(Looper.getMainLooper()).idle()
         for (l in ShadowLooper.getAllLoopers()) if (l != Looper.getMainLooper() && l.thread.isAlive) shadowOf(l).idleFor(java.time.Duration.ofSeconds(1))
@@ -180,7 +256,7 @@ class PlayStationTest : ScreenTest() {
         val b = kind.getDeclaredConstructor().newInstance()
         fun set(name: String, type: Class<*>, v: Any) = kind.getMethod(name, type).invoke(b, v)
         set("setId", Int::class.java, id)
-        set("setName", String::class.java, if (vendor == 0x054C) "DualSense Wireless Controller" else "Xbox Wireless Controller")
+        set("setName", String::class.java, when (vendor) { 0x054C -> "DualSense Wireless Controller"; 0x1532 -> "Razer Razer Kishi V3 Pro"; else -> "Xbox Wireless Controller" })
         set("setVendorId", Int::class.java, vendor)
         set("setProductId", Int::class.java, product)
         set("setDescriptor", String::class.java, "pad$id")
@@ -189,18 +265,27 @@ class PlayStationTest : ScreenTest() {
     }
 
     /** As the controller tells it: three interfaces of sound, and one with a way in and a way out. */
-    private fun dualSense(name: String): UsbDevice {
+    private fun dualSense(name: String) = usbDevice(name, 0x054C, 0x0CE6, listOf(face(0, 1), face(1, 1), face(2, 1), face(3, 3, null, 0x84, 0x03)))
+
+    /** A Kishi V3 Pro, as Android lists it. */
+    private fun kishi(name: String) = usbDevice(name, 0x1532, 0x0724, listOf(face(0, 3, null, 0x81), face(1, 3, null, 0x82), face(2, 3, "Razer Notify (*)", 0x83), face(3, 3, "Razer Protocol2.5", 0x02), face(4, 3, "Razer HD Haptics Specifications", 0x84, 0x04)))
+
+    private fun face(id: Int, kind: Int, name: String? = null, vararg ends: Int): UsbInterface {
         val int = Int::class.java
-        fun end(address: Int) = ReflectionHelpers.callConstructor(UsbEndpoint::class.java, ClassParameter(int, address), ClassParameter(int, 3), ClassParameter(int, 64), ClassParameter(int, 6))
-        fun face(id: Int, kind: Int, vararg ends: UsbEndpoint) = ReflectionHelpers.callConstructor(UsbInterface::class.java, ClassParameter(int, id), ClassParameter(int, 0), ClassParameter(String::class.java, null), ClassParameter(int, kind), ClassParameter(int, 0), ClassParameter(int, 0))
-            .also { ReflectionHelpers.callInstanceMethod<Any?>(it, "setEndpoints", ClassParameter(Array<android.os.Parcelable>::class.java, arrayOf<android.os.Parcelable>(*ends))) }
+        val points = ends.map { ReflectionHelpers.callConstructor(UsbEndpoint::class.java, ClassParameter(int, it), ClassParameter(int, 3), ClassParameter(int, 64), ClassParameter(int, 6)) }
+        return ReflectionHelpers.callConstructor(UsbInterface::class.java, ClassParameter(int, id), ClassParameter(int, 0), ClassParameter(String::class.java, name), ClassParameter(int, kind), ClassParameter(int, 0), ClassParameter(int, 0))
+            .also { ReflectionHelpers.callInstanceMethod<Any?>(it, "setEndpoints", ClassParameter(Array<android.os.Parcelable>::class.java, points.toTypedArray<android.os.Parcelable>())) }
+    }
+
+    private fun usbDevice(name: String, vendor: Int, product: Int, faces: List<UsbInterface>): UsbDevice {
+        val int = Int::class.java
         val whole = ReflectionHelpers.callConstructor(UsbConfiguration::class.java, ClassParameter(int, 1), ClassParameter(String::class.java, null), ClassParameter(int, 0), ClassParameter(int, 250))
-        ReflectionHelpers.callInstanceMethod<Any?>(whole, "setInterfaces", ClassParameter(Array<android.os.Parcelable>::class.java, arrayOf<android.os.Parcelable>(face(0, 1), face(1, 1), face(2, 1), face(3, 3, end(0x84), end(0x03)))))
+        ReflectionHelpers.callInstanceMethod<Any?>(whole, "setInterfaces", ClassParameter(Array<android.os.Parcelable>::class.java, faces.toTypedArray<android.os.Parcelable>()))
         val text = String::class.java
         val reader = Class.forName("android.hardware.usb.IUsbSerialReader")
         val yes = Boolean::class.java
-        return ReflectionHelpers.callConstructor(UsbDevice::class.java, ClassParameter(text, name), ClassParameter(int, 0x054C), ClassParameter(int, 0x0CE6), ClassParameter(int, 0), ClassParameter(int, 0), ClassParameter(int, 0),
-            ClassParameter(text, "Sony"), ClassParameter(text, "DualSense Wireless Controller"), ClassParameter(text, "1"), ClassParameter(Array<UsbConfiguration>::class.java, arrayOf(whole)), ClassParameter(reader as Class<Any>, ReflectionHelpers.createNullProxy(reader)),
+        return ReflectionHelpers.callConstructor(UsbDevice::class.java, ClassParameter(text, name), ClassParameter(int, vendor), ClassParameter(int, product), ClassParameter(int, 0), ClassParameter(int, 0), ClassParameter(int, 0),
+            ClassParameter(text, "Maker"), ClassParameter(text, "Controller"), ClassParameter(text, "1"), ClassParameter(Array<UsbConfiguration>::class.java, arrayOf(whole)), ClassParameter(reader as Class<Any>, ReflectionHelpers.createNullProxy(reader)),
             ClassParameter(yes, true), ClassParameter(yes, true), ClassParameter(yes, false), ClassParameter(yes, false), ClassParameter(yes, false))
     }
 }
@@ -224,10 +309,21 @@ class Socket : ShadowUsbManager() {
 /** The controller at the other end: what it was told. */
 @Implements(UsbDeviceConnection::class)
 class Wire {
-    @Implementation fun claimInterface(face: UsbInterface, force: Boolean): Boolean { log += "claim"; assertEquals(3, face.id); return true }
+    private var kishi = false
+    @Implementation fun claimInterface(face: UsbInterface, force: Boolean): Boolean {
+        kishi = face.name != null
+        log += if (kishi) "claim ${face.id}" else "claim"
+        if (!kishi) assertEquals(3, face.id)
+        return free
+    }
     @Implementation fun releaseInterface(face: UsbInterface): Boolean { log += "release"; return true }
     @Implementation fun close() { log += "close" }
-    @Implementation fun bulkTransfer(end: UsbEndpoint, b: ByteArray, size: Int, wait: Int): Int { log += "bulk ${hex(b)}"; assertEquals(0x03, end.address); return if (takes) size else -1 }
+    @Implementation fun bulkTransfer(end: UsbEndpoint, b: ByteArray, size: Int, wait: Int): Int {
+        if (kishi && end.address == 0x84) { if (answers) { b[0] = 1; b[4] = 0x0E }; return if (answers) 20 else -1 }
+        log += "bulk ${hex(b)}"
+        assertEquals(if (kishi) 0x04 else 0x03, end.address)
+        return if (takes) size else -1
+    }
     @Implementation fun controlTransfer(type: Int, request: Int, value: Int, index: Int, b: ByteArray, size: Int, wait: Int): Int {
         if (type == 0xA0 && request == 1 && value == 0x320 && index == 3) { log += "ask"; if (listens) b[0] = 0x20; return if (listens) size else -1 }
         if (type == 0x20 && request == 9 && value == 0x202 && index == 3) { log += "past ${hex(b)}"; return if (listens) size else -1 }
@@ -235,5 +331,5 @@ class Wire {
     }
     /** Up to the end of the triggers. */
     private fun hex(b: ByteArray) = b.take(33).joinToString(" ") { "%02x".format(it) }
-    companion object { val log = java.util.Collections.synchronizedList(ArrayList<String>()); var listens = false; var takes = true }
+    companion object { val log = java.util.Collections.synchronizedList(ArrayList<String>()); var listens = false; var takes = true; @Volatile var answers = true; var free = true }
 }

@@ -28,7 +28,7 @@ set(BUILD_SHARED_LIBS OFF)
 set(CHDR_WANT_TESTS OFF CACHE BOOL "" FORCE)
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../ppsspp/ext/libchdr" libchdr EXCLUDE_FROM_ALL)
 
-add_library(alretro SHARED host.cpp screen.cpp gpu.cpp gles.cpp sound.cpp microphone.cpp motion.cpp log.cpp disc.cpp ${SHADERS})
+add_library(alretro SHARED host.cpp screen.cpp gpu.cpp gles.cpp sound.cpp microphone.cpp motion.cpp pace.cpp log.cpp disc.cpp ${SHADERS})
 target_include_directories(alretro PRIVATE libretro "${CMAKE_CURRENT_BINARY_DIR}")
 target_compile_options(alretro PRIVATE -O2 -Wall -Wextra -Wno-missing-field-initializers -fvisibility=hidden)
 target_link_libraries(alretro PRIVATE android nativewindow log aaudio EGL GLESv3 z dl chdr-static)

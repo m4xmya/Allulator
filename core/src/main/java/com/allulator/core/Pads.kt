@@ -190,7 +190,7 @@ object Pads {
         fun put(change: SharedPreferences.Editor.() -> Unit) { shared.edit().apply(change).commit() }
         val names = names()
         val logo = "The ${logo(names)}"
-        return listOf(
+        return listOfNotNull(
             Setting.Page("pad_buttons", "Buttons", "", if (map(ctx).isEmpty()) "" else "Changed") { listOf(buttons(it)) },
             Setting.Choice(DEAD_ZONE, "Dead zone of the sticks", "How far a stick has to move before the game notices. A larger one helps when something moves by itself",
                 listOf(Option("$STANDARD", "Standard", "What suits the game's system")) + listOf(0, 5, 10, 15, 20, 25, 30, 40).map { Option("$it", if (it == 0) "None" else "$it%") },
@@ -198,6 +198,7 @@ object Pads {
             Setting.Toggle(INVERT, "Right stick upside down", "", shared.getBoolean(INVERT, false)) { put { putBoolean(INVERT, it) } },
             Setting.Toggle(EXCHANGE, "Swap the sticks", "", shared.getBoolean(EXCHANGE, false)) { put { putBoolean(EXCHANGE, it) } },
             Setting.Choice(RUMBLE, "Vibration", "", listOf(Option("0", "Off"), Option("40", "Weak"), Option("70", "Medium"), Option("100", "Full")), "${rumble(ctx)}") { put { putInt(RUMBLE, it.toInt()) } },
+            PadFeel.ownRow(ctx),
             PadFeel.page(),
             Setting.Choice(SharedDefaults.MENU_BUTTON, "Opens the menu in a game", "Back on the phone opens it too", listOf(
                 Option("${SharedDefaults.MENU_BOTH}", "$logo, or ${middle(names)} held together"),

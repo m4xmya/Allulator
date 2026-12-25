@@ -88,18 +88,25 @@ public final class RemoteDriverCatalog {
 
     public static String install(Context context, String url) {
         File archive = new File(context.getCacheDir(), "winz-driver-" + System.nanoTime() + ".zip");
-        try (Response response = new OkHttpClient().newCall(new Request.Builder().url(url).build()).execute()) {
-            if (!response.isSuccessful() || response.body() == null) return "";
-            try (InputStream input = response.body().byteStream(); FileOutputStream output = new FileOutputStream(archive)) {
-                byte[] buffer = new byte[64 * 1024];
-                int read;
-                while ((read = input.read(buffer)) != -1) output.write(buffer, 0, read);
-            }
+        try {
+            download(url, archive);
             return new AdrenotoolsManager(context).installDriver(Uri.fromFile(archive));
         } catch (Exception ignored) {
             return "";
         } finally {
             archive.delete();
+        }
+    }
+
+    /** Allulator: the package alone, which every engine installs */
+    public static void download(String url, File archive) throws java.io.IOException {
+        try (Response response = new OkHttpClient().newCall(new Request.Builder().url(url).build()).execute()) {
+            if (!response.isSuccessful() || response.body() == null) throw new java.io.IOException("HTTP " + response.code());
+            try (InputStream input = response.body().byteStream(); FileOutputStream output = new FileOutputStream(archive)) {
+                byte[] buffer = new byte[64 * 1024];
+                int read;
+                while ((read = input.read(buffer)) != -1) output.write(buffer, 0, read);
+            }
         }
     }
 }

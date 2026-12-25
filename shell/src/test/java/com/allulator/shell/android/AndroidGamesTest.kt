@@ -24,11 +24,11 @@ class AndroidGamesTest {
     private val app: Application = RuntimeEnvironment.getApplication()
 
     @Suppress("DEPRECATION")
-    private fun install(name: String, title: String, category: Int = ApplicationInfo.CATEGORY_UNDEFINED, flags: Int = 0) {
+    private fun install(name: String, title: String, category: Int = ApplicationInfo.CATEGORY_UNDEFINED, flags: Int = 0, window: String = "$name.Main") {
         val info = ApplicationInfo().apply { packageName = name; nonLocalizedLabel = title; this.category = category; this.flags = flags or ApplicationInfo.FLAG_INSTALLED; enabled = true }
         val pm = shadowOf(app.packageManager)
         pm.installPackage(PackageInfo().apply { packageName = name; versionName = "1.4"; applicationInfo = info })
-        val start = ComponentName(name, "$name.Main")
+        val start = ComponentName(name, window)
         pm.addActivityIfNotPresent(start)
         pm.addIntentFilterForActivity(start, IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) })
     }
@@ -46,6 +46,20 @@ class AndroidGamesTest {
         phone()
         assertEquals(listOf("Old Game", "Race"), titles())
         assertEquals("android:com.a.race", AndroidGames.games(app).first { it.title == "Race" }.uid)
+    }
+
+    /** The same app under its other name is no game of the phone. The benchmark that has this name can still be chosen. */
+    @Test fun theOtherAllulatorIsNotAGame() {
+        phone()
+        install("com.ludashi.benchmark", "Allulator", ApplicationInfo.CATEGORY_GAME, window = "com.allulator.app.IconBone")
+        assertEquals(listOf("Old Game", "Race"), titles())
+        assertTrue(rows().none { it.title == "Allulator" })
+    }
+
+    @Test fun theBenchmarkIsAnAppLikeOthers() {
+        install("com.ludashi.benchmark", "Master Lu")
+        rows().first { it.title == "Master Lu" }.set.set(true)
+        assertEquals(listOf("Master Lu"), titles())
     }
 
     @Test fun thePersonChooses() {

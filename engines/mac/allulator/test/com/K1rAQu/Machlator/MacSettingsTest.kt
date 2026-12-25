@@ -640,22 +640,12 @@ class MacSettingsTest : MacTest() {
         }
     }
 
-    @Test fun aFolderOfDriversIsAdded() {
-        fun row() = all(MacBridge.settings(ctx)).first { it.key == "driver_folder" }
-        assertFalse(run(row(), path = tmp.newFolder("empty").path).ok)
-        val dir = tmp.newFolder("mine")
-        driverZip("Turnip A", dir)
-        driverZip("Turnip B", File(dir, "drivers").apply { mkdirs() })
-        npuPackage(File(dir, "npu").apply { mkdirs() })
-        File(dir, "readme.txt").writeText("no")
-        val broken = File(dir, "broken.zip").apply { writeText("no") }
-        val r = run(row(), path = dir.path)
+    @Test fun theAiProcessorsFilesAreAdded() {
+        val r = MacBridge.ai.install(ctx, npuPackage(tmp.newFolder("mine")), Progress.None)
         assertTrue(r.message, r.ok)
-        assertTrue(r.message, r.message.startsWith("Added 3 of 4 files.\nbroken.zip: "))
-        assertEquals(setOf("Turnip A", "Turnip B"), MacBridge.drivers.list(ctx).map { it.name }.toSet())
         assertEquals("81", Components.npuPack(ctx)!!.arch)
-        assertTrue(broken.isFile)
-        assertEquals(GpuDrivers.SYSTEM, MacBridge.drivers.default(ctx))
+        assertTrue(MacBridge.ai.page(ctx)!!.value.contains("Hexagon V81"))
+        assertFalse(MacBridge.ai.install(ctx, File(tmp.root, "broken.aar").apply { writeText("no") }, Progress.None).ok)
     }
 
     @Test fun theInboxIsReadOnceAtAStart() {
@@ -689,6 +679,50 @@ class MacSettingsTest : MacTest() {
         assertEquals(0.95f, ChipHeat.of(50.0, 50.0, 47.0), 0.001f)
         assertEquals(1.2f, ChipHeat.of(140.0, null, null), 0.001f)
         assertEquals(0f, ChipHeat.of(20.0, 20.0, 20.0), 0.001f)
+    }
+
+    /** From 0.94 on a game is held at 30 frames a second until 0.75 (heat_hold.hpp), so a single hot reading must not count. */
+    @Test fun onlyHeatThatLastsCounts() {
+        val h = ChipHeat()
+        var now = 0L
+        fun look(c: Double, shell: Double? = null) = h.look(now, c, 60.0, shell).also { now += 2000 }
+        repeat(30) { assertTrue(look(80.0) < 0.70f) }
+        assertTrue("one core for a moment", look(99.0) < 0.75f)
+        repeat(5) { look(80.0) }
+        repeat(60) { i -> assertTrue("up and down around 88", look(if (i % 4 == 0) 98.0 else 85.0) < 0.90f) }
+        val hot = (1..60).first { look(99.0) >= 0.94f } * 2
+        assertTrue("heat that stays: after $hot s", hot in 10..40)
+        val cool = (1..60).first { look(75.0) <= 0.75f } * 2
+        assertTrue("and it is let go after $cool s", cool in 4..30)
+        assertTrue("the case is slow by itself", look(60.0, 47.0) > 0.94f)
+        now += 60_000
+        assertEquals("after a break nothing of before counts", ChipHeat.of(50.0, 60.0, null), look(50.0), 0.001f)
+        assertTrue(h.look(now, null, null, null).isNaN())
+    }
+
+    @Test fun aBuildForNewProcessorsLooksAtThePhone() {
+        val old = "Features\t: fp asimd evtstrm aes pmull sha1 sha2 crc32 atomics fphp asimdhp cpuid asimdrdm lrcpc dcpop asimddp\n"   // Snapdragon 888
+        val new = "Features\t: fp asimd evtstrm aes pmull sha1 sha2 crc32 atomics fphp asimdhp cpuid asimdrdm jscvt fcma lrcpc dcpop sha3 sm3 sm4 asimddp sha512 sve asimdfhm dit uscat ilrcpc flagm ssbs sb paca pacg dcpodp sve2 flagm2 frint svei8mm svebf16 i8mm bf16 dgh bti\n"
+        assertTrue(MacProcessor.isNew(new + new))
+        assertFalse("one older core", MacProcessor.isNew(new + old))
+        assertFalse("nothing to read", MacProcessor.isNew(""))
+        assertNull("the usual build runs everywhere", MacProcessor.unavailable(high = false) { old })
+        assertNotNull(MacProcessor.unavailable(high = true) { old })
+        assertNull(MacProcessor.unavailable(high = true) { new })
+    }
+
+    @Test fun shadersMadeDuringPlayAreTold() {
+        val w = ShaderWork()
+        fun look(running: Long, asked: Long, rest: Long) = w.look(LongArray(13).also { it[0] = running; it[2] = asked; it[3] = rest })
+        repeat(5) { assertNull("a few now and then", look(1, 2, 0)) }
+        assertFalse(w.tell())
+        assertNull(look(4, 10, 300))
+        assertEquals(310, look(4, 6, 300))
+        assertTrue(w.tell())
+        assertFalse("once", w.tell())
+        assertEquals("to the last one", 2, look(1, 1, 0))
+        repeat(4) { assertNull(look(0, 0, 0)) }
+        assertNull(look(1, 1, 0))
     }
 
     // ---- for all Mac games ----

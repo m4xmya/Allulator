@@ -11,7 +11,11 @@ set(RUNTIME_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../runtime")
 # ...). The game binary itself needs ARMv8.5. add_compile_options reaches C, C++ and asm of the targets declared after it.
 # -fno-emulated-tls: real ELF thread-locals (Android 10+; minSdk is 31). The NDK's default is a call of
 # __emutls_get_address for each access, and that one allocates with malloc.
-add_compile_options(-march=armv8.2-a+lse+rcpc -fno-emulated-tls -gline-tables-only -fno-omit-frame-pointer)
+# Allulator: MLR_ARCH, another baseline (engines/mac/allulator/build.gradle.kts, -PmacArch=high).
+if(NOT MLR_ARCH)
+    set(MLR_ARCH "armv8.2-a+lse+rcpc")
+endif()
+add_compile_options(-march=${MLR_ARCH} -fno-emulated-tls -gline-tables-only -fno-omit-frame-pointer)
 
 # The source lists of the add_library() calls and of target_sources(machlator ...) below are the single description of
 # what goes into the native libraries: tools/build_apk.py (the build that produces every APK) reads them from this

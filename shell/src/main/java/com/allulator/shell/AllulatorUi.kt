@@ -39,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -287,10 +288,13 @@ private fun OverSheet(model: Model, over: Over) {
                 if (uri != null) model.setOwnArt(over.uid) { reader.openInputStream(uri)?.use { it.readBytes() } }
                 close()
             }
+            DisposableEffect(over) { onDispose { model.forgetPreparing() } }
+            LaunchedEffect(game) { model.readPreparing(game) }
             GameSheet(
                 game, remember(game) { model.hasOwnArt(over.uid) }, leave, play = { model.play(game) }, settings = { model.openGameSettings(game) },
                 findArt = { model.openArtSearch(game) }, pickArt = { picker.launch("image/*"); model.sounds.play(Cue.SELECT) }, clearArt = { model.clearOwnArt(over.uid); chosen() }, remove = { model.askRemove(game) },
                 rename = { model.rename(game) }, pin = { close(); model.pin(game) },
+                prepares = model.prepares(game), preparing = model.preparing, prepare = { model.prepare(game, it) },
             )
         }
         is Over.ConfirmRemove -> RemoveSheet(over.game, over.files, leave) { chosen(); model.remove(over.game, it) }

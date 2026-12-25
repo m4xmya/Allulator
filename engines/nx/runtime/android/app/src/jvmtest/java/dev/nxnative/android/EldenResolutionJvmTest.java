@@ -26,7 +26,8 @@ public final class EldenResolutionJvmTest {
             }
         }
         check(output.index("invalid") == 0 && scene.index("") == 0);
-        check(output.labels(0, "Auto", "Default")[0].equals("1920 × 1080 · Default"));
+        check(output.labels(0, "Auto", "Default")[2].equals("1280 × 720 · Default"));   // Allulator: 720p is what the game starts with
+        check(output.chosen(null) == 2 && output.chosen("1080") == 0 && scene.chosen(null) == 0);
         for (int i = 0; i < output.choices.length; i++) {
             check(output.index(output.choices[i]) == i);
             String[] labels = scene.labels(i, "Auto", "Default");

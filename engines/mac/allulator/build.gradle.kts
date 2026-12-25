@@ -25,6 +25,11 @@ plugins {
 val macDir: File = projectDir.parentFile
 val upstreamApp: File = macDir.resolve("android-app")
 
+// -PmacArch=high: the processor level that the owner's own Machlator was built with, for one phone or for a comparison. The usual level runs on every
+// 64-bit phone with Android 13. Of 2.6 million instructions the higher one changes 455, all of them loads and stores of shared variables with an offset
+// (docs/AUDIT_2026-12-25.md, 5.1). Such a build looks at the processor before it offers Mac games (MacProcessor.kt).
+val macHigh: Boolean = providers.gradleProperty("macArch").orNull == "high"
+
 android {
     namespace = "com.K1rAQu.Machlator"
     compileSdk = 36
@@ -35,8 +40,12 @@ android {
         minSdk = 33
         ndk { abiFilters += "arm64-v8a" }
         externalNativeBuild {
-            cmake { arguments += listOf("-DANDROID_STL=c++_static") }
+            cmake {
+                arguments += listOf("-DANDROID_STL=c++_static")
+                if (macHigh) arguments += "-DMLR_ARCH=armv8.5-a+dotprod+fp16+i8mm+bf16+lse+rcpc+crypto"
+            }
         }
+        buildConfigField("boolean", "HIGH_ARCH", "$macHigh")
     }
 
     externalNativeBuild {
@@ -54,6 +63,8 @@ android {
         assets.srcDir(upstreamApp.resolve("src/main/assets"))
     }
     sourceSets["test"].kotlin.srcDir(file("test"))
+
+    buildFeatures { buildConfig = true }
 
     testOptions { unitTests.isIncludeAndroidResources = true }
 

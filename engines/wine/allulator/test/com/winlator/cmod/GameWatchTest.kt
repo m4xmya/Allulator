@@ -44,6 +44,23 @@ class GameWatchTest {
         assertEquals(End.NEVER_STARTED, w.look(windows))
     }
 
+    /** While the game is there one small file is read, and all processes once in a minute. */
+    @Test fun aRunningGameCostsLittle() {
+        val w = GameWatch()
+        var read = 0
+        val there = { pid: Int -> read++; if (pid == 7) "GameThread" else null }
+        assertFalse("nothing is known yet", w.stillThere(there))
+        w.found(mapOf(7 to "GameThread"))
+        repeat(GameWatch.WHOLE_EVERY) { assertTrue(w.stillThere(there)) }
+        assertEquals(GameWatch.WHOLE_EVERY, read)
+        assertFalse("a whole look", w.stillThere(there))
+        w.found(mapOf(7 to "GameThread", 8 to "helper.exe"))
+        assertTrue(w.stillThere { if (it == 8) "helper.exe" else null })
+        assertFalse("its number has another process now", w.stillThere { "sh" })
+        w.found(emptyMap())
+        assertFalse(w.stillThere(there))
+    }
+
     @Test fun namesOfProcesses() {
         fun names(own: String, command: String, state: String = "S") = GameWatch.names("12 ($own) $state 1 1", command)
         assertEquals(setOf("winhandler.exe"), names("winhandler.exe", "winhandler.exe\u0000/dir\u0000/storage/emulated/0/Games/A\u0000\"Game.exe\""))

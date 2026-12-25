@@ -564,6 +564,7 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
      * CPU / GPU / battery temperatures, the battery's charge and the watts for the HUD. The system thermal status is not shown; it goes to the
      * log when it changes.
      */
+    private val chipHeat = ChipHeat()   // Allulator; on the sensors' thread only
     private fun updateTemps() {
         if (cpuTempZones == null) {
             findTempZones()
@@ -578,7 +579,7 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
         val batt = if (battTenths != Int.MIN_VALUE) battTenths / 10.0 else null
         val ddr = maxTempC(ddrTempZones)
         val skin = maxTempC(skinTempZones)
-        MachlatorJni.nativeSetSensorHeadroom(ChipHeat.of(cpu, gpu, skin))
+        MachlatorJni.nativeSetSensorHeadroom(chipHeat.look(SystemClock.elapsedRealtime(), cpu, gpu, skin))
         // Battery charge: on a nearly empty battery the phone's battery limiter lowers GPU / CPU clocks with no thermal
         // status at all (log 20261201_160858: 2 %, every shader 20-25 % slower than an hour before on a hotter phone).
         val level = battery?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
@@ -964,6 +965,15 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
     // The thermal guard halved the frame rate: said once each time it begins, or the player looks for the fault in the game.
     private var heldByHeat = false
 
+    /** Allulator: shaders still being made during play are told in one row of the numbers, and once in words. */
+    private val shaderWork = ShaderWork()
+    private fun updateShaderWork() {
+        MachlatorJni.nativeGetPipelineStats(pipeStats)
+        val left = shaderWork.look(pipeStats)
+        hud.work(left?.let { hud.line("Preparing shaders" to "$it left") })
+        if (shaderWork.tell()) Toast.makeText(this, "The game is still preparing shaders. It can stutter until they are done, and starts faster the next time.", Toast.LENGTH_LONG).show()
+    }
+
     private fun checkThermalGuard() {
         val holds = MachlatorJni.nativeThermalGuardHolds()
         if (holds && !heldByHeat) Toast.makeText(this, str(R.string.the_phone_is_hot_held_to_30), Toast.LENGTH_LONG).show()
@@ -1087,7 +1097,7 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
                 val gpuQueueNs = perfStats[6]
                 onSensorThread { updateLoadLine(gpuBusyNs, gpuQueueNs) }
             }
-            if (tick % 2 == 0 && hud.showsPipelines) updatePipelineRows()
+            if (tick % 2 == 0) if (hud.showsPipelines) updatePipelineRows() else updateShaderWork()
             if (tick % 2 == 0 && hud.shows(HudItem.FSR4)) updateFsr4Row()
             if (tick % 4 == 0 && hud.shows(HudItem.NET)) updateNetRow()
             hud.render()

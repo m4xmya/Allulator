@@ -547,7 +547,7 @@ public class Shortcut {
         String v = getExtra("rendererPresentMode", null);
         return v != null && !v.isEmpty() ? v : container.getRendererPresentMode();
     }
-    public void setRendererPresentMode(String v) { putExtra("rendererPresentMode", v != null ? v : "fifo"); }
+    public void setRendererPresentMode(String v) { putExtra("rendererPresentMode", v != null ? v : "mailbox"); }
 
     public String getRendererDriverId() {
         String v = getExtra("rendererDriverId", null);

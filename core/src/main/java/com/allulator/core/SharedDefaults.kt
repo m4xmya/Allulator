@@ -2,6 +2,7 @@ package com.allulator.core
 
 import android.content.Context
 import android.content.SharedPreferences
+import java.io.File
 
 /**
  * Settings that mean the same in every game, whatever runs it. The person sets them once in Allulator's settings, and each engine
@@ -30,11 +31,20 @@ object SharedDefaults {
 
     @JvmStatic fun accent(ctx: Context): String? = prefs(ctx).getString(ACCENT, null)
     @JvmStatic fun menuButton(ctx: Context): Int = prefs(ctx).getInt(MENU_BUTTON, MENU_BOTH)
-    @JvmStatic fun sideBars(ctx: Context): Int = prefs(ctx).getInt(SIDE_BARS, 0)
+    @JvmStatic fun sideBars(ctx: Context): Int = prefs(ctx).getInt(SIDE_BARS, 1)   // the pattern: black ones look as if there were none
     @JvmStatic fun overlay(ctx: Context): Boolean = prefs(ctx).getBoolean(OVERLAY, true)
     @JvmStatic fun maxRefresh(ctx: Context): Boolean = prefs(ctx).getBoolean(MAX_REFRESH, true)
 
-    @Suppress("DEPRECATION")   // game processes read what the main process wrote
-    @JvmStatic fun prefs(ctx: Context): SharedPreferences =
-        ctx.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE or Context.MODE_MULTI_PROCESS)
+    @JvmStatic fun prefs(ctx: Context): SharedPreferences = open(ctx.applicationContext, FILE)
+
+    /**
+     * Settings that several processes read: a game's process sees what the main one wrote. While the file is not there yet, Android reads it again at every look,
+     * each time on a thread of its own, and one that comes late forgets what was set in between: the first setting after an installation. So the file is made first.
+     */
+    @Suppress("DEPRECATION")
+    @JvmStatic fun open(ctx: Context, name: String): SharedPreferences {
+        fun look() = ctx.getSharedPreferences(name, Context.MODE_PRIVATE or Context.MODE_MULTI_PROCESS)
+        if (File(ctx.dataDir, "shared_prefs/$name.xml").exists()) return look()
+        return synchronized(this) { look().also { it.edit().commit() } }
+    }
 }

@@ -199,7 +199,9 @@ open class ConsoleBridge internal constructor(protected val console: Console) : 
     override fun settings(ctx: Context): List<SettingsSection> {
         val name = console.look.label
         val r = Rows(ctx, Values(ctx, console, null))
-        return listOf(SettingsSection(Topic.SYSTEM, "$name games", own(ctx) +
+        // One row for all consoles, on the first one's page
+        val shared = if (console == Console.entries.first()) listOf(SettingsSection(Topic.PERFORMANCE, "Older consoles", listOf(Resolution.row(ctx)))) else emptyList()
+        return shared + listOf(SettingsSection(Topic.SYSTEM, "$name games", own(ctx) +
             Setting.Page("retro_${console.key}", "Settings for all $name games") { c ->
                 val now = Rows(c, Values(c, console, null))
                 sections(now, driver = false) + SettingsSection(Topic.SAVES, "Saves", if (console == Console.VITA) emptyList() else listOf(now.keepPlace())) + SettingsSection(Topic.ADVANCED, "Everything", listOf(everything(r)))

@@ -158,12 +158,13 @@ abstract class NxTest {
         return dir
     }
 
-    /** A shader file as the tools write it: its header, one entry and no shader code. The rest is how it differs from one that fits */
-    protected fun library(at: File, id: String, chain: String = BuildConfig.NX_DMSH_VK_CHAIN, abi: String = BuildConfig.NX_DMSH_VK_ABI, inputs: String = Profile.of(id).shaderInputs, entries: Int = 1): File {
-        val b = ByteBuffer.allocate(128 + 64).order(ByteOrder.LITTLE_ENDIAN)
+    /** A shader file as the tools write it: its header, its entries and no shader code. The rest is how it differs from one that fits. [cut]: fewer bytes than its header says */
+    protected fun library(at: File, id: String, chain: String = BuildConfig.NX_DMSH_VK_CHAIN, abi: String = BuildConfig.NX_DMSH_VK_ABI, inputs: String = Profile.of(id).shaderInputs, entries: Int = 1, cut: Boolean = false): File {
+        val end = 128 + 64 * maxOf(entries, 1)
+        val b = ByteBuffer.allocate(if (cut) 128 + 64 else end).order(ByteOrder.LITTLE_ENDIAN)
         b.putInt(0, ShaderLibs.MAGIC).putInt(4, ShaderLibs.VERSION)
         for ((o, s) in mapOf(8 to "0123456789ab", 24 to chain, 40 to id, 56 to inputs, 116 to abi)) s.toByteArray().forEachIndexed { i, c -> b.put(o + i, c) }
-        b.putInt(72, entries).putInt(76, 128).putLong(96, 192)
+        b.putInt(72, entries).putInt(76, 128).putLong(96, end.toLong())
         at.parentFile!!.mkdirs()
         at.writeBytes(b.array())
         return at

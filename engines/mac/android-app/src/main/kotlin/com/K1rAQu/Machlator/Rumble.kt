@@ -67,7 +67,7 @@ object Rumble {
         // Until one is used: the first that has motors.
         val now = if (used != null) motorsOf(used) else devices.firstNotNullOfOrNull { motorsOf(it) }
         pad = now
-        MachlatorJni.nativeSetVibrator(now != null || phone != null)
+        MachlatorJni.nativeSetVibrator(now != null || phone != null || used != null && com.allulator.core.PadFeel.hasOwn(used.id))  // Allulator: motors that Android does not know of
         val report = when {
             now != null -> "Rumble: motors ${now.motors.joinToString()} of '${now.name}'" +
                 if (now.amplitude) "" else " (no strength control)"
@@ -94,6 +94,11 @@ object Rumble {
         try {
             val p = pad
             if (p == null) {
+                // Allulator: a controller whose motors Android does not know of
+                if (usedDeviceId != -1 && com.allulator.core.PadFeel.rumble(usedDeviceId, left / 255f, right / 255f, durationMs.coerceAtLeast(1))) {
+                    phone?.cancel()
+                    return
+                }
                 val v = phone ?: return
                 val e = effect(maxOf(left, right), durationMs, phoneAmplitude)
                 if (e == null) v.cancel() else v.vibrate(e)

@@ -1,6 +1,8 @@
 package com.allulator.retro
 
 import android.app.Activity
+import android.app.GameManager
+import android.app.GameState
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -54,6 +56,9 @@ internal abstract class Over(val a: Activity, val game: Game, sink: PadSink) : P
     var ready = false
     var front = false
     var stopped = false
+        private set
+    /** What Android was told last: [LOADING], [PLAYING] or [RESTING]. */
+    var phase = RESTING
         private set
 
     /** Pictures a second, and how fast the console runs, in percent: -1 when its core does not say. */
@@ -116,10 +121,19 @@ internal abstract class Over(val a: Activity, val game: Game, sink: PadSink) : P
         say("${game.shown}\nis starting", stay = true)
         a.getSystemService(InputManager::class.java).registerInputDeviceListener(devices, main)
         applyAll()
+        phase(LOADING)
         main.post(tick)
     }
 
+    /** Android, and the phone maker's own power rules, hold back an app that does not say that a game is being played in it. */
+    private fun phase(now: Int) {
+        if (now == phase) return
+        phase = now
+        runCatching { a.getSystemService(GameManager::class.java)?.setGameState(GameState(now == LOADING, if (now == PLAYING) GameState.MODE_GAMEPLAY_UNINTERRUPTIBLE else GameState.MODE_NONE)) }
+    }
+
     fun close() {
+        phase(RESTING)
         main.removeCallbacksAndMessages(null)
         a.getSystemService(InputManager::class.java).unregisterInputDeviceListener(devices)
     }
@@ -132,8 +146,8 @@ internal abstract class Over(val a: Activity, val game: Game, sink: PadSink) : P
         }
     }
 
-    fun resumed() { front = true; if (started) { controllers.reread(); applyAll(); pauseNow() } }
-    fun paused() { front = false; if (started) { letGo(); pauseNow() } }
+    fun resumed() { front = true; if (started) { controllers.reread(); applyAll(); pauseNow() }; follows() }
+    fun paused() { front = false; if (started) { letGo(); pauseNow() }; follows() }
 
     private val hush = Runnable { words.visibility = View.GONE }
     fun say(text: String, stay: Boolean = false) {
@@ -146,7 +160,9 @@ internal abstract class Over(val a: Activity, val game: Game, sink: PadSink) : P
     }
 
     fun stop(on: Boolean) { stopped = on; pauseNow(); side.refreshState() }
-    fun pauseNow() { if (started) pause(!front || stopped || pad.editing || menu.isOpen && values.on(Values.MENU_PAUSES)) }
+    private fun waits() = !front || stopped || pad.editing || menu.isOpen && values.on(Values.MENU_PAUSES)
+    fun pauseNow() { if (started) pause(waits()); follows() }
+    private fun follows() = phase(if (!front) RESTING else if (!ready) LOADING else if (waits()) RESTING else PLAYING)
 
     fun menuShown() { letGo(); controllers.reread(); pauseNow() }
     private fun letGo() { pad.letGo(); for (id in fingers.keys.toList()) finger(id, MotionEvent.ACTION_UP, -1f, -1f); controllers.letGo(); controllers.stop() }
@@ -265,10 +281,30 @@ internal abstract class Over(val a: Activity, val game: Game, sink: PadSink) : P
             if (s > 5f || s < 0.2f) return
             if (numbers.visibility == View.VISIBLE) numbers.text = status().joinToString("   ")
             if (SideView.beside(side.getMode())) (side as Side).read()
+            slow()
         }
     }
 
+    private var behind = 0
+    private var advised = false
+
+    /** Ten seconds too slow with a GPU that has nothing left: said once, with what helps. A game that waits for the processor gets no wrong advice. */
+    private fun slow() {
+        val size = Resolution.NATIVE.keys.firstOrNull { it.startsWith(game.console.option) }
+        if (advised || phase != PLAYING || size == null || values[size] == Resolution.NATIVE[size]) return
+        behind = if (pace in 1..92 && readings.gpuPercent() >= 93) behind + 1 else 0
+        if (behind < 10) return
+        advised = true
+        say("This phone can't draw the game fast enough.\nChoose a lower resolution in the menu.")
+    }
+
     fun status(): List<String> = listOfNotNull("${fps.roundToInt()} FPS", if (pace < 0) null else "$pace%", readings.batteryC()?.let { "${it.roundToInt()} °C" })
+
+    companion object {
+        const val RESTING = 0
+        const val LOADING = 1
+        const val PLAYING = 2
+    }
 
     private inner class Side(ctx: Context) : SideView(ctx, game.console.look) {
         init {

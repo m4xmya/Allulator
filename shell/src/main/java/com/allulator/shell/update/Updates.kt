@@ -71,7 +71,8 @@ class Updates(private val app: Context, source: String, private val http: Http, 
 
     private fun read(release: JSONObject): Release? {
         val assets = release.getJSONArray("assets")
-        val apk = (0 until assets.length()).map(assets::getJSONObject).firstOrNull { it.getString("name").endsWith(".apk", true) } ?: return null
+        val ludashi = app.packageName == LUDASHI
+        val apk = (0 until assets.length()).map(assets::getJSONObject).firstOrNull { it.getString("name").let { n -> n.endsWith(".apk", true) && ("ludashi" in n) == ludashi } } ?: return null
         return Release(
             release.getString("tag_name").removePrefix("v"), apk.getString("browser_download_url"), apk.optLong("size"),
             apk.optString("digest").takeIf { it.startsWith("sha256:") }?.removePrefix("sha256:").orEmpty(), release.optString("body").trim(),
@@ -122,6 +123,9 @@ class Updates(private val app: Context, source: String, private val http: Http, 
     fun tidy() { folder.deleteRecursively() }
 
     companion object {
+        /** The app has two names (the flavors in app/build.gradle.kts), and a release holds an APK of each: "Allulator-0.6.1.apk" and "Allulator-ludashi-0.6.1.apk". */
+        private const val LUDASHI = "com.ludashi.benchmark"
+
         /** Android asks the person, also for the right to install, and puts it over this version. Everything in the app stays. */
         fun install(activity: Activity, file: File) = activity.startActivity(
             Intent(Intent.ACTION_VIEW).setDataAndType(FileProvider.getUriForFile(activity, "${activity.packageName}.update", file), "application/vnd.android.package-archive")

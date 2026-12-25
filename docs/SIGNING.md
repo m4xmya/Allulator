@@ -19,8 +19,10 @@ Never put it in this repository: it is public, and whoever has the key can make 
 ## Is this APK Allulator's?
 
 ```
-apksigner verify --print-certs app-release.apk
+apksigner verify --print-certs Allulator-<version>.apk
 ```
+
+The second APK of a release, `Allulator-ludashi-<version>.apk`, is signed with the same key.
 
 SHA-256 of the certificate: `0a:f1:ae:10:6c:42:06:06:cb:78:ef:4a:9a:3b:01:25:9a:da:26:99:5f:86:db:5d:fb:ca:c3:aa:19:46:31:b8`
 

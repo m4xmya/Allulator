@@ -33,6 +33,7 @@
 #include "log.h"
 #include "microphone.h"
 #include "motion.h"
+#include "pace.h"
 #include "sound.h"
 
 namespace retro {
@@ -73,6 +74,7 @@ struct Host {
     Screen* screen = &gpu;   // the one of the two that the core draws with. Pixels that it made itself go through Vulkan
     Sound sound;
     Motion motion;
+    Pace pace;
 
     // what the game was started with
     std::string corePath, gamePath, systemDir, saveDir, sramPath, driverDir, driverName, hookDir;
@@ -671,10 +673,12 @@ void run() {
         if (!sounded) { rest(false); h->sound.start(); sounded = true; }
         h->once = false;
         h->redraw = false;
+        const int64_t began = now();
         turn();
         h->ran++;
 
         const auto step = int64_t(1e9 / (h->fps * std::max(h->speed.load(), 0.05f)));
+        h->pace.picture(now() - began, step);
         next += step;
         const int64_t t = now();
         if (next > t) sleepUntil(next);

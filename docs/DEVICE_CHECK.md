@@ -4,7 +4,8 @@ The first run of the real app on a phone. Everything here was only tested on a c
 
 ## Install
 
-- The APK is `app-release.apk`, about 680 MB, package `com.allulator.app`.
+- The APK is `Allulator-<version>.apk` (`app-standard-release.apk` from a run on GitHub), about 680 MB, package `com.allulator.app`.
+- The second one, `Allulator-ludashi-<version>.apk`, is the same app as `com.ludashi.benchmark`. It goes beside the first and has its own data.
 - **It does not install over a test build from before 23 December 2026** ([`SIGNING.md`](SIGNING.md)): uninstall the old one first. That
   deletes its data, so copy saves you want to keep. From then on every build installs over the one before.
 - Android may warn that the app was made for an older Android (targetSdk 28, which the Windows engine needs): continue.
@@ -67,8 +68,8 @@ Copy the saves out first.
 | # | Do | Passes when |
 |---|---|---|
 | 37 | Start a Switch 2 game that was prepared by 0.2.x, without preparing it again. | It reaches gameplay, with no black screen and no missing objects. |
-| 38 | Elden Ring: a save in the open world, a fog gate, a grace, then ten minutes. | The picture is as it was in 0.2.1: ground, water, fog and characters. With "Aim for 60 fps" on, as it comes, it goes above 30 where the phone can; with it off it is as it was. Note the frame rate and the heat of both. |
-| 39 | Elden Ring: Prepare again when it is offered. | It ends, and the game still starts with its saves. |
+| 38 | Elden Ring: a save in the open world, a fog gate, a grace, then ten minutes. | The picture is as it was in 0.2.1: ground, water, fog and characters. As it comes it has a limit of 30 (check 99). With the limit off and "Aim for 60 fps" on it goes above 30 where the phone can. Note the frame rate and the heat of both. |
+| 39 | Elden Ring after an update of the app: start it. Then its page, Prepare, "Prepare again". | It starts without preparing. "Prepare again" asks first, ends, and the game still starts with its saves. |
 | 40 | Ocarina of Time in Kakariko: walls and trees, and load the save three times. | Nothing flickers. The memory does not fill up. |
 | 41 | A Switch 2 game: the phone's Home button, two other apps, then back. | The same game, where it was. |
 | 42 | Prepare two games one after the other, and play a third while they are prepared. | Preparing waits during play and goes on by itself. |
@@ -149,6 +150,26 @@ Copy the saves out first.
 | 92 | In a Switch game's settings: Console mode, Touching the picture as mouse, Cheats, Mods. | Each does what it says in the game. |
 | 93 | A Switch 2 Edition: change its resolution, start it. | The edition uses it. |
 | 94 | Xenoblade Chronicles 3: each Resolution in its settings, then start it. | The 3D resolution offers only what goes with it, and the game starts at that size. |
+
+## The speed review (P70)
+
+Leave the phone alone for ten minutes before each measurement, and compare two settings in turns (one, the other, one, the other), not one after a long session of the other.
+
+| # | Do | Passes when |
+|---|---|---|
+| 95 | Install both APKs of a release. Open each, and add the same game to each. | Both are installed and open. Each has its own games and saves. |
+| 96 | The same Switch 2 game for ten minutes in each of the two, from a cool phone. `adb shell cat /sys/devices/system/cpu/cpu*/cpufreq/scaling_max_freq` every minute. | Write down the limits, the frame rate and the heat of both. The second app is worth it only if its limits stay higher while the phone is cool. |
+| 97 | `adb shell dumpsys game` and `adb shell dumpsys performance_hint` while a game of each kind runs. | The app is listed as a game, and there is a hint session with threads in it. The app is made for Android 9 (targetSdk 28), and nobody has checked yet that both work with that. |
+| 98 | Prepare a Switch game with this version, to the end. | It ends without an error and starts. In 0.6.0 no game's shaders could be made. |
+| 99 | Elden Ring as it comes, ten minutes in the open world. | It starts at 720p with a limit of 30, holds it, and the numbers show no clock limit. 1080p and 60 can still be chosen. |
+| 100 | A Switch 2 game the first time it is played, with "Prepare drawing in the background" on, as it comes. | No long stops. A thing that is missing for a moment is there afterwards. A sky or a light that stays away is a fault: write down the game. |
+| 101 | A GameCube game the first time it is played. | No stops when something new appears. |
+| 102 | Settings, Older consoles, Resolution of the older consoles: High, then Native, for a PlayStation 2 and a GameCube game. | The picture changes, and Native is cooler. A game with a resolution of its own keeps it. |
+| 103 | A Windows game that ran in 0.6.0, as it comes, then with "Speed or stability" on Compatibility. | It still starts. Write down the frame rate of both. |
+| 104 | A Windows game that does not start with the fast values. | The message at its end offers Compatibility, and it starts then. |
+| 105 | A Mac game for ten minutes, the first time after the installation. | "Preparing shaders: N left" is among the numbers and counts down. The game is not held at 30 by a short peak of heat. |
+| 106 | A Razer Kishi V3 Pro with Razer Nexus closed: Settings, Controllers, Try your controller. | Android asks for the USB device once. Both handles vibrate, also in a game. |
+| 107 | Turn the phone's performance mode off for Allulator, start a game, answer, start another. Then turn it on in the phone's game panel and look at Settings, Performance. | "Performance mode is off" comes before the first game only. The row in Performance is there while it is off and gone when it is on (`adb shell cmd game list-modes com.allulator.app`). |
 
 ## If something fails
 

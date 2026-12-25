@@ -201,7 +201,7 @@ private fun prepareInitialContainer(
             put("graphicsDriver", Container.DEFAULT_GRAPHICS_DRIVER)
             put("graphicsDriverConfig", graphicsConfig)
             put("rendererNative", false)
-            put("rendererPresentMode", "fifo")
+            put("rendererPresentMode", "mailbox")
             put("dxwrapper", Container.DEFAULT_DXWRAPPER)
             put("dxwrapperConfig", Container.DEFAULT_DXWRAPPERCONFIG)
             put("audioDriver", Container.DEFAULT_AUDIO_DRIVER)
@@ -209,9 +209,9 @@ private fun prepareInitialContainer(
             put("wincomponents", Container.DEFAULT_WINCOMPONENTS)
             put("drives", Container.DEFAULT_DRIVES)
             put("box64Version", if (wineInfo.isArm64EC) DefaultVersion.WOWBOX64 else DefaultVersion.BOX64)
-            put("box64Preset", Box64Preset.COMPATIBILITY)
+            put("box64Preset", Box64Preset.PERFORMANCE)
             put("fexcoreVersion", DefaultVersion.FEXCORE)
-            put("fexcorePreset", FEXCorePreset.INTERMEDIATE)
+            put("fexcorePreset", FEXCorePreset.PERFORMANCE)
             put("wineVersion", runtimeIdentifier)
         }
 

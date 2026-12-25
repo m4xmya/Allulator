@@ -18,6 +18,7 @@ import com.allulator.core.GpuDrivers
 import com.allulator.core.Launch
 import com.allulator.core.LosslessFile
 import com.allulator.core.Pads
+import com.allulator.core.Preparing
 import com.allulator.core.Progress
 import com.allulator.core.SettingsSection
 import com.allulator.core.SharedDefaults
@@ -63,6 +64,9 @@ object NxBridge : GameEngine {
     override fun ended(ctx: Context): GameEnd? = NxEnd.take(ctx)
 
     override fun play(ctx: Context, game: GameRef): Launch = NxLaunch.play(ctx, game)
+
+    override val prepares get() = true
+    override fun preparing(ctx: Context, game: GameRef): Preparing? = NxPrepareRows.both(ctx, game.key)
 
     /** A game that still runs comes back with the app's icon, and Allulator's card is the one Recents shows once no game is left */
     override fun homeShown(home: Activity, opened: Intent?): Boolean {

@@ -12,6 +12,7 @@
 // Single producer (the replay thread), single consumer (the encoder thread); the consumer spins for a short while when the ring runs empty and then sleeps on a futex.
 #if defined(__ANDROID__)
 #include "vka.h"
+#include "vka_pace.h"
 #include <linux/futex.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -611,10 +612,7 @@ void vka_enc_start(VkCommandBuffer cb) {
         if (us < 0) {
             float hr = 0.0f;
             int th = vka_thermal_cached(&hr);   // cached for a second (vka_perf.c)
-            float cap = vka_cpu_cap_ratio_cached(), die = vka_die_temp_cached();
-            // A phone at LIGHT, with headroom near 0.8, OEM CPU cap throttling, or silicon die >= 78 C is short of power, not latency: stop busy-spinning
-            int hot = th >= 1 || (hr == hr && hr >= 0.80f) || (cap > 0.0f && cap <= 0.85f) || die >= 78.0f;
-            us = hot ? 0 : 200;
+            us = vkpace_spin_hot(th, hr, vka_die_temp_cached(), vka_cpu_cap_ratio_cached()) ? 0 : 200;   // (the clock limit only without a die temperature: vka_pace.h)
         }
         atomic_store_explicit(&g_spin_ticks, enc_ns_ticks((uint64_t)(us < 0 ? 0 : us > 100000 ? 100000 : us) * 1000), memory_order_relaxed);
     }   // live: from this submission

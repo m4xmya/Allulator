@@ -624,7 +624,8 @@
         "Source/Android/jni/CMakeLists.txt": "0ce0636997aaa59ae49b8f94d8fbeb2402e304ab",
         "Source/Core/Core/DSP/DSPCaptureLogger.h": "cfa66f26d3b2377e0e7e8d051ca3ed623adce1aa",
         "Source/Core/Core/IOS/IOSC.cpp": "09eeeaa36355a8ec7919df13d1124b673663ef7c",
-        "Source/Core/DiscIO/VolumeWad.h": "88a0847f80f6a318525d2dde70b3d3d82bf82076"
+        "Source/Core/DiscIO/VolumeWad.h": "88a0847f80f6a318525d2dde70b3d3d82bf82076",
+        "Source/Core/DolphinLibretro/Boot.cpp": "5eedd5775e56f719cbeb36e39c3932d179626b4a"
       }
     }
   }

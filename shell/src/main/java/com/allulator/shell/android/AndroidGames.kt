@@ -42,10 +42,14 @@ object AndroidGames : GameEngine {
 
     private class App(val info: ApplicationInfo, val name: String, val game: Boolean)
 
-    /** Every app with an icon in the launcher, but this one. (Android shows an app that targets 28 all of them.) */
+    /**
+     * Every app with an icon in the launcher, but Allulator. (Android shows an app that targets 28 all of them.) Allulator can be there twice, under two names
+     * (app/build.gradle.kts): what its icon opens tells it, not the name, which is also that of a benchmark.
+     */
     private fun apps(ctx: Context): List<App> {
         val pm = ctx.packageManager
         return pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+            .filter { !it.activityInfo.name.startsWith("com.allulator.app.") }
             .map { it.activityInfo.applicationInfo }.distinctBy { it.packageName }.filter { it.packageName != ctx.packageName }
             .map { App(it, it.loadLabel(pm).toString().trim().ifEmpty { it.packageName }, isGame(it)) }
     }

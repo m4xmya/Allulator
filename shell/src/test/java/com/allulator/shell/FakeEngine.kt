@@ -2,6 +2,8 @@ package com.allulator.shell
 
 import android.content.Context
 import com.allulator.core.AddResult
+import com.allulator.core.AiFiles
+import com.allulator.core.DriverOffer
 import com.allulator.core.EngineId
 import com.allulator.core.Found
 import com.allulator.core.GameEnd
@@ -13,6 +15,7 @@ import com.allulator.core.GpuDrivers
 import com.allulator.core.Launch
 import com.allulator.core.LosslessFile
 import com.allulator.core.Option
+import com.allulator.core.Preparing
 import com.allulator.core.Progress
 import com.allulator.core.Setting
 import com.allulator.core.SettingsSection
@@ -32,6 +35,10 @@ class FakeEngine(override val id: EngineId, private val ending: String, vararg t
     var launch: (GameRef) -> Launch = { g -> Launch.Start { log += "start ${g.title}" } }
     override val drivers = FakeDrivers()
     override val lossless = FakeLossless()
+    override var ai: AiFiles? = null
+    override var prepares = false
+    var halves: Preparing? = null
+    override fun preparing(ctx: Context, game: GameRef) = halves
 
     override fun needsSetup(ctx: Context) = !ready
     override fun setUp(ctx: Context, progress: Progress): String? {
@@ -95,12 +102,30 @@ class FakeLossless : LosslessFile {
     override fun delete(ctx: Context): String? { file = null; return null }
 }
 
+class FakeAi : AiFiles {
+    val installed = mutableListOf<String>()
+    override fun page(ctx: Context) = Setting.Page("ai", "Files for the AI processor", "", installed.lastOrNull() ?: "None") {
+        listOf(SettingsSection(Topic.PERFORMANCE, "Add", listOf(Setting.Task("ai_get", "Download from Qualcomm", run = { _, _, _ -> installed += "Hexagon V81"; TaskResult.done("Downloaded") }))))
+    }
+    override fun install(ctx: Context, file: File, progress: Progress): TaskResult { installed += file.name; return TaskResult.done("Added") }
+}
+
 class FakeDrivers : GpuDrivers {
     val all = mutableListOf(GpuDriver("t1", "Turnip", "26.1"), GpuDriver("b", "Turnip", "25.0", bundled = true))
     var current = GpuDrivers.SYSTEM
     override fun list(ctx: Context) = all.toList()
     override fun default(ctx: Context) = current
     override fun setDefault(ctx: Context, id: String) { current = id }
-    override fun install(ctx: Context, zip: File): String? = null
+    var refuses: String? = null
+    override var online = false
+    var fails = false
+    override fun offers(ctx: Context) = listOf("Turnip" to "26.1", "Mesa" to "27").map { (name, version) ->
+        DriverOffer("Somebody's list", name) { _, to, _ -> if (fails) throw java.io.IOException("off") else to.writeText("$name $version") }
+    }
+    /** What came, by its contents. */
+    val installed = mutableListOf<String>()
+    override fun install(ctx: Context, zip: File): String? = refuses.also {
+        if (it == null) { installed += zip.readText(); all += GpuDriver(zip.readText(), zip.readText().substringBefore(' '), zip.readText().substringAfter(' ')) }
+    }
     override fun delete(ctx: Context, id: String): String? { all.removeAll { it.id == id }; return null }
 }

@@ -125,12 +125,13 @@ internal class Controllers(private val ctx: Context, private val console: Consol
         val device = id?.let(InputDevice::getDevice)
         if (device != null && (!off && PadFeel.rumble(device.id, heavy, light, LONG_MS.toInt()))) return
         // Without a controller, or with one that has no motors, the phone itself.
-        val m = device?.vibratorManager?.takeIf { it.vibratorIds.isNotEmpty() } ?: (if (device == null) ctx.getSystemService(VibratorManager::class.java) else null) ?: return
+        val own = device?.vibratorManager?.takeIf { it.vibratorIds.isNotEmpty() }
+        val m = own ?: ctx.getSystemService(VibratorManager::class.java) ?: return
         if (off) { m.cancel(); PadFeel.rumble(device?.id ?: -1, 0f, 0f, 0); return }
         fun effect(v: Float) = VibrationEffect.createOneShot(LONG_MS, (v * 255).roundToInt().coerceIn(1, 255))
         val ids = m.vibratorIds
         runCatching {
-            if (device != null && ids.size >= 2) m.vibrate(android.os.CombinedVibration.startParallel().apply {
+            if (own != null && ids.size >= 2) m.vibrate(android.os.CombinedVibration.startParallel().apply {
                 if (heavy > 0) addVibrator(ids[0], effect(heavy))
                 if (light > 0) addVibrator(ids[1], effect(light))
             }.combine()) else m.vibrate(android.os.CombinedVibration.createParallel(effect(max(heavy, light * 0.6f))))

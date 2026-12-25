@@ -70,6 +70,9 @@ def branch = gitOut(['rev-parse', '--abbrev-ref', 'HEAD'])
 def dirty = gitOut(['status', '--porcelain', '--untracked-files=no']) ? '+dirty' : ''
 // Lossless Scaling frame generation (GPL-3.0-or-later, dm/gfx/vk_android/lsfg): in by default, which makes the APK GPL-3.0-or-later; -PnxLsfg=false builds without it (the packer's libdmsh_xlate.so is GPL-3.0-or-later too: android/NOTICE.md)
 def nxLsfg = providers.gradleProperty('nxLsfg').getOrElse('true') != 'false'
+// A quiet host for playing (android/host/CMakeLists.txt NX_QUIET): the periodic diagnostics start off and the render-target measurement is left out. A release build is
+// quiet, a debug build is not; -PnxQuiet=true or false sets both
+def nxQuiet = { boolean release -> "-DNX_QUIET=${providers.gradleProperty('nxQuiet').getOrElse(release.toString()) == 'true' ? 'ON' : 'OFF'}".toString() }
 // Preparing the game on the phone (android/ONDEVICE.md): "+ Add game" on a dump without a usable pack offers Prepare, which runs PackService (a foreground service
 // in :pack) with the embedded packer: CPython 3.14 with the repository's tools, the translator (libdmsh_xlate.so) and SPIRV-Tools (libSPIRV-Tools-shared.so). Part of
 // every APK (test and play). -PnxPackStage=<android/ondevice/build.sh work dir>/stage (or NX_PACK_STAGE) names the native side's stage; -PnxPackEngine=fake builds a
@@ -349,8 +352,7 @@ android {
         // A library has no versionName / versionCode of its own: the engine's version, which the launcher shows and stamps packs with
         buildConfigField 'String', 'VERSION_NAME', "\"$nxVersion\""
         buildConfigField 'int', 'VERSION_CODE', "$nxVersionCode"
-        // Allulator: nor an application ID. A prepare job names the app that made it (Job, OtherApp)
-        buildConfigField 'String', 'APPLICATION_ID', '"com.allulator.app"'
+        // Allulator: nor an application ID, and the app has two (its flavors). A prepare job names the app that made it: Job.self, read at run time
         testApplicationId 'com.allulator.app'   // the unit tests run under the app's name: a pack in another app's folder is refused
         ndk { abiFilters 'arm64-v8a' }
         // The games this APK runs, with what the launcher needs of their profiles (Profile.java)
@@ -422,7 +424,11 @@ android {
         debug { manifest.srcFile 'src/ondevice/AndroidManifest.xml' }
     }
     buildTypes {
-        release { minifyEnabled false }
+        release {
+            minifyEnabled false
+            externalNativeBuild { cmake { arguments nxQuiet(true) } }
+        }
+        debug { externalNativeBuild { cmake { arguments nxQuiet(false) } } }
     }
     externalNativeBuild {
         cmake { path = file('src/main/cpp/CMakeLists.txt'); version = '3.22.1' }
@@ -618,6 +624,11 @@ if (nxPackEngine == 'native') {
                 if (actual != expected) throw new GradleException("Vulkan shader tools $flag returned $actual, APK expects $expected. " +
                         "Run $nxPython dm/gfx/tools/vk_android_build.py --header from the repository root and rebuild the APK.")
             }
+            // Allulator: the first thing the translation asks on the phone. 0.6.0 went out with a header of the tools before a merge, and no game's shaders could be made
+            def chain = new ProcessBuilder(nxPython, new File(repo, 'dm/gfx/tools/dmsh_chain.py').path).redirectErrorStream(true).start()
+            def chainNow = chain.inputStream.text.trim()
+            if (chain.waitFor() != 0 || chainNow != defineOf('dm/gfx/nvn/dmsh_chain.h', 'DMSH_CHAIN')) throw new GradleException("Shader tools are version $chainNow, " +
+                    "dmsh_chain.h holds ${defineOf('dm/gfx/nvn/dmsh_chain.h', 'DMSH_CHAIN')}. Run $nxPython dm/gfx/tools/dmsh_chain.py --header, then vk_android_build.py --header, and rebuild the APK.")
             def archive = toolsZip.get().archiveFile.get().asFile
             def tool = new File(repo, 'dm/gfx/tools/xlate_tree.py')
             def p = new ProcessBuilder(nxPython, tool.path, '--check-archive', archive.path).redirectErrorStream(true).start()

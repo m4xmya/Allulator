@@ -1,12 +1,15 @@
 package com.allulator.shell.settings
 
 import android.app.Application
+import android.content.Context
+import com.allulator.core.AiFiles
 import com.allulator.core.GpuDriver
 import com.allulator.core.GpuDrivers
 import com.allulator.core.FilePick
 import com.allulator.core.LosslessFile
 import com.allulator.core.Option
 import com.allulator.core.Pads
+import com.allulator.core.Progress
 import com.allulator.core.Setting
 import com.allulator.core.SettingsSection
 import com.allulator.core.SharedDefaults
@@ -15,11 +18,14 @@ import com.allulator.core.Topic
 import com.allulator.shell.HomeView
 import com.allulator.shell.Model
 import com.allulator.shell.Over
+import com.allulator.shell.PERFORMANCE_HOW
+import com.allulator.shell.PERFORMANCE_OFF
 import com.allulator.shell.Screen
 import com.allulator.ui.ACCENT_ROW
 import com.allulator.ui.SoundSet
 import com.allulator.ui.ThemeChoice
 import java.io.File
+import java.io.IOException
 
 /** The key of the row that picks the sounds: it is answered in the new ones, not in the old. */
 internal const val SOUNDS = "sounds"
@@ -72,10 +78,12 @@ private fun Model.sharedRows(app: Application, topic: Topic): List<SettingsSecti
                 SharedDefaults.sideBars(app).toString(),
             ) { shared.edit().putInt(SharedDefaults.SIDE_BARS, it.toInt()).commit() },
         ) + overEveryGame(app), "A game's own settings win over these."))
-        Topic.PERFORMANCE -> listOf(SettingsSection(topic, "Every game", listOfNotNull(
+        Topic.PERFORMANCE -> listOf(SettingsSection(topic, "This phone", listOfNotNull(
+            if (performanceOff) Setting.Info("performance_mode", PERFORMANCE_OFF, PERFORMANCE_HOW) else null,
+        )), SettingsSection(topic, "Drivers and files", listOfNotNull(
             if (running.any { it.drivers != null }) Setting.Action("drivers", "GPU drivers") { open(driversPage(app)) } else null,
             losslessRow(app, running.mapNotNull { it.lossless }),
-        ))).filter { it.items.isNotEmpty() }
+        ) + running.mapNotNull { it.ai?.page(app) })).filter { it.items.isNotEmpty() }
         Topic.CONTROLS -> {
             val names = Pads.connected().map { it.name.orEmpty().ifEmpty { "Controller" } }
 
@@ -147,10 +155,16 @@ private fun Model.driverRows(app: Application): List<SettingsSection> {
                 val driver = drivers.firstOrNull { it.name + "\n" + it.version == choice }
                 for (store in stores) if (driver == null) store.setDefault(app, GpuDrivers.SYSTEM) else driver.ids[store]?.let { store.setDefault(app, it) }
             },
-            Setting.Task("install", "Install a driver", "A .zip file on this phone", pick = FilePick("Pick a driver file", false, listOf(".zip"))) { ctx, input, progress ->
+        )),
+        SettingsSection(Topic.PERFORMANCE, "Add", listOfNotNull(
+            if (stores.any { it.online }) Setting.Action("download", "Download a driver", "For phones with Adreno graphics") { open(downloadsPage(app)) } else null,
+            Setting.Task("install", "Install from a file", "A .zip file on this phone", pick = FilePick("Pick a driver file", false, listOf(".zip"))) { ctx, input, progress ->
                 val file = File(input.path!!)
-                val answers = stores.map { progress.step(file.name, -1); it.install(ctx, file) }
-                if (answers.any { it == null }) TaskResult.done("The driver was installed.") else TaskResult.failed(answers.firstNotNullOf { it })
+                progress.step(file.name, -1)
+                installEverywhere(ctx, stores, file)?.let { TaskResult.failed(it) } ?: TaskResult.done("The driver was installed.")
+            },
+            Setting.Task("folder", "Install from a folder", if (running.any { it.ai != null }) "Every driver (.zip) in it, and Qualcomm's package (.aar) for the AI processor" else "Every driver (.zip) in it", pick = FilePick("Pick the folder", true)) { ctx, input, progress ->
+                driverFolder(ctx, File(input.path!!), stores, running.mapNotNull { it.ai }, progress)
             },
         )),
         SettingsSection(Topic.PERFORMANCE, "Installed", drivers.filter { !it.bundled }.map { d ->
@@ -164,6 +178,55 @@ private fun Model.driverRows(app: Application): List<SettingsSection> {
         }),
     ).filter { it.items.isNotEmpty() }
 }
+
+/** @return why no engine takes it, or null */
+private fun installEverywhere(ctx: Context, stores: List<GpuDrivers>, zip: File): String? =
+    stores.map { it.install(ctx, zip) }.let { answers -> if (answers.any { it == null }) null else answers.firstNotNullOfOrNull { it } ?: "No platform here uses GPU drivers." }
+
+/** Drivers and packages for the AI processor that lie together: all of them flat, or sorted into the folders "drivers" and "npu". */
+internal fun driverFolder(ctx: Context, dir: File, stores: List<GpuDrivers>, ai: List<AiFiles>, progress: Progress): TaskResult {
+    val files = listOf(dir, File(dir, "drivers"), File(dir, "npu")).flatMap { d ->
+        d.listFiles { f -> f.isFile && (f.name.endsWith(".zip", true) || ai.isNotEmpty() && f.name.endsWith(".aar", true)) }.orEmpty().sortedBy { it.name }
+    }
+    if (files.isEmpty()) return TaskResult.failed(if (ai.isEmpty()) "There is no driver (.zip) in this folder." else "There is no driver (.zip) and no AI processor package (.aar) in this folder.")
+    val wrong = ArrayList<String>()
+    for ((i, f) in files.withIndex()) {
+        if (progress.cancelled()) return TaskResult.done("Stopped after $i of ${files.size} files.")
+        progress.step(f.name, i * 100 / files.size)
+        val pack = ai.isNotEmpty() && (f.name.endsWith(".aar", true) || f.parentFile?.name.equals("npu", true))
+        val problem = if (pack) ai.map { it.install(ctx, f, progress) }.let { r -> if (r.any { it.ok }) null else r.first().message } else installEverywhere(ctx, stores, f)
+        if (problem != null) wrong += "${f.name}: $problem"
+    }
+    val added = files.size - wrong.size
+    return if (added == 0) TaskResult.failed(wrong.joinToString("\n")) else TaskResult.done((listOf("Added $added of ${files.size} files.") + wrong).joinToString("\n"))
+}
+
+/** What can be downloaded. Each engine asks the places that it knows; what comes is for every engine. */
+private fun Model.downloadsPage(app: Application) = SettingsPage("Download a driver", running.filter { it.drivers?.online == true }.map { engine ->
+    engine to {
+        val stores = running.mapNotNull { it.drivers }
+        val have = stores.map { s -> s.list(app).flatMap { listOf(it.id, it.name) }.map { it.trim().lowercase() }.toSet() }
+        val offers = engine.drivers!!.offers(app).filter { o -> have.any { o.name.trim().lowercase() !in it } }
+        if (offers.isEmpty()) listOf(SettingsSection(Topic.PERFORMANCE, "", listOf(
+            Setting.Info("download_none", "Nothing to download", "The list could not be loaded. Check the connection and open this page again."),
+        ))) else offers.groupBy { it.source }.map { (source, list) ->
+            SettingsSection(Topic.PERFORMANCE, source, list.map { o ->
+                Setting.Task("download $source ${o.name}", o.name, run = { ctx, _, progress ->
+                    progress.step("Downloading", -1)
+                    val zip = File(ctx.cacheDir, o.name.replace(Regex("[^A-Za-z0-9._ -]"), "_").take(80) + ".zip")   // some platforms show the file's name
+                    try {
+                        o.fetch(ctx, zip, progress)
+                        installEverywhere(ctx, stores, zip)?.let { TaskResult.failed(it) } ?: TaskResult.done("${o.name} was installed.")
+                    } catch (_: IOException) {
+                        TaskResult.failed("The download did not finish. Check the connection and try again.")
+                    } finally {
+                        zip.delete()
+                    }
+                })
+            })
+        }
+    }
+})
 
 // ---- game art ----
 

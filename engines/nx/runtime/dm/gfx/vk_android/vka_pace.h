@@ -77,7 +77,7 @@ static inline void vkpace_reset(vkpace *p, uint64_t now, uint64_t f, uint64_t dr
 }
 // The share of the game's shortest period the ADPF reports aim at (vka_perf.c span_pct; 0 = the old reports, the present period against itself with the GPU time): set, the
 // DM_VK_ADPF_SPAN value (-1 unset) wins, clamped to 0..100; unset, 100 when the performance hint session is the GPU clock floor (floor_adpf), or with any_floor
-// (DM_VK_ADPF_SPAN_ANY=1, Keep GPU clock up, opt-in: more heat in menus) when a floor is on (floor_on: the queue hint, KGSL or ADPF) that is not the KGSL constraint on a
+// (DM_VK_ADPF_SPAN_ANY=1, Keep GPU clock up: more heat in menus) when a floor is on (floor_on: the queue hint, KGSL or ADPF) that is not the KGSL constraint on a
 // host-DCVS kernel (floor_host): there the switch is the floor itself (vka_dev.c floor_def), and the span reports as well slowed the CPU side of a game near its period; else 0
 static inline int vkpace_span_pct(int set, int any_floor, int floor_on, int floor_adpf, int floor_host) {
     int p = set >= 0 ? set : (any_floor ? floor_on && !floor_host : floor_adpf) ? 100 : 0;
@@ -91,4 +91,33 @@ static inline int vkpace_floor_def(int floor_host, int any_floor) { return floor
 // cannot be read, 0 (not counted) otherwise. A phone limits its middle cores on a cool chip too: an Adreno 840 phone held them at 1113 of 3628 MHz (0.31) for a whole game at
 // a die of 50-66 C, the floor was let go as if at 88 C, and the GPU's time a frame went from 7 to 19 ms with one frame in five late (Elden Ring, 2026-12-24)
 static inline float vkpace_heat_cap(float die, float cap) { return die > 0.0f ? 0.0f : cap; }
+// Whether the encoder and replay threads sleep at once instead of spinning for each other (vka_enc.c, DM_VK_ENC_SPIN unset): a phone at thermal status LIGHT, with a
+// headroom of 0.80 or a die at 78 C is short of power, not latency. The CPU clock limit counts by the same rule as for the GPU floor (Allulator: it was read as it is, so a
+// cool phone with limited middle cores never spun)
+static inline int vkpace_spin_hot(int thermal, float headroom, float die, float cap) {
+    float h = vkpace_heat_cap(die, cap);
+    return thermal >= 1 || (headroom == headroom && headroom >= 0.80f) || (h > 0.0f && h <= 0.85f) || die >= 78.0f;
+}
+// Allulator: what heat takes off the GPU clock floor (vka_dev.c vka_gpu_floor), as the most the floor may be in percent: 100 all of it, 75 or 50 eased, 0 given back to the
+// driver's governor. mode is DM_VK_GPU_FLOOR_THERMAL:
+//   0  nothing is taken off.
+//   1  the default: only a late guard. From a die of 97 C (off below 92), Android's thermal status SEVERE or, where no die temperature can be read, a CPU clock limit of 55 %
+//      (off above 65 %) the floor is 75 %. It is never given back: at 80 to 88 C, where a phone without a fan plays most of the time, a game that needs the clock lost it
+//   2  the phone is to stay cooler (the launcher: "Keep the phone cooler" on, or "Keep the GPU awake" off), the marks before that: 75 % from status LIGHT or a headroom of 0.80
+//      (off below 0.72), 50 % from a die of 80 C (off below 74) and 0 from 88 C (off below 82); without a die temperature by the clock limit, 78 / 65 / 55 %
+typedef struct { int eased, back; } vkpace_heat;   // what was taken off the frame before: the marks are lower while it is
+static inline int vkpace_floor_heat(vkpace_heat *h, int mode, int thermal, float headroom, float die, float cap) {
+    float lim = vkpace_heat_cap(die, cap);
+    int read = headroom == headroom;
+    if (mode <= 0) { h->eased = h->back = 0; return 100; }
+    if (mode == 1) {
+        h->back = 0;
+        h->eased = thermal >= 3 || (die > 0.0f && die >= (h->eased ? 92.0f : 97.0f)) || (lim > 0.0f && (h->eased ? lim < 0.65f : lim <= 0.55f));
+        return h->eased ? 75 : 100;
+    }
+    h->back = (die > 0.0f && die >= (h->back ? 82.0f : 88.0f)) || (lim > 0.0f && (h->back ? lim < 0.65f : lim <= 0.55f));
+    int warm = (die > 0.0f && die >= (h->eased ? 74.0f : 80.0f)) || (lim > 0.0f && (h->eased ? lim < 0.86f : lim <= 0.78f)) || thermal >= 1 || (read && headroom >= (h->eased ? 0.72f : 0.80f));
+    h->eased = h->back || warm;
+    return h->back ? 0 : !h->eased ? 100 : die >= 80.0f || (lim > 0.0f && lim <= 0.65f) ? 50 : 75;
+}
 #endif

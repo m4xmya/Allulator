@@ -1,6 +1,7 @@
 package com.allulator.shell
 
 import android.app.Application
+import android.app.GameManager
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasText
@@ -12,21 +13,29 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.hasScrollAction
+import com.allulator.core.AiFiles
 import com.allulator.core.EngineId
+import com.allulator.core.FilePick
 import com.allulator.core.GameEnd
 import com.allulator.core.GameStatus
 import com.allulator.core.Launch
+import com.allulator.core.Preparing
 import com.allulator.core.Progress
 import com.allulator.core.Setting
 import com.allulator.core.SharedDefaults
 import com.allulator.core.TaskInput
+import com.allulator.core.TaskResult
+import com.allulator.core.Topic
 import com.allulator.shell.art.Http
+import com.allulator.shell.settings.driverFolder
 import com.allulator.shell.settings.losslessRow
+import com.allulator.shell.settings.topicPage
 import com.allulator.shell.start.AGREEMENT_VERSION
 import com.allulator.shell.start.SetupState
 import java.io.File
@@ -35,12 +44,15 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 /** The app as a person uses it, with engines that keep their games in memory. */
 class AppTest : ScreenTest() {
+    @get:Rule val tmp = TemporaryFolder()
     private val app: Application get() = RuntimeEnvironment.getApplication()
     private val now = Executor { it.run() }
     private val win = FakeEngine(EngineId.WINDOWS, ".exe", "Hollow Harbor")
@@ -174,6 +186,59 @@ class AppTest : ScreenTest() {
         assertNull(model.game("win:Hollow Harbor"))
     }
 
+    /** One button in two halves on the game's sheet: make it here, or take it out of a folder. */
+    @Test fun aGameIsPreparedFromItsSheet() {
+        val done = mutableListOf<String>()
+        fun make(title: String, confirm: String? = null) = Setting.Task("make", title, confirm = confirm) { _, _, _ -> done += title; TaskResult.done("Done.") }
+        val find = Setting.Task("find", "Find in a folder", pick = FilePick("Pick the folder", true)) { _, input, _ -> done += "in ${File(input.path!!).name}"; TaskResult.done("Found.") }
+        val dir = File(android.os.Environment.getExternalStorageDirectory(), "Prepared").apply { mkdirs() }
+        win.prepares = true
+        win.halves = Preparing(make("Prepare"), find)
+        val model = start()
+        fun sheet(game: String = "Hollow Harbor") { compose.onNodeWithContentDescription(game).performTouchInput { longClick() }; compose.waitForIdle() }
+        sheet()
+        picture("game_sheet_prepare")
+        tap("Prepare")
+        assertEquals(listOf("Prepare"), done)   // nothing is lost by it: no question
+
+        // a game that is ready is only made again after a yes
+        win.halves = Preparing(make("Prepare again", "Hollow Harbor is ready to play. Preparing it again takes about 24 to 45 minutes."), find)
+        sheet()
+        picture("game_sheet_prepare_again")
+        tap("Prepare again")
+        compose.onNodeWithText("Hollow Harbor is ready to play. Preparing it again takes about 24 to 45 minutes.").assertIsDisplayed()
+        picture("game_prepare_question")
+        assertEquals(listOf("Prepare"), done)
+        compose.runOnUiThread { model.back() }
+        compose.waitForIdle()
+        assertEquals(listOf("Prepare"), done)
+        sheet()
+        tap("Prepare again")
+        compose.onAllNodes(hasText("Prepare again") and hasClickAction()).onLast().performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("Prepare", "Prepare again"), done)
+
+        // the other half; a phone that cannot prepare has only that
+        win.halves = Preparing(null, find)
+        sheet()
+        compose.onAllNodesWithText("Prepare", substring = true).fetchSemanticsNodes().let { assertEquals(0, it.size) }
+        picture("game_sheet_find_only")
+        tap("Find in a folder")
+        tap("Phone storage")
+        waitFor(dir.name)
+        tap(dir.name)
+        tap("Use this folder")
+        compose.waitForIdle()
+        assertEquals("in Prepared", done.last())
+        compose.runOnUiThread { model.over = null }
+
+        // games that need none of it have no such button
+        sheet("Glass Garden")
+        compose.onNodeWithText("Find in a folder").assertDoesNotExist()
+    }
+
+    @Test fun sideBarsAreSeenFromTheStart() = assertEquals(1, SharedDefaults.sideBars(app))   // black ones look like none
+
     @Test fun aGamesSettingsAreInTopics() {
         val model = start()
         compose.runOnUiThread { model.openGameSettings(model.game("win:Hollow Harbor")!!) }
@@ -226,6 +291,67 @@ class AppTest : ScreenTest() {
         assertEquals(listOf("t1", "t1"), listOf(win.drivers.current, mac.drivers.current))   // one choice, every engine
     }
 
+    /** What was added on a page shows in the row that leads there. */
+    @Test fun thePageBehindIsReadAgain() {
+        win.ai = FakeAi()
+        val model = start()
+        compose.onNodeWithContentDescription("Settings").performClick()
+        compose.waitForIdle()
+        tap("Performance")
+        compose.onNodeWithText("None").assertIsDisplayed()
+        tap("Files for the AI processor")
+        tap("Download from Qualcomm")
+        compose.runOnUiThread { model.back() }
+        compose.waitForIdle()
+        compose.onNodeWithText("Hexagon V81").assertIsDisplayed()
+    }
+
+    @Test fun aDownloadedDriverIsForEveryEngine() {
+        win.drivers.online = true
+        start()
+        compose.onNodeWithContentDescription("Settings").performClick()
+        compose.waitForIdle()
+        tap("Performance")
+        tap("GPU drivers")
+        picture("settings_drivers_add")
+        tap("Download a driver")
+        compose.onNodeWithText("Somebody's list").assertIsDisplayed()
+        assertEquals(0, compose.onAllNodesWithText("Turnip").fetchSemanticsNodes().size)   // it is there already
+        picture("settings_drivers_download")
+        win.drivers.fails = true
+        tap("Mesa")
+        assertEquals(emptyList<String>(), win.drivers.installed)
+        tap("OK")
+        win.drivers.fails = false
+        mac.drivers.refuses = "Not for this one."
+        tap("Mesa")
+        assertEquals(listOf("Mesa 27"), win.drivers.installed)
+        assertEquals(emptyList<String>(), mac.drivers.installed)
+        mac.drivers.refuses = null
+        tap("Mesa")   // it stays in the list while one engine lacks it
+        assertEquals(listOf("Mesa 27"), mac.drivers.installed)
+        assertEquals(0, compose.onAllNodesWithText("Mesa").fetchSemanticsNodes().size)
+    }
+
+    @Test fun aFolderOfDriversIsForEveryEngine() {
+        val stores = listOf(win.drivers, mac.drivers)
+        val ai = FakeAi()
+        fun add(dir: File, ai: List<AiFiles>) = driverFolder(app, dir, stores, ai, Progress.None)
+        assertFalse(add(tmp.newFolder("empty"), listOf(ai)).ok)
+        val dir = tmp.newFolder("mine")
+        File(dir, "a.zip").writeText("A 1")
+        File(dir, "drivers").apply { mkdirs() }.let { File(it, "b.zip").writeText("B 2") }
+        File(dir, "npu").apply { mkdirs() }.let { File(it, "tools.zip").writeText("npu") }
+        File(dir, "qnn-runtime.aar").writeText("npu")
+        File(dir, "readme.txt").writeText("no")
+        assertEquals("Added 4 of 4 files.", add(dir, listOf(ai)).message)
+        assertEquals(listOf("A 1", "B 2"), win.drivers.installed)
+        assertEquals(listOf("A 1", "B 2"), mac.drivers.installed)
+        assertEquals(listOf("qnn-runtime.aar", "tools.zip"), ai.installed)
+        stores.forEach { it.refuses = "Not a driver." }
+        assertEquals("a.zip: Not a driver.\nb.zip: Not a driver.", add(dir, listOf(ai)).message.lines().drop(1).joinToString("\n"))
+    }
+
     @Test fun losslessIsPickedOnceForEveryEngine() {
         fun row() = losslessRow(app, listOf(win.lossless, mac.lossless)) as Setting.Task
         fun run(path: String = "") = row().run.run(app, TaskInput("", path), Progress.None)
@@ -264,6 +390,42 @@ class AppTest : ScreenTest() {
         compose.onNodeWithContentDescription("Hollow Harbor, Preparing").performClick()
         assertEquals("Preparing 42%", model.message)
         assertFalse(win.log.any { it.startsWith("start ") })
+    }
+
+    @Test fun thePhonesPerformanceModeIsMentionedOnceWhileItIsOff() {
+        AppPrefs(app).agreement = AGREEMENT_VERSION
+        var mode = GameManager.GAME_MODE_STANDARD
+        val model = Model(app, listOf(win), About("1", "", emptyList()), Workers(now) { now }, gameMode = { mode }) { access }
+        model.activity = compose.activity
+        model.prepare()
+        compose.setContent { AllulatorUi(model) { refused = true } }
+        compose.waitForIdle()
+        fun started() = win.log.count { it.startsWith("start ") }
+        fun play() { compose.runOnUiThread { model.left(); model.play(model.games!![0]) }; compose.waitForIdle() }
+        fun row() = model.topicPage(app, Topic.PERFORMANCE).sources.flatMap { it.second() }.flatMap { it.items }.any { it.key == "performance_mode" }
+
+        play()
+        compose.onNodeWithText(PERFORMANCE_OFF).assertIsDisplayed()
+        picture("performance_off")
+        assertEquals("the game waits", 0, started())
+        tap("Play")
+        assertEquals(1, started())
+        assertTrue(row())
+        play()
+        assertEquals("only once", 2, started())
+        mode = GameManager.GAME_MODE_PERFORMANCE
+        play()
+        assertEquals(3, started())
+        assertFalse(row())
+        mode = GameManager.GAME_MODE_BATTERY
+        play()
+        assertEquals("it was on, and is off again", 3, started())
+        tap("Cancel")
+        assertEquals(3, started())
+        mode = GameManager.GAME_MODE_UNSUPPORTED
+        play()
+        assertEquals("a phone without such a mode", 4, started())
+        assertFalse(row())
     }
 
     @Test fun oneBrokenEngineLeavesTheOthersGames() {

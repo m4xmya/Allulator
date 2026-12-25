@@ -32,7 +32,9 @@ internal class Rows(private val ctx: Context, private val v: Values, private val
         val name1 = title ?: o.title.replace(Regex("(?i)\\s*\\(restart\\)"), "")
         if (o.isSwitch) return Setting.Toggle(o.key, name1, text, v[o.key] == o.on) { put(o.key, if (it) o.on else o.off) }
         val values = values(o)
-        return if (values.size < 2) null.also { missing += name } else Setting.Choice(o.key, name1, text, values.map { Option(it.value, label(it), it.note) }, v[o.key]) { put(o.key, it) }
+        val size = Resolution.NATIVE[o.key]   // of a resolution: the console's own is the fastest, and what the phone has by itself says so
+        val named = { it: Option -> label(it) + if (size == null) "" else if (it.value == size) ", as the console, fastest" else if (it.value == v.usual(o.key)) ", usual here" else "" }
+        return if (values.size < 2) null.also { missing += name } else Setting.Choice(o.key, name1, text, values.map { Option(it.value, named(it), it.note) }, v[o.key]) { put(o.key, it) }
     }
 
     /** What can be chosen: without what the host does not have. The PlayStation 2's core lists the BIOS files it finds. */

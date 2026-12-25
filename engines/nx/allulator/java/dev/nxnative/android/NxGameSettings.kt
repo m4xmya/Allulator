@@ -20,7 +20,7 @@ import java.security.SecureRandom
  */
 internal object NxGameSettings {
     private const val DEFAULT = "Default"
-    private const val PREPARE = "Needs the game to be prepared again: Storage, Prepare again"
+    private const val PREPARE = "Needs the game to be prepared again: Storage, Check prepared data"
 
     fun sections(ctx: Context, key: String): List<SettingsSection> {
         val card = NxLibrary.of(ctx, key) ?: return emptyList()
@@ -132,7 +132,7 @@ internal object NxGameSettings {
         ) { Prefs.resChoice(ctx, id, r, it.toIntOrNull() ?: 0) }
         return listOf(
             Setting.Toggle(
-                "nx.er.cool", "Keep the phone cooler", "1280 × 720, 3D at 62.5% and at most 30 fps. Off brings back what was set before",
+                "nx.er.cool", "Keep the phone cooler", "1280 × 720, 3D at 62.5%, at most 30 fps, and lower clocks when it gets warm. Off brings back what was set before",
                 NxCool.isOn(ctx, id),
             ) { NxCool.choose(ctx, id, it) },
             row(EldenResolution.OUTPUT, "nx.er.output", "Resolution", "The whole picture, with menus and text"),
@@ -247,7 +247,7 @@ internal object NxGameSettings {
     private fun shape(ctx: Context, g: Game, prof: Profile): String {
         val variant = Prefs.aspect(ctx, g.titleId)?.let(prof::aspectVariant) ?: return ""
         return when (VariantState.of(File(g.packDir), variant, prof.variantModules(variant))) {
-            VariantState.State.MISSING -> "The menus and view made for this shape are missing. Storage, Prepare again adds them"
+            VariantState.State.MISSING -> "The menus and view made for this shape are missing. Storage, Check prepared data adds them"
             VariantState.State.NONE -> "This version of the game has no menus and view made for this shape"
             else -> ""
         }
@@ -311,7 +311,7 @@ internal object NxGameSettings {
         val rows = mutableListOf<Setting>()
         val own = Prefs.ownFpsCap(ctx, id)
         if (Prefs.limited(id)) {
-            val profile = Prefs.profileLimit(id)
+            val profile = Prefs.startLimit(ctx, id)
             val otherwise = if (profile > 0) "$DEFAULT (${fps(Prefs.paceOf(id, profile))})" else "$DEFAULT (${fps(Prefs.paceOf(id, Prefs.fpsCap(ctx)))})"
             rows += Setting.Choice(
                 "nx.cap", NxAppSettings.CAP, rec.note(Recommend.FPS_CAP, if (Prefs.presentOnly(id)) "Still being tested: the game may run too slowly or too fast" else "Lower keeps the phone cooler"),
@@ -322,7 +322,7 @@ internal object NxGameSettings {
         } else {
             rows += Setting.Choice(
                 "nx.cap", NxAppSettings.CAP, rec.note(Recommend.FPS_CAP, "Lower keeps the phone cooler"),
-                listOf(Option("", rec.first(Recommend.FPS_CAP, DEFAULT + Prefs.fpsCap(ctx).let { if (it < 0) "" else " (${cap(it)})" }))) + Prefs.FPS_CAPS.map { Option(it.toString(), cap(it)) },
+                listOf(Option("", rec.first(Recommend.FPS_CAP, DEFAULT + Prefs.fpsCap(ctx).let { if (it >= 0) it else NxHeavy.fps(id).takeIf { own -> own > 0 } ?: -1 }.let { if (it < 0) "" else " (${cap(it)})" }))) + Prefs.FPS_CAPS.map { Option(it.toString(), cap(it)) },
                 if (own) Prefs.fpsCap(ctx, id).toString() else "",
             ) { Prefs.fpsCap(ctx, id, it.toIntOrNull()) }
         }
@@ -337,7 +337,7 @@ internal object NxGameSettings {
             rec.first(Recommend.DRS, "$DEFAULT (${Prefs.DRS_NAMES[Prefs.drs(ctx)]})"), Prefs.DRS_NAMES, if (Prefs.ownDrs(ctx, id)) Prefs.drs(ctx, id) else null,
         ) { Prefs.drs(ctx, id, it) }
         if (EldenResolution.supports(id)) rows += Setting.Toggle(
-            "nx.er.60", "Aim for 60 fps", "Turn it off if the game's speed feels wrong", Prefs.elden60(ctx, id),
+            "nx.er.60", "Aim for 60 fps", "Twice the work for the phone. Turn it off if the game's speed feels wrong", Prefs.elden60(ctx, id),
         ) { Prefs.elden60(ctx, id, it) }
         NxAppSettings.frameGeneration(ctx, id)?.let { rows += it }
         return SettingsSection(Topic.PERFORMANCE, "Frame rate", rows)
@@ -379,7 +379,7 @@ internal object NxGameSettings {
             val by = Profile.findImpliedBy(prof.options, o) { Prefs.gameOption(ctx, id, it) }
             val setting = Recommend.OPTION + o.env
             rows += when {
-                !o.isSupported(File(g.packDir)) -> Setting.Info("nx.opt." + o.env, o.label, "${sentence(o.description)}Needs the game to be prepared again: Storage, Prepare again.")
+                !o.isSupported(File(g.packDir)) -> Setting.Info("nx.opt." + o.env, o.label, "${sentence(o.description)}Needs the game to be prepared again: Storage, Check prepared data.")
                 by != null -> Setting.Info("nx.opt." + o.env, o.label, "${sentence(o.description)}On, because ${by.label} is on.")
                 else -> Setting.Toggle("nx.opt." + o.env, o.label, rec.note(setting, o.description), Prefs.gameOption(ctx, id, o.env)) { Prefs.gameOption(ctx, id, o.env, it) }
             }
@@ -402,7 +402,7 @@ internal object NxGameSettings {
                 "nx.driver", "GPU driver", rec.note(Recommend.DRIVER, "Another driver can fix a wrong picture or be faster"),
                 listOf(Option("", first), Option(GpuDriver.SYSTEM, NxDrivers.PHONE)) + GpuDriver.installed(ctx).map { Option(it.dir.name, it.name, it.version) }, own ?: "",
             ) { GpuDriver.choice(ctx, id, it.ifEmpty { null }) },
-            Setting.Toggle("nx.gpuup", "Keep the GPU awake", "Can help when a game stays slow after a menu. The phone gets warmer", Prefs.keepGpuUp(ctx, id)) { Prefs.keepGpuUp(ctx, id, it) },
+            Setting.Toggle("nx.gpuup", "Keep the GPU awake", "Off: the phone cools down earlier, but a game can stay slow after a menu", Prefs.keepGpuUp(ctx, id)) { Prefs.keepGpuUp(ctx, id, it) },
         ))
     }
 
@@ -575,7 +575,7 @@ internal object NxGameSettings {
     private fun advanced(ctx: Context, g: Game, prof: Profile, key: String): List<SettingsSection> {
         val id = g.titleId
         val rows = mutableListOf<Setting>()
-        rows += Setting.Toggle("nx.ram", "Use less memory", "For phones where Android closes the game. Textures get softer", Prefs.ramSaver(ctx, id)) {
+        rows += Setting.Toggle("nx.ram", "Use less memory", "For phones where Android closes the game. Textures get a little softer", Prefs.ramSaver(ctx, id)) {
             Prefs.ramSaver(ctx, id, it)
         }
         rows += Setting.Toggle("nx.ram2", "Use much less memory", "Textures get a lot softer", Prefs.ramSaverStrong(ctx, id)) { Prefs.ramSaverStrong(ctx, id, it) }

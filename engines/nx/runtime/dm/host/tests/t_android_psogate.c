@@ -560,6 +560,13 @@ int main(void) {
         CHECK(!vkpg_may_enter(&o, 1, 1, 0) && vkpg_may_enter(&o, 2, 1, 0) && !vkpg_may_enter(&o, 4, 1, 1), "vkpg_with_late holds a slot");
     }
     CHECK(vkpg_new_target_skips(1, VKPG_T_NEW, 1, 1) && !vkpg_new_target_skips(0, VKPG_T_NEW, 1, 1) && !vkpg_new_target_skips(1, VKPG_T_NEW, 6, 1) && !vkpg_new_target_skips(1, VKPG_T_NEW, 1, 32), "vkpg_new_target_skips");
+    // which of the draws that wait are made on the frame path, however long that takes (vkpg_must_wait, DM_VK_PSO_DROP)
+    for (int w = VKPG_WAIT_NONE; w <= VKPG_WAIT_OPAQUE; w++) {
+        CHECK(vkpg_must_wait(w, 0) == (w != VKPG_WAIT_NONE), "DM_VK_PSO_DROP=0: every one (%s)", vkpg_wait_why(w));
+        CHECK(vkpg_must_wait(w, 1) == (w == VKPG_WAIT_MEM || w == VKPG_WAIT_DISCARD), "the default: one whose result outlives the frame (%s)", vkpg_wait_why(w));
+        CHECK(!vkpg_must_wait(w, 2), "DM_VK_PSO_DROP=2: none (%s)", vkpg_wait_why(w));
+    }
+    CHECK(vkpg_cap_strong(0, 15360) == 2 && vkpg_cap_strong(0, 11264) == 1 && vkpg_cap_strong(1, 15360) == 1 && vkpg_cap_strong(0, 0) == 1, "vkpg_cap_strong");
     CHECK(vkpg_wait_futile(1, 200, 1000) && !vkpg_wait_futile(0, 200, 1000) && !vkpg_wait_futile(1, 1000, 1000) && !vkpg_wait_futile(1, 200, 0), "vkpg_wait_futile");
     CHECK(!vkpg_lack_read(0, 100, 105) && !vkpg_lack_read(100, 100, 101) && vkpg_lack_read(100, 100, 102) && !vkpg_lack_read(100, 103, 105), "vkpg_lack_read");
     {

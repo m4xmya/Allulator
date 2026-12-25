@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import android.os.Environment
 import com.allulator.core.AddResult
+import com.allulator.core.AiFiles
 import com.allulator.core.EngineId
 import com.allulator.core.Found
 import com.allulator.core.GameEnd
@@ -28,6 +29,7 @@ object MacBridge : GameEngine {
     override val id = EngineId.MACOS
     override val drivers: GpuDrivers get() = MacDrivers
     override val lossless: LosslessFile get() = MacLossless
+    override val ai: AiFiles get() = MacAppSettings.Ai
 
     private val lock = Any()
     private const val GONE = "This game is not in the library any more. Add it again."
@@ -43,7 +45,7 @@ object MacBridge : GameEngine {
     }
 
     override fun unavailable(ctx: Context): String? =
-        if ("arm64-v8a" in Build.SUPPORTED_ABIS) null else "Mac games need a phone with a 64-bit ARM processor."
+        if ("arm64-v8a" in Build.SUPPORTED_ABIS) MacProcessor.unavailable() else "Mac games need a phone with a 64-bit ARM processor."
 
     override fun started(ctx: Context) {
         fun step(name: String, work: () -> Unit) = runCatching(work).onFailure { StoreLog.i("MLR_STORE", "start: $name failed: $it") }

@@ -3,6 +3,7 @@ package com.winlator.cmod.core
 import android.app.Activity
 import android.app.Application
 import android.content.Context
+import com.allulator.core.SharedDefaults
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
@@ -125,7 +126,5 @@ object GameProcess {
     }
 
     /** Two processes write the engine's settings: each reads what the other wrote before it goes on. */
-    @Suppress("DEPRECATION")
-    @JvmStatic @JvmOverloads fun fresh(ctx: Context, name: String = ctx.packageName + "_preferences") =
-        ctx.applicationContext.getSharedPreferences(name, Context.MODE_PRIVATE or Context.MODE_MULTI_PROCESS)!!
+    @JvmStatic @JvmOverloads fun fresh(ctx: Context, name: String = ctx.packageName + "_preferences") = SharedDefaults.open(ctx.applicationContext, name)
 }

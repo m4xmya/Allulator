@@ -837,8 +837,9 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             env.add("DM_FPS_TARGET=0"); env.add("DM_FPS_LIMIT=" + (pace > 0 ? pace : 60));
             if (!Prefs.decouple(this, id)) env.add("DM_FPS_DECOUPLE=0");   // Full game speed at low frame rates off (the in-game panel changes it live)
         } else if (Prefs.limited(id)) {   // a profile's default frame limit (fps_limit), which the host applies itself: only the player's own choice is passed (60 fps = none: the game's own interval)
-            if (Prefs.chosenFpsCap(this, id)) { int pace = Prefs.effectivePaceCap(this, id); env.add("DM_FPS_LIMIT=" + Math.max(pace, 0)); }   // the player's or the recommended cap (a saved 120 / 90 this display has no mode for: 60)
+            if (Prefs.chosenFpsCap(this, id) || Prefs.startLimit(this, id) != Prefs.profileLimit(id)) { int pace = Prefs.effectivePaceCap(this, id); env.add("DM_FPS_LIMIT=" + Math.max(pace, 0)); }   // the player's or the recommended cap (a saved 120 / 90 this display has no mode for: 60)
         } else if (cap >= 0) env.add("DM_FPS_TARGET=" + cap);
+        else if (NxHeavy.fps(id) > 0) env.add("DM_FPS_TARGET=" + NxHeavy.fps(id));   // Allulator: made for 30, and the profile's 60 is the player's to choose
         if (Prefs.frameSkip(id) && !Prefs.decouple(this, id)) env.add("DM_FPS_DECOUPLE=0");   // Full game speed at low frame rates off for a frame-skip game (the in-game panel changes it live); its presentation stays the game's interval
         if (Prefs.canHold60(id, packDir) && Prefs.hold60(this, id)) env.add("DM_FPS_HOLD60=1");   // Hold 60 fps: fixed updates with catch-up, or sead's controller held at 60 (the in-game panel changes it live)
         String gpuNote = GpuDriver.env(this, id, env);   // the game's GPU driver, else the main screen's (DM_VK_DRIVER)
@@ -856,13 +857,15 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             env.add("DM_VK_TEX_PEEK_LINES=128");
         }
         if (Prefs.classicPasses(this, id)) env.add("DM_VK_CLASSIC_RP=1");   // Game settings › Classic render passes
-        if (Prefs.keepGpuUp(this, id)) env.add("DM_VK_ADPF_SPAN_ANY=1");   // Game settings › Keep GPU clock up (off: the ADPF reports keep the span only for the ADPF floor; on a host-DCVS Adreno with the KGSL floor it is that floor alone)
+        boolean keepGpu = Prefs.keepGpuUp(this, id);
+        env.add("DM_VK_ADPF_SPAN_ANY=" + (keepGpu ? 1 : 0));   // Game settings › Keep GPU clock up (Allulator: on by default, here and in the host; off: the ADPF reports keep the span only for the ADPF floor; on a host-DCVS Adreno with the KGSL floor it is that floor alone)
+        if (!keepGpu || NxCool.INSTANCE.isOn(this, id)) env.add("DM_VK_GPU_FLOOR_THERMAL=2");   // Allulator: the clock goes down from 80 degrees only for a phone that is to stay cooler (vka_pace.h vkpace_floor_heat)
         if (!Prefs.layerBuild(this, id)) env.add("DM_VK_LAYER=0");   // Game settings › Shaders while playing off: no run-time shader layer (the game then needs a library, as before)
         if (Prefs.skipLayersGame(id) && Prefs.skipLayers(this, id)) env.add("DM_VK_SKIP_FS=" + Prefs.skipLayersKeys(id));   // Game settings › Speedhack: Turn off hidden layers
         if (Prefs.fp16(this, id)) { env.add("TU_DEBUG=fp16"); env.add("FD_MESA_DEBUG=fp16"); }   // Game settings › Fast FP16 shader math
-        env.add("DM_VK_PSO_ASYNC=" + (Prefs.psoAsync(this, id) ? 2 : 0));   // Game settings › Background pipelines (an env.txt line of the player's comes later and wins)
+        env.add("DM_VK_PSO_ASYNC=" + (!Prefs.psoAsync(this, id) ? 0 : Runtime.getRuntime().availableProcessors() >= 8 ? 4 : 2));   // Game settings › Background pipelines (Allulator: four threads where there are the cores; how many compile at once is the host's gate, vka_psogate.h; an env.txt line of the player's comes later and wins)
         int ramLevel = Prefs.ramSaverLevel(this, id);   // 0 off, 1 RAM saver, 2 Strong (the host reads DM_VK_RAM_SAVER=2 for the finest two texture levels left out, a sixth of RAM for the texture cache, one background compile at a time)
-        if (ramLevel > 0) { env.add("DM_MEM_FILEBACK=1"); env.add("DM_MEM_FILEBACK_KINDS=shader,texture"); env.add("DM_VK_RAM_SAVER=" + ramLevel); }   // Game settings › RAM saver: texture pools in a file in TMPDIR, the cache folder (vka_mem.c "File-backed pools"); lines of env.txt or the game's own come later and win
+        env.addAll(NxHeavy.memoryEnv(ramLevel, Prefs.ownRamSaver(this, id), NxDirs.cache(this).getUsableSpace()));   // Game settings › RAM saver: texture pools in a file in TMPDIR, the cache folder (vka_mem.c "File-backed pools"); lines of env.txt or the game's own come later and win
         String padMap = Prefs.padMap(this, id);   // Button mapping (Game settings, Settings): wins over the label swap's A/B for the buttons it names
         if (!padMap.isEmpty()) env.add("DM_PAD_MAP=" + padMap);
         env.add("DM_MOTION_SENS=" + Prefs.motionFactor(this, id));   // Game settings › Controls › Motion sensitivity (the phone's gyro, 50 % unless the player chose; env.txt lines come later and win)
@@ -1203,8 +1206,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             Pack pack = Pack.read(packDir);
             // Also enforce this for shortcuts and external launches, before opening the save.
             if (ShaderLibs.requiresPreparation(id)) {
-                String problem = Pack.libraryProblem(packDir, id);
-                if (problem != null || !ShaderLibs.whole(Pack.libraryOf(packDir), id))
+                File library = Pack.libraryProblem(packDir, id) == null ? Pack.libraryOf(packDir) : Pack.playableLibrary(packDir, id);   // Allulator: or a complete older one
+                if (!ShaderLibs.whole(library, id))
                     throw new IOException("Prepare the shaders in Allulator before starting the game.");
             }
             String progId = program > 0 ? pack.titleId : id;   // that program's own title for its temporary files and shader library; the host, logs and save stay the game's
@@ -1502,7 +1505,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             if (programNote != null) Native.note(programNote);
             if (getIntent().getStringExtra("note") != null) notice(getIntent().getStringExtra("note"));   // why the program before could not run (ProgramSwitch): the host's note
             Native.note("frame generation: " + (Lsfg.on(this, titleId()) ? "on, " + (Lsfg.nativeFg(this, titleId()) ? "Native FG" : "LSFG") : "off") + (Lsfg.own(this, titleId()) ? " (this game's own setting)" : " (Settings' default)") + "; " + Lsfg.note);
-            if (Prefs.ramSaverLevel(this, id) == 2) Native.note("RAM saver: Strong (DM_VK_RAM_SAVER=2); frame generation " + (Lsfg.on(this, titleId()) ? "on" : "off"));
+            if (Prefs.ramSaverLevel(this, id) == 2) Native.note("RAM saver: Strong (DM_VK_RAM_SAVER=2" + (Prefs.ownRamSaver(this, id) ? "" : ", this game's default") + "); frame generation " + (Lsfg.on(this, titleId()) ? "on" : "off"));
             Native.note(gpuNote + " (picked in the launcher; a DM_VK_DRIVER line in env.txt wins, the host's [vk] driver line says which ran)");
             Native.note(Recommend.logLine(Prefs.recStates(this, id)));   // each recommended setting with its value and source (yours / recommended / default); env.txt lines come later and win
             if (Prefs.highRate(id) && Prefs.limited(id)) {   // what the frame limit list came from: the main display's modes and Android's peak refresh setting (Prefs.maxHz)

@@ -80,6 +80,32 @@ class RetroWindowTest : ConsoleTest() {
         assertEquals("start " + List(8) { "261" }.joinToString(","), started)
     }
 
+    /** What Android is told: it holds an app back in which nothing is played. */
+    @Test fun androidKnowsWhenTheGameIsPlayed() {
+        val g = add(Console.PS1, file("PS1/Night Ferry (USA).${ending(Console.PS1)}").with(image(Console.PS1)))
+        shown = game(g)
+        val window = Robolectric.buildActivity(RetroActivity::class.java, Intent(ctx, RetroActivity::class.java).putExtra(RetroActivity.GAME, g.key)).setup()
+        a = window.get()
+        surface()
+        assertEquals(Over.LOADING, a.over.phase)
+        a.ready(); idle()
+        assertEquals(Over.PLAYING, a.over.phase)
+        a.over.stop(true)
+        assertEquals(Over.RESTING, a.over.phase)
+        a.over.stop(false)
+        assertEquals(Over.PLAYING, a.over.phase)
+        menu().open(); idle(500)
+        assertEquals(Over.RESTING, a.over.phase)
+        menu().close(); idle(500)
+        assertEquals(Over.PLAYING, a.over.phase)
+        window.pause()
+        assertEquals(Over.RESTING, a.over.phase)
+        window.resume()
+        assertEquals(Over.PLAYING, a.over.phase)
+        a.over.close()
+        assertEquals(Over.RESTING, a.over.phase)
+    }
+
     @Test fun severalDiscsAreOnePlaylist() {
         for (i in 1..2) file("Tale (Disc $i).bin").with(Images.ps1())
         val r = bridge(Console.PS1)

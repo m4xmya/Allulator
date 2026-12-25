@@ -255,7 +255,7 @@ internal class WineGameSettings private constructor(private val ctx: Context, pr
             Setting.Choice("cool", "Keep the phone cooler", cool, listOf(
                 Option(SAME, "Same as Allulator's setting", if (WineCool.forAll(ctx)) "On" else "Off"), Option("1", "On"), Option("0", "Off")), s.getExtra(WineCool.CHOICE).ifEmpty { SAME },
             ) { v -> edit { WineCool.choose(ctx, this, if (v == SAME) null else v == "1") } },
-            choice(if (fex) "fexcorePreset" else "box64Preset", "Speed or stability", "Faster can make a game crash. Choose Stability when it does.", presets,
+            choice(if (fex) "fexcorePreset" else "box64Preset", "Speed or stability", "Faster can make a game crash. Choose Compatibility when it does.", presets,
                 if (fex) s.container.fexCorePreset.orEmpty() else s.container.box64Preset.orEmpty()),
             driver(),
             Setting.Choice("dxwrapper", "DirectX is drawn with", "", listOf(
@@ -638,7 +638,7 @@ internal class WineGameSettings private constructor(private val ctx: Context, pr
             Setting.Choice("displayXPresentMode", "Order of the frames", "", listOf(Option("auto", "Automatic"), Option("mailbox", "Newest first"), Option("fifo", "One after the other")), s.displayXPresentMode) { v -> edit { displayXPresentMode = v } },
             if (s.trueDisplayX) Setting.Choice("displayXDynamicRange", "Brightness range", "", listOf(Option("sdr", "Standard"), Option("hdr", "HDR")), s.displayXDynamicRange) { v -> edit { displayXDynamicRange = v } } else null,
         )) else advanced("Frames", listOf(
-            if (output == "EGL") null else Setting.Choice("rendererPresentMode", "Order of the frames", "", listOf(Option("mailbox", "Newest first", "Least delay"), Option("fifo", "One after the other", "Steadiest")), s.rendererPresentMode) { v -> edit { rendererPresentMode = v } },
+            if (output == "EGL") null else Setting.Choice("rendererPresentMode", "Order of the frames", "", listOf(Option("mailbox", "Newest first", "Least delay"), Option("fifo", "One after the other", "Steadiest"), Option("immediate", "At once", "Can tear")), s.rendererPresentMode) { v -> edit { rendererPresentMode = v } },
             if (output == "EGL") null else Setting.Choice("rendererDriverId", "Driver for the output", "", listOf(Option("", "Automatic"), Option("system", "The phone's own driver")) + WineDrivers.list(ctx).map { Option(it.id, it.name, it.version) }, s.rendererDriverId) { v -> edit { rendererDriverId = v } },
         )),
     ).filter { it.items.isNotEmpty() }

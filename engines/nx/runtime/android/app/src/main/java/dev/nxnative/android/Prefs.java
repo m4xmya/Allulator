@@ -15,8 +15,7 @@ final class Prefs {
      * as they were. MODE_MULTI_PROCESS reloads the file on each getSharedPreferences when it changed on disk (deprecated, still honoured), so every access goes through
      * here, and writes use commit(): written before the call returns, so Stop (which ends the game's process) cannot drop one still queued by apply().
      */
-    @SuppressWarnings("deprecation")
-    static SharedPreferences open(Context c, String name) { return c.getSharedPreferences(NxDirs.PREFS + name, Context.MODE_MULTI_PROCESS); }
+    static SharedPreferences open(Context c, String name) { return com.allulator.core.SharedDefaults.open(c, NxDirs.PREFS + name); }   // Allulator: MODE_MULTI_PROCESS, but the first setting of a fresh installation stays
     static SharedPreferences of(Context c) { return open(c, "launcher"); }
 
     /**
@@ -316,6 +315,11 @@ final class Prefs {
     static boolean limited(String titleId) { Profile p = Profile.of(titleId); return p != null && (p.decoupled || p.fpsLimit > 0); }
     /** The profile's default frame limit (game.tsv fps_limit), 0 without one */
     static int profileLimit(String titleId) { Profile p = Profile.of(titleId); return p == null ? 0 : p.fpsLimit; }
+    /** Allulator: the limit a limited game starts with: the profile's, or 30 for one that is not raised to 60 until the player asks for it (NxHeavy) */
+    static int startLimit(Context c, String titleId) {
+        int own = NxHeavy.fps(titleId);
+        return own > 0 && !(EldenResolution.supports(titleId) && elden60(c, titleId)) ? own : profileLimit(titleId);
+    }
     /** A saved cap as one of PACE_CAPS: the highest at or below it, 20 below that (the main screen's 15 for the other games). Since 20 was added a saved 20 or 15 (only the main
      *  screen's default can be one) is 20 fps here, where it was 30 */
     static int paceOf(int v) { return v <= 0 || v >= 60 ? 0 : v >= 45 ? 45 : v >= 40 ? 40 : v >= 30 ? 30 : 20; }
@@ -335,7 +339,7 @@ final class Prefs {
     static String paceLabel(int v) { return Tx.s(R.string.game_n_fps, v <= 0 ? 60 : v); }   // 0 is 60: the game's own fastest rate, where the decoupling's rate is clamped
     /** A limited game's cap as saved, without capOf (which turns 45 and 40 into 30 for the other games): its own, else its profile's fps_limit, else the main screen's default, as one of PACE_CAPS */
     static int paceCap(Context c, String titleId) {
-        int pl = profileLimit(titleId);
+        int pl = startLimit(c, titleId);
         Integer r = recCap(c, titleId);   // the recommended limit comes before the profile's and the main screen's (Recommend.effective)
         return paceOf(titleId, of(c).getInt(gameKey("fps_cap", titleId), r != null ? r : pl > 0 ? pl : of(c).getInt("fps_cap", -1)));
     }
@@ -359,18 +363,18 @@ final class Prefs {
     }
 
     static boolean elden60(Context c, String id) {
-        return of(c).getBoolean(gameKey("er_timing_60", id), true);   // Allulator: on, as the profile's fps_target
+        return of(c).getBoolean(gameKey("er_timing_60", id), false);   // Allulator: a choice, off until it is made (NxHeavy); the profile's fps_target is 60
     }
     static void elden60(Context c, String id, boolean enabled) {
         of(c).edit().putBoolean(gameKey("er_timing_60", id), enabled).commit();
     }
     static int resChoice(Context c, String id, EldenResolution r) {
-        return r.index(of(c).getString(gameKey(r.key, id), ""));
+        return r.chosen(of(c).getString(gameKey(r.key, id), null));
     }
     static void resChoice(Context c, String id, EldenResolution r, int choice) {
         String key = gameKey(r.key, id);
         SharedPreferences.Editor edit = of(c).edit();
-        if (choice == 0) edit.remove(key);
+        if (choice == r.standard) edit.remove(key);
         else edit.putString(key, r.choices[choice]);
         edit.commit();
     }
@@ -568,6 +572,8 @@ final class Prefs {
         if (of(c).contains("window")) return window(c);
         Profile p = Profile.of(titleId);
         if (p == null) return WINDOW_DEFAULT;
+        String small = NxHeavy.window(titleId, p, WINDOWS);   // Allulator: a big Switch 2 game starts at 720p, not at the largest size the screen can show
+        if (small != null) return small;
         if (java.util.Arrays.asList(WINDOWS).contains(p.window)) return p.window;
         // Allulator: the settings pages have no activity; they show what a start on the phone's own screen takes
         android.view.Display display = c instanceof android.app.Activity ? c.getDisplay() : c.getSystemService(android.hardware.display.DisplayManager.class).getDisplay(android.view.Display.DEFAULT_DISPLAY);
@@ -745,14 +751,16 @@ final class Prefs {
     static boolean psoAsync(Context c, String titleId) { return of(c).getBoolean(gameKey("vk_pso_async", titleId), true); }
     static void psoAsync(Context c, String titleId, boolean on) { of(c).edit().putBoolean(gameKey("vk_pso_async", titleId), on).commit(); }
     /**
-     * RAM saver (per game, off by default; from Anka Native, NOTICE.md): DM_MEM_FILEBACK=1 with DM_MEM_FILEBACK_KINDS=shader,texture for the host (shader-code pools are
+     * RAM saver (per game, off by default but for the games of NxHeavy; from Anka Native, NOTICE.md): DM_MEM_FILEBACK=1 with DM_MEM_FILEBACK_KINDS=shader,texture for the host (shader-code pools are
      * file-backed for every game by default; this adds the texture kind), so the game's large write-once texture pools live in a file in the app's cache folder instead of anonymous memory: clean file pages the kernel drops instead of compressing them into
      * zram. For phones short of RAM with free storage; it writes the pools' data to storage at each area load. Lines in env.txt or the game's own lines win
      */
-    static boolean ramSaver(Context c, String titleId) { return of(c).getBoolean(gameKey("ram_saver", titleId), false); }
+    static boolean ramSaver(Context c, String titleId) { return of(c).getBoolean(gameKey("ram_saver", titleId), NxHeavy.memory(c, titleId) > 0); }
     static void ramSaver(Context c, String titleId, boolean on) { of(c).edit().putBoolean(gameKey("ram_saver", titleId), on).commit(); }
     /** RAM saver Strong (a second switch beside RAM saver; the stored "ram_saver" stays a boolean, so old true = level 1): off 0, saver 1, strong 2. Strong includes the saver */
-    static boolean ramSaverStrong(Context c, String titleId) { return of(c).getBoolean(gameKey("ram_saver_strong", titleId), false); }
+    static boolean ramSaverStrong(Context c, String titleId) { return of(c).getBoolean(gameKey("ram_saver_strong", titleId), NxHeavy.memory(c, titleId) == 2 && ramSaver(c, titleId)); }
+    /** Allulator: whether the player chose the level, which NxHeavy sets otherwise */
+    static boolean ownRamSaver(Context c, String titleId) { return of(c).contains(gameKey("ram_saver", titleId)) || of(c).contains(gameKey("ram_saver_strong", titleId)); }
     static void ramSaverStrong(Context c, String titleId, boolean on) { of(c).edit().putBoolean(gameKey("ram_saver_strong", titleId), on).commit(); }
     static int ramSaverLevel(Context c, String titleId) { return ramSaverStrong(c, titleId) ? 2 : ramSaver(c, titleId) ? 1 : 0; }
     static void ramSaverLevel(Context c, String titleId, int level) { ramSaver(c, titleId, level > 0); ramSaverStrong(c, titleId, level == 2); }
@@ -764,12 +772,13 @@ final class Prefs {
     /**
      * Game settings › Speed › Keep GPU clock up (DM_VK_ADPF_SPAN_ANY=1): the performance hint session's reports measure each frame against the game's shortest
      * period whenever any GPU clock floor is on, so a system that caps the GPU from the reports (a host-DCVS Adreno) does not walk the cap down in a menu and keep it there.
-     * Off by default: the GPU stays at a higher clock in menus for every game, so the phone runs warmer (docs/reference/frame-rate.md "The GPU stays at a low clock after a menu").
+     * Upstream has it off: the GPU stays at a higher clock in menus for every game, so the phone runs warmer (docs/reference/frame-rate.md "The GPU stays at a low clock after a menu").
+     * Allulator: on, unless "Keep the phone cooler" is on (NxCool): with it off, Android took the clock down while a game was played and left it there
      * On a host-DCVS Adreno with the KGSL floor (Turnip) it turns the floor on instead, which is the highest clock there and off by default, and the reports stay as they are:
      * with them as well the CPU side of a game near its period ran slower (vka_dev.c floor_def, vka_perf.c span_pct; frame-rate.md "A GPU clock floor that holds the
      * highest clock in every game"). A profile can recommend it (game.tsv recommend keep_gpu=on, Recommend.KEEP_GPU)
      */
-    static boolean keepGpuUp(Context c, String titleId) { return of(c).getBoolean(gameKey("vk_adpf_span_any", titleId), Recommend.bool(rec(c, titleId, Recommend.KEEP_GPU), false)); }
+    static boolean keepGpuUp(Context c, String titleId) { return of(c).getBoolean(gameKey("vk_adpf_span_any", titleId), Recommend.bool(rec(c, titleId, Recommend.KEEP_GPU), !NxCool.INSTANCE.isOn(c, titleId))); }
     static void keepGpuUp(Context c, String titleId, boolean on) { of(c).edit().putBoolean(gameKey("vk_adpf_span_any", titleId), on).commit(); }
     /** Game settings › Fast FP16 shader math (TU_DEBUG=fp16, FD_MESA_DEBUG=fp16: Mesa reads them, the host reads no DM_ switch): native 16-bit half-precision ALU instructions on Turnip. Off by default */
     static boolean fp16(Context c, String titleId) { return of(c).getBoolean(gameKey("vk_fp16", titleId), false); }

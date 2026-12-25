@@ -21,6 +21,8 @@
 #include <SDL3/SDL_system.h>
 #include <jni.h>
 
+#include "../../../host/pace.h"
+
 #include <array>
 #include <mutex>
 #include <string>
@@ -170,7 +172,12 @@ Java_com_allulator_vita_VitaCore_fps(JNIEnv *, jclass) {
 JNIEXPORT jboolean JNICALL
 Java_com_allulator_vita_VitaCore_running(JNIEnv *, jclass) {
     auto *controller = get_app_session_controller();
-    return controller && controller->is_running() ? JNI_TRUE : JNI_FALSE;
+    if (!controller || !controller->is_running())
+        return JNI_FALSE;
+    // The busy threads stay off the small cores, as with the other consoles. The process ends with the game, and this with it
+    static auto *pace = new retro::Pace;
+    pace->start();
+    return JNI_TRUE;
 }
 
 // Only while a game runs

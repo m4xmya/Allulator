@@ -780,7 +780,10 @@ static void pass_redrawn(vka_img *const *im, int n) {
     }
     g_pass_nnew = ok ? nn : 0;
     vka_pso_redrawn = ok;
-    if (!VKA_ENV("DM_VK_STATS", 1)) return;
+#ifdef DM_QUIET_BUILD   // (a quiet build, Gradle -PnxQuiet, follows no target: the table below is a measurement and decides nothing)
+    return;
+#endif
+    if (!VKA_ENV("DM_VK_STATS", 1)) return;   // (nor does a run without statistics)
     uint64_t kept = vka_pso_kept(), skips = vka_pso_skips();
     if (kept != g_nt_kept0 || skips != g_nt_skips0) { vkpg_nt_add(&g_nt, g_nt_idx, g_nt_key, (uint32_t)(kept - g_nt_kept0), (uint32_t)(skips - g_nt_skips0)); g_nt_kept0 = kept; g_nt_skips0 = skips; }
     g_nt_idx = -1;

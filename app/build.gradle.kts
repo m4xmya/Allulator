@@ -11,16 +11,32 @@ android {
     ndkVersion = "26.3.11579264"
 
     defaultConfig {
-        applicationId = "com.allulator.app"
         // Android 13+: what the Switch 2 engine needs (docs/ALLULATOR_PLAN.md, Q4).
         minSdk = 33
         // 28 on purpose: the Windows engine runs Wine / Box64 binaries from app storage, which Android
         // blocks for apps that target 29 or newer (engines/wine/app/build.gradle keeps 28 for this). C2 in the plan.
         targetSdk = 28
-        versionCode = 9
-        versionName = "0.6.0"
+        versionCode = 10
+        versionName = "0.6.1"
 
         ndk { abiFilters += listOf("arm64-v8a") }
+    }
+
+    // The same app under two names, from one build of the engines: this module has no native code of its own, so the second APK only packs once more.
+    // Phones of OnePlus, OPPO, realme and Xiaomi keep lists of apps by name and hold every other one to lower clock rates; the name of a benchmark is
+    // on them. Both can be installed side by side, each with its own data. The second can't be beside the benchmark whose name it has.
+    // -PspoofAppId=... builds it under another name.
+    flavorDimensions += "pkg"
+    productFlavors {
+        create("standard") {
+            dimension = "pkg"
+            isDefault = true
+            applicationId = "com.allulator.app"
+        }
+        create("ludashi") {
+            dimension = "pkg"
+            applicationId = providers.gradleProperty("spoofAppId").orElse("com.ludashi.benchmark").get()
+        }
     }
 
     // P41: the owner's own key, named by the environment (docs/SIGNING.md). Without it a build is signed with the debug key of the
@@ -158,3 +174,6 @@ dependencies {
     testImplementation(platform(libs.compose.bom))
     testImplementation(libs.compose.ui.test.junit4)
 }
+
+// One APK is packed after the other. Both at once, 680 MB each, ended once in a failure that the next run did not have (25 December 2026)
+tasks.matching { it.name == "packageLudashiRelease" }.configureEach { mustRunAfter("packageStandardRelease") }

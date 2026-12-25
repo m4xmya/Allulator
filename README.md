@@ -33,6 +33,10 @@
 **[Get the newest APK](https://github.com/m4xmya/Allulator/releases/latest)** from Releases, open it on the phone and allow the installation. The file is about
 700 MB. After that the app tells you when there is a new version. It asks for no account and no sign-in.
 
+From 0.6.1 on a release has two files. Take `Allulator-<version>.apk`. The other one, `Allulator-ludashi-<version>.apk`, is the same app under the name
+`com.ludashi.benchmark`: phones of OnePlus, OPPO, realme and Xiaomi can hold apps they do not know to lower clock rates, so try it there when games are slow
+while the phone is cool. It is installed beside the first one and has its own games, saves and settings. It cannot be on a phone together with the Ludashi benchmark.
+
 More on the website: [requirements and compatibility](https://m4xmya.github.io/requirements/) and the [FAQ](https://m4xmya.github.io/faq/).
 
 ## On a phone
@@ -167,8 +171,10 @@ GitHub builds every push to `main`; the APK is under [Actions](https://github.co
 [`build.yml`](.github/workflows/build.yml) names, then
 
 ```
-./gradlew :app:assembleRelease
+./gradlew :app:assembleStandardRelease :app:assembleLudashiRelease
 ```
+
+The engines are compiled once for both. `-PspoofAppId=<name>` gives the second APK another name.
 
 Without a signing key of your own the APK is signed with a debug key ([`docs/SIGNING.md`](docs/SIGNING.md)). What to try on a phone: [`docs/DEVICE_CHECK.md`](docs/DEVICE_CHECK.md).
 

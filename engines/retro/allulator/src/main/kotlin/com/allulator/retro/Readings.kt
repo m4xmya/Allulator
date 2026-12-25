@@ -26,10 +26,13 @@ internal class Readings(private val ctx: Context) {
     private fun hottest(kind: String): Float = zones[kind].orEmpty().mapNotNull { f -> runCatching { f.readText().trim().toFloat() }.getOrNull()?.let { if (abs(it) > 1000) it / 1000 else it } }
         .filter { it in 1f..130f }.maxOrNull() ?: Float.NaN
 
+    /** How busy the GPU is, -1 where the phone keeps it to itself. */
+    fun gpuPercent(): Int = runCatching { File("/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage").readText().filter(Char::isDigit).toInt() }.getOrNull()?.takeIf { it in 0..100 } ?: -1
+
     fun fill(r: SideReadings) {
         r.cpuC = hottest("cpu")
         r.gpuC = hottest("gpu")
-        r.gpuPercent = runCatching { File("/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage").readText().filter(Char::isDigit).toInt() }.getOrNull()?.takeIf { it in 0..100 } ?: -1
+        r.gpuPercent = gpuPercent()
         battery()?.let { b ->
             r.batteryC = b.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0).takeIf { it > 0 }?.div(10f) ?: Float.NaN
             r.battery = b.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) * 100 / b.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)

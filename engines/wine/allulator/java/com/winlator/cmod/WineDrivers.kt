@@ -2,11 +2,13 @@ package com.winlator.cmod
 
 import android.content.Context
 import android.net.Uri
+import com.allulator.core.DriverOffer
 import com.allulator.core.GpuDriver
 import com.allulator.core.GpuDrivers
 import com.winlator.cmod.container.Shortcut
 import com.winlator.cmod.contents.AdrenotoolsManager
 import com.winlator.cmod.contents.DriverPackageInstaller
+import com.winlator.cmod.contents.RemoteDriverCatalog
 import com.winlator.cmod.core.ContainerSessionGate
 import com.winlator.cmod.core.DefaultVersion
 import com.winlator.cmod.core.GPUInformation
@@ -73,6 +75,11 @@ internal object WineDrivers : GpuDrivers {
     } catch (_: Exception) {
         "Windows games can't use this driver: it is not an AdrenoTools package, or it is installed already."
     }
+
+    override val online: Boolean get() = true
+
+    override fun offers(ctx: Context): List<DriverOffer> =
+        RemoteDriverCatalog.load(ctx).map { d -> DriverOffer(d.repository, d.name) { _, to, _ -> RemoteDriverCatalog.download(d.url, to) } }
 
     override fun delete(ctx: Context, id: String): String? {
         if (ContainerSessionGate.anyBusy()) return WineLibrary.BUSY

@@ -65,6 +65,20 @@ class UpdatesTest {
         assertThrows(IOException::class.java) { updates { _, _ -> "<html>".toByteArray() }.newer("0.2.0") }
     }
 
+    /** A release holds the app under both of its names. */
+    @Test fun eachOfTheTwoAppsTakesItsOwn() {
+        val answer = listOf("Allulator-0.7.0.apk", "Allulator-ludashi-0.7.0.apk").let { names -> listOf(names, names.reversed()) }.map { names ->
+            """{"tag_name":"v0.7.0","assets":[${names.joinToString { """{"name":"$it","browser_download_url":"$source/$it"}""" }}]}""" }
+        fun asked(name: String, text: String) = Updates(object : android.content.ContextWrapper(app) { override fun getPackageName() = name }, source, { _, _ -> text.toByteArray() }).newer("0.6.0")?.url
+        for (text in answer) {
+            assertEquals("$source/Allulator-0.7.0.apk", asked("com.allulator.app", text))
+            assertEquals("$source/Allulator-ludashi-0.7.0.apk", asked("com.ludashi.benchmark", text))
+        }
+        assertNull("no APK of this name", asked("com.ludashi.benchmark", """{"tag_name":"v0.7.0","assets":[{"name":"Allulator-0.7.0.apk","browser_download_url":"x"}]}"""))
+        // up to 0.6.0 the app takes the first .apk that GitHub names, and GitHub sorts by name
+        assertTrue(listOf("Allulator-ludashi-0.7.0.apk", "Allulator-0.7.0.apk").sorted().first() == "Allulator-0.7.0.apk")
+    }
+
     @Test fun onlyThisAppNewerAndWithTheSameKey() {
         assertNull(fetch(app.packageName, 6, "aa"))
         assertTrue("another key" in fetch(app.packageName, 6, "bb")!!)

@@ -449,6 +449,16 @@ class GameHud(private val ctx: Context) {
         show(View.VISIBLE)
     }
 
+    /** Allulator: how many shaders are still being made ([ShaderWork]), in the place of the full rows; null when there is nothing to say. */
+    fun work(text: CharSequence?) {
+        if (showsPipelines) return
+        if (text != null) pipe.text = text
+        val to = if (text != null && look.on) View.VISIBLE else View.GONE
+        if (pipe.visibility == to) return
+        pipe.visibility = to
+        card.refit()
+    }
+
     /** What it says, the card's place, opacity and size. */
     fun apply(to: HudLook) {
         val moved = to.x != look.x || to.y != look.y

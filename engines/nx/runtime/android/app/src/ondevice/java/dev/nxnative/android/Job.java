@@ -63,13 +63,16 @@ final class Job {
      */
     static Job create(DumpCheck.Result r, File appPack) throws JSONException { return create(r, appPack, false); }
 
+    /** Allulator: the app's name as it is installed. There are two of them (the flavors in app/build.gradle.kts), so no constant */
+    private static String self() { return NxApp.app == null ? "" : NxApp.app.getPackageName(); }
+
     /**
      * codeOnly: a Prepare with no shader translation (an option for a game the shader layer covers, ShaderLibs.layerCovers): identify, rewrite and pack, with the shader
      * steps (split, shaders) recorded done as not wanted and the pack made without a library (pack_android.py --optional-shaders). The job ends "done" and the game plays,
      * building its shaders while it runs; the translation of the whole set is a later job the player starts (adopt with shaders). Job.json "code_only"
      */
     static Job create(DumpCheck.Result r, File appPack, boolean codeOnly) throws JSONException {
-        JSONObject o = new JSONObject().put("format", FORMAT).put("app", BuildConfig.APPLICATION_ID).put("title_id", r.titleId).put("name", Profile.of(r.titleId) != null ? Profile.of(r.titleId).name : r.titleId).put("version", r.version)
+        JSONObject o = new JSONObject().put("format", FORMAT).put("app", self()).put("title_id", r.titleId).put("name", Profile.of(r.titleId) != null ? Profile.of(r.titleId).name : r.titleId).put("version", r.version)
                 .put("dump", r.dump.getPath()).put("work", r.work.getPath()).put("apk", apk()).put("state", "pending").put("reason", "").put("error", "")
                 .put("step", STEPS[0]).put("created", System.currentTimeMillis()).put("try_anyway", r.untested);
         // the fake engine never writes over a real pack: its pack is a placeholder in ondevice/
@@ -90,7 +93,7 @@ final class Job {
      * into a real pack: its rebuild goes to ondevice/fake-pack.
      */
     static Job adopt(DumpCheck.Result r, File packDir, boolean code, boolean shaders) throws JSONException {
-        if (ShaderLibs.requiresPreparation(r.titleId) && !shaders)
+        if (Pack.needsLibrary(packDir, r.titleId) && !shaders)   // Allulator: a complete older library serves
             shaders = Pack.libraryProblem(packDir, r.titleId) != null;
         if (ShaderLibs.noShaderStep(r.titleId)) shaders = false;   // nothing to split or translate: the code alone (ShaderLibs.noShaderStep)
         Job j = create(r, packDir);
@@ -128,7 +131,7 @@ final class Job {
             if (o.optInt("format") != FORMAT) throw new IOException(f + ": job format " + o.optInt("format") + ", this app writes " + FORMAT);
             // The work folder is shared by test and release builds. Never inherit another app's job or Try anyway.
             if (o.optString("pack").indexOf(0) >= 0 || o.optString("work").indexOf(0) >= 0) throw new IOException(f + ": " + Tx.s(R.string.prepare_invalid_pack_path));
-            if (!anyApp && OtherApp.foreignJob(o.optString("app"), o.optString("state"), o.optString("pack"), o.optString("work"), BuildConfig.APPLICATION_ID)) throw new ForeignPack(f);
+            if (!anyApp && OtherApp.foreignJob(o.optString("app"), o.optString("state"), o.optString("pack"), o.optString("work"), self())) throw new ForeignPack(f);
             Job j = new Job(f, o);
             // A job of a game with no NVN shaders that an older app made with the shader steps (its split stopped: the profile has no shader_groups) goes on with the code only
             if (!j.codeOnly() && !"done".equals(j.state()) && ShaderLibs.noShaderStep(j.titleId())) j.codeOnly(true);
@@ -159,7 +162,7 @@ final class Job {
 
     /** Whether the job's translated shaders came from another chain (or engine) than this APK's: then they are translated again */
     synchronized boolean apkChanged() {
-        if (codeOnly()) return ShaderLibs.requiresPreparation(titleId());   // migrate jobs saved by older builds
+        if (codeOnly()) return Pack.needsLibrary(pack(), titleId());   // migrate jobs saved by older builds
         JSONObject a = o.optJSONObject("apk"), b = apk();
         if (a == null) return true;
         for (String k : new String[] {"engine", "dmsh_chain", "dmsh_vk_chain", "xlate_source"}) if (!b.optString(k).equals(a.optString(k))) return true;
@@ -168,7 +171,7 @@ final class Job {
 
     /** Starts the chain's steps over with this APK's versions; the caller deletes their outputs */
     synchronized void resetChainSteps() throws JSONException {
-        if (codeOnly() && ShaderLibs.requiresPreparation(titleId())) codeOnly(false);
+        if (codeOnly() && Pack.needsLibrary(pack(), titleId())) codeOnly(false);
         if (codeOnly()) {   // no shader step to start over: nothing of the job depends on the chain
             o.put("apk", apk());
             return;
@@ -218,10 +221,20 @@ final class Job {
     /** Whether the job makes the game's code: a whole Prepare, or an adopted pack's code update (adopt's redo_code; an adopted job from before that field: no) */
     synchronized boolean redoesCode() { return o.optBoolean("redo_code", !o.has("adopted")); }
     synchronized void codeOnly(boolean on) {
-        if (on && ShaderLibs.requiresPreparation(titleId())) return;
+        if (on && Pack.needsLibrary(pack(), titleId())) return;
         try {
             o.put("code_only", on);
             if (on) for (String s : STEPS) if (s.equals("split") || s.equals("shaders")) stepState(s, "done");
+        } catch (JSONException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** Allulator: new shaders were asked for, although a complete older library may serve the game (NxPrepare.trim) */
+    synchronized boolean shadersWanted() { return o.optBoolean("shaders_wanted"); }
+    synchronized void shadersWanted(boolean on) {
+        try {
+            o.put("shaders_wanted", on);
         } catch (JSONException e) {
             throw new IllegalStateException(e);
         }
@@ -506,7 +519,7 @@ final class Job {
      * can finish without them (codeOnly: the pack step packs with no library), so a translation that keeps failing or waiting never keeps the game from playing
      */
     synchronized boolean canSkipShaders() {
-        if (ShaderLibs.requiresPreparation(titleId())) return false;
+        if (Pack.needsLibrary(pack(), titleId())) return false;
         if (codeOnly() || !("paused".equals(state()) || "failed".equals(state()))) return false;
         int n = next();
         return n >= 0 && (STEPS[n].equals("split") || STEPS[n].equals("shaders"));

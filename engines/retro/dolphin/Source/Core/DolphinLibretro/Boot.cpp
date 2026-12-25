@@ -534,6 +534,9 @@ bool retro_load_game(const struct retro_game_info* game)
                       gfx_settings::SHADER_COMPILATION_MODE,
                       static_cast<int>(ShaderCompilationMode::Synchronous))));
 
+  // Allulator: as many as the phone has cores to spare (4 of 8), not Dolphin's one. They only work in the asynchronous modes
+  Config::SetBase(Config::GFX_SHADER_COMPILER_THREADS, -1);
+
   Config::SetBase(Config::GFX_WAIT_FOR_SHADERS_BEFORE_STARTING,
     Libretro::GetOption<bool>(gfx_settings::WAIT_FOR_SHADERS, /*def=*/false));
 

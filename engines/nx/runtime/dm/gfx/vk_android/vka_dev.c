@@ -1662,7 +1662,8 @@ static int floor_mode(void) {
 // kernel (the Adreno 840, where Donkey Kong Bananza needs it) keep 100. Not cached with its default: Keep GPU clock up and the kernel's form are read each time.
 // There Keep GPU clock up is this floor only: the ADPF reports stay the present period's (vka_perf.c span_pct, vka_floor_kgsl_host), since the span reports as well
 // slowed the CPU side of a game near its period (Xenoblade X without its cap: 51.5-51.9 fps with them, 57.8-57.9 with the floor alone)
-static int floor_def(void) { return vkpace_floor_def(vka_floor_kgsl_host(), VKA_ENV("DM_VK_ADPF_SPAN_ANY", 0)); }
+// Allulator: on unless the player lets the clock go (default 1, as in the OnePlus 15 tree of 14 December 2026: Android moved the GPU's cap down during a game and left it there)
+static int floor_def(void) { return vkpace_floor_def(vka_floor_kgsl_host(), VKA_ENV("DM_VK_ADPF_SPAN_ANY", 1)); }
 static int floor_top(void) {
     int ov = atomic_load_explicit(&g_floor_top_ovr, memory_order_relaxed);
     int s = ov >= 0 ? ov : VKA_ENV("DM_VK_GPU_FLOOR", -1);
@@ -1733,19 +1734,12 @@ void vka_gpu_floor(void) {
     int th = vka_thermal_cached(&hr);   // cached for a second (vka_perf.c), so this per-frame call does not reach the thermal service
     float cap = vka_cpu_cap_ratio_cached();   // OEM thermal CPU capping (e.g. OxygenOS clamping mid cores while reporting thermal=0)
     float die = vka_die_temp_cached();        // peak CPU/GPU die temp in C (0.0 if unreadable)
-    float hcap = vkpace_heat_cap(die, cap);   // that cap as a sign of heat: only without a die temperature, since phones cap a cool chip's cores too
+    // What heat takes off the floor (vkpace_floor_heat): by default only a late guard at 97 C, the earlier marks (50 % at 80 C, none at 88 C) for a phone that is to stay cooler
+    static vkpace_heat heat;
     static int was_trelief, was_hard;
-    // Proactive silicon thermal guard:
-    //  - die >= 88 C (off below 82 C), or with no die temperature a severe CPU cap <= 0.55: release KGSL floor completely (0%) so GMU DCVS cools before hitting the 104 C emergency cliff.
-    //  - die >= 80 C (off below 74 C), or with no die temperature a CPU cap <= 0.78, or Android thermal >= LIGHT: cap KGSL floor at 50% (die/severe) or 75% and aim floor_auto at the capped frame period (e.g. 33.3 ms at 30 FPS).
-    int hard_hot = VKA_ENV("DM_VK_GPU_FLOOR_THERMAL", 1) && s > 0 &&
-                   ((die > 0.0f && (was_hard ? die >= 82.0f : die >= 88.0f)) || (hcap > 0.0f && (was_hard ? hcap < 0.65f : hcap <= 0.55f)));
-    int cpu_hot = hcap > 0.0f && (was_trelief ? (hcap < 0.86f) : (hcap <= 0.78f));
-    int die_hot = die > 0.0f && (was_trelief ? (die >= 74.0f) : (die >= 80.0f));
-    int trelief = VKA_ENV("DM_VK_GPU_FLOOR_THERMAL", 1) && s > 0 &&
-                  (hard_hot || die_hot || cpu_hot ||
-                   (was_trelief ? (th >= 1 || (hr == hr && hr >= 0.72f))
-                                : (th >= 1 || (hr == hr && hr >= 0.80f))));
+    int heat_mode = s > 0 ? VKA_ENV("DM_VK_GPU_FLOOR_THERMAL", 1) : 0;
+    int cap_lim = vkpace_floor_heat(&heat, heat_mode, th, hr, die, cap);
+    int hard_hot = cap_lim == 0, trelief = cap_lim < 100;
     if (hard_hot) {
         if (!was_hard) {
             was_hard = 1; was_trelief = 1;
@@ -1761,7 +1755,6 @@ void vka_gpu_floor(void) {
         double cur_per_ms = (emp >= 4.0 && emp <= 200.0) ? emp
                           : (cur_ns >= 4000000 && cur_ns <= 200000000) ? cur_ns / 1e6
                           : fper_ns / 1e6;
-        int cap_lim = (die >= 80.0f || (hcap > 0.0f && hcap <= 0.65f)) ? 50 : 75;
         int tcap = s > cap_lim ? cap_lim : s;
         if (!was_trelief) {
             was_trelief = 1;

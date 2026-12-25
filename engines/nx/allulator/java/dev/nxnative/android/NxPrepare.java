@@ -39,12 +39,12 @@ final class NxPrepare {
         Outcome(How how, String text, File pack) { this.how = how; this.text = text; this.pack = pack; }
     }
 
-    /** What was asked for: any = an untested version was agreed to, again = check the code too, shaders = the whole shader set, own = nobody asked (NxAuto) */
+    /** What was asked for: any = an untested version was agreed to, again = check the code too, shaders = the whole shader set, own = nobody asked (NxAuto), whole = all of it again, what still fits too */
     static final class Wish {
         final File dump;
-        final boolean any, again, shaders, own;
-        Wish(File dump, boolean any, boolean again, boolean shaders) { this(dump, any, again, shaders, false); }
-        Wish(File dump, boolean any, boolean again, boolean shaders, boolean own) { this.dump = dump; this.any = any; this.again = again; this.shaders = shaders; this.own = own; }
+        final boolean any, again, shaders, own, whole;
+        Wish(File dump, boolean any, boolean again, boolean shaders) { this(dump, any, again, shaders, false, false); }
+        Wish(File dump, boolean any, boolean again, boolean shaders, boolean own, boolean whole) { this.dump = dump; this.any = any; this.again = again; this.shaders = shaders; this.own = own; this.whole = whole; }
     }
 
     // ---- What runs now ----
@@ -151,7 +151,7 @@ final class NxPrepare {
                 int t = l.indexOf('\t');
                 if (t < 0 || t == l.length() - 1) continue;
                 String flags = l.substring(0, t);
-                out.add(new Wish(new File(l.substring(t + 1)), flags.contains("u"), flags.contains("a"), flags.contains("s"), flags.contains("i")));
+                out.add(new Wish(new File(l.substring(t + 1)), flags.contains("u"), flags.contains("a"), flags.contains("s"), flags.contains("i"), flags.contains("w")));
             }
         } catch (IOException e) {
             Log.w(TAG, "the line of games to prepare: " + e);
@@ -164,7 +164,7 @@ final class NxPrepare {
         try {
             if (l.isEmpty()) { Files.deleteIfExists(f.toPath()); return; }
             StringBuilder s = new StringBuilder();
-            for (Wish w : l) s.append('-').append(w.any ? "u" : "").append(w.again ? "a" : "").append(w.shaders ? "s" : "").append(w.own ? "i" : "").append('\t').append(w.dump.getPath()).append('\n');
+            for (Wish w : l) s.append('-').append(w.any ? "u" : "").append(w.again ? "a" : "").append(w.shaders ? "s" : "").append(w.own ? "i" : "").append(w.whole ? "w" : "").append('\t').append(w.dump.getPath()).append('\n');
             Files.write(tmp.toPath(), s.toString().getBytes(StandardCharsets.UTF_8));
             Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         } catch (IOException e) {
@@ -370,6 +370,7 @@ final class NxPrepare {
             if (!fits(r)) return noRoom(r);
             boolean covered = !ShaderLibs.requiresPreparation(r.titleId) && ShaderLibs.layerCovers(r.titleId, Prefs.layerEnv(c, r.titleId));
             Job j = Job.create(r, AppStorage.pack(c, r.titleId), covered && !w.shaders);
+            j.shadersWanted(w.shaders);
             j.save();
             return started(c, j);
         } catch (Exception e) {
@@ -384,8 +385,26 @@ final class NxPrepare {
         try { j = Job.read(beside); } catch (IOException e) { return null; }
         String s = j.state();
         if (s.equals("done") || s.isEmpty()) return null;
-        if (j.dump().getPath().equals(r.dump.getPath()) && j.version() == r.version) return started(c, j);
+        if (j.dump().getPath().equals(r.dump.getPath()) && j.version() == r.version) {
+            if (w.whole && j.codeOnly()) return null;
+            try {
+                if (w.shaders || w.whole) { j.shadersWanted(true); j.save(); } else trim(j);
+            } catch (IOException e) {
+                return failed("Preparing could not go on: " + e.getMessage());
+            }
+            return started(c, j);
+        }
         return failed("Another version of this game next to it is only half prepared. Finish or remove that one first.");
+    }
+
+    /**
+     * A job from before a complete older library was enough for a game that needs all its shaders: it makes the code alone, unless new shaders were asked for.
+     * Without this it would keep a game that can be played waiting for thousands of shaders that it has
+     */
+    static void trim(Job j) throws IOException {
+        if (j.codeOnly() || j.shadersWanted() || !ShaderLibs.requiresPreparation(j.titleId()) || Pack.playableLibrary(j.pack(), j.titleId()) == null) return;
+        j.codeOnly(true);
+        j.save();
     }
 
     /** A pack is there: what fits is kept, and only the rest is made again */
@@ -395,6 +414,8 @@ final class NxPrepare {
         boolean shaders = PackCheck.shaders(pd, id) != null;
         boolean onLayer = Pack.shadersOnDemand(pd, id, env);
         boolean older = Pack.libraryOf(pd) == null && (Pack.playableLibrary(pd, id) != null || Pack.legacyLibrary(pd, id) != null);
+        // All of it again: the shaders too, unless the game never had them and makes them while it runs
+        if (w.whole) return adoptPack(c, r, pd, true, w.shaders || older || Pack.libraryOf(pd) != null || ShaderLibs.requiresPreparation(id));
         switch (ShaderState.need(onLayer, older, code, shaders)) {
             case NOTHING: return adoptPack(c, r, pd, false, false);
             case CODE_SHADERS_OPTIONAL: return adoptPack(c, r, pd, true, w.shaders);
@@ -406,6 +427,7 @@ final class NxPrepare {
     private static Outcome adoptPack(Context c, DumpCheck.Result r, File pd, boolean code, boolean shaders) throws Exception {
         if ((code || shaders) && !fits(r)) return noRoom(r);
         Job j = Job.adopt(r, pd, code, shaders);
+        j.shadersWanted(shaders);
         j.save();
         if (code || shaders) return started(c, j);
         Job.remember(c, j.file);
@@ -449,13 +471,29 @@ final class NxPrepare {
     static Outcome goOn(Context c, Job j, boolean skipShaders, boolean anyway) {
         if (running(c) != null) return failed("Another game is being prepared. Wait until it is done.");
         try {
-            if (skipShaders) j.codeOnly(true);
+            if (skipShaders) j.codeOnly(true); else trim(j);
             if (anyway) j.tryAnyway(true);
             j.save();
         } catch (IOException | RuntimeException e) {
             return failed("Preparing could not go on: " + e.getMessage());
         }
         return started(c, j);
+    }
+
+    /** Prepared data took the place of what a stopped job was making: the job is over. Its files stay until the person deletes them */
+    static void replaced(Context c, Game g) {
+        File dump = new File(g.gameDir);
+        dequeue(c, dump);
+        Job j = unfinished(dump, g.titleId);
+        if (j == null) return;
+        Job now = current(c);
+        try {
+            j.state("done", null, null);
+            j.save();
+        } catch (IOException e) {
+            Log.w(TAG, "the job of " + g.titleId + ": " + e);
+        }
+        if (now != null && now.file.equals(j.file)) taken(c, j);   // its own folder is not the game's any more
     }
 
     /**

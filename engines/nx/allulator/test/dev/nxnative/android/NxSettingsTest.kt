@@ -52,7 +52,7 @@ class NxSettingsTest : NxTest() {
             assertTrue(bad.joinToString("\n"), bad.isEmpty())
             all(s).values.map { it.title }
         }
-        assertTrue(look(ready(shaders = false).key).containsAll(listOf("Prepare again", "Make all shaders now")))
+        assertTrue(look(ready(shaders = false).key).containsAll(listOf("Check prepared data", "Make all shaders now")))
         assertNull(NxBridge.remove(ctx, games().single(), true))
 
         val g = add(dump("One", one))
@@ -87,10 +87,14 @@ class NxSettingsTest : NxTest() {
         assertEquals(0, Prefs.aspectFrame(ctx, one))
         bars().set.set("")
         assertEquals(2, Prefs.aspectFrame(ctx, one))
-        row<Setting.Choice>(NxBridge.settings(ctx), "nx.overlay").set.set("on")
-        assertTrue(Prefs.overlay(ctx))
+        // one row for the numbers on the page: the one for every game. Who had set it apart for the Switch keeps that, and can go back
+        val numbers = { rows(NxBridge.settings(ctx)).filter { it.key == "nx.overlay" } }
+        assertEquals(0, numbers().size)
+        Prefs.overlay(ctx, true)
+        assertEquals("on", (numbers().single() as Setting.Choice).value)
         row<Setting.Choice>(NxBridge.settings(ctx), "nx.overlay").set.set("")
         assertFalse(Prefs.overlay(ctx))
+        assertEquals(0, numbers().size)
     }
 
     @Test fun resettingAGameBringsItsDefaultsBackAndKeepsTheRest() {
@@ -129,6 +133,7 @@ class NxSettingsTest : NxTest() {
     /** The resolution, the 3D resolution, and the limit when the game has one of its own */
     private fun eldenValues() = EldenResolution.values().map { it.choices[Prefs.resChoice(ctx, elden, it)] } +
         if (Prefs.ownFpsCap(ctx, elden)) "${Prefs.paceCap(ctx, elden)}" else "none"
+    private val eldenDefaults = listOf("720", "", "none")
     private fun eldenSet(output: String, scene: String, limit: Int?) {
         Prefs.resChoice(ctx, elden, EldenResolution.OUTPUT, EldenResolution.OUTPUT.index(output))
         Prefs.resChoice(ctx, elden, EldenResolution.SCENE, EldenResolution.SCENE.index(scene))
@@ -137,14 +142,15 @@ class NxSettingsTest : NxTest() {
 
     @Test fun coolerSetsTheThreeValuesAndBringsTheOldOnesBack() {
         val g = ready("Elden", elden)
-        for (before in listOf(Triple("1080", "", null), Triple("900", "87.5", 40), Triple("720", "62.5", null), Triple("1080", "50", 20))) {
+        for (before in listOf(Triple("1080", "", 60), Triple("720", "", null), Triple("900", "87.5", 40), Triple("720", "75", 60), Triple("1080", "50", 20))) {
             eldenSet(before.first, before.second, before.third)
             val was = eldenValues()
             assertFalse("$was", cool(g).value)
             cool(g).set.set(true)
             assertTrue("$was", cool(g).value)
             // never up: a lower 3D resolution or limit stays
-            assertEquals(listOf("720", if (before.second == "50") "50" else "62.5", if (before.third == 20) "20" else "30"), eldenValues())
+            assertEquals(listOf("720", if (before.second == "50") "50" else "62.5", when (before.third) { 20 -> "20"; null -> "none"; else -> "30" }), eldenValues())
+            assertTrue("$was", Prefs.effectivePaceCap(ctx, elden) in 20..30)
             cool(g).set.set(false)
             assertFalse("$was", cool(g).value)
             assertEquals(was, eldenValues())
@@ -156,10 +162,78 @@ class NxSettingsTest : NxTest() {
         eldenSet("720", "62.5", 30)   // by hand
         assertTrue(cool(g).value)
         cool(g).set.set(false)
-        assertEquals(listOf("1080", "", "none"), eldenValues())
+        assertEquals(eldenDefaults, eldenValues())
         cool(g).set.set(true)
         row<Setting.Choice>(NxBridge.gameSettings(ctx, g), "nx.er.output").set.set("0")
         assertFalse(cool(g).value)
+        assertEquals("1080", eldenValues()[0])
+    }
+
+    /** What the big games start with, and that each value can be raised again */
+    @Test fun eldenRingStartsCoolAndCanBeRaised() {
+        val g = ready("Elden", elden)
+        val read = { NxBridge.gameSettings(ctx, g) }
+        assertEquals(eldenDefaults, eldenValues())
+        assertFalse("the 3D part is still the game's own", cool(g).value)
+        assertEquals("1280 × 720 · default", row<Setting.Choice>(read(), "nx.er.output").run { options.single { it.value == value }.label })
+        assertFalse(row<Setting.Toggle>(read(), "nx.er.60").value)
+        assertEquals(30, Prefs.effectivePaceCap(ctx, elden))
+        assertTrue(row<Setting.Choice>(read(), "nx.cap").options.first().label.contains("30 fps"))
+        assertTrue(row<Setting.Toggle>(read(), "nx.gpuup").value)
+        // aiming for 60 is one switch, the limit follows it
+        row<Setting.Toggle>(read(), "nx.er.60").set.set(true)
+        assertEquals(0, Prefs.effectivePaceCap(ctx, elden))
+        row<Setting.Toggle>(read(), "nx.er.60").set.set(false)
+        row<Setting.Choice>(read(), "nx.cap").set.set("0")
+        assertEquals("a limit of one's own wins", 0, Prefs.effectivePaceCap(ctx, elden))
+        // the cooler switch lets the clock go down, unless the GPU was told to stay awake
+        cool(g).set.set(true)
+        assertFalse(row<Setting.Toggle>(read(), "nx.gpuup").value)
+        row<Setting.Toggle>(read(), "nx.gpuup").set.set(true)
+        assertTrue(row<Setting.Toggle>(read(), "nx.gpuup").value && cool(g).value)
+    }
+
+    @Test fun bigGamesStartSmallAndTheOthersAsBefore() {
+        val big = Profile.all().filter { NxHeavy.`is`(it.titleId) }
+        assertTrue("${big.size}", big.size >= 40)
+        println(big.joinToString("\n") { "BIG ${it.titleId} ${it.name} | starts ${Prefs.defaultWindow(ctx, it.titleId)} | ${Prefs.startLimit(ctx, it.titleId)} fps limit | ram ${NxHeavy.memory(ctx, it.titleId)} | presets ${it.presets.isNotEmpty()} render ${it.renderCfg()} res ${it.hasResolution()}" })
+        for (p in big) {
+            val window = Prefs.defaultWindow(ctx, p.titleId)
+            val offered = p.hasResolution() && p.presets.isEmpty() && !p.renderCfg() && p.sceneWindows() == null && NxHeavy.WINDOW in p.windowChoices(Prefs.WINDOWS)
+            if (offered) assertEquals(p.name, NxHeavy.WINDOW, window)
+            assertTrue(p.name, NxHeavy.fps(p.titleId) in listOf(0, 30))
+        }
+        assertTrue(big.count { Prefs.defaultWindow(ctx, it.titleId) == NxHeavy.WINDOW } >= 6)
+        for (p in Profile.all().filter { !NxHeavy.`is`(it.titleId) }) {
+            assertNull(p.name, NxHeavy.window(p.titleId, p, Prefs.WINDOWS))
+            assertEquals(p.name, 0, NxHeavy.memory(ctx, p.titleId))
+            assertEquals(p.name, 0, NxHeavy.fps(p.titleId))
+        }
+        // a size for every game, and one for this game, both win
+        val kart = "0400C3F00006E000"
+        Prefs.of(ctx).edit().putString("window", "1920x1080").commit()
+        assertEquals("1920x1080", Prefs.defaultWindow(ctx, kart))
+        Prefs.of(ctx).edit().remove("window").commit()
+        Prefs.gameWindow(ctx, kart, "2560x1440")
+        assertEquals("2560x1440", Prefs.gameWindow(ctx, kart))
+    }
+
+    @Test fun gamesThatRanOutOfMemoryStartWithLess() {
+        val ocarina = "0400486024DEC000"
+        assertEquals(2, Prefs.ramSaverLevel(ctx, ocarina))
+        assertFalse(Prefs.ownRamSaver(ctx, ocarina))
+        assertEquals(listOf("DM_MEM_FILEBACK=1", "DM_MEM_FILEBACK_KINDS=shader,texture", "DM_VK_RAM_SAVER=2", "DM_VK_TEX_SOFT_LEVELS=1"), NxHeavy.memoryEnv(2, false, 20L shl 30))
+        assertEquals("DM_MEM_FILEBACK_KINDS=shader", NxHeavy.memoryEnv(2, false, 1L shl 30)[1])
+        assertEquals(listOf("DM_MEM_FILEBACK=1", "DM_MEM_FILEBACK_KINDS=shader,texture", "DM_VK_RAM_SAVER=2"), NxHeavy.memoryEnv(2, true, 1L shl 30))
+        assertTrue(NxHeavy.memoryEnv(0, false, 1L shl 40).isEmpty())
+        Prefs.ramSaverStrong(ctx, ocarina, false)
+        assertEquals(1, Prefs.ramSaverLevel(ctx, ocarina))
+        Prefs.ramSaver(ctx, ocarina, false)
+        assertEquals("off stays off", 0, Prefs.ramSaverLevel(ctx, ocarina))
+        // any big game on a phone with 12 GB
+        assertEquals(0, Prefs.ramSaverLevel(ctx, elden))
+        org.robolectric.Shadows.shadowOf(ctx.getSystemService(android.app.ActivityManager::class.java)).setMemoryInfo(android.app.ActivityManager.MemoryInfo().apply { totalMem = 11L shl 30 })
+        assertEquals(1, Prefs.ramSaverLevel(ctx, elden))
     }
 
     @Test fun aResetForgetsWhatWasBeforeCooler() {
@@ -167,10 +241,10 @@ class NxSettingsTest : NxTest() {
         eldenSet("900", "87.5", 40)
         cool(g).set.set(true)
         assertTrue(row<Setting.Task>(NxBridge.gameSettings(ctx, g), "nx.reset").go().ok)
-        assertEquals(listOf("1080", "", "none"), eldenValues())
+        assertEquals(eldenDefaults, eldenValues())
         eldenSet("720", "62.5", 30)
         cool(g).set.set(false)
-        assertEquals(listOf("1080", "", "none"), eldenValues())
+        assertEquals(eldenDefaults, eldenValues())
     }
 
     @Test fun onlyEldenRingHasTheCoolerRow() {
@@ -330,7 +404,7 @@ class NxSettingsTest : NxTest() {
         library(File(d, "too old.lib"), one, chain = OLD, abi = "ffffffffffff")
         library(File(d, "tables.lib"), one, inputs = "abcabcabcabc")
         library(File(d, "empty.lib"), one, entries = 0)
-        library(File(d, "cut.lib"), one, entries = 9000)
+        library(File(d, "cut.lib"), one, entries = 9000, cut = true)
         library(File(d, "other game.lib"), two)
         File(d, "windows.lib").writeBytes(ByteArray(500))
         val h = hits(g)

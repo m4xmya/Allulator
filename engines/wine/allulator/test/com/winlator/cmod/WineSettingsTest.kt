@@ -19,7 +19,7 @@ import java.io.File
 
 class WineSettingsTest : WineTest() {
     /** These ask the internet for their lists. */
-    private fun online(s: Setting) = s.key.startsWith("win_addons_") || s.key == "win_get_drivers" || (s.key.startsWith("win_components_") && s is Setting.Page)
+    private fun online(s: Setting) = s.key.startsWith("win_addons_") || (s.key.startsWith("win_components_") && s is Setting.Page)
 
     private class Row(val path: List<String>, val setting: Setting)
 
@@ -36,6 +36,53 @@ class WineSettingsTest : WineTest() {
     }
     private fun choose(key: String, value: String) = (gameRows().first { it.path.last() == key }.setting as Setting.Choice).set.set(value)
     private fun chosen(key: String) = (gameRows().first { it.path.last() == key }.setting as Setting.Choice).value
+
+    private fun values(c: com.winlator.cmod.container.Container) = listOf(c.box64Preset, c.fexCorePreset, c.rendererPresentMode)
+    private fun values(s: com.winlator.cmod.container.Shortcut) = listOf("box64Preset", "fexcorePreset", "rendererPresentMode").map(s::getExtra)
+    private val fast = listOf("PERFORMANCE", "PERFORMANCE", "mailbox")
+    private val old = listOf("COMPATIBILITY", "INTERMEDIATE", "fifo")
+
+    @Test fun windowsStartsFast() {
+        assertEquals(fast, values(WineLibrary.containers(ctx).single()))
+        assertEquals(fast, values(WineLibrary.open(ctx, game.key)!!))
+        val config = com.winlator.cmod.container.Container.DEFAULT_DXWRAPPERCONFIG
+        assertTrue(config, ",async=1,asyncCache=1," in config)
+        assertEquals(listOf(0, 1, 2), listOf("immediate", "mailbox", "fifo").map { com.winlator.cmod.contentdialog.RendererOptionsDialog.toVkPresentMode(it) })
+        assertEquals("PERFORMANCE", chosen("fexcorePreset"))
+    }
+
+    /** After the update what nobody changed becomes fast, once; what somebody chose stays. */
+    @Test fun oldDefaultsBecomeFastOnce() {
+        fun older(name: String) = java.io.File(environment(if (name == "One") 1 else 2, name), ".container").run {
+            writeText(org.json.JSONObject(readText()).put("box64Preset", old[0]).put("fexcorePreset", old[1]).put("rendererPresentMode", old[2]).toString())
+        }
+        older("One"); older("Two")
+        val a = add(exe(File(storage, "Games/B/b.exe")), "B")
+        val b = add(exe(File(storage, "Games/C/c.exe")), "C")
+        assertEquals(old, values(WineLibrary.open(ctx, a.key)!!))
+        WineLibrary.open(ctx, b.key)!!.run { putExtra("fexcorePreset", "STABILITY"); saveData() }
+        WineSpeed.once(ctx)
+        assertEquals(listOf(fast, fast), WineLibrary.containers(ctx).map(::values))
+        assertEquals(fast, values(WineLibrary.open(ctx, a.key)!!))
+        assertEquals("somebody chose here", listOf("COMPATIBILITY", "STABILITY", "fifo"), values(WineLibrary.open(ctx, b.key)!!))
+        older("One")
+        WineSpeed.once(ctx)
+        assertEquals("only once", old, values(WineLibrary.containers(ctx).first()))
+    }
+
+    @Test fun speedOrStabilityForAllWindowsGames() {
+        val a = add(exe(File(storage, "Games/B/b.exe")), "B")
+        val b = add(exe(File(storage, "Games/C/c.exe")), "C")
+        val row = { WineBridge.settings(ctx).flatMap { it.items }.first { it.key == "win_speed" } as Setting.Choice }
+        assertEquals("PERFORMANCE", row().value)
+        WineSpeed.careful(WineLibrary.open(ctx, b.key)!!)
+        assertTrue(WineSpeed.isCareful(WineLibrary.open(ctx, b.key)!!))
+        assertFalse(WineSpeed.isCareful(WineLibrary.open(ctx, a.key)!!))
+        row().set.set("INTERMEDIATE")
+        assertEquals("INTERMEDIATE", row().value)
+        assertEquals(listOf("INTERMEDIATE", "INTERMEDIATE", "mailbox"), values(WineLibrary.open(ctx, a.key)!!))
+        assertEquals("its own choice", listOf("COMPATIBILITY", "COMPATIBILITY", "mailbox"), values(WineLibrary.open(ctx, b.key)!!))
+    }
 
     @Test fun everyRowOfAGameKeepsWhatIsSet() {
         environment(2, "Second")
@@ -101,7 +148,7 @@ class WineSettingsTest : WineTest() {
         assertEquals("", shortcut().getExtra("aspectFrameMode"))
         choose("aspectFrameMode", "${SharedDefaults.sideBars(ctx) + 1}")
         choose("hudMode", "0")
-        assertEquals("1", shortcut().getExtra("aspectFrameMode"))
+        assertEquals("${SharedDefaults.sideBars(ctx) + 1}", shortcut().getExtra("aspectFrameMode"))
         assertEquals("0", shortcut().getExtra("hudMode"))
         choose("aspectFrameMode", "same")
         choose("hudMode", "same")

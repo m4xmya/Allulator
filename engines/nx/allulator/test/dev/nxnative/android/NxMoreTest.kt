@@ -9,6 +9,7 @@ import com.allulator.core.Topic
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -70,10 +71,21 @@ class NxMoreTest : NxTest() {
 
     // ---- What came with Banana Native of December 2026 ----
 
+    /** The app is installed under one of two names, and a prepare job of the other one is not taken over. */
     @Test fun theAppIsNamedAsItIsInstalled() {
-        val id = Regex("applicationId = \"([^\"]+)\"").find(File(root(), "app/build.gradle.kts").readText())!!.groupValues[1]
-        assertEquals(id, BuildConfig.APPLICATION_ID)
+        val r = DumpCheck.Result().apply { titleId = one; dump = File(storage, "Games/dump-of-one").apply { mkdirs() }; work = File(storage, "Games/$one-work").apply { mkdirs() }; version = 65536 }
+        val job = Job.create(r, File(storage, "Games/pack-of-one"))
+        job.save()
+        val text = job.file.readText()
+        assertEquals(ctx.packageName, org.json.JSONObject(text).getString("app"))
+        assertEquals(one, Job.read(job.file).titleId())
+        job.file.writeText(text.replace("\"${ctx.packageName}\"", "\"com.ludashi.benchmark\""))
+        assertThrows(java.io.IOException::class.java) { Job.read(job.file) }
+        assertTrue("no fixed name is left", engineSources().none { "BuildConfig.APPLICATION_ID" in it.readText() })
     }
+
+    private fun engineSources() = listOf("engines/nx/runtime/android/app/src/main/java", "engines/nx/runtime/android/app/src/ondevice/java", "engines/nx/allulator/java")
+        .flatMap { File(root(), it).walk().filter { f -> f.extension in setOf("java", "kt") } }
 
     private fun root() = generateSequence(File("").absoluteFile) { it.parentFile }.first { File(it, "settings.gradle.kts").exists() }
 
@@ -178,7 +190,7 @@ class NxMoreTest : NxTest() {
 
     @Test fun numbersOverTheGameCanBeSetForOneGameAlone() {
         val g = ready()
-        row<Setting.Choice>(NxBridge.settings(ctx), "nx.overlay").set.set("on")
+        Prefs.overlay(ctx, true)
         row<Setting.Choice>(NxBridge.settings(ctx), "nx.hud").set.set("2")
         assertEquals("", row<Setting.Choice>(settings(g), "nx.hud").value)
         row<Setting.Choice>(settings(g), "nx.hud").set.set("0")

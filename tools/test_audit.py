@@ -115,6 +115,59 @@ class AuditTest(unittest.TestCase):
             self.assertEqual(f"@mipmap/allulator_{colour.lower()}", a["icon"])
             self.assertTrue((audit.ROOT / f"app/src/main/res/mipmap-anydpi-v26/allulator_{colour.lower()}.xml").is_file())
 
+    def test_the_release_flags_are_read_right(self):
+        import check_flags
+        self.assertEqual(("3", True, "armv8.2-a+lse"), check_flags.flags("clang -O0 -march=armv8-a -DNDEBUG -march=armv8.2-a+lse -O3 -c a.c"))
+        ok = "clang -O2 -DNDEBUG -DDM_QUIET_BUILD=1 -c vka_draw.c"
+        draw = str(audit.ROOT / "engines/nx/runtime/dm/gfx/vk_android/vka_draw.c")
+        self.assertEqual([], check_flags.check("nx", [{"command": ok, "file": draw}])[0])
+        for bad in (ok.replace(" -DDM_QUIET_BUILD=1", ""), ok.replace("-O2", "-O1"), ok.replace(" -DNDEBUG", "")):
+            self.assertEqual(1, len(check_flags.check("nx", [{"command": bad, "file": draw}])[0]), bad)
+        self.assertEqual(1, len(check_flags.check("mac", [{"command": "clang -O2 -DNDEBUG -c a.c", "file": "a.c"}])[0]))
+        self.assertEqual(1, len(check_flags.check("wine", [])[0]))
+
+    def test_two_apps_side_by_side(self):
+        # what Android lets only one app on a phone have, in the two APKs of a build (app/build.gradle.kts, flavors)
+        import check_apk
+        def app(name, *more):
+            return [(0, "manifest", {"package": name}), (4, "provider", {"authorities": f"{name}.update"}),
+                    (4, "permission", {"name": f"{name}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"}), *more]
+        a, b = (app(n) for n in check_apk.NAMES)
+        self.assertEqual([], check_apk.check_names(a) + check_apk.check_names(b) + check_apk.check_pair(a, b))
+        fixed = (4, "provider", {"authorities": "com.winlator.files"})
+        self.assertEqual(1, len(check_apk.check_names([*a, fixed])))
+        self.assertEqual(1, len(check_apk.check_pair([*a, fixed], [*b, fixed])))
+        self.assertEqual(1, len(check_apk.check_pair([*a, fixed], b)))   # not the same app
+        self.assertEqual(1, len(check_apk.check_names(app("com.other"))))
+        self.assertEqual(2, len(check_apk.check_pair(a, a)) - 1)   # the same name twice: one line for that, one for each thing
+        # the same files in both
+        files = {"lib/arm64-v8a/liba.so": (1, 10), "classes.dex": (2, 20)}
+        whole = [f"lib/arm64-v8a/{x}.so" for x in check_apk.LIBS] + [f"assets/{x}" for x in check_apk.FILES]
+        self.assertEqual([], check_apk.check_whole(whole))
+        self.assertEqual(["missing: lib/arm64-v8a/libwinlator.so", "missing: assets/imagefs.tar.zst"],
+                         check_apk.check_whole([n for n in whole if "libwinlator" not in n and "imagefs" not in n]))
+        self.assertEqual(1, len(check_apk.check_whole([*whole, "lib/arm64-v8a/libnxhost_er.so"])))
+        self.assertEqual([], check_apk.check_same(files, dict(files), 2))
+        self.assertEqual(1, len(check_apk.check_same(files, {**files, "lib/arm64-v8a/liba.so": (3, 10)}, 2)))
+        dex = {**files, "classes.dex": (3, 20), "classes2.dex": (4, 20)}
+        self.assertEqual([], check_apk.check_same({**files, "classes2.dex": (4, 20)}, dex, 2))   # one: BuildConfig, which has the app's name
+        self.assertEqual(1, len(check_apk.check_same({**files, "classes2.dex": (5, 20)}, dex, 2)))
+        self.assertEqual(1, len(check_apk.check_same(files, {**files, "assets/more": (3, 20)}, 2)))
+        self.assertEqual(1, len(check_apk.check_same(files, files)))   # hardly anything was read
+        # the flavors are the names that the check, the updater and the release know
+        gradle = (audit.ROOT / "app/build.gradle.kts").read_text(encoding="utf-8")
+        for name in check_apk.NAMES:
+            self.assertIn(f'"{name}"', gradle)
+        self.assertIn(f'"{check_apk.NAMES[1]}"', (audit.ROOT / "shell/src/main/java/com/allulator/shell/update/Updates.kt").read_text(encoding="utf-8"))
+        # and no manifest of ours or of an engine fixes a provider's address or a permission of its own
+        import re
+        for unit in audit.UNITS.values():
+            for m in unit["manifests"]:
+                text = (audit.ROOT / m).read_text(encoding="utf-8")
+                for found in re.findall(r'android:authorities="([^"]*)"', text) + re.findall(r'<permission\b[^>]*android:name="([^"]*)"', text):
+                    self.assertTrue(found.startswith("${applicationId}."), f"{m}: {found}")
+        self.assertIn("engines/retro/allulator/src/main/AndroidManifest.xml", [m for u in audit.UNITS.values() for m in u["manifests"]])
+
     def test_no_engine_translates_what_the_app_names(self):
         # a resource with a language qualifier beats the app's plain one on phones in that language: Winlator's values-en/app_name
         # named the installed app "Winlator" in every English and Portuguese

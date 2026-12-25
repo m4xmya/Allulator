@@ -7,26 +7,29 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ProcessesTest {
-    private val pkg = "com.allulator.app"
+    /** The two names of the app (flavors in app/build.gradle.kts) */
+    private val names = listOf("com.allulator.app", "com.ludashi.benchmark")
 
-    @Test fun mainProcessRunsWineAndNx() =
-        assertEquals(setOf(Engine.WINE, Engine.NX), Processes.enginesFor(pkg, pkg))
+    @Test fun mainProcessRunsWineAndNx() {
+        for (pkg in names) assertEquals(setOf(Engine.WINE, Engine.NX), Processes.enginesFor(pkg, pkg))
+    }
 
     @Test fun nxProcessesRunOnlyNx() {
-        for (p in listOf("pack", "selftest", "readiness", "nx_game", "nx_secondary")) assertEquals(p, setOf(Engine.NX), Processes.enginesFor("$pkg:$p", pkg))
+        for (pkg in names) for (p in listOf("pack", "selftest", "readiness", "nx_game", "nx_secondary")) assertEquals(p, setOf(Engine.NX), Processes.enginesFor("$pkg:$p", pkg))
     }
 
     @Test fun windowsProcessesRunOnlyWine() {
-        for (p in listOf("win_game", "labs_gpu_test")) assertEquals(p, setOf(Engine.WINE), Processes.enginesFor("$pkg:$p", pkg))
+        for (pkg in names) for (p in listOf("win_game", "labs_gpu_test")) assertEquals(p, setOf(Engine.WINE), Processes.enginesFor("$pkg:$p", pkg))
     }
 
     /** Winlator ends every process with one of these in its name (ProcessHelper) when a game is left. */
     @Test fun noProcessLooksLikeAWindowsProgram() {
-        for (p in Processes.table.keys) assertTrue(p, "wine" !in "$pkg:$p" && "exe" !in "$pkg:$p")
+        for (pkg in names) for (p in Processes.table.keys) assertTrue(p, "wine" !in "$pkg:$p" && "exe" !in "$pkg:$p")
     }
 
-    @Test fun unknownProcessGetsEverything() =
-        assertEquals(Engine.entries.toSet(), Processes.enginesFor("$pkg:other", pkg))
+    @Test fun unknownProcessGetsEverything() {
+        for (pkg in names) assertEquals(Engine.entries.toSet(), Processes.enginesFor("$pkg:other", pkg))
+    }
 
     /** Every android:process the engines' manifests declare has a row: a new one must be thought about, not defaulted. */
     @Test fun everyDeclaredProcessIsInTheTable() {

@@ -10,6 +10,7 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ActivityScenario
+import com.allulator.retro.ConsoleBridge
 import com.allulator.core.Setting
 import com.allulator.core.Topic
 import com.allulator.shell.AppPrefs
@@ -101,7 +102,7 @@ class WholeAppTest {
         AppPrefs(app).agreement = AGREEMENT_VERSION
         ActivityScenario.launch(MainActivity::class.java).use { window ->
             val model = app.model
-            assertEquals(3, model.running.size)
+            assertEquals("the three engines, the consoles and the phone's own games", 3 + ConsoleBridge.all.size + 1, model.running.size)
             settle { model.setup is SetupState.Failed || model.setup == SetupState.Done }
             println("setup: ${(model.setup as? SetupState.Failed)?.reason ?: "done"}")
             picture(window, "whole_setup")

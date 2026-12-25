@@ -4,6 +4,7 @@ import android.content.Context
 import android.hardware.input.InputManager
 import android.os.CombinedVibration
 import android.os.VibrationEffect
+import android.os.VibratorManager
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -117,10 +118,11 @@ class PadTest(private val ctx: Context, private val leave: () -> Unit) {
         if (strength == 0) return "Vibration is off."
         val device = pads.firstOrNull { it.id == used } ?: pads.firstOrNull() ?: return "No controller is connected."
         if (PadFeel.rumble(device.id, strength / 100f, strength / 100f, 500)) return null
-        val motors = device.vibratorManager
-        if (motors.vibratorIds.isEmpty()) return "This controller has nothing that vibrates. Games use the phone's own vibration then."
+        PadFeel.trouble(device.id)?.let { return it }
+        val own = device.vibratorManager.takeIf { it.vibratorIds.isNotEmpty() }
+        val motors = own ?: ctx.getSystemService(VibratorManager::class.java)
         motors.vibrate(CombinedVibration.createParallel(VibrationEffect.createOneShot(500, (255 * strength / 100).coerceAtLeast(1))))
-        return null
+        return if (own != null) null else "Allulator finds no motors in this controller, so the phone vibrates, in games too."
     }
 
     companion object {

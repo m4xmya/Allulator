@@ -21,7 +21,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Publishing from here and not from a PC: the APK is 680 MB and is already on GitHub, as the run's artifact.
+  # Publishing from here and not from a PC: the two APKs are 680 MB each and are already on GitHub, as the run's artifacts.
   release:
     name: Release
     needs: [checks, core, apk]   # by hand they are skipped, and the run that is named must have passed
@@ -51,7 +51,7 @@ jobs:
           elif ! grep -qxF "$tag.md" <<< "$texts"; then echo "::notice::docs/releases/$tag.md is not there: $tag is not published."
           else echo "tag=$tag" >> "$GITHUB_OUTPUT"
           fi
-      - name: Publish the run's APK
+      - name: Publish the run's two APKs
         if: ${{ inputs.release_run || steps.version.outputs.tag }}
         env:
           TAG: ${{ inputs.release_tag || steps.version.outputs.tag }}
@@ -60,20 +60,34 @@ jobs:
           read -r commit result < <(gh run view "$RUN" --json conclusion,headSha --jq '"\(.headSha) \(.conclusion)"')
           # This very run is not over yet: its other jobs have passed, or this one would not have started.
           [ "$result" = success ] || [ "$RUN" = "$GITHUB_RUN_ID" ] || { echo "run $RUN ended with: $result"; exit 1; }
-          gh run download "$RUN" -n allulator-test-apk -D apk
-          file="Allulator-${TAG#v}.apk"
-          mv apk/*.apk "$file"
-          sum=$(sha256sum "$file" | cut -d' ' -f1)
-          echo "$sum  $file  (commit $commit)" | tee -a "$GITHUB_STEP_SUMMARY"
+          # The names decide what an installed app takes for its update. GitHub sorts a release's files by name, and Allulator up to 0.6.0 takes
+          # the first .apk: with "Allulator-0.6.1-ludashi.apk" that would be the other app, which Android can't put over it.
+          standard="Allulator-${TAG#v}.apk"
+          ludashi="Allulator-ludashi-${TAG#v}.apk"
+          gh run download "$RUN" -n allulator-test-apk -D apk/standard
+          gh run download "$RUN" -n allulator-ludashi-test-apk -D apk/ludashi
+          mv apk/standard/*.apk "$standard"
+          mv apk/ludashi/*.apk "$ludashi"
+          sum=$(sha256sum "$standard" | cut -d' ' -f1)
+          sum2=$(sha256sum "$ludashi" | cut -d' ' -f1)
+          [ "$sum" != "$sum2" ] || { echo "both files are the same APK"; exit 1; }
+          printf '%s  %s\n' "$sum" "$standard" "$sum2" "$ludashi" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "commit $commit" >> "$GITHUB_STEP_SUMMARY"
           if gh release view "$TAG" > /dev/null 2>&1; then
-            # A draft written by hand names the APK it is about: it must be this one.
-            gh release view "$TAG" --json body --jq .body | grep -q "$sum" || { echo "the draft's notes do not name this APK's SHA-256"; exit 1; }
+            # A draft written by hand names the APKs it is about: they must be these.
+            gh release view "$TAG" --json body --jq .body > notes.md
+            grep -q "$sum" notes.md && grep -q "$sum2" notes.md || { echo "the draft's notes do not name the SHA-256 of both APKs"; exit 1; }
           else
             gh api "repos/$GH_REPO/contents/docs/releases/$TAG.md?ref=$commit" -H "Accept: application/vnd.github.raw" > notes.md || echo "Allulator ${TAG#v}" > notes.md
-            printf '\nSHA-256 of `%s`: `%s`\n' "$file" "$sum" >> notes.md
+            {
+              printf '\n**Which file**\n\n'
+              printf -- '- `%s` is Allulator (`com.allulator.app`), and the update for the app you have.\n' "$standard"
+              printf -- '- `%s` is the same app under the name `com.ludashi.benchmark`, with games and settings of its own. On a OnePlus 15 the name alone did not raise the clock rates, the performance mode of the phone did. It cannot be installed next to the Ludashi benchmark.\n' "$ludashi"
+              printf '\nSHA-256 of `%s`: `%s`\nSHA-256 of `%s`: `%s`\n' "$standard" "$sum" "$ludashi" "$sum2"
+            } >> notes.md
             gh release create "$TAG" --draft --prerelease --target "$commit" --title "Allulator ${TAG#v}" --notes-file notes.md
           fi
-          gh release upload "$TAG" "$file" --clobber
+          gh release upload "$TAG" "$standard" "$ludashi" --clobber
           case "$TAG" in *-*) kind=true ;; *) kind=false ;; esac
           gh release edit "$TAG" --draft=false --prerelease=$kind
 
@@ -92,6 +106,10 @@ jobs:
         run: |
           python3 tools/test_audit.py
           python3 tools/audit.py
+      - name: Which cores a console game gets (pure C++, engines/retro/allulator/host/cores.h)
+        run: |
+          c++ -std=c++17 -Wall -Wextra -o "$RUNNER_TEMP/cores_test" engines/retro/allulator/tools/cores_test.cpp
+          "$RUNNER_TEMP/cores_test"
       # The tests need none of the native code, so a failing one is known in a few minutes. Only a run in which everything passed can be published.
       - uses: actions/setup-java@v4
         with:
@@ -121,7 +139,7 @@ jobs:
         # The engines' large files (Wine, Proton, the Switch 2 packer, a library from the NDK) are not in it: no test reads them.
         run: >
           ./gradlew --no-daemon --stacktrace --continue -PnxPackEngine=fake
-          :app:testDebugUnitTest :core:testDebugUnitTest :ui:testDebugUnitTest :shell:testDebugUnitTest
+          :app:testStandardDebugUnitTest :core:testDebugUnitTest :ui:testDebugUnitTest :shell:testDebugUnitTest
           :engine-wine:testDebugUnitTest --tests 'com.winlator.cmod.Wine*' --tests 'com.winlator.cmod.GameWatch*'
           :engine-nx:testDebugUnitTest --tests 'dev.nxnative.android.Nx*'
           :engine-mac:testDebugUnitTest --tests 'com.K1rAQu.Machlator.Mac*'
@@ -161,7 +179,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: core-libs
-          key: core-${{ matrix.core }}-${{ hashFiles(format('engines/retro/{0}/**', matrix.tree), format('engines/retro/allulator/cores/{0}/**', matrix.core), 'engines/retro/allulator/cores/name.cmake', 'engines/retro/allulator/cores/exports.map', 'gradle/libs.versions.toml') }}
+          key: core-${{ matrix.core }}-${{ hashFiles(format('engines/retro/{0}/**', matrix.tree), format('engines/retro/allulator/cores/{0}/**', matrix.core), 'engines/retro/allulator/cores/name.cmake', 'engines/retro/allulator/cores/exports.map', matrix.core == 'vita' && 'engines/retro/allulator/host/**' || 'engines/retro/allulator/cores/name.cmake', 'gradle/libs.versions.toml') }}
       - uses: actions/setup-java@v4
         if: steps.earlier.outputs.cache-hit != 'true'
         with:
@@ -240,6 +258,11 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
             "platforms;android-36" "build-tools;36.0.0" "cmake;3.22.1" \
             "ndk;26.3.11579264" "ndk;28.2.13676358" "ndk;29.0.14206865" "ndk;30.0.16248370" > /dev/null
+      # The second APK takes about 4 GB more on the way. These are tools of the runner that nothing here uses.
+      - name: Room for the second APK
+        run: |
+          sudo rm -rf /opt/hostedtoolcache/CodeQL /usr/local/.ghcup /opt/ghc
+          df -h . | tail -1
       - name: Python tools of the engines
         # engines/nx makes its button-icon font with fontTools (dm/tools/make_ext_font.py)
         run: pip install fonttools
@@ -279,57 +302,54 @@ jobs:
       # Only the release type: a debug APK would build every native library a second time.
       - name: Everything but the cores
         run: >
-          ./gradlew --stacktrace -PcoreLibs=build/core-libs :app:compileReleaseKotlin
+          ./gradlew --stacktrace -PcoreLibs=build/core-libs :app:compileStandardReleaseKotlin
           :engine-mac:mergeReleaseNativeLibs :engine-nx:mergeReleaseNativeLibs :engine-retro:mergeReleaseNativeLibs :engine-wine:mergeReleaseNativeLibs
       - name: The cores
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: python3 tools/fetch_cores.py "$GITHUB_RUN_ID" build/core-libs
-      - name: Build
+      # The app under its two names (flavors in app/build.gradle.kts). Neither has native code of its own, so nothing is compiled a second time.
+      - name: Build both APKs
         run: |
-          ./gradlew --stacktrace -PcoreLibs=build/core-libs :app:assembleRelease
+          touch "$RUNNER_TEMP/compiled"
+          ./gradlew --stacktrace -PcoreLibs=build/core-libs :app:assembleStandardRelease :app:assembleLudashiRelease
           ./gradlew --stop
-      - name: The engines are in the APK
+          again=$(find engines -name '*.o' -newer "$RUNNER_TEMP/compiled" | head -5)
+          [ -z "$again" ] || { echo "native code was compiled again for the APKs: $again"; exit 1; }
+          {
+            echo "STANDARD=app/build/outputs/apk/standard/release/app-standard-release.apk"
+            echo "LUDASHI=app/build/outputs/apk/ludashi/release/app-ludashi-release.apk"
+          } >> "$GITHUB_ENV"
+          df -h . | tail -1
+      - name: The engines were compiled with their release flags
+        run: python3 tools/check_flags.py
+      - name: One file per native library name in each APK (P12)
         run: |
-          unzip -Z1 app/build/outputs/apk/release/app-release.apk > files.txt
-          missing=0
-          has() { grep -qxF "$1" files.txt || { echo "missing: $1"; missing=1; }; }
-          # P03: Machlator's libraries and Zink. P04-P06, P59: the Switch 2 host (one for all games), the GPU driver loader and its hooks, the real packer.
-          # P07: Winlator's libraries. P62, P63: the consoles' host and cores, and the files that some of the cores read.
-          for so in libmachlator libmlr_vkhook libmlr_lsfg libmlr_fsr4lite libmlr_sqlite3 libEGL_mesa \
-              libnxhost libnxlaunch libnxpack_decoder \
-              libnxadreno libnxhook_impl libnxmain_hook libnxpack libpython3.14 libdmsh_xlate liber_dcx libVkLayer_malibridge_compat \
-              libwinlator libvulkan_renderer libludashix11 libhook_impl libmain_hook \
-              libalretro libps1core libps2core libpspcore libvitacore \
-              libgbcore libdscore libn64core libgccore lib3dscore; do
-            has "lib/arm64-v8a/$so.so"
+          for apk in "$STANDARD" "$LUDASHI"; do
+            dup=$(unzip -Z1 "$apk" 'lib/*' | xargs -n1 basename | sort | uniq -d)
+            [ -z "$dup" ] || { echo "$apk: duplicate libraries: $dup"; exit 1; }
           done
-          for f in pack/python.zip pack/tools.zip drivers/Turnip_Gen8_V39.zip \
-              imagefs.tar.zst proton-11.0-7-arm64ec.tar.zst graphics_driver/opengl_freedreno.zip \
-              retro/system_ps2.zip retro/system_psp.zip retro/options_ps1.json retro/options_ps2.json retro/options_psp.json retro/options_vita.json \
-              retro/system_gc.zip retro/options_gb.json retro/options_ds.json retro/options_n64.json retro/options_gc.json retro/options_3ds.json vita/icons/info.png; do
-            has "assets/$f"
-          done
-          ! grep '^lib/arm64-v8a/libnxhost_' files.txt || { echo "a Switch 2 host for one game only"; missing=1; }
-          exit $missing
-      - name: One file per native library name in the APK (P12)
-        run: |
-          apk=app/build/outputs/apk/release/app-release.apk
-          dup=$(unzip -Z1 "$apk" 'lib/*' | xargs -n1 basename | sort | uniq -d)
-          [ -z "$dup" ] || { echo "duplicate libraries: $dup"; exit 1; }
       - name: The app is called Allulator in every language
         run: |
-          labels=$("$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging app/build/outputs/apk/release/app-release.apk | grep '^application-label')
-          [ -n "$labels" ] && ! grep -v ":'Allulator'$" <<< "$labels"
-      - name: One app (P40)
-        run: |
-          # One launcher icon, none of the engines' own home screens, no way in from outside but the icon, and none of Valve's files.
-          apk=app/build/outputs/apk/release/app-release.apk
-          python3 tools/check_apk.py "$apk" "$ANDROID_HOME/build-tools/36.0.0/aapt2"
-      # The phone build: the release type with stripped libraries.
+          for apk in "$STANDARD" "$LUDASHI"; do
+            labels=$("$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$apk" | grep '^application-label')
+            [ -n "$labels" ] || { echo "$apk: no name"; exit 1; }
+            ! grep -v ":'Allulator'$" <<< "$labels" || exit 1
+          done
+      - name: One app in each APK (P40), and both on one phone
+        # Every engine with its libraries and files (the lists LIBS and FILES there). One launcher icon, none of the engines' own home screens, no way in
+        # from outside but the icon, and none of Valve's files. One of each name,
+        # with the same files in both, and no provider, permission or shared user ID in common.
+        run: python3 tools/check_apk.py "$ANDROID_HOME/build-tools/36.0.0/aapt2" --both "$STANDARD" "$LUDASHI"
+      # The phone builds: the release type with stripped libraries.
       - uses: actions/upload-artifact@v4
         with:
           name: allulator-test-apk
-          path: app/build/outputs/apk/release/*.apk
+          path: ${{ env.STANDARD }}
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: allulator-ludashi-test-apk
+          path: ${{ env.LUDASHI }}
           if-no-files-found: error

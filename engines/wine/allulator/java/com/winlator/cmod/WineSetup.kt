@@ -7,7 +7,6 @@ import android.os.Looper
 import android.util.Log
 import androidx.preference.PreferenceManager
 import com.allulator.core.Progress
-import com.winlator.cmod.box64.Box64Preset
 import com.winlator.cmod.container.Container
 import com.winlator.cmod.contents.ContentProfile
 import com.winlator.cmod.contents.ContentsManager
@@ -18,7 +17,6 @@ import com.winlator.cmod.core.OpenGLDriverDefaults
 import com.winlator.cmod.core.ProtonPackageManager
 import com.winlator.cmod.core.WineInfo
 import com.winlator.cmod.core.WineRuntimeGuard
-import com.winlator.cmod.fexcore.FEXCorePreset
 import com.winlator.cmod.services.NotificationService
 import com.winlator.cmod.ui.UiStrings
 import com.winlator.cmod.ui.library.formatBinarySize
@@ -99,7 +97,7 @@ internal object WineSetup {
         return ProtonPackageManager.getInstalledIdentifiers(ctx).firstOrNull()
     }
 
-    /** The values that the engine's own first start gave the first container. */
+    /** The values that the engine's own first start gives the first container, but for the faster ones of [WineSpeed]. */
     fun defaults(name: String, runtime: String, arm64ec: Boolean): JSONObject = JSONObject()
         .put("name", name)
         .put("screenSize", Container.DEFAULT_SCREEN_SIZE)
@@ -107,7 +105,7 @@ internal object WineSetup {
         .put("graphicsDriver", Container.DEFAULT_GRAPHICS_DRIVER)
         .put("graphicsDriverConfig", Container.DEFAULT_GRAPHICSDRIVERCONFIG)
         .put("rendererNative", false)
-        .put("rendererPresentMode", "fifo")
+        .put("rendererPresentMode", WineSpeed.NOW.getValue("rendererPresentMode"))
         .put("dxwrapper", Container.DEFAULT_DXWRAPPER)
         .put("dxwrapperConfig", Container.DEFAULT_DXWRAPPERCONFIG)
         .put("audioDriver", Container.DEFAULT_AUDIO_DRIVER)
@@ -115,9 +113,9 @@ internal object WineSetup {
         .put("wincomponents", Container.DEFAULT_WINCOMPONENTS)
         .put("drives", Container.DEFAULT_DRIVES)
         .put("box64Version", if (arm64ec) DefaultVersion.WOWBOX64 else DefaultVersion.BOX64)
-        .put("box64Preset", Box64Preset.COMPATIBILITY)
+        .put("box64Preset", WineSpeed.NOW.getValue("box64Preset"))
         .put("fexcoreVersion", DefaultVersion.FEXCORE)
-        .put("fexcorePreset", FEXCorePreset.INTERMEDIATE)
+        .put("fexcorePreset", WineSpeed.NOW.getValue("fexcorePreset"))
         .put("wineVersion", runtime)
 
     /** Makes an environment. Blocking, never on the main thread. @return null when it did not work */
@@ -149,5 +147,6 @@ internal object WineSetup {
         (app as? Application)?.let { a -> Handler(Looper.getMainLooper()).post { ForegroundActivityTracker.install(a) } }
         File(SettingsFragment.DEFAULT_WINLATOR_PATH).mkdirs()
         WineLibrary.cleanUp(app)
+        WineSpeed.once(app)
     }
 }

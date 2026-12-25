@@ -53,7 +53,7 @@ internal object NxEnd {
             "graceful-late" -> "The game took too long to end, so it was closed. There is nothing you need to do."
             "game-abort" -> "The game stopped itself, because something did not work the way it expects. $AGAIN"
             "romfs-missing" -> "The game's files are missing or damaged. Check that they are still where they were, or copy the game to the phone again. Your saves stay."
-            "fatal-open", "missing-symbol", "crash-ill" -> "The game's prepared data is not complete or does not fit this version of Allulator. Use \"Prepare again\" in the game's settings, under Storage. Your saves stay."
+            "fatal-open", "missing-symbol", "crash-ill" -> "The game's prepared data is not complete or does not fit this version of Allulator. Press \"Prepare again\" on the game's page. Your saves stay."
             "tls-slot" -> "Something else on this phone uses a place in memory that the game needs. Restart the phone and try again."
             "guest-block" -> "There was not enough room in memory to start the game. Close other apps or restart the phone, then try again."
             "save-journal" -> "The game's save was being replaced when that was interrupted, so the game did not touch it. Restore a backup in the game's settings, under Saves."

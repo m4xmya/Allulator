@@ -2,6 +2,8 @@ package dev.nxnative.android
 
 import android.content.Context
 import android.os.Environment
+import com.allulator.core.PhoneSearch
+import com.allulator.core.Progress
 import com.allulator.core.Setting
 import com.allulator.core.SettingsSection
 import com.allulator.core.TaskResult
@@ -21,6 +23,7 @@ internal object NxReadyShaders {
 
     private enum class State(val value: String, val title: String, val note: String) {
         ALL("All ready", "All shaders are ready", "The game has every shader that is known for it."),
+        WHOLE("All ready", "All shaders are ready", "They are from an earlier version of Allulator, and none is missing."),
         OLDER("Most are ready", "Most shaders are ready", "They are from an earlier version of Allulator. What changed since is made while you play."),
         PLAYING("Made while playing", "Shaders are made while you play", "The game may stutter where it needs a new one. It gets better as you play."),
         NONE("None", "The game has no shaders yet", "It needs them before it can show anything."),
@@ -32,6 +35,7 @@ internal object NxReadyShaders {
         return when {
             NxLibrary.pack(dir) == null -> State.UNPREPARED
             Pack.libraryProblem(dir, g.titleId) == null -> State.ALL
+            NxLibrary.wholeOlder(dir, g.titleId) != null -> State.WHOLE
             Pack.playableLibrary(dir, g.titleId) != null || Pack.legacyLibrary(dir, g.titleId) != null -> State.OLDER
             Pack.shadersOnDemand(dir, g.titleId, Prefs.layerEnv(ctx, g.titleId)) -> State.PLAYING
             else -> State.NONE
@@ -62,8 +66,8 @@ internal object NxReadyShaders {
 
     // ---- What lies on the phone ----
 
-    /** @param problem why it does not fit, null when it does. @param data prepared data, else a shader file alone */
-    private class Hit(val file: File, val title: String, val problem: String?, val note: String, val data: Boolean)
+    /** @param problem why it does not fit, null when it does. @param data prepared data, else a shader file alone. @param current its shaders are of this version */
+    private class Hit(val file: File, val title: String, val problem: String?, val note: String, val data: Boolean, val current: Boolean = false)
 
     private fun found(ctx: Context, key: String, g: Game, state: State): List<Setting> {
         if (!NxLibrary.mayRead(ctx, Environment.getExternalStorageDirectory())) return listOf(Setting.Info("nx.shaders.none", "The phone was not searched", NxLibrary.NO_ACCESS))
@@ -91,8 +95,39 @@ internal object NxReadyShaders {
         }
     }
 
+    /** The best prepared data for the game in a folder the person picked, or a shader file when only shaders are missing */
+    fun take(ctx: Context, key: String, folder: File, progress: Progress): TaskResult {
+        val g = NxLibrary.of(ctx, key) ?: return TaskResult.failed(NxPrepareRows.GONE)
+        val dump = File(g.gameDir)
+        if (NxPrepare.isFor(NxPrepare.running(ctx), g)) return TaskResult.failed("The game is being prepared. Pause that first.")
+        val state = state(ctx, g)
+        if (NxLibrary.plays(ctx, g) && (state == State.ALL || state == State.WHOLE)) return TaskResult.done("${g.name} is ready already. Nothing was changed.")
+        progress.step("Looking in ${folder.name}", -1)
+        val fit = Fit(ctx, g, state, codeAlone = true)
+        val own = setOf(dump.path, g.packDir)
+        val look = { f: File -> if (progress.cancelled() || f.path in own) null else fit.look(f) }
+        val r = look(folder)?.let { PhoneSearch.Result(listOf(it), true) }
+            ?: PhoneSearch.find(listOf(folder), enter = { it.path !in own && it.name !in GAME && !progress.cancelled() }, look = look)
+        if (progress.cancelled()) return TaskResult.failed("Stopped. Nothing was changed.")
+        val mine = r.hits.filter { it.title.equals(g.titleId, true) }
+        val best = mine.filter { it.problem == null }.sortedWith(compareByDescending<Hit> { it.data }.thenByDescending { it.current }.thenByDescending { it.file.lastModified() }).firstOrNull()
+        if (best != null) return if (best.data) NxPacks.importData(ctx, key, best.file) { progress.step(it, -1) } else {
+            progress.step("Importing the shaders", -1)
+            NxPacks.importShaders(ctx, key, best.file)
+        }
+        val near = mine.firstOrNull { it.data } ?: mine.firstOrNull()
+        return TaskResult.failed(when {
+            near != null -> "${near.file.name} is for ${g.name}, but it cannot be used. ${near.problem}"
+            r.complete -> "There is no prepared data for ${g.name} in ${folder.name}."
+            else -> "Nothing was found for ${g.name}, but ${folder.name} is too big to search all of it. Pick the folder inside it that has the prepared data."
+        })
+    }
+
+    /** The insides of an unpacked game: many thousand files, and no prepared data */
+    private val GAME = setOf("romfs", "exefs")
+
     /** Whether a file fits: read from its own header and lists, never told by its name */
-    private class Fit(private val ctx: Context, private val g: Game, private val state: State) {
+    private class Fit(private val ctx: Context, private val g: Game, private val state: State, private val codeAlone: Boolean = false) {
         private val id = g.titleId
         private val dump = File(g.gameDir)
         private val prof = Profile.of(id)
@@ -115,7 +150,7 @@ internal object NxReadyShaders {
             val h = ShaderLibs.header(f) ?: return null   // other programs have .lib files too
             if (h.game != id) return Hit(f, h.game, "", "", false)
             val problem = problem(h, f.length()) ?: if (state == State.UNPREPARED) "Prepare the game first. Then it can be used." else null
-            return Hit(f, id, problem, note(h), false)
+            return Hit(f, id, problem, note(h), false, h.vkChain == BuildConfig.NX_DMSH_VK_CHAIN)
         }
 
         private fun problem(h: ShaderLibs.Header, size: Long): String? {
@@ -123,8 +158,8 @@ internal object NxReadyShaders {
             return when {
                 ShaderLibs.importProblem(h, size, id, BuildConfig.NX_DMSH_VK_CHAIN, BuildConfig.NX_DMSH_VK_ABI, BuildConfig.NX_DMSH_VK_ABI_COMPAT, prof?.shaderInputs) != null ->
                     if (h.entryCount == 0L || h.blobOff < 128 || ShaderLibs.tableProblem(h, size) != null) "It is empty, damaged or not copied completely." else "It was made for another version of Allulator."
-                ShaderLibs.requiresPreparation(id) && (!current || h.entryCount < (prof?.shaderTotal ?: 0)) -> "It does not hold all the shaders this game needs."
-                state == State.ALL -> "The game has all its shaders already."
+                ShaderLibs.requiresPreparation(id) && (h.entryCount < (prof?.shaderTotal ?: 0) || h.abi != BuildConfig.NX_DMSH_VK_ABI || h.inputs != prof?.shaderInputs) -> "It does not hold all the shaders this game needs."
+                state == State.ALL || state == State.WHOLE && !current -> "The game has all its shaders already."
                 else -> null
             }
         }
@@ -175,11 +210,11 @@ internal object NxReadyShaders {
             val problem = when {
                 p.simulated || p.modules.any { !has("$it.android.key") } -> "It is not complete."
                 !BuildCheck.build(p, dump).ok() -> "It was made for another version of the game."
-                h == null -> "It holds no shaders that can be read."
+                h == null -> if (codeAlone && state == State.UNPREPARED && !ShaderLibs.requiresPreparation(id)) null else "It holds no shaders that can be read."
                 h.game != id -> "The shaders in it are for another game."
                 else -> problem(h, size)
             }
-            return Hit(f, id, problem, h?.let { note(it) }.orEmpty(), true)
+            return Hit(f, id, problem, h?.let { note(it) }.orEmpty(), true, h?.vkChain == BuildConfig.NX_DMSH_VK_CHAIN)
         }
     }
 }

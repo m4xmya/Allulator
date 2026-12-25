@@ -1286,7 +1286,7 @@ static _Atomic int g_late_busy;       // waited compiles (vk-cswait) that go on 
 static _Atomic uint64_t g_late_n;     // how many did
 static vkpg_state g_gate; static _Atomic int g_gate_slots = 1, g_gate_slots_logged, g_gate_maps = -1, g_gate_mx; static _Atomic uint64_t g_gate_spec_held; static _Atomic uint64_t g_gate_t, g_gate_frame_wait_ns, g_gate_spec_wait_ns;
 // DM_VK_PSO_SLOTS's default: 1 on Turnip (driverID), 4 elsewhere (vka_psogate.h vkpg_cap_default)
-// RAM saver Strong (DM_VK_RAM_SAVER=2) keeps it at 1 everywhere: each compile in the driver holds tens to hundreds of MiB while it runs
+// RAM saver Strong (DM_VK_RAM_SAVER=2) lowers it (vkpg_cap_strong): each compile in the driver holds tens to hundreds of MiB while it runs
 // Only raise the cap while replay waits. Turnip lost the device with
 // concurrent background builds during play (docs/reference/rendering.md).
 static _Atomic int g_prep;
@@ -1294,7 +1294,8 @@ static _Atomic uint64_t g_pressure_until, g_audio_until;
 uint64_t dm_audio_starved(void) __attribute__((weak));
 static int gate_cap(void) {
     int strong = VKA_ENV("DM_VK_RAM_SAVER", 0) >= 2;
-    int play = VKA_ENV("DM_VK_PSO_SLOTS", strong ? 1 : vkpg_cap_default(V.driver_id == VK_DRIVER_ID_MESA_TURNIP));
+    int turnip = V.driver_id == VK_DRIVER_ID_MESA_TURNIP;
+    int play = VKA_ENV("DM_VK_PSO_SLOTS", strong ? vkpg_cap_strong(turnip, (uint64_t)sysconf(_SC_PHYS_PAGES) / 256 * ((uint64_t)sysconf(_SC_PAGESIZE) / 4096)) : vkpg_cap_default(turnip));
     return vkpg_prepare_cap(play > 0 ? play : 1, atomic_load(&g_prep), strong, VKA_ENV("DM_VK_PREPARE_SLOTS", VKPG_CAP));
 }
 static int gate_slots(void) {
@@ -1306,7 +1307,7 @@ static int gate_slots(void) {
         atomic_store(&g_gate_maps, maps); atomic_store(&g_gate_mx, mx);
         if ((n != was || !last) && atomic_fetch_add(&g_gate_slots_logged, 1) < 32)
             VLOG("background pipeline compiles: %d at once (was %d): MemAvailable %llu MiB, memory maps %d of %d (DM_VK_PSO_SLOTS at most %d%s)", n, was, (unsigned long long)av, maps, mx,
-                 cap, atomic_load(&g_prep) && VKA_ENV("DM_VK_RAM_SAVER", 0) < 2 ? ", DM_VK_PREPARE_SLOTS while the boot hold runs" : getenv("DM_VK_PSO_SLOTS") ? "" : VKA_ENV("DM_VK_RAM_SAVER", 0) >= 2 ? ", 1 by default with RAM saver Strong" : V.driver_id == VK_DRIVER_ID_MESA_TURNIP ? ", 1 on Turnip during play" : "");
+                 cap, atomic_load(&g_prep) && VKA_ENV("DM_VK_RAM_SAVER", 0) < 2 ? ", DM_VK_PREPARE_SLOTS while the boot hold runs" : getenv("DM_VK_PSO_SLOTS") ? "" : VKA_ENV("DM_VK_RAM_SAVER", 0) >= 2 ? ", fewer by default with RAM saver Strong" : V.driver_id == VK_DRIVER_ID_MESA_TURNIP ? ", 1 on Turnip during play" : "");
     }
     return atomic_load(&g_gate_slots);
 }
@@ -2254,7 +2255,7 @@ static void pw_start(void) {
             g_pw_filtered = vkpr_filter(&g_pw_q, g_pw_load, !V.vin_dyn, V.memu);
             if (g_pw_filtered) VLOG("prewarm: %u records for other vertex input or mesh modes left out before scheduling", g_pw_filtered);
             uint32_t matched = vkpr_order(&g_pw_q, g_pw_load, g_prior);
-            if (g_pw_import_start && g_pw_import_start < g_pw_load_len && !VKA_ENV("DM_VK_CS_ASYNC", 0))
+            if (g_pw_import_start && g_pw_import_start < g_pw_load_len && !VKA_ENV("DM_VK_CS_ASYNC", 1))
                 vkpo_imports(&g_pw_q, g_pw_import_start);
             if (g_prior) {
                 if (g_repeat_cache && g_pair_limit) {
@@ -2512,7 +2513,8 @@ static void as_queue(gval *g, size_t len, vka_shader *const sh[VKA_NSTAGE], cons
     atomic_fetch_add(&g_as_queued, 1);
     pthread_mutex_lock(&g_as_mu); *g_as_tail = j; g_as_tail = &j->next; pthread_cond_signal(&g_as_cv); pthread_mutex_unlock(&g_as_mu);
 }
-// DM_VK_PSO_WAIT_MS (live; default 200; 0 = no wait: every missing graphics pipeline is queued and its draws skipped, as before): with DM_VK_PSO_ASYNC, a draw whose
+// DM_VK_PSO_WAIT_MS (live; default 200; 0 = no wait: every missing graphics pipeline is queued and its draws skipped, as before): with DM_VK_PSO_ASYNC and
+// DM_VK_PSO_DROP (vkpg_must_wait: Allulator has it at 1, upstream at 0, where such a draw is always made on the frame path), a draw whose
 // outputs later passes or frames depend on (vkpg_draw_waits: shader memory writes, rasterizer discard, depth/stencil writes, multiple colour targets, small offscreen
 // targets, opaque colour writes) waits up to this long for its pipeline before it is skipped. On a fresh pipeline cache, skipping the lit opaque geometry in Ocarina of
 // Time's main pass left the full-screen sky and fog exposed as a white veil for ~20-30 s while ~200 graphics pipelines drained through the background threads (50-185 ms
@@ -2602,7 +2604,7 @@ void vka_pso_async_line(char *out, size_t n) {
              (unsigned long long)atomic_load(&g_csw_taken), (unsigned long long)atomic_load(&g_csw_m_taken));
 }
 static int gfx_must_wait(int wait_why) {
-    return !vka_pso_redrawn || (wait_why && !VKA_ENV("DM_VK_PSO_DROP", 0));
+    return !vka_pso_redrawn || vkpg_must_wait(wait_why, VKA_ENV("DM_VK_PSO_DROP", 1));
 }
 static gval *gfx_obtain(const gkey_full *fk, uint64_t h, size_t len, vka_shader *const sh[VKA_NSTAGE], const vka_layout *lay, const vka_gkey *k, int prewarm, int wait_why, int *made) {
     *made = 0;
@@ -3039,7 +3041,7 @@ VkPipeline vka_gfx_pipeline_opt(vka_shader *const sh[VKA_NSTAGE], const vka_layo
 // ---------- Compute pipelines ----------
 typedef struct { vka_shader *cs; VkPipelineLayout layout; uint64_t umask, smask; } ckey;   // masks: storage images retyped for integer textures (vka_shader_img_module)
 static kmap g_cs = {.klen = sizeof(ckey)};
-// DM_VK_CS_ASYNC (live; default 0, effective only with DM_VK_PSO_ASYNC threads): a compute pipeline a dispatch needs and the map lacks is made on the
+// DM_VK_CS_ASYNC (live; Allulator: default 1, as in Elden Native; upstream 0; effective only with DM_VK_PSO_ASYNC threads): a compute pipeline a dispatch needs and the map lacks is made on the
 // asynchronous threads (as_main, the graphics misses' queue and its order: least predicted cost first, a .heavy shader last, DM_VK_PSO_ORDER), its dispatches skipped until
 // it is there, as the graphics misses' draws are (unless it is made within DM_VK_CS_WAIT_MS, csw_wait below). With pipelineCreationCacheControl the frame path first asks the pipeline cache alone (FAIL_ON_PIPELINE_COMPILE_REQUIRED):
 // a pipeline an earlier run made costs no skip. Until 2026-11-15 compute pipelines were always made on the frame path: Ocarina of Time's effect shaders (3,587 compute
@@ -3049,7 +3051,7 @@ static kmap g_cs = {.klen = sizeof(ckey)};
 // dispatches are skipped until they are made, never run with the base pipeline (which would read the integer texels as floats). Until 2026-11-18 they were made on the
 // frame path, and the base pipeline that prewarm or this queue had made was never dispatched: Pokémon Pokopia's particle and light compute shaders (6bef3d23a8ddeafd,
 // af8f64d9f5542ef2 and others, 1-2.5 s each on Turnip) froze the game for about 5 s twice in its first minutes, every run (their records now carry the masks: pw_note_cs)
-static int cs_async_on(void) { return VKA_ENV("DM_VK_CS_ASYNC", 0) && as_threads() > 0; }
+static int cs_async_on(void) { return VKA_ENV("DM_VK_CS_ASYNC", 1) && as_threads() > 0; }
 static void cs_queue(gval *g, vka_shader *cs, const vka_layout *lay, VkShaderModule csm, uint64_t umask, uint64_t smask) {
     as_job *j = calloc(1, sizeof *j);
     if (!j) { cs_build(g, cs, lay, csm, umask, smask, 0, 0); return; }

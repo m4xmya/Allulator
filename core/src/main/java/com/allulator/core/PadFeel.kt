@@ -32,6 +32,8 @@ import kotlin.math.max
  * before they use the plain one.
  *
  * Android gives apps the light on every connection. The triggers and the fine vibration exist for them only on a cable.
+ *
+ * A Razer Kishi's own motors ([KishiMotors]) are looked after here too, so that the engines have one place to ask.
  */
 object PadFeel {
     const val LEFT = "ps_trigger_left"
@@ -49,6 +51,7 @@ object PadFeel {
 
     private const val TAG = "PadFeel"
     private const val SHAKE_EVERY_MS = 30L
+    private const val ARRIVED_MS = 4_000L
     /** What Linux gives the light by itself. */
     private const val BLUE = 0xFF000080.toInt()
 
@@ -69,6 +72,8 @@ object PadFeel {
     @Volatile private var ours: Set<Int> = emptySet()
     @Volatile private var shakes = false
     @Volatile private var level = 0f
+    /** A Razer Kishi's motors, which Android does not know of. */
+    @Volatile private var kishi: KishiMotors? = null
 
     // ---- the window in front ----
 
@@ -76,6 +81,7 @@ object PadFeel {
     fun follow(app: Application, color: Int?) {
         this.app = app
         this.color = color
+        kishi = KishiMotors(app)
         app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
             override fun onActivityResumed(a: Activity) {
                 window = WeakReference(a)
@@ -85,6 +91,7 @@ object PadFeel {
             override fun onActivityPaused(a: Activity) {
                 if (window?.get() !== a) return
                 haptics?.second?.play { motors(0f, 0f, HOLD) }
+                kishi?.hush()
                 worker.postDelayed(leave, 500)   // another window of the same process may follow
             }
             override fun onActivityCreated(a: Activity, state: Bundle?) = Unit
@@ -126,7 +133,9 @@ object PadFeel {
         inputs.unregisterInputDeviceListener(devices)
         audio.unregisterAudioDeviceCallback(outputs)
         worker.removeCallbacks(look)
+        worker.removeCallbacks(askKishi)
         letGo()
+        kishi?.letGo()
     }
 
     private fun letGo() {
@@ -153,13 +162,19 @@ object PadFeel {
 
     private val look = Runnable {
         if (!on) return@Runnable
-        val pads = Pads.connected().filter(PlayStation::isOne)
+        val all = Pads.connected()
+        // Among Allulator's own screens the question waits until the controller's arrival was shown
+        kishi?.look(all, ask = color != null)
+        if (color == null) { worker.removeCallbacks(askKishi); worker.postDelayed(askKishi, ARRIVED_MS) }
+        val pads = all.filter(PlayStation::isOne)
         if (pads.isEmpty()) { letGo(); state = Triggers.UNPLUGGED; return@Runnable }
         ours = pads.map { it.id }.toSet()
         for (part in listOf({ fine(pads) }, { light(pads) }, { tellTriggers() })) {
             try { part() } catch (e: RuntimeException) { Log.w(TAG, e) }   // it was pulled out just now
         }
     }
+
+    private val askKishi = Runnable { if (on) kishi?.look(Pads.connected(), ask = true) }
 
     // ---- light ----
 
@@ -247,10 +262,21 @@ object PadFeel {
      * A game's two motors, 0 to 1, already as strong as the person has it. @param ms how long, or [HOLD]
      * @return whether the controller has it now. If not, it is for Android's own vibration
      */
-    @JvmStatic fun rumble(device: Int, heavy: Float, light: Float, ms: Int): Boolean = fine(device, max(heavy, light), ms) { motors(heavy, light, ms) }
+    @JvmStatic fun rumble(device: Int, heavy: Float, light: Float, ms: Int): Boolean =
+        kishi?.play(device, KishiFrame.motors(heavy, light), ms) == true || fine(device, max(heavy, light), ms) { motors(heavy, light, ms) }
 
     /** A Switch 2 game's vibration: how strong and how sharp, 0 to 1. As [rumble]. */
-    @JvmStatic fun touch(device: Int, strength: Float, sharp: Float): Boolean = fine(device, strength, HOLD) { touch(strength, sharp, HOLD) }
+    @JvmStatic fun touch(device: Int, strength: Float, sharp: Float): Boolean =
+        kishi?.play(device, KishiFrame.touch(strength, sharp), HOLD) == true || fine(device, strength, HOLD) { touch(strength, sharp, HOLD) }
+
+    /** Whether it shakes in a way that Android does not know of, so that a phone without a motor is no reason to leave the vibration out. */
+    @JvmStatic fun hasOwn(device: Int): Boolean = kishi?.has(device) == true
+
+    /** Why it does not shake although it could, and what to do. null: nothing is wrong. May ask for the permission. */
+    fun trouble(device: Int): String? = kishi?.trouble(device)
+
+    /** The row for a controller with such motors, or null. */
+    fun ownRow(ctx: Context): Setting? = KishiMotors.row(ctx, ::changed)
 
     private fun fine(device: Int, strength: Float, ms: Int, play: HapticWave.() -> Unit): Boolean {
         if (device !in ours) return false

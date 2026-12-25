@@ -71,7 +71,7 @@ final class Rumble {
         synchronized (this) {
             if (ids.length > 1 && v != null) multiMotor.put(v, vm);
         }
-        if (set(p, v)) Native.note("rumble: player " + (p + 1) + " (" + d.getName() + ") on " + (v == null ? "no vibrator" : ids.length > 1 ? "the controller's " + ids.length + " vibrators" : ids.length > 0 ? "the controller's vibrator" : "the phone's vibrator"));
+        if (set(p, v, com.allulator.core.PadFeel.hasOwn(device))) Native.note("rumble: player " + (p + 1) + " (" + d.getName() + ") on " + (v == null ? "no vibrator" : ids.length > 1 ? "the controller's " + ids.length + " vibrators" : ids.length > 0 ? "the controller's vibrator" : "the phone's vibrator"));
     }
 
     /** The host moved controllers to other players (GameActivity.padPlayers, Native.deviceFirst): every route is made again from the devices' players now */
@@ -84,11 +84,14 @@ final class Rumble {
     }
 
     /** A player's vibrator; true when it changed */
-    private boolean set(int player, Vibrator v) {
+    private boolean set(int player, Vibrator v) { return set(player, v, false); }
+
+    /** Allulator: @param own the controller has motors that Android does not know of (PadFeel): the game's vibration is wanted without a vibrator too */
+    private boolean set(int player, Vibrator v, boolean own) {
         Vibrator was;
         synchronized (this) { was = byPlayer.get(player); if (was == v && byPlayer.containsKey(player)) return false; byPlayer.put(player, v); }
         if (was != null) was.cancel();
-        Native.rumbleRoute(player, v != null);
+        Native.rumbleRoute(player, v != null || own);
         return true;
     }
 

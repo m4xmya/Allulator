@@ -103,12 +103,14 @@ if(ANDROID)
 		android/jni/native_install.cpp
 		android/jni/native_session.cpp
 		"${VITA_PACKAGES}/../native/allulator.cpp" # Allulator: in the place of android/jni/input_overlay.cpp, the touch buttons of upstream's app
+		"${VITA_PACKAGES}/../../../host/pace.cpp" # Allulator: the cores for the threads that carry the game
 		android/jni/ime.cpp
 		interface.cpp
 		performance.cpp
 	)
 	target_include_directories(vita3k PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-	target_link_libraries(vita3k PRIVATE SDL3::SDL3 pugixml::pugixml android)
+	target_link_libraries(vita3k PRIVATE SDL3::SDL3 pugixml::pugixml android log)
+	set_source_files_properties("${VITA_PACKAGES}/../../../host/pace.cpp" PROPERTIES COMPILE_DEFINITIONS ALLULATOR_VITA)
 
 	if(CMAKE_BUILD_TYPE STREQUAL "Release")
 		# we need to exclude all symbols except SDL

@@ -22,6 +22,9 @@ It is built from the projects below. Each one keeps its own copyright and licens
 | GameCube (`engines/retro/dolphin`) | [libretro/dolphin](https://github.com/libretro/dolphin) 2609.2, from [Dolphin](https://github.com/dolphin-emu/dolphin) | `5bd5ebed8074283a58ea0af1f9b0de376086382d` | GPL-2.0-or-later | `engines/retro/dolphin/COPYING`, the licence files in `…/Externals/*` |
 | Nintendo 3DS (`engines/retro/azahar`) | [azahar-emu/azahar](https://github.com/azahar-emu/azahar) 2127.1.1, from Citra | `5f885223e336d9059835cc37255a3999f7dcb042` | GPL-3.0-or-later; FAAD2 is GPL-2.0-or-later, SoundTouch LGPL-2.1-or-later | `engines/retro/azahar/LICENSE.txt`, the licence files in `…/externals/*` |
 
+How a Razer Kishi with Sensa HD motors takes its vibration (`core/src/main/java/com/allulator/core/KishiFrame.kt`) was found out by
+[Mokomis/rumblebridge](https://github.com/Mokomis/rumblebridge) (MIT). The code here is Allulator's own.
+
 [Raphix91/BananaNative](https://github.com/Raphix91/BananaNative) (`1d1f9fbf17635eb1260d7e8c587b85db9bce5598`) is not
 vendored: it is an earlier copy of the same Banana Native engine that `engines/nx` contains, and every game profile it
 has is also in `engines/nx/runtime/dm/games`.

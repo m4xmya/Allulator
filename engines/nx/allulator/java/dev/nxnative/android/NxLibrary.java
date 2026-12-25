@@ -258,13 +258,19 @@ final class NxLibrary {
         return Pack.libraryProblem(pd, id) == null || Pack.playableLibrary(pd, id) != null || Pack.legacyLibrary(pd, id) != null;
     }
 
+    /** The library of an earlier version that holds every shader of the game, made from the same tables; null when there is none, or one of this version */
+    static File wholeOlder(File pd, String id) {
+        Profile p = Profile.of(id);
+        return p == null ? null : ShaderLibs.completeOlder(pd, id, BuildConfig.NX_DMSH_VK_CHAIN, BuildConfig.NX_DMSH_VK_ABI, p.shaderInputs, p.shaderTotal);
+    }
+
     /** Whether the game draws something with this pack: its own shader library, an older one, or shaders made while it runs */
     static boolean hasShaders(Context c, File pd, String id) {
         return draws(pd, id) || Pack.shadersOnDemand(pd, id, Prefs.layerEnv(c, id));
     }
 
     /** Whether it can be started as it is, a preparation of its shaders aside */
-    private static boolean plays(Context c, Game g) {
+    static boolean plays(Context c, Game g) {
         Pack p = pack(new File(g.packDir));
         return p != null && !p.simulated && p.unfinishedModule() == null && lost(c, g) == null && BuildCheck.build(p, new File(g.gameDir)).ok() && hasShaders(c, p.dir, g.titleId);
     }

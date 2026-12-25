@@ -25,7 +25,7 @@ class RowsTest : ConsoleTest() {
         for (c in Console.entries) {
             val v = Values(ctx, c, null)
             val byKey = v.options.associateBy { it.key }
-            for ((key, value) in Values.PHONE) if (key.startsWith(c.option)) assertTrue("$key=$value", value in byKey.getValue(key).values.map { it.value })
+            for ((key, value) in listOf(Values.PHONE, Resolution.HIGH, Resolution.MIDDLE, Resolution.NATIVE).flatMap { it.toList() }) if (key.startsWith(c.option)) assertTrue("$key=$value", value in byKey.getValue(key).values.map { it.value })
             for (o in v.options) {
                 assertTrue(o.key, o.key.startsWith(c.option))
                 assertTrue("${o.key}: ${o.default}", o.default in o.values.map { it.value })
@@ -47,6 +47,34 @@ class RowsTest : ConsoleTest() {
     }
 
     private fun texts(all: List<Setting>) = all.flatMap { s -> listOf(s.title, s.note) + ((s as? Setting.Choice)?.options?.flatMap { listOf(it.label, it.note) }.orEmpty()) }
+
+    /** One choice for all consoles, under what a console or a game has of its own. By itself it goes by the phone. */
+    @Test fun theResolutionOfAllConsoles() {
+        fun now() = listOf(Console.PS2 to "armsx2_upscale", Console.GAMECUBE to "dolphin_efb_scale", Console.N3DS to "citra_resolution_factor", Console.PS1 to "swanstation_GPU_ResolutionScale").map { (c, key) -> Values(ctx, c, null)[key] }
+        val row = { bridge(Console.PS1).settings(ctx).row("retro_resolution") as Setting.Choice }
+        assertTrue(Console.entries.drop(1).all { c -> rows(bridge(c).settings(ctx)).none { it.key == "retro_resolution" } })
+        assertTrue(Resolution.strong(ctx))
+        assertEquals(listOf("2x", "2", "2", "4"), now())
+        assertEquals("Automatic, high on this phone", row().options.first().label)
+        row().set.set(Resolution.OWN)
+        assertEquals(listOf("1x", "1", "1", "1"), now())
+        Values(ctx, Console.PS2, null)["armsx2_upscale"] = "3x"
+        assertEquals(listOf("3x", "1", "1", "1"), now())
+        row().set.set(Resolution.SHARP)
+        assertEquals(listOf("3x", "2", "2", "4"), now())
+        val sizes = (Rows(ctx, Values(ctx, Console.GAMECUBE, null)).graphics().single { it.key == "dolphin_efb_scale" } as Setting.Choice).options.map { it.label }
+        assertEquals(listOf("1×, as the console, fastest", "2×, usual here", "3×"), sizes.take(3))
+        // the upper class: 8 Elite Gen 5, 870; not: 778G, a phone with 6 GB
+        assertTrue(Resolution.strong(4_608_000, 16L shl 30) && Resolution.strong(3_187_200, 7_600L shl 20) && Resolution.strong(0, 0))
+        assertFalse(Resolution.strong(2_400_000, 8L shl 30) || Resolution.strong(3_000_000, 6L shl 30))
+        assertEquals(listOf("1x", "1", "1"), listOf("armsx2_upscale", "dolphin_efb_scale", "citra_resolution_factor").map { Resolution.MIDDLE[it] })
+    }
+
+    @Test fun aNewShaderDoesNotStopTheGameCube() {
+        val v = Values(ctx, Console.GAMECUBE, null)
+        assertEquals("2", v.forCore().toList().chunked(2).associate { it[0] to it[1] }["dolphin_shader_compilation_mode"])
+        assertEquals("A large one until it is there", (Rows(ctx, v).speed().first { it.key == "dolphin_shader_compilation_mode" } as Setting.Choice).run { options.single { it.value == value }.label })
+    }
 
     @Test fun aGamesOwnChoiceComesFirst() {
         val all = Values(ctx, Console.PS1, null)

@@ -70,6 +70,7 @@ final class NxAuto {
             if (Math.abs(at - Integer.parseInt(was[1])) <= 5) same = Integer.parseInt(was[2]);
         }
         if (same >= SAME_PLACE || all >= AT_ALL) return false;
+        try { NxPrepare.trim(j); } catch (java.io.IOException e) { Log.w(TAG, "prepare: " + e); }
         if (NxPrepare.start(c, j) != null) return false;
         memory(c).edit().putString("went_on", job + "\t" + at + "\t" + (same + 1) + "\t" + (all + 1)).commit();
         Log.i(TAG, "prepare: goes on by itself with " + j.titleId() + " at " + at / 10 + "%, was " + j.state() + " " + j.reason());
@@ -108,7 +109,7 @@ final class NxAuto {
         }
     }
 
-    /** null when the game has what it needs, never had all its shaders, or was tried with this install of the app */
+    /** null when the game has what it needs, if from an earlier version, never had all its shaders, or was tried with this install of the app */
     private static NxPrepare.Wish renewal(Context c, Game card) {
         String id = card.titleId;
         File dump = new File(card.gameDir);
@@ -117,14 +118,14 @@ final class NxAuto {
         Game g = NxLibrary.mend(c, card);
         File dir = new File(g.packDir);
         boolean had = Pack.libraryOf(dir) != null || !ShaderLibs.older(dir, id, BuildConfig.NX_DMSH_VK_CHAIN).isEmpty();
-        if (!had || Pack.libraryProblem(dir, id) == null) return null;
+        if (!had || Pack.libraryProblem(dir, id) == null || NxLibrary.wholeOlder(dir, id) != null) return null;
         Job j = NxPrepare.unfinished(dump, id);
         if (j != null && !(j.state().equals("failed") && j.fix().equals(PrepareText.FIX_UPDATE) && !j.brokenApk(Job.installed(c)))) return null;   // only an update could help it, and there was one
         Pack p = NxLibrary.pack(dir);
         if (p == null || p.simulated || p.unfinishedModule() != null || !BuildCheck.build(p, dump).ok()) return null;
         // New code takes a playable game away for some minutes, so only a game that cannot be played anyway gets it by itself
         boolean code = !NxLibrary.hasShaders(c, dir, id) && Boolean.FALSE.equals(PackCheck.code(c, p, dump));
-        return new NxPrepare.Wish(dump, false, code, true, true);
+        return new NxPrepare.Wish(dump, false, code, true, true, false);
     }
 
     /** Not by itself again until the app is installed anew: it was started, or the person took it out of the line */

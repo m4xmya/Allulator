@@ -38,13 +38,8 @@ internal object NxGameFiles {
                     else -> "It starts as soon as the game before it is done."
                 },
             )
-            if (held || hold != null) rows += NxPrepareRows.prepare(key, "Prepare now", any = wish.any, again = wish.again, shaders = wish.shaders)
-            rows += Setting.Task("nx.prepare.leave", "Do not prepare it now", "You can start it again at any time") { c, _, _ ->
-                if (NxPrepare.wish(c, dump)?.own == true) NxAuto.tried(c, g)
-                NxPrepare.dequeue(c, dump)
-                NxLibrary.forget(g)
-                TaskResult.done()
-            }
+            if (held || hold != null) rows += NxPrepareRows.prepare(key, "Prepare now", any = wish.any, again = wish.again, shaders = wish.shaders, whole = wish.whole)
+            rows += NxPrepareRows.leave(key)
         } else if (stopped != null) {
             rows += Setting.Info("nx.prepare.now", NxPrepare.stoppedText(stopped), NxPrepare.stoppedReason(ctx, stopped))
             val failed = stopped.state() == "failed"
@@ -52,7 +47,10 @@ internal object NxGameFiles {
             if (failed && stopped.fix() == PrepareText.FIX_ANYWAY) rows += NxPrepareRows.goOn(
                 key, "Try anyway", "Without the check that stopped it", "The game may not start, or parts of the picture may be missing.", anyway = true,
             )
-            if (NxPrepare.canSkipShaders(ctx, stopped)) rows += NxPrepareRows.goOn(key, "Finish without its shaders", "The game makes them while you play, and may stutter at first", skipShaders = true)
+            if (NxPrepare.canSkipShaders(ctx, stopped)) {
+                if (!ShaderLibs.requiresPreparation(g.titleId)) rows += NxPrepareRows.goOn(key, "Finish without its shaders", "The game makes them while you play, and may stutter at first", skipShaders = true)
+                else if (stopped.shadersWanted()) rows += NxPrepareRows.goOn(key, "Finish with the shaders it has", "They are from an earlier version of Allulator, and none is missing", skipShaders = true)   // else going on does the same
+            }
         }
         return if (rows.isEmpty()) null else SettingsSection(Topic.STORAGE, "Preparing", rows)
     }
@@ -67,10 +65,10 @@ internal object NxGameFiles {
         if (pack == null) rows += Setting.Info("nx.pack", "Prepared data", "None yet. The game needs it to start.")
         if (known && isDump && idle) {
             rows += if (pack == null) NxPrepareRows.prepare(key, "Prepare") else NxPrepareRows.prepare(
-                key, "Prepare again", "Checks the prepared data and makes what does not fit any more",
+                key, "Check prepared data", "Makes what does not fit any more",
                 "Only what does not fit any more is made again. That takes a moment, or ${NxPrepareRows.time(g.titleId, true)} when the shaders are too old. Best on the charger. Saves stay.", again = true,
             )
-            if (pack != null && Pack.libraryProblem(dir, g.titleId) != null && !ShaderLibs.requiresPreparation(g.titleId)) rows += NxPrepareRows.prepare(
+            if (pack != null && Pack.libraryProblem(dir, g.titleId) != null && !Pack.needsLibrary(dir, g.titleId)) rows += NxPrepareRows.prepare(
                 key, "Make all shaders now", "Then the game does not stutter in new places",
                 "It takes ${NxPrepareRows.time(g.titleId, true)} in the background, best on the charger. You can play meanwhile when the game is ready.", shaders = true,
             )

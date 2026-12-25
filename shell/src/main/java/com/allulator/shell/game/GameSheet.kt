@@ -1,13 +1,19 @@
 package com.allulator.shell.game
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.toggleable
@@ -24,6 +30,7 @@ import androidx.compose.material.icons.rounded.Undo
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -38,9 +45,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.allulator.core.Preparing
+import com.allulator.core.Setting
 import com.allulator.ui.Cue
 import com.allulator.ui.LocalSounds
 import com.allulator.shell.home.moreKey
@@ -59,7 +70,7 @@ import com.allulator.shell.ui.statusLabel
 @Composable
 fun GameSheet(
     game: HomeGame, ownArt: Boolean, close: () -> Unit, play: () -> Unit, settings: () -> Unit, findArt: () -> Unit, pickArt: () -> Unit, clearArt: () -> Unit, remove: () -> Unit,
-    rename: () -> Unit, pin: () -> Unit,
+    rename: () -> Unit, pin: () -> Unit, prepares: Boolean = false, preparing: Preparing? = null, prepare: (Setting.Task) -> Unit = {},
 ) {
     Sheet(game.ref.title, close, Modifier.moreKey(close)) {   // Y opened it, and Y closes it
         Row(horizontalArrangement = Arrangement.spacedBy(Space.l), verticalAlignment = Alignment.CenterVertically) {
@@ -80,6 +91,7 @@ fun GameSheet(
                 Text("Play")
             }
         }
+        if (prepares) Halves(preparing, prepare)
         Column {
             Line(Icons.Rounded.Tune, "Game settings", settings)
             Line(Icons.Rounded.Edit, "Rename", rename)
@@ -90,6 +102,28 @@ fun GameSheet(
             Line(Icons.Rounded.Delete, "Remove from library", remove, danger = true)
         }
     }
+}
+
+/** One button in two halves: prepare the game, or take what was prepared before out of a folder. Its place is there before the engine has answered. */
+@Composable
+private fun Halves(now: Preparing?, run: (Setting.Task) -> Unit) = Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), Arrangement.spacedBy(3.dp)) {
+    val make = now?.make
+    val alone = now != null && make == null   // this phone cannot prepare it
+    if (!alone) Half(make?.title ?: "Prepare", RoundedCornerShape(ROUND, INNER, INNER, ROUND), make?.let { { run(it) } })
+    Half(now?.find?.title ?: "Find in a folder", if (alone) RoundedCornerShape(ROUND) else RoundedCornerShape(INNER, ROUND, ROUND, INNER), now?.let { { run(it.find) } })
+}
+
+private val ROUND = 26.dp
+private val INNER = 6.dp
+
+@Composable
+private fun RowScope.Half(text: String, shape: Shape, click: (() -> Unit)?) = Ringed {
+    val source = remember { MutableInteractionSource() }
+    val focused by source.collectIsFocusedAsState()
+    FilledTonalButton(
+        click ?: {}, Modifier.weight(1f).fillMaxHeight().heightIn(min = 52.dp), enabled = click != null, shape = shape, interactionSource = source,
+        border = if (focused) BorderStroke(2.5.dp, MaterialTheme.colorScheme.primary) else null, contentPadding = PaddingValues(horizontal = Space.m, vertical = Space.s),
+    ) { Text(text, textAlign = TextAlign.Center) }
 }
 
 @Composable

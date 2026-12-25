@@ -13,6 +13,7 @@ add_compile_options(-ffile-prefix-map=${NX_REPO_ROOT}/=)
 add_library(nxlaunch SHARED nxlaunch.c)
 target_include_directories(nxlaunch PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../dm/host/android ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../dm/gfx/vk_android) # the host's launcher interface
 target_compile_options(nxlaunch PRIVATE -O2 -g -Wall -Wextra -Wno-unused-parameter)
+target_compile_definitions(nxlaunch PRIVATE $<$<BOOL:${NX_QUIET}>:DM_QUIET_BUILD=1>)   # (android/host/CMakeLists.txt NX_QUIET)
 target_link_options(nxlaunch PRIVATE -Wl,--no-undefined)
 target_link_libraries(nxlaunch PRIVATE nxhost android log)
 

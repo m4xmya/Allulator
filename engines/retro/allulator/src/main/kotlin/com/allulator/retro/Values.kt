@@ -1,6 +1,10 @@
 package com.allulator.retro
 
+import android.app.ActivityManager
 import android.content.Context
+import com.allulator.core.Option
+import com.allulator.core.Setting
+import java.io.File
 
 /**
  * What is chosen for a game: its own choice, then the one for all games of the console, then what suits a phone, then the core's own.
@@ -20,7 +24,8 @@ internal class Values(ctx: Context, val console: Console, val game: String?) {
     fun int(key: String): Int = get(key).toIntOrNull() ?: USUAL.getValue(key).toInt()
     fun on(key: String): Boolean = get(key) == "true"
 
-    private fun usual(key: String): String = PHONE[key] ?: USUAL[key] ?: Bios.setting(app, console, key) ?: core[key]?.default.orEmpty()
+    /** What the setting has when nobody chose it. */
+    fun usual(key: String): String = Resolution.of(app)[key] ?: PHONE[key] ?: USUAL[key] ?: Bios.setting(app, console, key) ?: core[key]?.default.orEmpty()
 
     operator fun set(key: String, value: String) { (own ?: all)[key] = value }
 
@@ -68,19 +73,53 @@ internal class Values(ctx: Context, val console: Console, val game: String?) {
 
         /** Where a phone wants something else than the core does by itself: its screen has many times the consoles' pixels, and Vulkan is what the host has. */
         val PHONE = mapOf(
-            "swanstation_GPU_Renderer" to "Vulkan", "swanstation_GPU_ResolutionScale" to "4",
-            "armsx2_renderer" to "Vulkan", "armsx2_upscale" to "2x",
-            "ppsspp_backend" to "vulkan", "ppsspp_internal_resolution" to "1440x816",
-            "mupen64plus-43screensize" to "1280x960", "mupen64plus-169screensize" to "1920x1080",
+            "swanstation_GPU_Renderer" to "Vulkan", "armsx2_renderer" to "Vulkan", "ppsspp_backend" to "vulkan",
             // A phone is held wide: both screens beside each other, then each of them large
             "melonds_screen_layout1" to "left-right", "melonds_screen_layout2" to "largescreen-top", "melonds_screen_layout3" to "largescreen-bottom", "melonds_number_of_screen_layouts" to "3",
             "melonds_show_cursor" to "timeout", "melonds_show_bios_warnings" to "disabled",
-            "citra_graphics_api" to "Vulkan", "citra_resolution_factor" to "2", "citra_layout_option" to "side_by_side", "citra_analog_function" to "c_stick",
-            "dolphin_efb_scale" to "2", "dolphin_osd_enabled" to "disabled", "dolphin_cheats_import" to "disabled",
+            "citra_graphics_api" to "Vulkan", "citra_layout_option" to "side_by_side", "citra_analog_function" to "c_stick",
+            // A new shader is made beside the game, and a large one draws in its place until it is there: the core's own way stops the game for each one
+            "dolphin_shader_compilation_mode" to "2",
+            "dolphin_osd_enabled" to "disabled", "dolphin_cheats_import" to "disabled",
         )
 
         fun forget(ctx: Context, game: String) = Store.of(ctx, "game_$game").clear()
     }
+}
+
+/**
+ * In which resolution the consoles draw while nobody chose one for a console or a game: one choice for all of them. By itself it is the higher one
+ * only on a phone that is strong enough for it.
+ */
+internal object Resolution {
+    const val KEY = "resolution"
+    const val AUTO = ""
+    const val SHARP = "sharp"
+    const val OWN = "own"
+
+    private fun of(ps1: String, ps2: String, psp: String, n64: String, wide: String, n3ds: String, gc: String) = mapOf("swanstation_GPU_ResolutionScale" to ps1, "armsx2_upscale" to ps2,
+        "ppsspp_internal_resolution" to psp, "mupen64plus-43screensize" to n64, "mupen64plus-169screensize" to wide, "citra_resolution_factor" to n3ds, "dolphin_efb_scale" to gc)
+
+    val HIGH = of("4", "2x", "1440x816", "1280x960", "1280x720", "2", "2")
+    /** For a weaker phone: only the consoles that cost little are drawn larger. */
+    val MIDDLE = of("2", "1x", "960x544", "640x480", "960x540", "1", "1")
+    /** As on the consoles. */
+    val NATIVE = of("1", "1x", "480x272", "320x240", "640x360", "1", "1")
+
+    fun chosen(ctx: Context): String = Store.of(ctx, "all")[KEY].orEmpty()
+    fun choose(ctx: Context, what: String) { Store.of(ctx, "all")[KEY] = what.ifEmpty { null } }
+    fun of(ctx: Context): Map<String, String> = when (chosen(ctx)) { SHARP -> HIGH; OWN -> NATIVE; else -> if (strong(ctx)) HIGH else MIDDLE }
+
+    /** Two or three times a console's pixels, sixty times a second, beside the work of its processor: phones of the upper class since about 2021. */
+    fun strong(ctx: Context): Boolean = strong(clock, ActivityManager.MemoryInfo().also { ctx.getSystemService(ActivityManager::class.java).getMemoryInfo(it) }.totalMem)
+    internal fun strong(kHz: Long, memory: Long) = (kHz == 0L || kHz >= 2_800_000) && (memory == 0L || memory >= 7L shl 30)
+
+    private val clock: Long by lazy {
+        (0 until Runtime.getRuntime().availableProcessors()).maxOfOrNull { c -> runCatching { File("/sys/devices/system/cpu/cpu$c/cpufreq/cpuinfo_max_freq").readText().trim().toLong() }.getOrDefault(0) } ?: 0
+    }
+
+    fun row(ctx: Context): Setting = Setting.Choice("retro_resolution", "Resolution of the older consoles", "What a game or a console has of its own comes first.",
+        listOf(Option(AUTO, if (strong(ctx)) "Automatic, high on this phone" else "Automatic, low on this phone"), Option(SHARP, "High"), Option(OWN, "As the consoles, fastest")), chosen(ctx)) { choose(ctx, it) }
 }
 
 /** What Allulator knows about the games' starts. */

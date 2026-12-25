@@ -63,6 +63,12 @@ interface GameEngine {
     /** The game that stopped by itself since this was last asked, or null. Each end is told once. Asked when Allulator comes to the front. */
     fun ended(ctx: Context): GameEnd? = null
 
+    /** Whether games of this engine are made ready for the phone before they start: [preparing]. Quick, any thread. */
+    val prepares: Boolean get() = false
+
+    /** What can be done about that for one game now, for the game's own sheet. null: nothing on this phone. */
+    fun preparing(ctx: Context, game: GameRef): Preparing? = null
+
     // ---- settings ----
 
     /** One game's settings, with their current values. */
@@ -76,7 +82,18 @@ interface GameEngine {
 
     /** The engine's copy of Lossless.dll, or null when it adds no frames with it. */
     val lossless: LosslessFile? get() = null
+
+    /** What the engine needs from the person to use the phone's AI processor, or null. */
+    val ai: AiFiles? get() = null
 }
+
+/**
+ * The two ways to a game that is ready to start.
+ *
+ * @param make makes it on this phone, goes on with that, or pauses it; null when this phone cannot
+ * @param find takes what was prepared before out of a folder the person picks
+ */
+class Preparing(val make: Setting.Task?, val find: Setting.Task)
 
 /** Told about the steps of long work, on that work's own thread. */
 interface Progress {
@@ -152,7 +169,24 @@ interface GpuDrivers {
     /** @return why it did not work, or null */
     fun delete(ctx: Context, id: String): String?
 
+    /** Whether it knows places on the internet with drivers: [offers]. */
+    val online: Boolean get() = false
+
+    /** Asks those places. */
+    fun offers(ctx: Context): List<DriverOffer> = emptyList()
+
     companion object { const val SYSTEM = "system" }
+}
+
+/** A driver that can be downloaded. @param source whose it is. @param fetch writes its package to the file, or throws an IOException */
+class DriverOffer(val source: String, val name: String, val fetch: (Context, File, Progress) -> Unit)
+
+/** Files for the phone's AI processor, which no app may bring along. Blocking. */
+interface AiFiles {
+    /** Shows them, adds and deletes them. null: this phone has nothing to use them with. */
+    fun page(ctx: Context): Setting.Page?
+
+    fun install(ctx: Context, file: File, progress: Progress): TaskResult
 }
 
 /** Lossless.dll, from the person's own copy of the program Lossless Scaling. The app asks for it once and gives it to every engine. Blocking. */

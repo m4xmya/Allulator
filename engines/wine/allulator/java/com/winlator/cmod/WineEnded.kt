@@ -27,5 +27,5 @@ internal object WineEnded {
     }
 
     private const val MEMORY = "The phone ran out of memory and closed the game. Close other apps before you play, or choose a lower resolution in the game's settings."
-    private const val BROKEN = "The part of Allulator that runs Windows games stopped because of an error. Start the game again. If it happens every time, try another GPU driver or DirectX version in the game's settings."
+    private const val BROKEN = "The part of Allulator that runs Windows games stopped because of an error. Start the game again. If it happens every time, choose Compatibility under Speed or stability in the game's settings, or another GPU driver."
 }

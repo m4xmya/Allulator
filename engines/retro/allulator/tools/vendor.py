@@ -66,9 +66,10 @@ CORES = {
     },
     "dolphin": {
         "name": "Dolphin 2609.2", "license": "GPL-2.0-or-later",
-        # what its version script reads, and what the core reads at run time (system_gc.zip), without what is only for the Wii: the names of
-        # GameCube games begin with C, D, G, P and U
-        "also": [r"Source/Core/Common/scmrev\.h\.in", r"Data/Sys/(codehandler\.bin|GC/.*|Shaders/.*)", r"Data/Sys/GameSettings/[CDGPU][^/]*\.ini"],
+        # what its version script reads, and what the core reads at run time (system_gc.zip)
+        "also": [r"Source/Core/Common/scmrev\.h\.in", r"Data/Sys/.*",
+                 # what only a new build folder asks for, and what only a computer without Windows does
+                 r"Externals/curl/curl/CMake/CurlTests\.c", r"Externals/libspng/libspng/cmake/libspng\.pc\.in"],
         "changed": ["CMakeLists.txt", "Source/Android/jni/CMakeLists.txt", "Source/Core/Core/DSP/DSPCaptureLogger.h", "Source/Core/Core/IOS/IOSC.cpp", "Source/Core/DiscIO/VolumeWad.h"],
     },
     "mgba": {"name": "mGBA 0.11.0", "license": "MPL-2.0", "also": [], "changed": ["CMakeLists.txt", "src/platform/libretro/libretro.c"]},

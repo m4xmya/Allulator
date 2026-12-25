@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -40,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -68,6 +70,7 @@ import com.allulator.shell.add.BrowseScreen
 import com.allulator.shell.add.Files
 import com.allulator.shell.add.FoundSheet
 import com.allulator.shell.add.GAME_FILES
+import com.allulator.shell.game.ArtScreen
 import com.allulator.shell.game.GameSheet
 import com.allulator.shell.game.GameStarts
 import com.allulator.shell.game.RemoveSheet
@@ -82,14 +85,22 @@ import com.allulator.shell.settings.TURNS
 import com.allulator.shell.settings.SettingsActions
 import com.allulator.shell.settings.SettingsPage
 import com.allulator.shell.settings.SettingsScreen
+import com.allulator.shell.settings.openArt
 import com.allulator.shell.settings.openButtons
 import com.allulator.shell.settings.openSettings
 import com.allulator.shell.start.AgreementPoints
 import com.allulator.shell.start.AgreementScreen
+import com.allulator.shell.start.ControllerEngaged
+import com.allulator.shell.start.EngageStage
+import com.allulator.shell.start.Engaged
+import com.allulator.shell.start.LOOK
+import com.allulator.shell.start.LOOK_TOP
 import com.allulator.shell.start.Opening
 import com.allulator.shell.start.OpeningTime
 import com.allulator.shell.start.SetupScreen
 import com.allulator.shell.start.SetupState
+import com.allulator.shell.start.engagedWith
+import com.allulator.shell.start.pressEnds
 import com.allulator.ui.Accent
 import com.allulator.ui.AccentPicker
 import com.allulator.ui.Colours
@@ -117,12 +128,15 @@ import kotlinx.coroutines.delay
 /** The whole app: the opening, the agreement, the setup, then Home with its screens and sheets above it. Its English reads left to right on every phone. */
 @Composable
 fun AllulatorUi(model: Model, refuse: () -> Unit) = AllulatorTheme(model.prefs.theme, model.prefs.accent) { CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr, LocalSounds provides model.sounds) {
-    Box(Modifier.fillMaxSize().stepsHeard(model.sounds, on = !model.opening).background(MaterialTheme.colorScheme.background)) {
+    val engaged = model.engaged
+    val stage = remember(engaged) { EngageStage(if (model.screens.isEmpty() && model.over == null && model.prefs.homeView == HomeView.GRID) LOOK_TOP else LOOK) }
+    val front = !model.opening && (engaged == null || stage.home)
+    val ground = MaterialTheme.colorScheme.background
+    Box(Modifier.fillMaxSize().then(if (engaged == null) Modifier else Modifier.pressEnds(stage, model::disengage)).stepsHeard(model.sounds, on = front).background(ground)) {
         // The library is read while the app opens. What shows it is drawn when the logo stands still, so that it comes up smoothly
         var drawn by remember { mutableStateOf(!model.opening) }
         if (!model.opening) drawn = true
-        val front = !model.opening
-        Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().then(if (engaged == null) Modifier else Modifier.engagedWith(stage, ground))) {
             if (drawn) when {
                 !model.agreed -> AgreementScreen(model::agree, refuse, front)
                 model.setup != SetupState.Done -> SetupScreen(model.setup, { model.act(ALL_FILES) }, model::prepare, model::ready, front)
@@ -131,6 +145,11 @@ fun AllulatorUi(model: Model, refuse: () -> Unit) = AllulatorTheme(model.prefs.t
         }
         AnimatedVisibility(model.opening, enter = EnterTransition.None, exit = fadeOut(tween(OpeningTime.FADE)), label = "opening") {
             Opening(model.prefs.accent, settled = { drawn = true }, done = model::opened)
+        }
+        var last by remember { mutableStateOf<Pair<Engaged, EngageStage>?>(null) }
+        if (engaged != null) last = engaged to stage
+        AnimatedVisibility(engaged != null, enter = EnterTransition.None, exit = fadeOut(tween(120)), label = "controller engaged") {
+            last?.let { (who, its) -> key(who) { ControllerEngaged(who, its, model.prefs.accent, playing = who === engaged) { model.disengage(who) } } }
         }
     }
 } }
@@ -167,7 +186,7 @@ private fun Main(model: Model, opened: Boolean) {
                     true
                 },
             ),
-            home = home, front = front,
+            home = home, front = front, byPlatform = model.prefs.byPlatform,
         )
     }
     Box(Modifier.fillMaxSize()) {
@@ -201,7 +220,7 @@ private fun Above(model: Model, app: Application, screen: Screen) {
             val pick = screen.pick
             BrowseScreen(
                 title = pick?.title ?: "Add a game",
-                hint = if (pick == null) "Pick a game file, or open the folder the game is in and add that." else "",
+                hint = if (pick == null) "Pick a game file, or open its folder and add that." else "",
                 places = places,
                 start = model.prefs.lastFolder.takeIf { it.isNotEmpty() }?.let(::File),
                 endings = pick?.extensions ?: GAME_FILES,
@@ -210,6 +229,9 @@ private fun Above(model: Model, app: Application, screen: Screen) {
             )
         }
         is Screen.Reading -> ReadingScreen(screen.title, screen.text) { model.back() }
+        is Screen.Art -> ArtScreen(
+            screen.search, model.prefs.steamGridDbKey.isNotEmpty(), { model.back() }, { model.findArt(screen.search) }, { model.openArt() },
+        ) { model.takeArt(screen.search, it) }
         is Screen.Pad -> PadTestScreen(screen.test, { model.back() }, { model.openButtons(app) }) { model.message = it }
         Screen.Agreement -> Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             PageTitle(stringResource(R.string.agreement_own_title)) { model.back() }
@@ -239,7 +261,7 @@ private class PageActions(private val model: Model, private val page: SettingsPa
             model.show(Over.Options(setting) { value -> model.change(page, engine) { setting.set.set(value) } })
         }
         override fun type(setting: Setting.Text) {
-            model.show(Over.Type(setting.title, setting.value, setting.multiline) { value -> model.change(page, engine) { setting.set.set(value) } })
+            model.show(Over.Type(setting.title, setting.value, setting.multiline, setting.note) { value -> model.change(page, engine) { setting.set.set(value) } })
         }
         override fun act(action: ActivityAction) {
             // the app's own rows open something of the app's, which is heard already
@@ -267,7 +289,7 @@ private fun OverSheet(model: Model, over: Over) {
             }
             GameSheet(
                 game, remember(game) { model.hasOwnArt(over.uid) }, leave, play = { model.play(game) }, settings = { model.openGameSettings(game) },
-                pickArt = { picker.launch("image/*"); model.sounds.play(Cue.SELECT) }, clearArt = { model.clearOwnArt(over.uid); chosen() }, remove = { model.askRemove(game) },
+                findArt = { model.openArtSearch(game) }, pickArt = { picker.launch("image/*"); model.sounds.play(Cue.SELECT) }, clearArt = { model.clearOwnArt(over.uid); chosen() }, remove = { model.askRemove(game) },
                 rename = { model.rename(game) }, pin = { close(); model.pin(game) },
             )
         }
@@ -280,7 +302,10 @@ private fun OverSheet(model: Model, over: Over) {
         }
         is Over.Choose -> Sheet(over.title, leave) {
             SheetTitle(over.title)
-            over.options.forEach { o -> Button({ close(); model.launch(over.game, o.run) }, Modifier.fillMaxWidth()) { Text(o.label) } }
+            over.options.forEachIndexed { i, o ->
+                val go = { close(); model.launch(over.game, o.run) }
+                if (i == 0) Button(go, Modifier.fillMaxWidth()) { Text(o.label) } else FilledTonalButton(go, Modifier.fillMaxWidth()) { Text(o.label) }
+            }
         }
         is Over.Pick -> FoundSheet(over.found, leave, model::add)
         is Over.Type -> TypeSheet(over, leave) { chosen(); over.then(it) }
@@ -307,6 +332,7 @@ private fun TypeSheet(over: Over.Type, close: () -> Unit, save: (String) -> Unit
     var text by rememberSaveable(over) { mutableStateOf(over.value) }
     Sheet(over.title, close) {
         SheetTitle(over.title)
+        if (over.note.isNotEmpty()) SheetText(over.note)
         val focus = LocalFocusManager.current
         OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth().onPreviewKeyEvent { e ->
             // the field keeps up and down for itself: a controller would never get out of it

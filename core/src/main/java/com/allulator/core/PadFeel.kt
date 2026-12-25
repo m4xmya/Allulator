@@ -265,7 +265,7 @@ object PadFeel {
 
     fun page(): Setting.Page {
         val pads = Pads.connected().filter(PlayStation::isOne)
-        return Setting.Page("ps_page", "PlayStation controller", "How the triggers feel, fine vibration, light", if (pads.isEmpty()) "" else "Connected") { sections(it) }
+        return Setting.Page("ps_page", "PlayStation controller", "", if (pads.isEmpty()) "" else "Connected") { sections(it) }
     }
 
     fun sections(ctx: Context): List<SettingsSection> {
@@ -277,13 +277,13 @@ object PadFeel {
         val fine = shared.getInt(FINE, 100)
         return listOf(
             SettingsSection(Topic.CONTROLS, "Triggers", listOf(trigger(LEFT, "Left trigger, L2"), trigger(RIGHT, "Right trigger, R2")),
-                "Only a DualSense with its cable: Android lets no app do this over Bluetooth. After you plug the controller in, the phone asks whether Allulator may use it. What you choose stays in the triggers until you unplug it."),
+                "Only for a DualSense with its cable. When you plug it in, the phone asks whether Allulator may use it. The feel stays until you unplug it."),
             SettingsSection(Topic.CONTROLS, "Vibration and light", listOf(
-                Setting.Choice(FINE, "Fine vibration", "With the cable. Over Bluetooth it is the plain one",
+                Setting.Choice(FINE, "Fine vibration", "Needs the cable. Over Bluetooth the controller has only the plain one",
                     listOf(Option("0", "Off", "The plain one, always"), Option("50", "Soft"), Option("100", "Normal"), Option("150", "Strong")), "$fine") { shared.edit().putInt(FINE, it.toInt()).commit(); changed() },
-                Setting.Toggle(LIGHT, "Light in the platform's colour", "While a game runs", shared.getBoolean(LIGHT, true)) { shared.edit().putBoolean(LIGHT, it).commit(); changed() },
-                Setting.Task("ps_try", "Try it", "The left handle, the right one, then both") { c, _, _ -> tryIt(c) },
-            ), "The strength chosen for every controller counts here too."),
+                Setting.Toggle(LIGHT, "Light in the platform's colour during a game", "", shared.getBoolean(LIGHT, true)) { shared.edit().putBoolean(LIGHT, it).commit(); changed() },
+                Setting.Task("ps_try", "Try the vibration and the triggers") { c, _, _ -> tryIt(c) },
+            )),
         )
     }
 

@@ -14,6 +14,11 @@ class SettingsSection @JvmOverloads constructor(
     val topic: Topic, val title: String, val items: List<Setting>, val note: String = "",
 )
 
+/** One section named [title] for each topic: an engine's part of the settings for all games, where the platform's name says whose rows they are. */
+fun List<SettingsSection>.oneForEachTopic(title: String): List<SettingsSection> = groupBy { it.topic }.map { (topic, parts) ->
+    SettingsSection(topic, title, parts.flatMap { it.items }, parts.map { it.note }.filter(String::isNotEmpty).joinToString(" "))
+}.filter { it.items.isNotEmpty() }
+
 /** What a section is about. Pages are made of topics, never of engines: every engine's picture settings are under Picture. */
 enum class Topic(val title: String) {
     PICTURE("Picture"),
@@ -26,15 +31,22 @@ enum class Topic(val title: String) {
     ADVANCED("Advanced"),
 }
 
+/**
+ * @property note what one has to know to decide, and nothing that the title says already. A row shows it, except [Choice] and [Text]: their
+ * row shows the value, and the note is where the value is changed.
+ */
 sealed class Setting(val key: String, val title: String, val note: String) {
     /** A switch. */
     class Toggle @JvmOverloads constructor(
         key: String, title: String, note: String = "", val value: Boolean, val set: Setter<Boolean>,
     ) : Setting(key, title, note)
 
-    /** One of a list. [value] is an option's value; one that is not in the list (an old or hand-written value) is shown as it is. */
+    /**
+     * One of a list. [value] is an option's value; one that is not in the list (an old or hand-written value) is shown as it is.
+     * [warning] is what is wrong with it now, or empty: the row shows it.
+     */
     class Choice @JvmOverloads constructor(
-        key: String, title: String, note: String = "", val options: List<Option>, val value: String, val set: Setter<String>,
+        key: String, title: String, note: String = "", val options: List<Option>, val value: String, val warning: String = "", val set: Setter<String>,
     ) : Setting(key, title, note) {
         val label: String get() = options.firstOrNull { it.value == value }?.label ?: value
     }
@@ -45,9 +57,9 @@ sealed class Setting(val key: String, val title: String, val note: String) {
         val unit: String = "", val set: Setter<Int>,
     ) : Setting(key, title, note)
 
-    /** Free text (arguments, environment variables). */
+    /** Free text (arguments, environment variables). A [secret] one is not written on its row. */
     class Text @JvmOverloads constructor(
-        key: String, title: String, note: String = "", val value: String, val multiline: Boolean = false, val set: Setter<String>,
+        key: String, title: String, note: String = "", val value: String, val multiline: Boolean = false, val secret: Boolean = false, val set: Setter<String>,
     ) : Setting(key, title, note)
 
     /** A row that does something: opens a screen, runs a check. [value] is shown at its end. */

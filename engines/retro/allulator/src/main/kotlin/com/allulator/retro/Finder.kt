@@ -27,7 +27,7 @@ internal object Finder {
 
     fun find(console: Console, picked: File): List<Found> = look(picked).filter { it.what.console == console }.map { h ->
         val inside = h.file.parentFile?.path.orEmpty().removePrefix(picked.path).replace('\\', '/').trim('/')
-        val note = listOf(if (h.discs.size > 1) "${h.discs.size} discs" else "", h.what.serial, inside).filter { it.isNotEmpty() }.joinToString(" · ")
+        val note = listOf(if (h.discs.size > 1) "${h.discs.size} discs" else "", h.what.serial, inside).filter { it.isNotEmpty() }.joinToString()
         Found(console.id, h.file.path, h.title, note, if (h.what.problem == null) 0 else 20, h.what.problem)
     }
 

@@ -26,7 +26,7 @@ internal class VitaBridge : ConsoleBridge(Console.VITA) {
         val also = all.drop(1).map { it.kind }.toSet()
         val note = listOf(main.id, sizeText(all.sumOf { it.size }), what(main.kind), if (VitaContent.Kind.UPDATE in also) "with its update" else "", if (VitaContent.Kind.EXTRA in also) "with extra content" else "")
         val problem = problem(ctx, all)
-        Found(f.engine, f.path, f.title, note.filter { it.isNotEmpty() }.joinToString(" · "), if (problem == null) f.rank else 20, problem)
+        Found(f.engine, f.path, f.title, note.filter { it.isNotEmpty() }.joinToString(), if (problem == null) f.rank else 20, problem)
     }
 
     private fun what(kind: VitaContent.Kind) = when (kind) { VitaContent.Kind.GAME -> ""; VitaContent.Kind.UPDATE -> "an update"; VitaContent.Kind.EXTRA -> "extra content" }
@@ -141,9 +141,9 @@ internal class VitaBridge : ConsoleBridge(Console.VITA) {
             SettingsSection(Topic.PICTURE, "Textures", textures(ctx, g)),
             SettingsSection(Topic.STORAGE, "Files", listOf(
                 more(g),
-                Setting.Task("vita_licence", "Add a license file", "For games and extra content that ask for one: work.bin, or a file that ends with .rif.", pick = FilePick("Pick the license", false, listOf(".rif", ".bin"))) { c, input, p ->
+                Setting.Task("vita_licence", "Add a licence file", "For games that ask for one: work.bin, or a file that ends with .rif", pick = FilePick("Pick the licence", false, listOf(".rif", ".bin"))) { c, input, p ->
                     val from = input.path?.let(::File) ?: return@Task TaskResult.failed("Pick a file.")
-                    if (VitaTool.run(c, VitaTool.LICENCE, from, "Adding the license", p).isNullOrEmpty()) TaskResult.failed("This file is no license that can be used.") else TaskResult.done("Added")
+                    if (VitaTool.run(c, VitaTool.LICENCE, from, "Adding the licence", p).isNullOrEmpty()) TaskResult.failed("This file is not a licence that can be used.") else TaskResult.done("Added")
                 },
                 Setting.Info("file", "Installed", "${g.serial}, ${size(installed(ctx, g.serial))}"),
             )),
@@ -151,7 +151,7 @@ internal class VitaBridge : ConsoleBridge(Console.VITA) {
         ).filter { it.items.isNotEmpty() }
     }
 
-    private fun more(g: Game) = Setting.Task("vita_more", "Add an update or extra content", "It can also be added like a game, with the add button.",
+    private fun more(g: Game) = Setting.Task("vita_more", "Add an update or extra content", "",
         pick = FilePick("Pick the file", false, listOf(".vpk", ".zip"))) { c, input, p ->
         val from = input.path?.let(::File) ?: return@Task TaskResult.failed("Pick a file.")
         val all = VitaFiles.of(from)
@@ -164,7 +164,7 @@ internal class VitaBridge : ConsoleBridge(Console.VITA) {
         val out = Dirs.vitaTextures(ctx, "export", g.serial)
         val own = Dirs.vitaTextures(ctx, "import", g.serial)
         return listOfNotNull(
-            Setting.Task("vita_textures_in", "Bring your own textures in", "A folder with them. Turn on Your own textures too.", if (own.isDirectory) size(listOf(own)) else "", pick = FilePick("Pick the folder with the textures", true)) { _, input, p ->
+            Setting.Task("vita_textures_in", "Add your own textures", "Turn on Your own textures too.", if (own.isDirectory) size(listOf(own)) else "", pick = FilePick("Pick the folder with the textures", true)) { _, input, p ->
                 copy(input.path?.let(::File) ?: return@Task TaskResult.failed("Pick a folder."), own, "Copying the textures", p, "Added") },
             if (!own.isDirectory) null else Setting.Task("vita_textures_delete", "Delete your own textures", "", danger = true, confirm = "Delete the textures that were brought in for this game? The folder you picked stays.") { _, _, _ ->
                 if (own.deleteRecursively()) TaskResult.done("Deleted") else TaskResult.failed("Some could not be deleted.") },
@@ -189,7 +189,7 @@ internal class VitaBridge : ConsoleBridge(Console.VITA) {
             if (RetroEnd.running(c)) TaskResult.failed("Quit the running game first.")
             else if (listOf("vs0", "sa0", "pd0").count { !File(Dirs.vitaDrives(c), it).deleteRecursively() } == 0) TaskResult.done("Deleted") else TaskResult.failed("Some files could not be deleted.") },
         picture("front"), picture("back"),
-        unlisted(ctx).takeIf { it.isNotEmpty() }?.let { Setting.Page("vita_unlisted", "Installed, but not in the library", "Games that were removed without their files.", "${it.size}") { c -> unlisted(c).map { id -> kept(c, id) } } },
+        unlisted(ctx).takeIf { it.isNotEmpty() }?.let { Setting.Page("vita_unlisted", "Installed, but not in the library", "", "${it.size}") { c -> unlisted(c).map { id -> kept(c, id) } } },
     )
 
     private fun addSystem(): Setting.Task = Setting.Task("vita_system", "Add the system files", "PS Vita games need the system and the fonts of the console: PSVUPDAT.PUP and PSP2UPDAT.PUP. Add one after the other.",

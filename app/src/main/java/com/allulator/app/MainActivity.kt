@@ -18,6 +18,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.graphics.toArgb
+import com.allulator.core.PadWatch
 import com.allulator.shell.AllulatorUi
 import com.allulator.shell.Model
 import com.allulator.shell.android.Rest
@@ -77,6 +78,7 @@ class MainActivity : ComponentActivity() {
 
     private var dark = true
     private val rest = Handler(Looper.getMainLooper())
+    private val pads by lazy { PadWatch(this) { model.engage(it.id, it.name.orEmpty()) } }
 
     override fun onStart() {
         super.onStart()
@@ -84,11 +86,14 @@ class MainActivity : ComponentActivity() {
         Rest.due = false
         player.loud(model.prefs.loud)
         player.set(model.prefs.sounds)
+        pads.start()
     }
 
     /** An Android game that was started from here is in front now. */
     override fun onStop() {
         super.onStop()
+        pads.stop()
+        model.disengage()
         player.leave()
         StartWindow.follow(this, model.prefs.accent, opens = !model.prefs.away, dark)
         if (!isChangingConfigurations) LauncherIcon.follow(this)

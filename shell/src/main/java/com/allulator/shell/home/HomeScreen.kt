@@ -88,15 +88,17 @@ class HomeActions(
  *
  * @param games null while the first list is being read (nothing cached yet)
  * @param front nothing lies over Home: it may take the focus
+ * @param byPlatform the games of each platform stand together: under their name in the grid, or in a row of their own with the others above and below it
  */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-fun HomeScreen(games: List<HomeGame>?, view: HomeView, focusedUid: String, actions: HomeActions, modifier: Modifier = Modifier, home: HomeFocus = remember { HomeFocus() }, front: Boolean = true) {
-    var shown by rememberSaveable { mutableStateOf(view) }
-    LaunchedEffect(view) {
-        if (shown != view) {
+fun HomeScreen(games: List<HomeGame>?, view: HomeView, focusedUid: String, actions: HomeActions, modifier: Modifier = Modifier, home: HomeFocus = remember { HomeFocus() }, front: Boolean = true, byPlatform: Boolean = false) {
+    val wanted = view to byPlatform
+    var shown by rememberSaveable { mutableStateOf(wanted) }
+    LaunchedEffect(wanted) {
+        if (shown != wanted) {
             delay(260)   // the way back from Settings ends first
-            shown = view
+            shown = wanted
         }
     }
     val sounds = LocalSounds.current
@@ -112,11 +114,11 @@ fun HomeScreen(games: List<HomeGame>?, view: HomeView, focusedUid: String, actio
             games == null -> Unit
             games.isEmpty() -> EmptyHome(actions.add, home, front)
             else -> SharedTransitionLayout {
-                AnimatedContent(shown, transitionSpec = { fadeIn(Motion.slowFade()) togetherWith fadeOut(Motion.fade()) }, label = "home view") { v ->
+                AnimatedContent(shown, transitionSpec = { fadeIn(Motion.slowFade()) togetherWith fadeOut(Motion.fade()) }, label = "home view") { (v, parted) ->
                     val shared = SharedCovers(this@SharedTransitionLayout, this)
                     when (v) {
-                        HomeView.GRID -> GridHome(games, focusedUid, actions, shared, home, front)
-                        HomeView.CAROUSEL -> CarouselHome(games, focusedUid, actions, shared, home, front)
+                        HomeView.GRID -> GridHome(games, parted, focusedUid, actions, shared, home, front)
+                        HomeView.CAROUSEL -> CarouselHome(games, parted, focusedUid, actions, shared, home, front)
                     }
                 }
             }
@@ -184,7 +186,7 @@ private const val HELD_MS = 120L
 /** Lets one game's cover be the same object in both views. */
 @OptIn(ExperimentalSharedTransitionApi::class)
 class SharedCovers(private val transition: SharedTransitionScope, private val visibility: AnimatedVisibilityScope) {
-    /** A cover is on its way between the row and the grid: it is not where its place is. */
+    /** A cover is on its way from one view to the other: it is not where its place is. */
     val flying: Boolean get() = transition.isTransitionActive
 
     @Composable
@@ -211,7 +213,7 @@ private fun EmptyHome(add: () -> Unit, home: HomeFocus, front: Boolean) = Ringed
     ) {
         Text("No games yet", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onBackground)
         Text(
-            "Pick a game file or folder on this phone. Allulator works out what it is.",
+            "Pick a game file or folder on this phone.",
             style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center, modifier = Modifier.widthIn(max = 360.dp),
         )

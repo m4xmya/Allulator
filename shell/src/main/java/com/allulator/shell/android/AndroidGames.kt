@@ -109,8 +109,8 @@ object AndroidGames : GameEngine {
     private fun rests(ctx: Context) = prefs(ctx).getBoolean("rest", true)
 
     override fun settings(ctx: Context): List<SettingsSection> = listOf(SettingsSection(Topic.SYSTEM, "Android games", listOf(
-        Setting.Page("android_apps", "Games on this phone", "Choose what is in the library") { appRows(it) },
-        Setting.Toggle("android_rest", "Make room for the game", "While an Android game is open, Allulator closes itself and leaves its memory to the game. It opens again when you come back.", rests(ctx)) {
+        Setting.Page("android_apps", "Android games in the library") { appRows(it) },
+        Setting.Toggle("android_rest", "Make room for the game", "Allulator closes itself while an Android game is open, and opens again when you come back.", rests(ctx)) {
             prefs(ctx).edit().putBoolean("rest", it).commit()
         },
     )))
@@ -131,7 +131,7 @@ object AndroidGames : GameEngine {
     override fun gameSettings(ctx: Context, game: GameRef): List<SettingsSection> {
         val version = runCatching { ctx.packageManager.getPackageInfo(game.key, 0).versionName }.getOrNull().orEmpty()
         return listOf(
-            SettingsSection(Topic.CONTROLS, "Controller", listOf(Setting.Info("android_pad", "Set in the game", "An Android game reads the controller by itself. Its own menu has the choices."))),
+            SettingsSection(Topic.CONTROLS, "Controller", listOf(Setting.Info("android_pad", "Set in the game", "The game's own menu has its controller settings."))),
             SettingsSection(Topic.SYSTEM, "Game", listOfNotNull(
                 Setting.Text("android_name", "Name", "", game.title) { rename(ctx, game, it) },
                 if (version.isEmpty()) null else Setting.Info("android_version", "Version", version),

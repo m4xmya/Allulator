@@ -50,7 +50,7 @@ class VitaBridgeTest : ConsoleTest() {
 
     @Test fun aGameIsInstalledAndNeedsItsFileNoMore() {
         val f = file("x.vpk").with(Images.vita())
-        assertEquals("ALLU00001 · 6 KB", find(f).single().note)
+        assertEquals("ALLU00001, 6 KB", find(f).single().note)
         val g = add(f).game!!
         assertEquals("vita-ALLU00001", g.key)
         f.delete()

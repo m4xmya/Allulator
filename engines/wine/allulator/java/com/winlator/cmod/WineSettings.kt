@@ -10,6 +10,7 @@ import com.allulator.core.Setting
 import com.allulator.core.SettingsSection
 import com.allulator.core.TaskResult
 import com.allulator.core.Topic
+import com.allulator.core.oneForEachTopic
 import com.winlator.cmod.container.Container
 import com.winlator.cmod.core.ContainerSessionGate
 import com.winlator.cmod.core.GameProcess
@@ -36,7 +37,6 @@ import kotlin.math.roundToInt
 
 /** The Windows games' part of Allulator's settings. */
 internal object WineSettings {
-    private const val FOR = "For Windows games"
     private const val LAYOUT = ".icp"
     const val HIDE_TITLE = "Hide the buttons when they are not used"
     const val HIDE_NOTE = "After 5 seconds. A touch brings them back."
@@ -44,15 +44,15 @@ internal object WineSettings {
     fun read(ctx: Context): List<SettingsSection> {
         val app = ctx.applicationContext
         return listOf(
-            SettingsSection(Topic.PERFORMANCE, "Heat", listOf(cool(app)), FOR),
-            SettingsSection(Topic.PERFORMANCE, "More graphics drivers", listOf(WineComponents.driversPage())),
-            SettingsSection(Topic.CONTROLS, "Buttons on the screen", controls(app), FOR),
-            SettingsSection(Topic.CONTROLS, "Mouse and controller", mouse(app), FOR),
-            SettingsSection(Topic.SAVES, "Copies of saves", saves(app)),
-            SettingsSection(Topic.STORAGE, "Windows support", storage(app)),
-            SettingsSection(Topic.SYSTEM, "Windows", windows(app)),
-            SettingsSection(Topic.ADVANCED, "Windows support", expert(app)),
-        )
+            SettingsSection(Topic.PERFORMANCE, "", listOf(cool(app))),
+            SettingsSection(Topic.PERFORMANCE, "", listOf(WineComponents.driversPage())),
+            SettingsSection(Topic.CONTROLS, "", controls(app)),
+            SettingsSection(Topic.CONTROLS, "", mouse(app)),
+            SettingsSection(Topic.SAVES, "", saves(app)),
+            SettingsSection(Topic.STORAGE, "", storage(app)),
+            SettingsSection(Topic.SYSTEM, "", windows(app)),
+            SettingsSection(Topic.ADVANCED, "", expert(app)),
+        ).oneForEachTopic("Windows games")
     }
 
     // ---- switches in the engine's preferences ----
@@ -63,10 +63,10 @@ internal object WineSettings {
         Setting.Toggle("win_$key", title, note, prefs(ctx).getBoolean(key, default)) { prefs(ctx).edit().putBoolean(key, it).apply() }
 
     private fun percent(ctx: Context, key: String, title: String, note: String, min: Int, max: Int, default: Float) =
-        Setting.Range("win_$key", title, note, min, max, 5, (prefs(ctx).getFloat(key, default) * 100).roundToInt().coerceIn(min, max), " %") { prefs(ctx).edit().putFloat(key, it / 100f).apply() }
+        Setting.Range("win_$key", title, note, min, max, 5, (prefs(ctx).getFloat(key, default) * 100).roundToInt().coerceIn(min, max), "%") { prefs(ctx).edit().putFloat(key, it / 100f).apply() }
 
     private fun cool(ctx: Context) = Setting.Toggle("win_cool", "Keep the phone cooler",
-        "At most 30 frames a second, a smaller picture that is enlarged again, simpler textures and a calmer screen. A game can have its own choice.", WineCool.forAll(ctx)) { on ->
+        "At most 30 frames per second, a smaller picture that is enlarged again, simpler textures and a calmer screen.", WineCool.forAll(ctx)) { on ->
         check(!ContainerSessionGate.anyBusy()) { WineLibrary.BUSY }
         prefs(ctx).edit().putBoolean(WineCool.ALL, on).commit()
         for (container in WineLibrary.containers(ctx)) for (game in WineLibrary.shortcuts(ctx, container)) if (WineCool.settle(ctx, game)) game.saveData()
@@ -75,7 +75,7 @@ internal object WineSettings {
     // ---- controls ----
 
     private fun controls(ctx: Context): List<Setting> = listOf(
-        Setting.Page("win_layouts", "Button layouts", "Make, change and share them. A game chooses its layout in its own settings.") { layoutPages(it) },
+        Setting.Page("win_layouts", "Button layouts", "A game chooses its layout in its own settings.") { layoutPages(it) },
         percent(ctx, "overlay_opacity", "How visible the buttons are", "", 10, 100, InputControlsView.DEFAULT_OVERLAY_OPACITY),
         toggle(ctx, "touchscreen_haptics_enabled", "Vibrate when a button is touched", "", true),
         toggle(ctx, "touchscreen_timeout_enabled", HIDE_TITLE, HIDE_NOTE, false),
@@ -92,7 +92,7 @@ internal object WineSettings {
     private fun layoutPages(ctx: Context): List<SettingsSection> = listOf(
         SettingsSection(Topic.CONTROLS, "Layouts", layouts(ctx).getProfiles(true).map { p -> Setting.Page("win_layout_${p.id}", p.name) { layoutPage(it, p.id) } }),
         SettingsSection(Topic.CONTROLS, "More", listOf(
-            Setting.Task("win_layout_new", "New layout", "Starts empty", input = "Name of the layout", run = { c, input, _ ->
+            Setting.Task("win_layout_new", "New layout", "", input = "Name of the layout", run = { c, input, _ ->
                 named(c, input.text) { all, name -> all.createProfile(name) }
             }),
             Setting.Task("win_layout_import", "Add a layout from a file", "A file that ends in .icp", pick = FilePick("Pick a layout", false, listOf(LAYOUT, ".json")), run = { c, picked, _ ->
@@ -135,12 +135,12 @@ internal object WineSettings {
             })
         return listOf(
             SettingsSection(Topic.CONTROLS, layout.name, listOf(
-                Setting.Action("win_layout_edit", "Change the buttons", "Move them, add new ones, choose what they do") { a -> a.startActivity(Intent(a, ControlsEditorActivity::class.java).putExtra("profile_id", id)) },
+                Setting.Action("win_layout_edit", "Change the buttons", "") { a -> a.startActivity(Intent(a, ControlsEditorActivity::class.java).putExtra("profile_id", id)) },
                 task("rename", "Rename", input = "Name of the layout", value = layout.name) { c, _, now, text ->
                     if (text.trim() == now.name) TaskResult.done() else named(c, text) { all, name -> all.renameProfile(all.getProfile(id), name) }
                 },
                 task("copy", "Make a copy") { _, all, now, _ -> all.duplicateProfile(now); TaskResult.done("The copy was made.") },
-                task("export", "Save as a file", "To share it or keep it", pick = FilePick("Pick a folder", true)) { c, _, now, folder ->
+                task("export", "Save as a file", pick = FilePick("Pick a folder", true)) { c, _, now, folder ->
                     val name = WineNames.unique(WineNames.fileName(now.name)) { File(folder, it + LAYOUT).exists() } + LAYOUT
                     try {
                         ControlsProfile.getProfileFile(c, id).copyTo(File(folder, name))
@@ -167,7 +167,7 @@ internal object WineSettings {
     // ---- saves ----
 
     private fun saves(ctx: Context) = listOf(
-        toggle(ctx, GameSaveManager.PREF_ALL_SHORTCUTS, "Back up after every game", "$FOR. Keeps a copy of the saves in the phone's storage when a game closes.", false),
+        toggle(ctx, GameSaveManager.PREF_ALL_SHORTCUTS, "Back up after every game", "In the phone's storage, when a game closes", false),
     )
 
     // ---- storage ----
@@ -218,7 +218,7 @@ internal object WineSettings {
             if (now == null) null else Setting.Action("win_desktop", "Open the Windows desktop", "To run an installer or change Windows' own settings", run = WineLaunch.desktop(now)),
             if (now == null) null else programsPage(now),
             Setting.Page("win_environments", "Environments", "Each one is a Windows of its own. One is enough for most people.", WineLibrary.containers(ctx).size.toString()) { environmentsPage(it) },
-            toggle(ctx, "open_with_android_browser", "Open web links on the phone", "Links in Windows games open in the phone's browser.", false),
+            toggle(ctx, "open_with_android_browser", "Open web links on the phone", "", false),
             toggle(ctx, "share_android_clipboard", "Share copied text", "Between Windows games and the phone", false),
         )
     }
@@ -252,7 +252,7 @@ internal object WineSettings {
         return listOf(
             SettingsSection(Topic.SYSTEM, "Environments", all.map { e ->
                 val games = WineLibrary.shortcuts(ctx, e).size
-                Setting.Page("win_env_${e.id}", e.name, WineComponents.runtimeName(e.wineVersion.orEmpty()) + if (e.id == default?.id && all.size > 1) " · New games go here" else "", if (games == 1) "1 game" else "$games games") { environmentPage(it, e.id) }
+                Setting.Page("win_env_${e.id}", e.name, WineComponents.runtimeName(e.wineVersion.orEmpty()) + if (e.id == default?.id && all.size > 1) "\nNew games go here" else "", if (games == 1) "1 game" else "$games games") { environmentPage(it, e.id) }
             }),
             SettingsSection(Topic.SYSTEM, "New environment", runtimes.map { new(if (runtimes.size == 1) "New environment" else "With ${it.label}", it.value) },
                 "For a game that needs other Windows settings. More versions are under Advanced, Compatibility parts."),
@@ -379,9 +379,9 @@ internal object WineSettings {
 
     private fun expert(ctx: Context): List<Setting> = listOf(
         WineComponents.page(),
-        toggle(ctx, "use_dri3", "Hand pictures over directly (DRI3)", "$FOR. Faster. Turn it off when games stay black.", true),
-        toggle(ctx, "remove_loading_bar_when_booting_games", "No loading bar", "$FOR. Shows Windows starting instead.", false),
-        Setting.Page("win_logs", "Logs", "To find out why a Windows game does not start") { c ->
+        toggle(ctx, "use_dri3", "Hand pictures over directly (DRI3)", "Faster. Turn it off when games stay black.", true),
+        toggle(ctx, "remove_loading_bar_when_booting_games", "No loading bar", "Shows Windows starting instead.", false),
+        Setting.Page("win_logs", "Logs", "") { c ->
             listOf(SettingsSection(Topic.ADVANCED, "Logs of Windows games", listOf(
                 toggle(c, "enable_wine_debug", "Windows' messages", "", false),
                 Setting.Text("win_wine_debug_channels", "Kinds of messages", "Wine's names for them, with a comma between", prefs(c).getString("wine_debug_channels", null) ?: SettingsFragment.DEFAULT_WINE_DEBUG_CHANNELS) { v ->

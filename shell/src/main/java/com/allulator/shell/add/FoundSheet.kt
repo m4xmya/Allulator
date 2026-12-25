@@ -30,6 +30,8 @@ import com.allulator.shell.ui.SheetTitle
 import com.allulator.ui.Space
 import java.io.File
 
+private fun about(f: Found) = listOf(f.note, File(f.path).name).filter(String::isNotEmpty).distinct().joinToString("\n")
+
 /** What was found in the picked file or folder. Usually one game: then this is only a last look before it is added. */
 @Composable
 fun FoundSheet(found: List<Found>, close: () -> Unit, add: (Found) -> Unit) {
@@ -39,7 +41,7 @@ fun FoundSheet(found: List<Found>, close: () -> Unit, add: (Found) -> Unit) {
     Sheet("Add a game", close) {
         if (playable.size == 1) {
             SheetTitle(playable[0].title)
-            SheetText(listOf(playable[0].note, File(playable[0].path).name).filter(String::isNotEmpty).distinct().joinToString("\n"))
+            SheetText(about(playable[0]))
         } else {
             SheetTitle("Which one is the game?")
             Column {
@@ -51,7 +53,7 @@ fun FoundSheet(found: List<Found>, close: () -> Unit, add: (Found) -> Unit) {
                         RadioButton(i == chosen, null, Modifier.padding(horizontal = Space.m))
                         Column {
                             Text(f.title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-                            Text(listOf(f.note, File(f.path).name).filter(String::isNotEmpty).distinct().joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(about(f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }

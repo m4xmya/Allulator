@@ -11,7 +11,9 @@ import org.json.JSONObject
 /** One request: an address and its headers, answered with the body. Throws [HttpError] for an answer that is not 200. */
 fun interface Http { fun get(url: String, headers: Map<String, String>): ByteArray }
 
-class HttpError(val code: Int) : IOException("The server answered $code")
+class HttpError(val code: Int) : IOException("The server answered $code") {
+    val badKey: Boolean get() = code == 401 || code == 403
+}
 
 /** Plain https. Pictures and lists are small: more than [MAX] bytes is refused. */
 object WebHttp : Http {
@@ -42,24 +44,41 @@ object WebHttp : Http {
 }
 
 /**
- * Covers and banners from steamgriddb.com, with the person's own key. Only the game's title is sent, and nothing at all without a key.
+ * Covers and banners from steamgriddb.com, with the person's own key. Only the game's title, or the text the person looks for, is sent, and
+ * nothing at all without a key.
  * Blocking.
  */
 class SteamGridDb(private val key: String, private val http: Http = WebHttp) {
     class Art(val cover: ByteArray?, val banner: ByteArray?)
+    /** A cover of the game that the site has as number [game]. */
+    class Cover(val game: Int, val name: String, val url: String, val small: String)
 
     /** @throws HttpError 401 for a key that is not valid */
     fun find(title: String): Art {
-        val term = URLEncoder.encode(title, "UTF-8").replace("+", "%20")
-        val game = data("search/autocomplete/$term").optJSONObject(0)?.optInt("id") ?: return Art(null, null)
+        val game = games(title).optJSONObject(0)?.optInt("id") ?: return Art(null, null)
         val cover = picture("grids/game/$game?styles=alternate&dimensions=600x900&types=static") ?: picture("grids/game/$game?dimensions=600x900&types=static")
-        val banner = picture("grids/game/$game?dimensions=920x430&types=static") ?: picture("grids/game/$game?dimensions=460x215&types=static")
-        return Art(cover, banner)
+        return Art(cover, banner(game))
     }
+
+    /** The covers of the games that [text] may mean, the likeliest game first. @throws HttpError 401 for a key that is not valid */
+    fun covers(text: String): List<Cover> = games(text).objects().take(GAMES).flatMap { game ->
+        val id = game.optInt("id")
+        data("grids/game/$id?dimensions=600x900&types=static").objects().filter { it.optString("url").isNotEmpty() }.take(COVERS)
+            .map { Cover(id, game.optString("name"), it.optString("url"), it.optString("thumb").ifEmpty { it.optString("url") }) }
+    }
+
+    fun banner(game: Int): ByteArray? = picture("grids/game/$game?dimensions=920x430&types=static") ?: picture("grids/game/$game?dimensions=460x215&types=static")
+
+    /** One of the site's pictures. The key goes to the API only, not to the pictures' server. */
+    fun load(url: String): ByteArray = http.get(url, emptyMap())
+
+    private fun games(text: String) = data("search/autocomplete/" + URLEncoder.encode(text.trim(), "UTF-8").replace("+", "%20"))
+
+    private fun JSONArray.objects(): List<JSONObject> = (0 until length()).mapNotNull(::optJSONObject)
 
     private fun picture(path: String): ByteArray? {
         val url = data(path).optJSONObject(0)?.optString("url").orEmpty()
-        return if (url.isEmpty()) null else http.get(url, emptyMap())   // the key goes to the API only, not to the picture's server
+        return if (url.isEmpty()) null else load(url)
     }
 
     private fun data(path: String): JSONArray {
@@ -79,5 +98,10 @@ class SteamGridDb(private val key: String, private val http: Http = WebHttp) {
         }
     }
 
-    private companion object { const val API = "https://www.steamgriddb.com/api/v2/" }
+    private companion object {
+        const val API = "https://www.steamgriddb.com/api/v2/"
+        /** How many games a search shows, and how many covers of each. */
+        const val GAMES = 6
+        const val COVERS = 9
+    }
 }

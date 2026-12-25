@@ -63,9 +63,9 @@ internal object Bios {
     /** What to do when the PlayStation 2 has none. */
     fun add(console: Console): Setting.Task = Setting.Task("bios_add_${console.key}", if (console == Console.PS2) "Add the BIOS" else "Add your own BIOS", when (console) {
         Console.PS2 -> "PlayStation 2 games need the BIOS of a console. Copy it from your own one."
-        Console.PS1 -> "Not needed: a free one is built in. A few games run better with the real one."
-        Console.DS -> "Not needed: a free one is built in. Only games for the DSi alone need the files of real ones: the two BIOS files of the DS and of the DSi, and the DSi's firmware and memory (NAND). Add them one by one."
-        else -> "Not needed: a free one is built in. With your own one the console shows its start screen."
+        Console.PS1 -> "A free one is built in. A few games run better with the real one."
+        Console.DS -> "A free one is built in. Only games for the DSi alone need the real files: the two BIOS files of the DS and of the DSi, and the DSi's firmware and memory (NAND). Add them one by one."
+        else -> "A free one is built in. Yours adds the console's start screen."
     }, pick = FilePick("Pick the BIOS file", false, listOf(".bin", ".rom0", ".rom"))) { ctx, input, _ ->
         val from = input.path?.let(::File) ?: return@Task TaskResult.failed("Pick a file.")
         if (console in PARTS) addPart(ctx, console, from) else addSony(ctx, console, from)

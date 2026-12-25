@@ -23,7 +23,7 @@ internal sealed class MenuPage(val title: String) {
     val place = Place()
     class Rows(val page: Setting.Page) : MenuPage(page.title) { var sections by mutableStateOf(emptyList<SettingsSection>()) }
     class Choose(val setting: Setting.Choice) : MenuPage(setting.title)
-    class Type(title: String, val value: String, val multiline: Boolean, val then: (String) -> Unit) : MenuPage(title)
+    class Type(title: String, val value: String, val multiline: Boolean, val note: String = "", val then: (String) -> Unit) : MenuPage(title)
     class Ask(title: String, val text: String, val yes: String, val danger: Boolean, val then: () -> Unit) : MenuPage(title)
     class Note(title: String, val text: String) : MenuPage(title)
     class Work(title: String) : MenuPage(title), Progress {
@@ -43,7 +43,7 @@ internal class MenuState(
     var shown by mutableStateOf(false)
     var sections by mutableStateOf(emptyList<SettingsSection>()); private set
     var paused by mutableStateOf(false); private set
-    var status by mutableStateOf("")
+    var status by mutableStateOf(emptyList<String>())
     var message by mutableStateOf<String?>(null)
     private var chosen by mutableStateOf<Topic?>(null)
     val pages = mutableStateListOf<MenuPage>()
@@ -105,7 +105,7 @@ internal class MenuState(
 
     override fun choose(setting: Setting.Choice) { pages += MenuPage.Choose(setting) }
 
-    override fun type(setting: Setting.Text) { pages += MenuPage.Type(setting.title, setting.value, setting.multiline) { v -> change { setting.set.set(v) } } }
+    override fun type(setting: Setting.Text) { pages += MenuPage.Type(setting.title, setting.value, setting.multiline, setting.note) { v -> change { setting.set.set(v) } } }
 
     override fun act(action: ActivityAction) { action.run(activity); if (shown) read() }
 

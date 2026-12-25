@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -44,6 +45,8 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.allulator.shell.ui.CoverCard
@@ -57,12 +60,20 @@ import kotlinx.coroutines.launch
 /** Between a cover and its caption: a cover with the focus is a little larger, and its ring lies outside of it. */
 private val CAPTION_GAP = 12.dp
 private val CAPTION = CAPTION_GAP + 18.dp
+/** A platform's name with the space below it. */
+private val NAME = 24.dp + Space.l
 
-/** P24: 2:3 covers in as many columns as fit, each with its platform under it. Below the last row, and after the last game, are the buttons. */
+/**
+ * P24: 2:3 covers in as many columns as fit, each with its platform under it, or all of a platform's under its name ([byPlatform]).
+ * Below the last row, and after the last game, are the buttons.
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun GridHome(games: List<HomeGame>, focusedUid: String, actions: HomeActions, shared: SharedCovers?, home: HomeFocus, front: Boolean) {
-    val start = remember { games.indexOfFirst { it.ref.uid == focusedUid }.coerceAtLeast(0) }
+fun GridHome(games: List<HomeGame>, byPlatform: Boolean, focusedUid: String, actions: HomeActions, shared: SharedCovers?, home: HomeFocus, front: Boolean) {
+    val shelves = remember(games, byPlatform) { shelves(games, byPlatform) }
+    val parted = shelves.size > 1
+    val first = remember { (games.firstOrNull { it.ref.uid == focusedUid } ?: shelves.first().games.first()).ref.uid }
+    val start = remember { shelves.flatMap { s -> listOfNotNull(s.platform) + s.games.map { it.ref.uid } }.indexOf(first) }   // the names take a place too
     val state = rememberLazyGridState(initialFirstVisibleItemIndex = if (start < 6) 0 else start)
     val insets = WindowInsets.safeDrawing.asPaddingValues()
     val sides = WindowInsets.systemBars.asPaddingValues()   // covers may run beside the camera, buttons and text elsewhere do not
@@ -70,27 +81,26 @@ fun GridHome(games: List<HomeGame>, focusedUid: String, actions: HomeActions, sh
     val inputMode = LocalInputModeManager.current
     val sounds = LocalSounds.current
     val focus = remember { FocusRequester() }
-    var last by remember { mutableStateOf(games[start].ref.uid) }
-    val at = if (games.any { it.ref.uid == last }) last else games.first().ref.uid
+    var last by remember { mutableStateOf(first) }
+    val at = if (games.any { it.ref.uid == last }) last else shelves.first().games.first().ref.uid
     DisposableEffect(home) { home.games = focus; onDispose { } }   // not a SideEffect: those come after the effect below
     val spots = remember { HashMap<String, FocusRequester>() }
     val scope = rememberCoroutineScope()
     /** Up or down by a row. The search of the list itself knows only what is on the screen, and lands on the first game of a row that is not. */
-    fun row(from: Int, down: Boolean): Boolean {
-        val columns = state.layoutInfo.maxSpan.coerceAtLeast(1)
-        if (if (down) from / columns == games.lastIndex / columns else from < columns) return false
-        val to = if (down) (from + columns).coerceAtMost(games.lastIndex) else from - columns
+    fun row(shelf: Int, game: Int, down: Boolean): Boolean {
+        val next = nextRow(shelves.map { it.games.size }, state.layoutInfo.maxSpan.coerceAtLeast(1), shelf to game, down) ?: return false
+        val to = shelves[next.first].games[next.second].ref.uid
         scope.launch {
             val bit = state.layoutInfo.viewportSize.height / 8f
-            repeat(16) { if (state.layoutInfo.visibleItemsInfo.none { it.index == to }) state.scrollBy(if (down) bit else -bit) }
-            spots[games[to].ref.uid]?.let { runCatching { it.requestFocus() } }   // and that brings it all into sight
+            repeat(16) { if (state.layoutInfo.visibleItemsInfo.none { it.key == to }) state.scrollBy(if (down) bit else -bit) }
+            spots[to]?.let { runCatching { it.requestFocus() } }   // and that brings it all into sight
         }
         return true
     }
     // With a controller the last game has the focus at once. With a finger nothing has: a ring would mean nothing.
     LaunchedEffect(inputMode.inputMode, front) { if (front && inputMode.inputMode == InputMode.Keyboard && !home.open) home.toGames() }
     // What gets the focus comes into sight with its ring and its caption, and the last row clear of the buttons that lie over it
-    val above = with(LocalDensity.current) { (insets.calculateTopPadding() + Space.l).toPx() }
+    val above = with(LocalDensity.current) { (insets.calculateTopPadding() + Space.l + if (parted) NAME else 0.dp).toPx() }
     val below = with(LocalDensity.current) { (insets.calculateBottomPadding() + 96.dp + CAPTION).toPx() }
     val whole = remember(above, below) {
         object : BringIntoViewSpec {
@@ -109,7 +119,12 @@ fun GridHome(games: List<HomeGame>, focusedUid: String, actions: HomeActions, sh
         horizontalArrangement = Arrangement.spacedBy(Space.m),
         verticalArrangement = Arrangement.spacedBy(Space.l),
     ) {
-        itemsIndexed(games, key = { _, it -> it.ref.uid }) { i, game ->
+      shelves.forEachIndexed { s, shelf ->
+        if (shelf.platform != null) item(shelf.platform, { GridItemSpan(maxLineSpan) }) {
+            Text(shelf.name, Modifier.animateItem().semantics { heading() }, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onBackground)
+        }
+        itemsIndexed(shelf.games, key = { _, it -> it.ref.uid }) { i, game ->
+            val end = s == shelves.lastIndex && i == shelf.games.lastIndex
             val interaction = remember { MutableInteractionSource() }
             val focused by interaction.collectIsFocusedAsState()
             LaunchedEffect(focused) { if (focused) { home.open = false; last = game.ref.uid; actions.focused(game) } }
@@ -121,9 +136,9 @@ fun GridHome(games: List<HomeGame>, focusedUid: String, actions: HomeActions, sh
                         .then(if (game.ref.uid == at) Modifier.focusRequester(focus) else Modifier)
                         .focusRequester(spots.getOrPut(game.ref.uid) { FocusRequester() })
                         .onKeyEvent { e ->
-                            if (e.key != Key.DirectionDown && e.key != Key.DirectionUp && !(e.key == Key.DirectionRight && i == games.lastIndex)) return@onKeyEvent false
+                            if (e.key != Key.DirectionDown && e.key != Key.DirectionUp && !(e.key == Key.DirectionRight && end)) return@onKeyEvent false
                             if (e.type != KeyEventType.KeyDown) return@onKeyEvent true
-                            if (e.key != Key.DirectionRight && row(i, e.key == Key.DirectionDown)) return@onKeyEvent true
+                            if (e.key != Key.DirectionRight && row(s, i, e.key == Key.DirectionDown)) return@onKeyEvent true
                             // a held direction stops at the end, and says so once
                             if (e.nativeKeyEvent.repeatCount == 0 && !(e.key != Key.DirectionUp && home.toButtons())) sounds.play(Cue.EDGE)
                             true
@@ -134,8 +149,9 @@ fun GridHome(games: List<HomeGame>, focusedUid: String, actions: HomeActions, sh
                     onClick = { actions.focused(game); actions.play(game) },
                     onMore = { actions.focused(game); actions.more(game) },
                 )
-                Text(game.ref.platform, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                if (!parted) Text(game.ref.platform, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
             }
         }
+      }
     } }
 }

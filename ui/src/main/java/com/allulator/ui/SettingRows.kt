@@ -43,6 +43,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.allulator.core.ActivityAction
 import com.allulator.core.Option
@@ -76,7 +77,7 @@ internal fun Modifier.turns(turn: (Int) -> Boolean): Modifier = onKeyEvent { e -
 fun SectionCard(section: SettingsSection, actions: RowActions, showing: Showing? = null) {
     Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
         if (section.title.isNotEmpty()) {
-            Text(section.title, Modifier.padding(start = Space.s).semantics { heading() }, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+            Text(section.title, Modifier.padding(start = Space.s).semantics { heading() }, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
         }
         if (section.items.isNotEmpty()) {
             Column(Modifier.clip(Radius.card).background(MaterialTheme.colorScheme.surfaceContainer)) {
@@ -99,19 +100,24 @@ fun SettingRow(s: Setting, actions: RowActions) {
             val flip = { val next = !on; on = next; sounds.play(if (next) Cue.ON else Cue.OFF); actions.change { s.set.set(next) } }
             RowOf(s.title, s.note, flip, Role.Switch, state = if (on) "On" else "Off") { Switch(on, null) }
         }
-        is Setting.Choice -> RowOf(s.title, listOf(s.label, s.note).filter(String::isNotEmpty).joinToString("\n"), { actions.choose(s) }, accentNote = true, turn = { actions.turn(s, it) })
+        is Setting.Choice -> RowOf(s.title, listOf(s.label, s.warning).filter(String::isNotEmpty).joinToString("\n"), { actions.choose(s) }, turn = { actions.turn(s, it) })
         is Setting.Range -> RangeRow(s) { v -> actions.change { s.set.set(v) } }
-        is Setting.Text -> RowOf(s.title, s.note.ifEmpty { s.value.ifEmpty { "Not set" } }, { actions.type(s) })
-        is Setting.Action -> actions.colours?.takeIf { s.key == ACCENT_ROW }?.let { AccentRow(s, it) { actions.act(s.run) } } ?: RowOf(s.title, s.note, { actions.act(s.run) }, danger = s.danger) { Value(s.value); Arrow() }
-        is Setting.Page -> RowOf(s.title, s.note, { actions.open(s) }) { Value(s.value); Arrow() }
-        is Setting.Task -> RowOf(s.title, s.note, { actions.task(s) }, danger = s.danger) { Value(s.value) }
+        is Setting.Text -> RowOf(s.title, if (s.value.isEmpty()) "Not set" else if (s.secret) "Set" else s.value, { actions.type(s) }, noteLines = 2)
+        is Setting.Action -> actions.colours?.takeIf { s.key == ACCENT_ROW }?.let { AccentRow(s, it) { actions.act(s.run) } } ?: RowOf(s.title, noteOf(s.value, s.note), { actions.act(s.run) }, danger = s.danger) { Value(s.value); Arrow() }
+        is Setting.Page -> RowOf(s.title, noteOf(s.value, s.note), { actions.open(s) }) { Value(s.value); Arrow() }
+        is Setting.Task -> RowOf(s.title, noteOf(s.value, s.note), { actions.task(s) }, danger = s.danger) { Value(s.value) }
         is Setting.Info -> RowOf(s.title, s.note, null)
     }
 }
 
+/** A longer value, such as a folder, stands under the title: beside it there is no room for both. */
+private const val BESIDE = 16
+
+private fun noteOf(value: String, note: String) = if (value.length > BESIDE) listOf(value, note).filter(String::isNotEmpty).joinToString("\n") else note
+
 @Composable
 private fun Value(text: String) {
-    if (text.isNotEmpty()) Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+    if (text.length in 1..BESIDE) Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
 }
 
 @Composable
@@ -119,7 +125,7 @@ private fun Arrow() = Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, 
 
 @Composable
 fun RowOf(
-    title: String, note: String, click: (() -> Unit)?, role: Role = Role.Button, danger: Boolean = false, accentNote: Boolean = false,
+    title: String, note: String, click: (() -> Unit)?, role: Role = Role.Button, danger: Boolean = false, noteLines: Int = Int.MAX_VALUE,
     state: String? = null, turn: ((Int) -> Boolean)? = null, end: @Composable () -> Unit = {},
 ) = Ringed {
     val scheme = MaterialTheme.colorScheme
@@ -136,11 +142,7 @@ fun RowOf(
     ) {
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleMedium, color = if (danger) scheme.error else scheme.onSurface)
-            if (note.isNotEmpty()) {
-                val lines = note.split("\n", limit = 2)
-                Text(lines[0], style = MaterialTheme.typography.bodyMedium, color = if (accentNote) scheme.primary else scheme.onSurfaceVariant)
-                if (lines.size > 1) Text(lines[1], style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
-            }
+            if (note.isNotEmpty()) Text(note, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, maxLines = noteLines, overflow = TextOverflow.Ellipsis)
         }
         end()
     }
@@ -166,9 +168,9 @@ private fun RangeRow(s: Setting.Range, set: (Int) -> Unit) {
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(s.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = scheme.onSurface)
-            Text("${snapped()}${s.unit}", style = MaterialTheme.typography.bodyMedium, color = scheme.primary)
+            Text("${snapped()}${s.unit}", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
         }
-        if (s.note.isNotEmpty()) Text(s.note, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+        if (s.note.isNotEmpty()) Text(s.note, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
         Slider(
             at, { at = it }, Modifier.semantics { contentDescription = s.title },
             valueRange = s.min.toFloat()..s.max.toFloat(), steps = ((s.max - s.min) / s.step - 1).coerceIn(0, 200),
@@ -176,7 +178,6 @@ private fun RangeRow(s: Setting.Range, set: (Int) -> Unit) {
         )
     }
 }
-
 
 /** One of a list to choose from. */
 @Composable

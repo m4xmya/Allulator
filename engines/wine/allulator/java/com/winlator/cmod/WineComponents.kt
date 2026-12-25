@@ -230,7 +230,7 @@ internal object WineComponents {
         if (OpenGLDriverManager.isFreedreno(ctx, Uri.fromFile(file))) {
             DriverPackageInstaller.install(ctx, Uri.fromFile(file))
             null
-        } else "This file is not an OpenGL driver. Other graphics drivers are added on the page for graphics drivers."
+        } else "This file is not an OpenGL driver. Other GPU drivers are added on the page for GPU drivers."
     } catch (e: Exception) {
         Log.w(TAG, "zip", e)
         "This driver could not be installed. The file may be damaged, or the driver is installed already."
@@ -316,7 +316,7 @@ internal object WineComponents {
     // ---- GPU drivers from the engine's own list ----
 
     fun driversPage(): Setting.Page = Setting.Page(
-        "win_get_drivers", "Download a graphics driver", "For Windows games, on phones with Adreno graphics. A newer driver can fix a game or make it faster.",
+        "win_get_drivers", "Download a GPU driver", "For phones with Adreno graphics. A newer driver can fix a game or make it faster.",
     ) { ctx ->
         val have = WineDrivers.list(ctx).flatMap { listOf(it.id, it.name) }.mapTo(HashSet(), WineFiles::lower)
         val rows = RemoteDriverCatalog.load(ctx).filter { WineFiles.lower(it.name) !in have }.groupBy { it.repository }

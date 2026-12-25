@@ -13,7 +13,7 @@ import com.allulator.ui.UiSounds
 import kotlin.properties.ReadWriteProperty
 import kotlin.reflect.KProperty
 
-enum class HomeView(val label: String) { GRID("Grid"), CAROUSEL("Carousel") }
+enum class HomeView(val label: String) { GRID("Grid"), CAROUSEL("One row") }
 
 /** Allulator's own settings (the engines keep theirs). Each one is Compose state too, so a screen that reads it follows it. */
 class AppPrefs(context: Context) {
@@ -22,6 +22,8 @@ class AppPrefs(context: Context) {
     /** The version of the agreement the person agreed to, 0 = none. */
     var agreement by number("agreement")
     var homeView by enum("home_view", HomeView.GRID)
+    /** Home keeps the games of each platform together. */
+    var byPlatform by flag("home_platforms", false)
     var theme by enum("theme", ThemeChoice.DARK)
     /** The icon's colour and the app's. Kept with the shared settings: the menu over a game is drawn in the game's own process. */
     var accent by Pref(Accent.of(context)) { SharedDefaults.prefs(context).edit().putString(SharedDefaults.ACCENT, it.name).commit() }

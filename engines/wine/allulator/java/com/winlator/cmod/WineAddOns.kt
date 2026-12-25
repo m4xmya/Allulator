@@ -43,7 +43,7 @@ internal object WineAddOns {
         val note = "Every game in ${container.name} gets them."
         val known = all.associateBy { it.name }
         val here = have.sorted().map { name ->
-            Setting.Task("win_addon_$name", name, listOf(known[name]?.description.orEmpty(), "Tap to delete").filter(String::isNotBlank).joinToString(" · "), danger = true,
+            Setting.Task("win_addon_$name", name, known[name]?.description.orEmpty(), "Delete", danger = true,
                 confirm = "Take $name out of ${container.name} and put the files back that were there before?", run = { c, _, progress -> remove(c, container.id, name, progress) })
         }
         val there = all.filter { it.name !in have && OfflineComponentInstaller.canInstall(it) }.sortedBy { it.name.lowercase() }.map { part ->

@@ -41,6 +41,23 @@ class UiSoundsTest {
         assertFalse(heardAt(AudioManager.RINGER_MODE_SILENT))
     }
 
+    @Test fun theLongOneCanBeEnded() {
+        val sounds = UiSounds(app)
+        sounds.set(SoundSet.WOOD)
+        val pool = sounds.pool()
+        val engage = R.raw.allulator_sound_wood_engage
+        pool.notifyResourceLoaded(engage, true)
+        sounds.stop(Cue.ENGAGE)   // nothing plays yet
+        sounds.play(Cue.ENGAGE)
+        sounds.stop(Cue.LAUNCH)   // another one
+        assertTrue(UiSounds::class.java.getDeclaredField("engaging").apply { isAccessible = true }.getInt(sounds) != 0)
+        sounds.stop(Cue.ENGAGE)
+        assertEquals(0, UiSounds::class.java.getDeclaredField("engaging").apply { isAccessible = true }.getInt(sounds))
+        sounds.release()          // in the middle of its fade
+        org.robolectric.shadows.ShadowLooper.idleMainLooper(200, java.util.concurrent.TimeUnit.MILLISECONDS)
+        assertEquals(1, pool.getResourcePlaybacks(engage).size)
+    }
+
     @Test fun howLoud() {
         val sounds = UiSounds(app)
         sounds.set(SoundSet.WOOD)

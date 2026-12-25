@@ -47,14 +47,14 @@ class GameMenuTest {
         var limit = "0"; var bars = "1"; var size = 100; var touch = true
         override var paused = false
         override val title = "Hollow Harbor"
-        override fun status() = "58 FPS · 41 °C"
+        override fun status() = listOf("58 FPS", "41 °C")
         override fun pause(on: Boolean) { paused = on; log += "pause $on" }
         override fun shown(open: Boolean) { log += "shown $open" }
         override fun leave() { log += "leave" }
         override fun sections() = listOf(
             SettingsSection(Topic.PICTURE, "", listOf(
                 Setting.Choice("bars", "Side bars", "What fills the empty space", listOf(Option("0", "Black"), Option("1", "Pattern")), bars) { bars = it },
-                Setting.Range("size", "Size of the picture", "", 50, 100, 5, size, " %") { size = it },
+                Setting.Range("size", "Size of the picture", "", 50, 100, 5, size, "%") { size = it },
             )),
             SettingsSection(Topic.PERFORMANCE, "", listOf(
                 Setting.Choice("limit", "Frame limit", "", listOf(Option("0", "None"), Option("30", "30"), Option("60", "60")), limit) { limit = it },
@@ -112,7 +112,7 @@ class GameMenuTest {
     @Test fun everythingWithAControllerAlone() {
         assertTrue(key(KeyEvent.KEYCODE_BUTTON_MODE))
         assertTrue(menu.isOpen)
-        compose.onNodeWithText("58 FPS · 41 °C").assertIsDisplayed()
+        for (text in listOf("58 FPS", "41 °C")) compose.onNodeWithText(text).assertIsDisplayed()
         assertTrue(focused("Side bars"))
         picture("menu")
         key(KeyEvent.KEYCODE_BUTTON_A)

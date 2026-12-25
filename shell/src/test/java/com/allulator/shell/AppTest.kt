@@ -9,7 +9,9 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
@@ -216,7 +218,7 @@ class AppTest : ScreenTest() {
         tap("Performance")
         assertEquals(2, compose.onAllNodesWithText("Fast cores").fetchSemanticsNodes().size)   // both engines' rows on one page
         assertEquals(1, compose.onAllNodesWithText("Add Lossless.dll").fetchSemanticsNodes().size)   // one file for every engine
-        tap("Graphics drivers")
+        tap("GPU drivers")
         tap("Driver for games")
         picture("settings_drivers")
         compose.onNodeWithText("26.1").performClick()
@@ -373,6 +375,91 @@ class AppTest : ScreenTest() {
         val before = asked.size
         model.refresh()
         assertEquals(before, asked.size)
+    }
+
+    private fun png(color: Long, w: Int = 60, h: Int = 90) = java.io.ByteArrayOutputStream().also { out ->
+        android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888).apply { eraseColor(color.toInt()) }.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+    }.toByteArray()
+
+    /** A site that knows two games by "harbor", nothing by "nothing", and has no network for "offline". */
+    private val site = Http { url, _ ->
+        asked += url
+        fun covers(game: Int, count: Int) = (1..count).joinToString(",", """{"data":[""", "]}") { """{"url":"https://cdn.example.com/$game-$it.png","thumb":"https://cdn.example.com/small/$game-$it.png"}""" }
+        when {
+            "/search/autocomplete/nothing" in url -> """{"data":[]}""".toByteArray()
+            "/search/autocomplete/offline" in url -> throw java.io.IOException("no network")
+            "/search/autocomplete/" in url -> """{"data":[{"id":7,"name":"Harbor Lights"},{"id":8,"name":"The Old Harbor"}]}""".toByteArray()
+            "dimensions=920x430" in url -> (if ("/8?" in url) covers(80, 1) else """{"data":[]}""").toByteArray()
+            "dimensions=460x215" in url -> """{"data":[]}""".toByteArray()
+            "/grids/game/7" in url -> covers(7, 5).toByteArray()
+            "/grids/game/8" in url -> covers(8, 2).toByteArray()
+            "/80-" in url -> png(0xFF204060, 92, 43)
+            "/7-" in url -> png(0xFF3E7CB1 + 0x001800L * url.substringAfter("/7-")[0].digitToInt())
+            else -> png(0xFFB05A2C)
+        }
+    }
+
+    private fun openSearch(): Model {
+        AppPrefs(app).run { steamGridDbKey = "mine"; fetchArt = false }
+        val model = start(http = site)
+        compose.onNodeWithContentDescription("Hollow Harbor").performTouchInput { longClick() }; compose.waitForIdle()
+        tap("Find a cover")
+        return model
+    }
+
+    private fun game(model: Model) = model.games!!.first { it.ref.title == "Hollow Harbor" }
+
+    @Test fun aCoverIsFoundUnderAnyText() {
+        val model = openSearch()
+        // the first search is for the game's own name
+        assertTrue(asked[0].endsWith("/search/autocomplete/Hollow%20Harbor"))
+        waitFor("Harbor Lights")
+        compose.onNodeWithText("The Old Harbor").assertIsDisplayed()
+        picture("art_found")
+        compose.onNodeWithText("Hollow Harbor").performTextReplacement(" old harbor ")
+        tap("Search")
+        assertTrue(asked.any { it.endsWith("/search/autocomplete/old%20harbor") })
+        // the picked cover and its game's banner are the game's now, and it can be undone
+        compose.onAllNodesWithContentDescription("The Old Harbor")[1].performClick(); compose.waitForIdle()
+        assertTrue(model.screens.isEmpty())
+        assertTrue("https://cdn.example.com/8-2.png" in asked)
+        assertTrue(game(model).cover!!.readBytes().contentEquals(png(0xFFB05A2C)))
+        assertTrue(game(model).banner!!.readBytes().contentEquals(png(0xFF204060, 92, 43)))
+        compose.onNodeWithContentDescription("Hollow Harbor").performTouchInput { longClick() }; compose.waitForIdle()
+        tap("Go back to the original cover")
+        assertEquals(null, game(model).cover)
+        assertEquals(null, game(model).banner)
+    }
+
+    /** The site has no banner of that game: the cover stands in for it, and not the banner of the game that was wrong. */
+    @Test fun aCoverWithoutABanner() {
+        val model = openSearch()
+        compose.onAllNodesWithContentDescription("Harbor Lights")[0].performClick(); compose.waitForIdle()
+        assertTrue(game(model).banner!!.readBytes().contentEquals(game(model).cover!!.readBytes()))
+    }
+
+    @Test fun aSearchThatFindsNothingSaysSo() {
+        openSearch()
+        compose.onNodeWithText("Hollow Harbor").performTextReplacement("nothing"); tap("Search")
+        compose.onNodeWithText("No covers for \u201cnothing\u201d.").assertIsDisplayed()
+        compose.onNodeWithText("nothing").performTextReplacement("offline"); tap("Search")
+        compose.onNodeWithText("SteamGridDB cannot be reached now.").assertIsDisplayed()
+        compose.onNodeWithText("offline").performTextReplacement("harbor"); tap("Search")
+        compose.onNodeWithText("Harbor Lights").assertIsDisplayed()
+    }
+
+    @Test fun theSearchNeedsAKey() {
+        val model = start(http = site)
+        compose.onNodeWithContentDescription("Hollow Harbor").performTouchInput { longClick() }; compose.waitForIdle()
+        tap("Find a cover")
+        assertEquals(emptyList<String>(), asked)
+        picture("art_no_key")
+        tap("Set the key")
+        assertEquals("Game art", (model.screens.last() as Screen.Page).page.title)
+        model.prefs.fetchArt = false
+        model.prefs.steamGridDbKey = "mine"
+        compose.runOnUiThread { model.back() }; compose.waitForIdle()
+        compose.onNodeWithText("Harbor Lights").assertIsDisplayed()   // it looks at once
     }
 
     private fun waitFor(text: String) = compose.waitUntil(5000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }

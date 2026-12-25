@@ -29,6 +29,8 @@ enum class Cue {
     OFF,
     /** A game starts. */
     LAUNCH,
+    /** A controller was connected. Its beats are the ones of the picture that goes with it. */
+    ENGAGE,
     /** Something the person waited for is done: a game was added, a file was installed. */
     DONE,
     /** Something did not work. */
@@ -51,6 +53,7 @@ enum class SoundSet(val label: String) {
             Cue.ON -> R.raw.allulator_sound_wood_on
             Cue.OFF -> R.raw.allulator_sound_wood_off
             Cue.LAUNCH -> R.raw.allulator_sound_wood_launch
+            Cue.ENGAGE -> R.raw.allulator_sound_wood_engage
             Cue.DONE -> R.raw.allulator_sound_wood_done
             Cue.ERROR -> R.raw.allulator_sound_wood_error
         }
@@ -64,6 +67,7 @@ enum class SoundSet(val label: String) {
             Cue.ON -> R.raw.allulator_sound_glass_on
             Cue.OFF -> R.raw.allulator_sound_glass_off
             Cue.LAUNCH -> R.raw.allulator_sound_glass_launch
+            Cue.ENGAGE -> R.raw.allulator_sound_glass_engage
             Cue.DONE -> R.raw.allulator_sound_glass_done
             Cue.ERROR -> R.raw.allulator_sound_glass_error
         }
@@ -77,6 +81,7 @@ enum class SoundSet(val label: String) {
             Cue.ON -> R.raw.allulator_sound_pixel_on
             Cue.OFF -> R.raw.allulator_sound_pixel_off
             Cue.LAUNCH -> R.raw.allulator_sound_pixel_launch
+            Cue.ENGAGE -> R.raw.allulator_sound_pixel_engage
             Cue.DONE -> R.raw.allulator_sound_pixel_done
             Cue.ERROR -> R.raw.allulator_sound_pixel_error
         }
@@ -94,6 +99,9 @@ interface Sounds {
 
     /** How loud, in percent. The phone's own volume comes on top. */
     fun loud(percent: Int) = Unit
+
+    /** Ends [cue] before its time, softly. Only the long ones can be ended. */
+    fun stop(cue: Cue) = Unit
 
     /** No sound: tests, previews, and the menu over a game until it has its own. */
     object None : Sounds { override fun play(cue: Cue, pan: Float, rate: Float) = Unit }
@@ -123,6 +131,7 @@ class UiSounds(context: Context) : Sounds {
     private var volume = volume(DEFAULT_LOUD)
     private var lastMove = 0L
     private var moving = 0
+    private var engaging = 0
 
     /** Loads [to] in the background, in place of what was loaded. [hear] is played as soon as it is there: how a new choice sounds. */
     fun set(to: SoundSet, hear: Cue? = null) {
@@ -157,6 +166,7 @@ class UiSounds(context: Context) : Sounds {
         ready.clear()
         waiting = null
         moving = 0
+        engaging = 0
         loaded = SoundSet.NONE
     }
 
@@ -180,6 +190,18 @@ class UiSounds(context: Context) : Sounds {
         val p = pan.coerceIn(-1f, 1f) * 0.4f
         val stream = pool.play(id, volume * if (p > 0) 1 - p else 1f, volume * if (p < 0) 1 + p else 1f, if (cue == Cue.MOVE) 0 else 1, 0, speed)
         if (cue == Cue.MOVE) moving = stream
+        if (cue == Cue.ENGAGE) engaging = stream
+    }
+
+    override fun stop(cue: Cue) {
+        val from = pool ?: return
+        val stream = engaging
+        if (cue != Cue.ENGAGE || stream == 0) return
+        engaging = 0
+        for (step in 1..FADE_STEPS) main.postDelayed({
+            val left = volume * (1 - step.toFloat() / FADE_STEPS)
+            if (from === pool) { if (left > 0) from.setVolume(stream, left, left) else from.stop(stream) }
+        }, step * FADE_MS / FADE_STEPS)
     }
 
     companion object {
@@ -187,6 +209,8 @@ class UiSounds(context: Context) : Sounds {
         private const val MOVE_GAP_MS = 45L
         /** The longest start of a game lasts 2.9 s. */
         private const val LEAVE_MS = 3500L
+        private const val FADE_MS = 80L
+        private const val FADE_STEPS = 5
 
         /** An ear hears the lower half of a plain scale as nearly the same. */
         internal fun volume(percent: Int) = ((percent.coerceIn(0, 100) / 100f).pow(1.6f) * 1.25f).coerceAtMost(1f)

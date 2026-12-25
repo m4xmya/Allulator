@@ -105,10 +105,10 @@ internal class WineMenu private constructor(private val game: XServerDisplayActi
 
     override val title: String get() = game.shortcut?.let { WineLibrary.title(it) } ?: game.container?.name ?: "Windows"
 
-    override fun status(): String {
+    override fun status(): List<String> {
         val frames = (game.findViewById<ViewGroup>(R.id.FLXServerDisplay))?.let { all -> (0 until all.childCount).firstNotNullOfOrNull { all.getChildAt(it) as? AspectFrameView } }?.framesNow() ?: -1
         val heat = game.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0
-        return listOfNotNull("$frames FPS".takeIf { frames >= 0 && !paused }, "${(heat / 10f).roundToInt()} °C".takeIf { heat > 0 }).joinToString(" · ")
+        return listOfNotNull("$frames FPS".takeIf { frames >= 0 && !paused }, "${(heat / 10f).roundToInt()} °C".takeIf { heat > 0 })
     }
 
     override val paused: Boolean get() = game.isPaused
@@ -138,10 +138,10 @@ internal class WineMenu private constructor(private val game: XServerDisplayActi
         SettingsSection(Topic.PICTURE, "Numbers over the game", numbers()),
         SettingsSection(Topic.PICTURE, "Sharper picture", sharper()),
         SettingsSection(Topic.PICTURE, "Colours and effects", effects()),
-        SettingsSection(Topic.PICTURE, "Smoother motion", frames()),
-        SettingsSection(Topic.CONTROLS, "On the screen", touch()),
-        SettingsSection(Topic.CONTROLS, "Controller", Pads.settings(game), "The same in every game."),
-        SettingsSection(Topic.CONTROLS, "In this game", input()),
+        SettingsSection(Topic.PICTURE, "Frame generation", frames()),
+        SettingsSection(Topic.CONTROLS, "Touch controls", touch()),
+        SettingsSection(Topic.CONTROLS, "Controller in every game", Pads.settings(game)),
+        SettingsSection(Topic.CONTROLS, "Controller and mouse in this game", input()),
         SettingsSection(Topic.SYSTEM, "Windows", windows()),
         SettingsSection(Topic.ADVANCED, "Details", details()),
     )
@@ -176,7 +176,7 @@ internal class WineMenu private constructor(private val game: XServerDisplayActi
 
     /** @param per what one step of the old slider is in the row's unit */
     private fun range(id: Int, key: String, title: String, note: String = "", min: Int = 0, max: Int = 100, step: Int = 5, per: Int = 1): Setting? = old<SeekBar>(id)?.let { view ->
-        Setting.Range(key, title, note, min, max, step, (view.value * per).roundToInt().coerceIn(min, max), " %") {
+        Setting.Range(key, title, note, min, max, step, (view.value * per).roundToInt().coerceIn(min, max), "%") {
             view.value = it / per.toFloat()
             view.onValueChangeListener?.onValueChangeListener(view, view.value, true)
         }
@@ -239,7 +239,7 @@ internal class WineMenu private constructor(private val game: XServerDisplayActi
     private fun limit(apply: (Int) -> Unit) =
         Setting.Choice("nativeFpsLimit", WineGameSettings.LIMIT_TITLE, WineGameSettings.LIMIT_NOTE, WineGameSettings.LIMITS, "${nowLimit()}") { setLimit(it.toInt(), apply) }
 
-    private fun limitOwn(apply: (Int) -> Unit) = Setting.Task("nativeFpsLimitOwn", "Another limit", "Any number of frames per second", input = "Frames per second, at most",
+    private fun limitOwn(apply: (Int) -> Unit) = Setting.Task("nativeFpsLimitOwn", "Another limit", "", input = "Frames per second, at most",
         inputValue = nowLimit().takeIf { it > 0 }?.toString().orEmpty(), run = { _, input, _ ->
             val frames = input.text.trim().toIntOrNull()
             if (frames == null || frames !in WineGameSettings.OWN_LIMIT) TaskResult.failed(WineGameSettings.LIMIT_WRONG)
@@ -257,9 +257,9 @@ internal class WineMenu private constructor(private val game: XServerDisplayActi
             },
             if (now != 2) null else Setting.Page("hudShow", "What they show") { listOf(SettingsSection(Topic.PICTURE, "", shownNumbers())) },
             range(R.id.SBHudScale, "hudScale", "Size of the numbers", min = 20, max = 200, step = 10, per = 2),
-            range(R.id.SBHudAlpha, "hudAlpha", "How visible they are"),
+            range(R.id.SBHudAlpha, "hudAlpha", "How visible the numbers are"),
             if (now != 2) null else old<View>(R.id.BTResetHud)?.let { reset ->
-                Setting.Action("hudReset", "Put the numbers back", "Their first place, size and contents") { reset.performClick() }
+                Setting.Action("hudReset", "Reset the numbers", "Their place, size and contents") { reset.performClick() }
             },
         )
     }
@@ -294,7 +294,7 @@ internal class WineMenu private constructor(private val game: XServerDisplayActi
                 Option("", "HDR look", "More contrast"), Option("", "Natural", "Softer colours"))),
             choice(R.id.SPReshadeEffect, "reshade", "Look", "Until the game is closed. It takes the place of the effect."),
             if (look == null || look.selectedItemPosition <= 0 || strength == null) null
-            else Setting.Range("reshadeStrength", "Strength of the look", "", 0, 100, 5, strength.progress, " %") { strength.progress = it },
+            else Setting.Range("reshadeStrength", "Strength of the look", "", 0, 100, 5, strength.progress, "%") { strength.progress = it },
         )
     }
 
@@ -303,7 +303,7 @@ internal class WineMenu private constructor(private val game: XServerDisplayActi
         val own = (game.xServerView as? VulkanRendererControls)?.frameGenerationEngine == "wfg"
         val ready = own || WineLossless.added(game)
         return listOfNotNull(
-            Setting.Toggle("frameGen", "Frames added between the game's", if (ready) "Smoother, with a little more delay" else "Needs the file Lossless.dll: add it in Settings, under Performance.", on.isChecked) { v ->
+            Setting.Toggle("frameGen", "Added frames", if (ready) "Smoother, with a little more delay" else "Needs the file Lossless.dll: add it in Settings, under Performance.", on.isChecked) { v ->
                 usable(on)
                 require(!v || ready) { "Add the file Lossless.dll first, or choose the built-in way." }
                 on.isChecked = v
@@ -329,7 +329,7 @@ internal class WineMenu private constructor(private val game: XServerDisplayActi
             range(R.id.SBControlsOpacity, "win_overlay_opacity", "How visible the buttons are", min = 10),
             toggle(R.id.SWEnableTouchscreenHaptics, "win_touchscreen_haptics_enabled", "Vibrate when a button is touched"),
             toggle(R.id.SWEnableTouchscreenTimeout, "win_touchscreen_timeout_enabled", WineSettings.HIDE_TITLE, WineSettings.HIDE_NOTE),
-            action(R.id.BTSubKeyboard, "keyboard", "Keyboard", "Opens the phone's keyboard for the game"),
+            action(R.id.BTSubKeyboard, "keyboard", "Open the keyboard"),
         )
     }
 
@@ -355,7 +355,7 @@ internal class WineMenu private constructor(private val game: XServerDisplayActi
     private fun windows(): List<Setting> {
         val windows = game.winHandler ?: return emptyList()
         return listOf(
-            Setting.Page("programs", "What is running", "Windows programs, with the memory they use") {
+            Setting.Page("programs", "What is running", "") {
                 askPrograms()
                 programPage()
             },
@@ -389,7 +389,7 @@ internal class WineMenu private constructor(private val game: XServerDisplayActi
         val all = programs
         return listOf(
             SettingsSection(Topic.SYSTEM, "The phone", listOf(
-                Setting.Info("processor", "Processor", CPUStatus.getCpuUsagePercent().let { if (it < 0) "Not known" else "$it %" }),
+                Setting.Info("processor", "Processor", CPUStatus.getCpuUsagePercent().let { if (it < 0) "Not known" else "$it%" }),
                 Setting.Info("memory", "Memory", "${formatBinarySize(memory.totalMem - memory.availMem)} of ${formatBinarySize(memory.totalMem)} in use"),
             )),
             SettingsSection(Topic.SYSTEM, "Programs", all.orEmpty().map { program(it) }, if (all == null) "Windows is being asked." else if (all.isEmpty()) "Windows does not answer." else ""),
@@ -403,7 +403,7 @@ internal class WineMenu private constructor(private val game: XServerDisplayActi
         if (windows == null || !there) listOf(SettingsSection(Topic.SYSTEM, p.name, emptyList(), "It is not running any more."))
         else listOf(SettingsSection(Topic.SYSTEM, p.name, listOf(
             Setting.Action("programFront", "Bring it to the front") { menu.close(); windows.bringToFront(p.name) },
-            Setting.Page("programCores", "Processor cores", "Which ones it may use") { listOf(SettingsSection(Topic.SYSTEM, "", coreRows(p))) },
+            Setting.Page("programCores", "Processor cores", "") { listOf(SettingsSection(Topic.SYSTEM, "", coreRows(p))) },
             Setting.Task("programEnd", "End it", danger = true, confirm = "What ${p.name} has not saved is lost.", run = { _, _, _ -> windows.killProcess(p.name); TaskResult.done() }),
         )))
     }
@@ -426,11 +426,11 @@ internal class WineMenu private constructor(private val game: XServerDisplayActi
     private var asked = false
 
     private fun details(): List<Setting> = listOfNotNull(
-        Setting.Page("run", "This run", "What draws the game and runs its code") {
+        Setting.Page("run", "This run", "") {
             if (!asked) { asked = true; game.requestSidebarRuntimeStatus() }
             listOf(SettingsSection(Topic.ADVANCED, "", game.sidebarRuntimeStatusRows.map { Setting.Info("run_${it[0]}", it[0], it[1]) }))
         },
-        action(R.id.BTItemLogs, "log", "Log", "What Wine and the processor translator write"),
+        action(R.id.BTItemLogs, "log", "Log"),
     )
 
     companion object {
@@ -441,10 +441,10 @@ internal class WineMenu private constructor(private val game: XServerDisplayActi
         private val AXES = intArrayOf(MotionEvent.AXIS_X, MotionEvent.AXIS_Y, MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ, MotionEvent.AXIS_HAT_X, MotionEvent.AXIS_HAT_Y,
             MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_RTRIGGER, MotionEvent.AXIS_BRAKE, MotionEvent.AXIS_GAS)
         private val NUMBERS = listOf(
-            WinlatorHUD.SHOW_FPS to "Frames per second", WinlatorHUD.SHOW_GPU_USAGE to "Graphics chip, load", WinlatorHUD.SHOW_CPU_USAGE to "Processor, load",
+            WinlatorHUD.SHOW_FPS to "Frames per second", WinlatorHUD.SHOW_GPU_USAGE to "GPU, load", WinlatorHUD.SHOW_CPU_USAGE to "Processor, load",
             WinlatorHUD.SHOW_CPU_TEMP to "Processor, temperature", WinlatorHUD.SHOW_RAM to "Memory", WinlatorHUD.SHOW_BATTERY_TEMP to "Battery, temperature",
             WinlatorHUD.SHOW_POWER to "Power used", WinlatorHUD.SHOW_CHARGE_STATE to "Charging", WinlatorHUD.SHOW_RENDERER to "What draws the game",
-            WinlatorHUD.SHOW_GPU_NAME to "Name of the graphics chip",
+            WinlatorHUD.SHOW_GPU_NAME to "Name of the GPU",
         )
 
         /** Puts the menu into the game's window. Of the old one only the switches stay, out of sight. */

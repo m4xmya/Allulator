@@ -21,7 +21,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -54,6 +53,7 @@ import com.allulator.core.Topic
 import com.allulator.shell.ui.readable
 import com.allulator.ui.Cue
 import com.allulator.ui.LocalSounds
+import com.allulator.ui.Chip
 import com.allulator.ui.RowActions
 import com.allulator.ui.SectionCard
 import com.allulator.ui.Space
@@ -101,7 +101,7 @@ fun SettingsScreen(page: SettingsPage, actions: SettingsActions) {
         PageTitle(page.title, actions::back)
         if (topics.size > 1) {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Space.l), Arrangement.spacedBy(Space.s)) {
-                topics.forEach { t -> FilterChip(t == topic, { turnTo(t) }, { Text(t.title) }) }
+                topics.forEach { t -> Chip(t.title, t == topic) { turnTo(t) } }
             }
         }
         if (sections == null) {

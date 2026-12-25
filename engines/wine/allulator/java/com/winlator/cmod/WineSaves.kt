@@ -166,14 +166,14 @@ internal object WineSaves {
     // ---- the page ----
 
     fun page(key: String, work: (Context, (Shortcut) -> TaskResult) -> TaskResult) =
-        Setting.Page("saveSearch", "Search for game saves", "In Windows, beside the game, and copies anywhere on this phone") { c -> WineLibrary.open(c, key)?.let { rows(it, key, work) }.orEmpty() }
+        Setting.Page("saveSearch", "Search for game saves") { c -> WineLibrary.open(c, key)?.let { rows(it, key, work) }.orEmpty() }
 
     private fun rows(game: Shortcut, key: String, work: (Context, (Shortcut) -> TaskResult) -> TaskResult): List<SettingsSection> {
         val here = here(game)
         val chosen = GameSaveManager.getSaveFolder(game).isNotEmpty()
         val phone = onPhone(game, key)
         val mine = here.map { measure(Kind.ENVIRONMENT, it) }
-        fun words(hit: Hit) = listOfNotNull(size(hit), date(hit.changed)).joinToString(" · ")
+        fun words(hit: Hit) = listOfNotNull(size(hit), date(hit.changed)).joinToString()
         fun where(f: File) = WineFiles.words(f, game.container)
         fun use(hit: Hit) = Setting.Task("save_use_${hit.file.path}", hit.file.name, "${where(hit.file.parentFile ?: hit.file)}\n${words(hit)}", "Use", danger = true,
             confirm = "The game's saves of now are copied first. Then these take their place.") { c, _, progress ->

@@ -263,12 +263,12 @@ internal abstract class Over(val a: Activity, val game: Game, sink: PadSink) : P
             asked = now
             count(s)
             if (s > 5f || s < 0.2f) return
-            if (numbers.visibility == View.VISIBLE) numbers.text = status()
+            if (numbers.visibility == View.VISIBLE) numbers.text = status().joinToString("   ")
             if (SideView.beside(side.getMode())) (side as Side).read()
         }
     }
 
-    fun status(): String = listOfNotNull("${fps.roundToInt()} FPS", if (pace < 0) null else "$pace %", readings.batteryC()?.let { "${it.roundToInt()} °C" }).joinToString(" · ")
+    fun status(): List<String> = listOfNotNull("${fps.roundToInt()} FPS", if (pace < 0) null else "$pace%", readings.batteryC()?.let { "${it.roundToInt()} °C" })
 
     private inner class Side(ctx: Context) : SideView(ctx, game.console.look) {
         init {

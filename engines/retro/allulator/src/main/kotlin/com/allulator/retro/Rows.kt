@@ -28,7 +28,7 @@ internal class Rows(private val ctx: Context, private val v: Values, private val
     private fun own(name: String, title: String? = null, note: String? = null, start: Boolean = false, label: (Option) -> String = { it.label }): Setting? {
         val o = core[console.option + name] ?: return null.also { missing += name }
         val restart = start || Regex("(?i)\\(restart\\)|restart required|requires? (?:a |core )?restart").containsMatchIn("${o.title} ${o.info}")
-        val text = listOf(note ?: o.info.replace(Regex("\\s*\\n\\s*"), " ").trim(), if (restart && (running || note != null)) "Counts from the next start." else "").filter { it.isNotEmpty() }.joinToString(" ")
+        val text = listOf(note ?: o.info.replace(Regex("\\s*\\n\\s*"), " ").trim(), if (restart && running) "Counts from the next start." else "").filter { it.isNotEmpty() }.joinToString(" ")
         val name1 = title ?: o.title.replace(Regex("(?i)\\s*\\(restart\\)"), "")
         if (o.isSwitch) return Setting.Toggle(o.key, name1, text, v[o.key] == o.on) { put(o.key, if (it) o.on else o.off) }
         val values = values(o)
@@ -44,24 +44,24 @@ internal class Rows(private val ctx: Context, private val v: Values, private val
     fun graphics(): List<Setting> = when (console) {
         Console.PS1 -> listOfNotNull(
             own("GPU_ResolutionScale", "Resolution", "How many times the console's own. Higher is sharper and needs more of the phone.") { "${it.value}×" },
-            own("GPU_PGXPEnable", "Steady shapes", "Takes away the wobble that 3D games of this console have."),
+            own("GPU_PGXPEnable", "Steady 3D shapes", "Takes away the wobble of this console's 3D games."),
             own("GPU_TextureFilter", "Texture filter", "Softens the large pixels of textures."),
-            own("GPU_TrueColor", "True colors", "More colors than the console had, without its dot pattern."),
-            own("GPU_WidescreenHack", "Widescreen", "Shows more of a 3D game at both sides. Choose the 16:9 shape with it. Some games draw errors there."),
+            own("GPU_TrueColor", "True colours", "Takes away the console's dot pattern."),
+            own("GPU_WidescreenHack", "Widescreen", "Choose the 16:9 shape with it. Some games draw errors at the sides."),
             own("GPU_MSAA", "Smooth edges", "") { it.label.replace("-ssaa", "×, whole picture").let { l -> if (l == "1") "Off" else if (l.all(Char::isDigit)) "$l×" else l } },
-            own("GPU_DisableInterlacing", "No flicker of thin lines", "Draws every line in every picture."),
+            own("GPU_DisableInterlacing", "No flicker of thin lines", ""),
             own("Display_CropMode", "Edges of the picture", "What a television hid.") { mapOf("None" to "Show everything", "Overscan" to "Cut what a television hid", "Borders" to "Cut only empty edges")[it.value] ?: it.label },
             own("GPU_Renderer", "Drawn by", "The processor is exact and slow, and has no higher resolution.") { drawnBy(it) },
         )
         Console.PS2 -> listOfNotNull(
             own("upscale", "Resolution", "How many times the console's own. Lower it first when a game is slow.") { it.value.replace('x', '×') },
-            own("widescreen_patches", "Widescreen", "For games that have a patch for it. Choose the 16:9 shape with it."),
-            own("no_interlacing_patches", "Whole pictures", "For games that have a patch against interlacing: a steadier, sharper picture."),
+            own("widescreen_patches", "Widescreen", "Choose the 16:9 shape with it. Only some games have a patch for it."),
+            own("no_interlacing_patches", "Whole pictures", "Steadier and sharper. Only some games have a patch for it."),
             own("deinterlacing", "Interlaced pictures", "How the two halves of a picture are put together."),
             own("texture_filtering", "Texture filter"),
             own("anisotropic_filtering", "Sharper ground", "Textures that are seen from the side stay sharp."),
             own("blending_accuracy", "Exact blending", "Higher repairs lights and shadows in some games and costs speed."),
-            own("fxaa", "Smooth edges", "Softens the edges in the finished picture."),
+            own("fxaa", "Smooth edges", ""),
             own("renderer", "Drawn by", "The processor is exact and very slow.", start = true) { drawnBy(it) },
         )
         Console.PSP -> listOfNotNull(
@@ -75,22 +75,27 @@ internal class Rows(private val ctx: Context, private val v: Values, private val
         )
         Console.VITA -> listOfNotNull(
             own("resolutionMultiplier", "Resolution", "How many times the console's own. Higher is sharper, and some games draw errors there.", start = true) { "${it.value.removeSuffix(".0")}×, ${it.label.substringBefore(" (")}" },
-            own("screenFilter", "Pixels", "How the picture is made as large as the screen. FXAA and SMAA smooth its edges, FSR sharpens it.") { mapOf("Nearest" to "Plain pixels", "Bilinear" to "Smooth", "Bicubic" to "Smoother")[it.value] ?: it.label },
+            own("screenFilter", "Pixels", "How the picture is enlarged to the screen. FXAA and SMAA smooth its edges, FSR sharpens it.") { mapOf("Nearest" to "Plain pixels", "Bilinear" to "Smooth", "Bicubic" to "Smoother")[it.value] ?: it.label },
             own("anisotropicFiltering", "Sharper ground", "Textures that are seen from the side stay sharp.") { if (it.value == "1") "Off" else "${it.value}×" },
             own("highAccuracy", "Exact drawing", "Repairs the picture of some games and costs speed.", start = true) { if (it.value == "true") "On" else "Off" },
-            own("importTextures", "Your own textures", "They are brought in on the game's page, under Textures."),
+            own("importTextures", "Your own textures", "Add them in the game's settings, under Picture."),
         )
-        Console.N64 -> listOfNotNull(
-            own("rdp-plugin", "Drawn", "Exact is as the console drew it, and needs a newer phone.", start = true) { if (it.value == "gliden64") "Sharp and fast" else "Exact" },
-            own("43screensize", "Resolution, 4:3", "For the sharp way. Higher needs more of the phone.", start = true) { it.value.replace("x", " × ") },
-            own("169screensize", "Resolution, wide", "For the sharp way, when the shape is wide.", start = true) { it.value.replace("x", " × ") },
-            own("aspect", "Widescreen", "For the sharp way. Choose the 16:9 shape with it.", start = true) { mapOf("4:3" to "Off", "16:9" to "Stretched", "16:9 adjusted" to "Shows more at both sides")[it.value] ?: it.label },
-            own("parallel-rdp-upscaling", "Resolution, exact way", "How many times the console's own.", start = true) { it.value.replace('x', '×') },
-            own("MultiSampling", "Smooth edges", "For the sharp way.", start = true) { if (it.value == "0") "Off" else "${it.value}×" },
-            own("txFilterMode", "Texture filter", "For the sharp way."),
-            own("txEnhancementMode", "Larger textures", "For the sharp way. Draws textures larger, with smooth edges."),
-            own("txHiresEnable", "Your own textures", "For the sharp way. From the folder hires_texture in the console's system files.", start = true),
-        )
+        Console.N64 -> {
+            // what belongs to the other way of drawing is not there
+            fun fast(row: () -> Setting?) = if (v[console.option + "rdp-plugin"] == "gliden64") row() else null
+            fun exact(row: () -> Setting?) = if (v[console.option + "rdp-plugin"] == "gliden64") null else row()
+            listOfNotNull(
+                own("rdp-plugin", "Way of drawing", "Exact is as the console drew it, and needs a newer phone.", start = true) { if (it.value == "gliden64") "Sharp and fast" else "Exact" },
+                fast { own("43screensize", "Resolution, 4:3", "Higher needs more of the phone.", start = true) { it.value.replace("x", " × ") } },
+                fast { own("169screensize", "Resolution, wide", "Counts when the shape is wide.", start = true) { it.value.replace("x", " × ") } },
+                fast { own("aspect", "Widescreen", "Choose the 16:9 shape with it.", start = true) { mapOf("4:3" to "Off", "16:9" to "Stretched", "16:9 adjusted" to "Shows more at both sides")[it.value] ?: it.label } },
+                exact { own("parallel-rdp-upscaling", "Resolution", "How many times the console's own.", start = true) { it.value.replace('x', '×') } },
+                fast { own("MultiSampling", "Smooth edges", "", start = true) { if (it.value == "0") "Off" else "${it.value}×" } },
+                fast { own("txFilterMode", "Texture filter", "") },
+                fast { own("txEnhancementMode", "Larger textures", "Draws textures larger, with smooth edges.") },
+                fast { own("txHiresEnable", "Your own textures", "From the folder hires_texture in the console's system files.", start = true) },
+            )
+        }
         Console.DS -> listOfNotNull(
             own("screen_layout1", "Screens", "How the two lie when the game starts. The SCR button goes to the next way.") { layout(it) },
             own("screen_layout2", "Screens, second way", "") { layout(it) },
@@ -108,25 +113,25 @@ internal class Rows(private val ctx: Context, private val v: Values, private val
             own("texture_sampling", "Texture filter", "") { mapOf("GameControlled" to "As the game wants", "NearestNeighbor" to "Plain pixels", "Linear" to "Smooth")[it.value] ?: it.label },
             own("render_3d", "3D", "For glasses, or for a phone in front of both eyes.") { mapOf("off" to "Off", "side-by-side" to "Side by side", "side-by-side-full" to "Side by side, whole", "anaglyph" to "Red and cyan glasses", "interlaced" to "Every other line",
                 "reverse-interlaced" to "Every other line, turned", "cardboard" to "Phone in glasses")[it.value] ?: it.label },
-            own("factor_3d", "How deep the 3D is", "") { "${it.value} %" },
+            own("factor_3d", "How deep the 3D is", "") { "${it.value}%" },
             own("custom_textures", "Your own textures", "From the folder load/textures of the console's saves."),
         )
         Console.GAMECUBE -> listOfNotNull(
             own("efb_scale", "Resolution", "How many times the console's own. Lower it first when a game is slow.") { "${it.value}×" },
-            own("widescreen_hack", "Widescreen", "Shows more of a 3D game at both sides. Choose the 16:9 shape with it. Some games draw errors there."),
+            own("widescreen_hack", "Widescreen", "Choose the 16:9 shape with it. Some games draw errors at the sides."),
             own("anti_aliasing", "Smooth edges", "") { it.label.replace("x ", "× ").replace("MSAA", "edges only").replace("SSAA", "whole picture").let { l -> if (l == "None") "Off" else l } },
             own("max_anisotropy", "Sharper ground", "Textures that are seen from the side stay sharp.") { it.label.replace("1x (Off)", "Off").replace('x', '×') },
             own("force_texture_filtering_mode", "Texture filter", "") { mapOf("0" to "As the game wants", "1" to "Plain pixels", "2" to "Smooth")[it.value] ?: it.label },
-            own("force_true_color", "True colors", "More colors than the console had, without its dot pattern."),
-            own("disable_copy_filter", "Sharp picture", "Leaves out the console's own softening against flicker."),
-            own("pixel_lighting", "Finer light", "Light for each point. Some games draw errors there."),
+            own("force_true_color", "True colours", "Takes away the console's dot pattern."),
+            own("disable_copy_filter", "Sharp picture", "Without the console's own softening."),
+            own("pixel_lighting", "Finer light", "Some games draw errors with it."),
             own("load_custom_textures", "Your own textures", "From the folder User/Load/Textures of the console's saves."),
         )
         Console.GBC -> listOfNotNull(
             own("gb_model", "Console", "Which Game Boy it is.", start = true) { mapOf("Autodetect" to "The one the game is for")[it.value] ?: it.label },
-            own("gb_colors", "Colors of the oldest games", "They have none of their own."),
-            own("gb_colors_preset", "Their colors by the game", "Known games get the colors a later console gave them.", start = true) { mapOf("0" to "The ones chosen above", "1" to "Of the Game Boy Color", "2" to "Of the Super Game Boy", "3" to "Any that are known")[it.value] ?: it.label },
-            own("sgb_borders", "Super Game Boy frames", "Some games bring a picture to go around theirs. Only when the console is a Super Game Boy.", start = true),
+            own("gb_colors", "Colours of the oldest games", "They have none of their own."),
+            own("gb_colors_preset", "Their colours by the game", "Known games get the colours a later console gave them.", start = true) { mapOf("0" to "The ones chosen above", "1" to "Of the Game Boy Color", "2" to "Of the Super Game Boy", "3" to "Any that are known")[it.value] ?: it.label },
+            own("sgb_borders", "Super Game Boy frames", "Only when the console is a Super Game Boy.", start = true),
         )
         Console.GBA -> emptyList()
     }
@@ -139,7 +144,7 @@ internal class Rows(private val ctx: Context, private val v: Values, private val
 
     fun speed(): List<Setting> = when (console) {
         Console.PS1 -> listOfNotNull(
-            own("CPU_Overclock", "Speed of the console's processor", "Over 100 % games that slow down by themselves run smoother. Some break.") { "${it.value} %" },
+            own("CPU_Overclock", "Speed of the console's processor", "Over 100% games that slow down by themselves run smoother. Some break.") { "${it.value}%" },
             own("CDROM_ReadSpeedup", "Faster disc", "Shorter loading. Some games break.") { "${it.value}×" },
             own("CDROM_SeekSpeedup", "Faster search on the disc", "") { if (it.value == "0") "At once" else "${it.value}×" },
             own("CDROM_LoadImageToRAM", "Read the whole disc at the start", "For a slow memory card.", start = true),
@@ -153,13 +158,13 @@ internal class Rows(private val ctx: Context, private val v: Values, private val
             own("instant_vu1", "Vector unit at once", "Faster. A few games need it off."),
         )
         Console.PSP -> listOfNotNull(
-            own("frameskip", "Leave out pictures", "Faster, less smooth.") { if (it.value == "disabled") "None" else it.label },
-            own("auto_frameskip", "Only when it is too slow", "Leaves out pictures only when they are needed."),
+            own("frameskip", "Skip frames", "Faster, less smooth.") { if (it.value == "disabled") "None" else it.label },
+            own("auto_frameskip", "Skip frames only when it is too slow", ""),
             own("locked_cpu_speed", "Speed of the console's processor", "Games that slow down by themselves run smoother with more. Some break.") { if (it.value == "disabled") "As the game wants" else it.value.replace("MHz", " MHz") },
             own("skip_buffer_effects", "Leave out effects", "Much faster. Many games lose effects or show nothing."),
             own("skip_gpu_readbacks", "Do not read pictures back", "Faster. Some effects are missing."),
             own("lower_resolution_for_effects", "Effects in a lower resolution", ""),
-            own("inflight_frames", "Pictures prepared ahead", "Fewer answer faster, more are smoother."),
+            own("inflight_frames", "Frames prepared ahead", "Fewer answer faster, more are smoother."),
         )
         Console.VITA -> listOfNotNull(
             own("disableSurfaceSync", "Do not read pictures back", "Much faster. A few games need them for effects or show nothing."),
@@ -171,9 +176,9 @@ internal class Rows(private val ctx: Context, private val v: Values, private val
         )
         Console.N64 -> listOfNotNull(
             own("CountPerOpDenomPot", "Speed of the console's processor", "Higher makes games smoother that slow down by themselves. Some break.", start = true) { if (it.value == "0") "Its own" else "Step ${it.value}" },
-            own("Framerate", "Pictures a second", "Full speed is for games that were held back. Some run too fast.", start = true) { if (it.value == "Original") "As the console" else "Full speed" },
-            own("ThreadedRenderer", "Draw on a core of its own", "For the sharp way. Faster on some phones.", start = true),
-            own("EnableCopyColorToRDRAM", "Pictures the game reads back", "For the sharp way. Off is faster and breaks some effects.") { mapOf("Off" to "Off", "Sync" to "At once, exact", "Async" to "One picture later", "TripleBuffer" to "Two pictures later")[it.value] ?: it.label },
+            own("Framerate", "Frame rate", "Full speed is for games that were held back. Some run too fast.", start = true) { if (it.value == "Original") "As the console" else "Full speed" },
+            if (v[console.option + "rdp-plugin"] == "gliden64") own("ThreadedRenderer", "Draw on a core of its own", "Faster on some phones.", start = true) else null,
+            if (v[console.option + "rdp-plugin"] == "gliden64") own("EnableCopyColorToRDRAM", "Pictures the game reads back", "Off is faster and breaks some effects.") { mapOf("Off" to "Off", "Sync" to "At once, exact", "Async" to "One frame later", "TripleBuffer" to "Two frames later")[it.value] ?: it.label } else null,
             own("rsp-plugin", "Sound and geometry", "Exact is slow. Off for most games.", start = true) { mapOf("hle" to "Fast", "parallel" to "Exact", "cxd4" to "Exact, slowest")[it.value] ?: it.label },
         )
         Console.DS -> listOfNotNull(
@@ -181,7 +186,7 @@ internal class Rows(private val ctx: Context, private val v: Values, private val
             own("threaded_renderer", "Draw on a core of its own", "Faster in nearly every game."),
         )
         Console.N3DS -> listOfNotNull(
-            own("cpu_clock_percentage", "Speed of the console's processor", "Lower helps a slow phone, higher makes games smoother that slow down by themselves. Some break.") { "${it.value} %" },
+            own("cpu_clock_percentage", "Speed of the console's processor", "Lower helps a slow phone, higher makes games smoother that slow down by themselves. Some break.") { "${it.value}%" },
             own("shaders_accurate_mul", "Exact shaders", "Off is faster and draws errors in some games."),
             own("use_hw_shader", "Shaders on the GPU", "Off is exact and very slow."),
             own("use_disk_shader_cache", "Keep the shaders", "Less stutter from the second start on."),
@@ -190,16 +195,16 @@ internal class Rows(private val ctx: Context, private val v: Values, private val
         Console.GAMECUBE -> listOfNotNull(
             own("shader_compilation_mode", "New shaders", "What happens while one is made.") { mapOf("0" to "The game waits", "1" to "A large one for all, slower", "2" to "A large one until it is there", "3" to "Leave the thing out until it is there")[it.value] ?: it.label },
             own("cpu_clock_rate", "Speed of the console's processor", "Lower helps a slow phone, higher makes games smoother that slow down by themselves. Some break.") { it.label },
-            own("main_cpu_thread", "Two cores", "Processor and pictures each on a core of its own. Off is for games that hang with it.", start = true),
+            own("main_cpu_thread", "Two cores", "Off is only for games that hang with it.", start = true),
             own("fast_disc_speed", "Faster disc", "Shorter loading. Some games break."),
             own("efb_to_texture", "Effects stay on the GPU", "Faster. Some games need it off for an effect."),
             own("efb_access_enable", "The game reads its pictures", "Some games need it, and it is slow."),
-            own("skip_dupe_frames", "Leave out the same picture", "Nothing is drawn when nothing has changed."),
-            own("vi_skip", "Leave out pictures", "Faster, less smooth. Some games break."),
+            own("skip_dupe_frames", "Skip repeated frames", ""),
+            own("vi_skip", "Skip frames", "Faster, less smooth. Some games break."),
         )
         Console.GBC, Console.GBA -> listOfNotNull(
-            own("frameskip", "Leave out pictures", "Faster, less smooth.") { if (it.value == "0") "None" else it.label },
-            if (console == Console.GBA) own("idle_optimization", "Skip waiting", "Saves battery: the processor does nothing while the game only waits.") { mapOf("Remove Known" to "In known games", "Detect and Remove" to "In all games", "Don't Remove" to "Off")[it.value] ?: it.label } else null,
+            own("frameskip", "Skip frames", "Faster, less smooth.") { if (it.value == "0") "None" else it.label },
+            if (console == Console.GBA) own("idle_optimization", "Skip waiting", "Saves battery.") { mapOf("Remove Known" to "In known games", "Detect and Remove" to "In all games", "Don't Remove" to "Off")[it.value] ?: it.label } else null,
         )
     }
 
@@ -208,7 +213,7 @@ internal class Rows(private val ctx: Context, private val v: Values, private val
         Console.PS2 -> listOfNotNull(own("fast_boot", "Skip the start screen", "", start = true), own("bios", "BIOS", "", start = true))
         Console.PSP -> listOfNotNull(own("language", "Language", "What the console tells the game."), own("button_preference", "Button to agree", "Cross in the West, circle in Japan."), own("psp_model", "Model", "", start = true))
         Console.VITA -> listOfNotNull(own("sysLang", "Language", "What the console tells the game.", start = true), own("sysButton", "Button to agree", "Cross in the West, circle in Japan.", start = true),
-            own("pstvMode", "As a PlayStation TV", "The console for a television: with L2, R2, L3 and R3, and for up to four players.", start = true))
+            own("pstvMode", "As a PlayStation TV", "Adds L2, R2, L3 and R3, and up to four players.", start = true))
         Console.N64 -> listOfNotNull(own("ForceDisableExtraMem", "Without the Expansion Pak", "A few older games fail with the larger memory.", start = true), own("pak1", "In the first controller", "What saves or what shakes.", start = true) { pak(it) },
             own("pak2", "In the second controller", "", start = true) { pak(it) })
         Console.DS -> listOfNotNull(
@@ -221,21 +226,21 @@ internal class Rows(private val ctx: Context, private val v: Values, private val
         Console.N3DS -> listOfNotNull(own("language_value", "Language", "What the console tells the game.", start = true), own("region_value", "Region of the console", "Automatic takes the game's.", start = true) { if (it.value == "Auto") "Automatic" else it.label },
             own("is_new_3ds", "Model", "", start = true))
         Console.GAMECUBE -> listOfNotNull(own("language", "Language", "What the console tells the game. Only games from Europe ask for it.", start = true),
-            own("progressive_scan", "Whole pictures", "Games that ask for it get a steadier picture.", start = true), own("pal60", "60 pictures in games from Europe", "", start = true))
+            own("progressive_scan", "Whole pictures", "Steadier. Only some games ask for it.", start = true), own("pal60", "60 frames per second in games from Europe", "", start = true))
         Console.GBC, Console.GBA -> listOfNotNull(own("use_bios", "Use your own BIOS", "When it is there.", start = true), own("skip_bios", "Skip the start screen", "", start = true))
     }
 
     fun controller(): List<Setting> = when (console) {
         Console.PS1 -> listOfNotNull(
-            own("Controller1_ForceAnalog", "Sticks from the start", "Off for the oldest games, which know no sticks: there the left stick is the D-pad."),
+            own("Controller1_ForceAnalog", "Sticks from the start", "Turn it off for the oldest games: the left stick is the D-pad there."),
             own("ControllerPorts_MultitapMode", "More than two players", "The adapter for four controllers.", start = true) { ports(it.value) ?: it.label },
             own("Controller_EnableRumble", "Vibration of the games", ""),
         )
         Console.PS2 -> listOfNotNull(own("multitap", "More than two players", "The adapter for four controllers.", start = true) { ports(it.value) ?: it.label })
         Console.PSP -> listOfNotNull(own("analog_sensitivity", "Reach of the stick", "Higher reaches the edge sooner.") { "${it.value}×" })
-        Console.VITA -> listOfNotNull(own("controllerAnalogMultiplier", "Reach of the sticks", "Higher reaches the edge sooner.") { "${it.value.removeSuffix(".0")}×" }, own("disableMotion", "No motion", "The game does not feel how the phone or the controller is held."))
-        Console.N64 -> listOfNotNull(own("astick-sensitivity", "Reach of the stick", "Higher reaches the edge sooner.") { "${it.value} %" }, own("astick-deadzone", "Rest of the stick", "How far it can move before the game feels it.") { "${it.value} %" },
-            own("alt-map", "C buttons on a controller", "On: also on B, Y, LB and RB. The right stick has them always, and the shoulder buttons move to LT and RT.", start = true))
+        Console.VITA -> listOfNotNull(own("controllerAnalogMultiplier", "Reach of the sticks", "Higher reaches the edge sooner.") { "${it.value.removeSuffix(".0")}×" }, own("disableMotion", "No motion", ""))
+        Console.N64 -> listOfNotNull(own("astick-sensitivity", "Reach of the stick", "Higher reaches the edge sooner.") { "${it.value}%" }, own("astick-deadzone", "Rest of the stick", "How far it can move before the game feels it.") { "${it.value}%" },
+            own("alt-map", "C buttons on a controller", "Puts them on B, Y, LB and RB too. The shoulder buttons move to LT and RT.", start = true))
         Console.DS -> listOfNotNull(
             own("mic_input", "Microphone", "What the game hears.") { mapOf("silence" to "Nothing", "blow" to "Blowing", "noise" to "Noise", "microphone" to "The phone's own")[it.value] ?: it.label },
             own("mic_input_active", "Microphone button", "") { mapOf("hold" to "Listens while it is held", "toggle" to "Turns it on and off", "always" to "Not needed, it always listens")[it.value] ?: it.label },
@@ -244,14 +249,14 @@ internal class Rows(private val ctx: Context, private val v: Values, private val
         )
         Console.N3DS -> listOfNotNull(
             own("analog_function", "Right stick", "") { mapOf("c_stick_and_touchscreen" to "Its own and touching", "touchscreen_pointer" to "Touches the lower screen", "c_stick" to "Its own")[it.value] ?: it.label },
-            own("analog_deadzone", "Rest of the sticks", "How far they can move before the game feels it.") { "${it.value} %" },
-            own("enable_motion", "Motion", "The game feels how the phone is held."), own("motion_sensitivity", "How strong it feels motion", "") { it.label },
+            own("analog_deadzone", "Rest of the sticks", "How far they can move before the game feels it.") { "${it.value}%" },
+            own("enable_motion", "Motion", ""), own("motion_sensitivity", "How strong it feels motion", "") { it.label },
             own("input_type", "Microphone", "What the game hears.") { mapOf("auto" to "The phone's own", "frontend" to "The phone's own, always", "none" to "Nothing", "static_noise" to "Noise")[it.value] ?: it.label },
         )
         Console.GAMECUBE -> listOfNotNull(own("enable_rumble", "Vibration of the games", ""))
         Console.GBC, Console.GBA -> listOfNotNull(
             own("solar_sensor_level", "Light sensor", "The few games with one feel the light at the phone, or this much.") { if (it.value == "sensor") "The phone's own" else it.label },
-            if (console == Console.GBA) own("force_gbp", "Vibration of the games", "A few shake a controller as they did on a television.", start = true) else null,
+            if (console == Console.GBA) own("force_gbp", "Vibration of the games", "Only a few games have it.", start = true) else null,
         )
     }
 
@@ -281,30 +286,30 @@ internal class Rows(private val ctx: Context, private val v: Values, private val
 
     fun screen(): List<Setting> = listOfNotNull(
         choice(Values.SHAPE, "Shape", "", listOf(Option("0", "As the console has it"), Option("1.3333", "4:3"), Option("1.7778", "16:9"), Option("-1", "The whole screen", "Stretched"))),
-        if (console == Console.VITA) null else choice(Values.FILTER, "Pixels", "How the picture is made as large as the screen.", listOf(Option("0", "Smooth"), Option("1", "Sharp"), Option("2", "Plain pixels"), Option("3", "Lines of a television"))),
-        toggle(Values.WHOLE, "Only whole sizes", "Every pixel is equally large. The picture may be smaller."),
-        Setting.Choice(Values.SIDES, "Beside the picture", "", (if (v.game == null || v[Values.SIDES].isEmpty()) listOf(Option("", "Same as Allulator's setting")) else emptyList()) +
-            listOf(Option("0", "Black"), Option("1", "A pattern"), Option("2", "The controls"), Option("3", "Live numbers")), v[Values.SIDES]) { put(Values.SIDES, it) },
-        Setting.Toggle(Values.NUMBERS, "Numbers over the game", "Pictures a second and the speed.", numbers(ctx, v)) { put(Values.NUMBERS, "$it") },
+        if (console == Console.VITA) null else choice(Values.FILTER, "Pixels", "How the picture is enlarged to the screen.", listOf(Option("0", "Smooth"), Option("1", "Sharp"), Option("2", "Plain pixels"), Option("3", "Lines of a television"))),
+        toggle(Values.WHOLE, "Only whole sizes", "The picture may be smaller."),
+        Setting.Choice(Values.SIDES, "Side bars", "", (if (v.game == null || v[Values.SIDES].isEmpty()) listOf(Option("", "Same as Allulator's setting")) else emptyList()) +
+            listOf(Option("0", "Black"), Option("1", "Pattern"), Option("2", "Button guide"), Option("3", "Live numbers", "Speed, heat and battery")), v[Values.SIDES]) { put(Values.SIDES, it) },
+        Setting.Toggle(Values.NUMBERS, "Numbers over the game", "Frames per second, speed and heat", numbers(ctx, v)) { put(Values.NUMBERS, "$it") },
     )
 
     fun sound(): List<Setting> = listOfNotNull(
         Setting.Range(Values.VOLUME, "Volume", "", 0, 100, 5, v.int(Values.VOLUME), "%") { put(Values.VOLUME, "$it") },
-        if (console == Console.VITA) null else choice(Values.LATENCY, "Sound ahead", "Less answers faster. More helps when it crackles.", listOf(32, 48, 64, 96, 128, 200).map { Option("$it", "$it ms") }),
-        if (console == Console.GBC || console == Console.GBA) own("audio_low_pass_filter", "Softer sound", "Takes away the harsh edge that the small speaker did not have.") else null,
+        if (console == Console.VITA) null else choice(Values.LATENCY, "Sound delay", "Longer stops crackling.", listOf(32, 48, 64, 96, 128, 200).map { Option("$it", "$it ms") }),
+        if (console == Console.GBC || console == Console.GBA) own("audio_low_pass_filter", "Softer sound", "") else null,
     )
 
     fun touch(): List<Setting> = listOf(
-        choice(Values.TOUCH, "Touch buttons", "", listOf(Option("auto", "Without a controller"), Option("on", "Always"), Option("off", "Never"))),
-        Setting.Range(Values.TOUCH_SIZE, "Size", "", 60, 160, 5, v.int(Values.TOUCH_SIZE), "%") { put(Values.TOUCH_SIZE, "$it") },
-        Setting.Range(Values.TOUCH_SEEN, "How strong they are seen", "", 10, 100, 5, v.int(Values.TOUCH_SEEN), "%") { put(Values.TOUCH_SEEN, "$it") },
-        toggle(Values.TOUCH_TICK, "A tick at each press"),
+        choice(Values.TOUCH, "Buttons on the screen", "", listOf(Option("auto", "When no controller is connected"), Option("on", "Always"), Option("off", "Never"))),
+        Setting.Range(Values.TOUCH_SIZE, "Size of the buttons", "", 60, 160, 5, v.int(Values.TOUCH_SIZE), "%") { put(Values.TOUCH_SIZE, "$it") },
+        Setting.Range(Values.TOUCH_SEEN, "How visible the buttons are", "", 10, 100, 5, v.int(Values.TOUCH_SEEN), "%") { put(Values.TOUCH_SEEN, "$it") },
+        toggle(Values.TOUCH_TICK, "Vibrate when a button is touched"),
     )
 
     /** Null for the PS Vita: its core has one speed. */
     fun fast(): Setting? = if (console == Console.VITA) null else choice(Values.FAST, "Fast forward", "How fast it is when it is on.", listOf(Option("2", "2×"), Option("3", "3×"), Option("4", "4×"), Option("8", "8×"), Option("100", "As fast as it can")))
     fun menuPauses(): Setting = toggle(Values.MENU_PAUSES, "Pause while the menu is open")
-    fun keepPlace(): Setting = toggle(Values.KEEP_PLACE, "Keep the place when you leave", "The next start offers to go on from there. It does not take the place of saving in the game.")
+    fun keepPlace(): Setting = toggle(Values.KEEP_PLACE, "Keep the place when you leave", "The next start offers to go on from there. Save in the game too.")
 
     /** The GameCube has two kinds, and they cannot be told apart by their looks. */
     fun cheats(): List<Setting> = listOfNotNull(
@@ -331,7 +336,7 @@ internal class Rows(private val ctx: Context, private val v: Values, private val
     }
 
     companion object {
-        private const val PHONE = "The phone's own"
+        private const val PHONE = "The phone's own driver"
         private val GROUPS = mapOf("console" to "Console", "enhancement" to "Better picture", "display" to "Display", "port" to "Controllers and memory cards", "advanced" to "Details",
             "video" to "Picture", "system" to "Console", "performance" to "Speed", "input" to "Controllers", "hacks" to "Speed hacks", "network" to "Network", "audio" to "Sound", "camera" to "Cameras",
             "" to "Console", "gliden64" to "Sharp and fast drawing", "parallel_rdp" to "Exact drawing", "cpu" to "Processor", "core" to "Console", "layout" to "Screens", "screen" to "Screens", "firmware" to "What the console knows of you", "time" to "Clock",

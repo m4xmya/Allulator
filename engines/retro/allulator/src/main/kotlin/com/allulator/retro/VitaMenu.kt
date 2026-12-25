@@ -11,7 +11,7 @@ import org.vita3k.emulator.NativeLib
 /** The menu of a running PS Vita game: what [RetroMenu] is for the other consoles. Its core has no saved moments and no fast forward. */
 internal class VitaMenu(private val a: VitaActivity, private val game: Game) : GameMenuSource() {
     override val title: String get() = game.shown
-    override fun status(): String = if (a.over.ready) a.over.status() else "Starting"
+    override fun status(): List<String> = if (a.over.ready) a.over.status() else listOf("Starting")
     override val paused: Boolean get() = a.over.stopped
     override fun pause(on: Boolean) = a.over.stop(on)
     override fun shown(open: Boolean) = a.menuShown(open)
@@ -21,22 +21,22 @@ internal class VitaMenu(private val a: VitaActivity, private val game: Game) : G
         val r = Rows(a, a.over.values, running = true) { a.told(it) }
         return listOf(
             SettingsSection(Topic.SYSTEM, "Game", listOfNotNull(
-                Setting.Toggle("back", "Touch the back of the console", "Fingers on the picture count as on the touch pad behind it. Also with the BACK button on the screen.", a.back) { a.back(it) },
+                Setting.Toggle("back", "Touch the back of the console", "Touches on the picture go to the touch pad behind it.", a.back) { a.back(it) },
                 r.menuPauses(), *r.cheats().toTypedArray(),
-                if (a.over.ready) Setting.Page("trophies", "Trophies", "What this game has given you so far.") { trophies() } else null,
+                if (a.over.ready) Setting.Page("trophies", "Trophies") { trophies() } else null,
                 Setting.Action("restart", "Restart the game", "What the game has not saved is lost.", danger = true) { a.restart() },
             )),
             SettingsSection(Topic.PICTURE, "Graphics", r.graphics()),
             SettingsSection(Topic.PICTURE, "Screen", r.screen()),
             SettingsSection(Topic.PERFORMANCE, "Speed", r.speed()),
             SettingsSection(Topic.PERFORMANCE, "GPU driver", listOfNotNull(r.driver())),
-            SettingsSection(Topic.CONTROLS, "Touch buttons", r.touch() + Setting.Action("touch_edit", "Move, size and hide them", "Each button by itself.") { a.over.editTouch() }),
-            SettingsSection(Topic.CONTROLS, "Controller", Pads.settings(a), "The same in every game."),
-            SettingsSection(Topic.CONTROLS, "In this game", r.controller()),
+            SettingsSection(Topic.CONTROLS, "Touch controls", r.touch() + Setting.Action("touch_edit", "Move, size and hide the buttons") { a.over.editTouch() }),
+            SettingsSection(Topic.CONTROLS, "Controller in every game", Pads.settings(a)),
+            SettingsSection(Topic.CONTROLS, "Controller in this game", r.controller()),
             SettingsSection(Topic.SOUND, "Sound", r.sound()),
             SettingsSection(Topic.SYSTEM, "Console", r.system()),
             SettingsSection(Topic.ADVANCED, "Details", listOf(
-                Setting.Page("everything", "Every setting of the console", "In the words of its makers. Some count from the next start.") { r.everything() },
+                Setting.Page("everything", "Every setting of the console", "In the words of its makers.") { r.everything() },
                 Setting.Info("gpu", "Drawn by", VitaCore.gpu().ifEmpty { "Not known yet" }),
             )),
         ).filter { it.items.isNotEmpty() }

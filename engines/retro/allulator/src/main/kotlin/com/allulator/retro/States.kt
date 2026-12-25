@@ -24,7 +24,7 @@ internal class States(private val ctx: Context, private val game: String) {
     fun rows(then: () -> Unit): List<Setting> {
         val all = all()
         return listOfNotNull(
-            Setting.Task("state_save", "Save this moment", "You can come back to it at any time. Save in the game too: a new version of Allulator may not take an old state.") { _, _, _ ->
+            Setting.Task("state_save", "Save this moment", "Save in the game too: a new version of Allulator may not open old moments.") { _, _, _ ->
                 val f = new()
                 answer(ConsoleHost.nativeSaveState(f.path), "Saved")
             },
@@ -39,7 +39,7 @@ internal class States(private val ctx: Context, private val game: String) {
 
     /** The rows on the game's page, without the game. */
     fun kept(): List<Setting> = (listOfNotNull(place.takeIf { it.isFile }) + all()).let { all ->
-        if (all.isEmpty()) emptyList() else listOf(Setting.Page("state_kept", "Saved moments", "They are loaded in the menu of the running game.", "${all.size}, ${sizeText(all.sumOf { it.length() })}") {
+        if (all.isEmpty()) emptyList() else listOf(Setting.Page("state_kept", "Saved moments", "Load them in the menu of the running game.", "${all.size}, ${sizeText(all.sumOf { it.length() })}") {
             listOf(SettingsSection(Topic.SAVES, "Saved moments", (listOfNotNull(place.takeIf { it.isFile }) + all()).map { delete(it) }))
         })
     }

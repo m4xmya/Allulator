@@ -126,7 +126,9 @@ private fun ColumnScope.Front(state: MenuState) {
     ) {
         Column(Modifier.weight(1f)) {
             Text(state.source.title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (state.status.isNotEmpty()) Text(state.status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (state.status.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+                state.status.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1) }
+            }
         }
         Round(if (state.paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause, if (state.paused) "Go on" else "Pause", on = state.paused, click = state::pause)
         Round(Icons.Rounded.PowerSettingsNew, "Close the game", danger = true, click = state::askLeave)
@@ -159,6 +161,7 @@ private fun ColumnScope.Page(state: MenuState, page: MenuPage) {
         is MenuPage.Type -> {
             var text by remember { mutableStateOf(page.value) }
             Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = Space.l), Arrangement.spacedBy(Space.m)) {
+                if (page.note.isNotEmpty()) Words(page.note)
                 OutlinedTextField(text, { text = it }, first(page).fillMaxWidth(), singleLine = !page.multiline, minLines = if (page.multiline) 3 else 1)
                 Buttons { TextButton({ state.leave(page) }) { Text("Cancel") }; Button({ state.leave(page); page.then(text) }) { Text("Save") } }
             }

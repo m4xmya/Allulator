@@ -191,12 +191,12 @@ object Pads {
         val names = names()
         val logo = "The ${logo(names)}"
         return listOf(
-            Setting.Page("pad_buttons", "Buttons", "What each button does", if (map(ctx).isEmpty()) "As they are" else "Changed") { listOf(buttons(it)) },
-            Setting.Choice(DEAD_ZONE, "Dead zone of the sticks", "How far a stick has to move before the game notices. More of it helps when something moves by itself",
-                listOf(Option("$STANDARD", "Standard", "What suits the game's system")) + listOf(0, 5, 10, 15, 20, 25, 30, 40).map { Option("$it", if (it == 0) "None" else "$it %") },
+            Setting.Page("pad_buttons", "Buttons", "", if (map(ctx).isEmpty()) "" else "Changed") { listOf(buttons(it)) },
+            Setting.Choice(DEAD_ZONE, "Dead zone of the sticks", "How far a stick has to move before the game notices. A larger one helps when something moves by itself",
+                listOf(Option("$STANDARD", "Standard", "What suits the game's system")) + listOf(0, 5, 10, 15, 20, 25, 30, 40).map { Option("$it", if (it == 0) "None" else "$it%") },
                 "${chosenDeadZone(ctx) ?: STANDARD}") { put { putInt(DEAD_ZONE, it.toInt()) } },
-            Setting.Toggle(INVERT, "Right stick upside down", "Up looks down, and down looks up", shared.getBoolean(INVERT, false)) { put { putBoolean(INVERT, it) } },
-            Setting.Toggle(EXCHANGE, "Exchange the sticks", "The left stick does what the right one does", shared.getBoolean(EXCHANGE, false)) { put { putBoolean(EXCHANGE, it) } },
+            Setting.Toggle(INVERT, "Right stick upside down", "", shared.getBoolean(INVERT, false)) { put { putBoolean(INVERT, it) } },
+            Setting.Toggle(EXCHANGE, "Swap the sticks", "", shared.getBoolean(EXCHANGE, false)) { put { putBoolean(EXCHANGE, it) } },
             Setting.Choice(RUMBLE, "Vibration", "", listOf(Option("0", "Off"), Option("40", "Weak"), Option("70", "Medium"), Option("100", "Full")), "${rumble(ctx)}") { put { putInt(RUMBLE, it.toInt()) } },
             PadFeel.page(),
             Setting.Choice(SharedDefaults.MENU_BUTTON, "Opens the menu in a game", "Back on the phone opens it too", listOf(
@@ -233,7 +233,6 @@ object Pads {
         } + (if (map.isEmpty()) emptyList() else listOf(Setting.Task("pad_reset", "All buttons as they were", confirm = "Every button does what it did at first.") { c, _, _ ->
             set(c) { it.clear() }
             TaskResult.done()
-        })), "In every game that Allulator runs itself. Extra buttons, such as those on the back, are here after you pressed them once in Try your controller. " +
-            "The names are those of ${if (names == PadNames.XBOX) "an Xbox" else "a PlayStation"} controller.")
+        })), "Extra buttons, such as those on the back, are here once you have pressed them in Try your controller.")
     }
 }

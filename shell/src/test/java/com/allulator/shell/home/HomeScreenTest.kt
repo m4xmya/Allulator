@@ -69,6 +69,33 @@ class HomeScreenTest : ScreenTest() {
         assertEquals(listOf("focus Paper Lanterns", "play Paper Lanterns", "more Paper Lanterns"), log)
     }
 
+    @Test fun platforms() {
+        show { HomeScreen(games, HomeView.CAROUSEL, games[3].ref.uid, actions, byPlatform = true) }
+        compose.onNodeWithText("Donkey Kong Bananza").assertIsDisplayed()   // starts at the last focused game
+        picture("home_platforms")
+    }
+
+    @Test @Config(qualifiers = PHONE_WIDE) fun platformsWide() {
+        show(ThemeChoice.LIGHT) { HomeScreen(games, HomeView.CAROUSEL, games[0].ref.uid, actions, byPlatform = true) }
+        picture("home_platforms_wide_light")
+    }
+
+    @Test fun platformsInTheGrid() {
+        show { HomeScreen(games, HomeView.GRID, "", actions, byPlatform = true) }
+        picture("home_grid_platforms")
+    }
+
+    /** The way from one platform to the next, in the middle of it. */
+    @Test fun platformsGlide() {
+        show { HomeScreen(games, HomeView.CAROUSEL, games[1].ref.uid, actions, byPlatform = true) }
+        compose.mainClock.autoAdvance = false
+        compose.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
+        for (i in 1..3) { compose.mainClock.advanceTimeBy(80); picture("home_platforms_glide_$i") }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        compose.onNodeWithText("Elden Ring").assertIsDisplayed()
+    }
+
     @Test fun empty() {
         show { HomeScreen(emptyList(), HomeView.GRID, "", actions) }
         compose.onNodeWithText("Add a game").performClick()

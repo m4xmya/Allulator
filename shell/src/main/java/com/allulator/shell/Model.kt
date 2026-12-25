@@ -11,6 +11,7 @@ import android.graphics.BitmapFactory
 import android.graphics.drawable.Icon
 import android.os.Environment
 import android.util.Log
+import android.view.WindowInsets
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -31,7 +32,9 @@ import com.allulator.core.Setting
 import com.allulator.core.SettingsSection
 import com.allulator.core.TaskInput
 import com.allulator.shell.art.ArtKind
+import com.allulator.shell.art.ArtSearch
 import com.allulator.shell.art.ArtStore
+import com.allulator.shell.art.FoundCover
 import com.allulator.shell.art.Http
 import com.allulator.shell.art.HttpError
 import com.allulator.shell.art.SteamGridDb
@@ -39,6 +42,8 @@ import com.allulator.shell.art.WebHttp
 import com.allulator.shell.settings.PadTest
 import com.allulator.shell.settings.SettingsPage
 import com.allulator.shell.start.AGREEMENT_VERSION
+import androidx.compose.ui.graphics.asImageBitmap
+import com.allulator.shell.start.Engaged
 import com.allulator.shell.start.SetupState
 import com.allulator.shell.ui.HomeGame
 import com.allulator.shell.update.Release
@@ -84,7 +89,7 @@ sealed interface Over {
     class Choose(val title: String, val options: List<Launch.Pick>, val game: HomeGame) : Over
     /** What was found in a picked file or folder. */
     class Pick(val found: List<Found>) : Over
-    class Type(val title: String, val value: String, val multiline: Boolean, val then: (String) -> Unit) : Over
+    class Type(val title: String, val value: String, val multiline: Boolean, val note: String = "", val then: (String) -> Unit) : Over
     class Options(val setting: Setting.Choice, val then: (String) -> Unit) : Over
     /** The icon and its colour. */
     data object Colours : Over
@@ -98,6 +103,7 @@ sealed interface Screen {
     class Reading(val title: String, val text: String) : Screen
     data object Agreement : Screen
     class Pad(val test: PadTest) : Screen
+    class Art(val search: ArtSearch) : Screen
 }
 
 class LegalText(val title: String, val about: String, val asset: String)
@@ -186,6 +192,21 @@ class Model(
 
     /** Shows it once more. */
     fun openAgain() { opening = true }
+
+    /** A controller was connected just now, and its animation is on the screen. */
+    var engaged by mutableStateOf<Engaged?>(null)
+        private set
+
+    /** A controller was connected while the app is in front. It is only greeted where it does not get in the way. */
+    fun engage(id: Int, name: String) {
+        val typing = activity?.window?.decorView?.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true   // it would take the focus out of the text
+        if (!agreed || setup != SetupState.Done || opening || leavingFor != null || engaged != null || typing) return
+        if (screens.lastOrNull() is Screen.Pad) return   // that page shows each press at once
+        engaged = Engaged(id, name)
+    }
+
+    /** It is over, or was ended. @param who null: whichever */
+    fun disengage(who: Engaged? = null) { if (who == null || engaged === who) engaged = null }
 
     /** The next set of sounds. It answers by itself, in the new one. */
     fun nextSounds() {
@@ -333,6 +354,7 @@ class Model(
         if (!act(run)) return
         prefs.away = true
         opening = false
+        engaged = null
         leavingFor = game
         // the game is starting already; only its window waits for the cover
         @Suppress("DEPRECATION") activity?.overridePendingTransition(R.anim.allulator_game_in, R.anim.allulator_home_stays)
@@ -495,7 +517,7 @@ class Model(
                     if (found.banner != null && art.keepFound(game.uid, ArtKind.BANNER, found.banner)) news = true
                     art.markSearched(game.uid, game.title)
                 } catch (e: HttpError) {
-                    problem = if (e.code == 401 || e.code == 403) "SteamGridDB does not accept your key. Check it in Settings, Game art." else null
+                    problem = if (e.badKey) BAD_KEY else null
                     break
                 } catch (e: IOException) {
                     break   // no network: the next refresh tries again
@@ -511,6 +533,54 @@ class Model(
 
     /** Looks for art again, after a new key. */
     fun searchArtAgain() = on(null, { art.forgetSearches() }) { fetchArt() }
+
+    /** The search under any text, for a game whose art is not the right one. */
+    fun openArtSearch(game: HomeGame) {
+        over = null
+        go(Screen.Art(ArtSearch(game.ref.uid, game.ref.title)))
+    }
+
+    fun findArt(search: ArtSearch) {
+        val turn = ++search.turn
+        val site = SteamGridDb(prefs.steamGridDbKey, http)
+        val text = search.text
+        search.busy = true
+        fun answer(what: () -> Unit) = workers.main.execute { if (turn == search.turn) what() }
+        fun gone() = turn != search.turn || screens.none { it is Screen.Art && it.search === search }
+        workers.named("art search").execute {
+            if (turn != search.turn) return@execute
+            val covers = try { site.covers(text).map(::FoundCover) } catch (e: IOException) {
+                Log.w(TAG, "covers: $e")
+                return@execute answer { search.busy = false; search.covers = emptyList(); search.problem = if (e is HttpError && e.badKey) BAD_KEY else "SteamGridDB cannot be reached now." }
+            }
+            answer { search.covers = covers; search.problem = if (covers.isEmpty()) "No covers for \u201c${text.trim()}\u201d." else "" }
+            for (cover in covers) {
+                if (gone()) break
+                val picture = try { site.load(cover.at.small).let { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() } } catch (e: IOException) { null }
+                answer { cover.picture = picture }
+            }
+            answer { search.busy = false }
+        }
+    }
+
+    /** The cover, and the banner of the same game, take the place of what the game has. "Go back to the original cover" undoes it. */
+    fun takeArt(search: ArtSearch, cover: FoundCover) {
+        val site = SteamGridDb(prefs.steamGridDbKey, http)
+        run("Getting the cover", null, {
+            try {
+                val bytes = site.load(cover.at.url)
+                val banner = try { site.banner(cover.at.game) } catch (e: IOException) { null }
+                if (!art.keepOwn(search.uid, ArtKind.COVER, bytes)) "That picture could not be read."
+                else { art.keepOwn(search.uid, ArtKind.BANNER, banner ?: bytes); null }   // the banner of the wrong game must not stay behind the right cover
+            } catch (e: IOException) { "The cover could not be downloaded." }
+        }) { problem ->
+            if (problem != null) return@run sorry(problem)
+            search.turn++
+            if ((screens.lastOrNull() as? Screen.Art)?.search === search) screens.removeAt(screens.lastIndex)
+            sounds.play(Cue.DONE)
+            refresh()
+        }
+    }
 
     // ---- settings ----
 
@@ -638,6 +708,7 @@ class Model(
         const val EXTRA_GAME = "com.allulator.game"
         private const val TAG = "Allulator"
         private const val BUSY = "busy"
+        private const val BAD_KEY = "SteamGridDB does not accept your key. Check it in Settings, Game art."
     }
 }
 

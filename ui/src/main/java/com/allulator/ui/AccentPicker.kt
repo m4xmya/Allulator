@@ -74,7 +74,7 @@ internal fun AccentRow(s: Setting.Action, colours: Colours, open: () -> Unit) = 
         val name = @Composable { modifier: Modifier ->
             Column(modifier) {
                 Text(s.title, style = MaterialTheme.typography.titleMedium, color = scheme.onSurface)
-                Text(s.note, style = MaterialTheme.typography.bodyMedium, color = scheme.primary)
+                Text(s.note, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
             }
         }
         val icons = @Composable {

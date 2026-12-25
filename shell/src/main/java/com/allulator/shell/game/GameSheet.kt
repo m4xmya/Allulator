@@ -17,6 +17,7 @@ import androidx.compose.material.icons.rounded.AddToHomeScreen
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.ImageSearch
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Undo
@@ -57,7 +58,7 @@ import com.allulator.shell.ui.statusLabel
 /** P28: one game: play it, set it up, change its picture, take it away. */
 @Composable
 fun GameSheet(
-    game: HomeGame, ownArt: Boolean, close: () -> Unit, play: () -> Unit, settings: () -> Unit, pickArt: () -> Unit, clearArt: () -> Unit, remove: () -> Unit,
+    game: HomeGame, ownArt: Boolean, close: () -> Unit, play: () -> Unit, settings: () -> Unit, findArt: () -> Unit, pickArt: () -> Unit, clearArt: () -> Unit, remove: () -> Unit,
     rename: () -> Unit, pin: () -> Unit,
 ) {
     Sheet(game.ref.title, close, Modifier.moreKey(close)) {   // Y opened it, and Y closes it
@@ -66,8 +67,9 @@ fun GameSheet(
             Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
                 SheetTitle(game.ref.title)
                 val status = game.ref.detail.ifEmpty { game.ref.statusLabel().orEmpty() }
-                if (status.isNotEmpty()) Text(status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
-                SheetText(listOf(game.ref.engine.title, game.ref.source).filter(String::isNotEmpty).joinToString(" · "))
+                if (status.isNotEmpty()) Text(status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                SheetText(game.ref.engine.title)
+                if (game.ref.source.isNotEmpty()) SheetText(game.ref.source)
             }
         }
         val source = remember { MutableInteractionSource() }
@@ -81,7 +83,8 @@ fun GameSheet(
         Column {
             Line(Icons.Rounded.Tune, "Game settings", settings)
             Line(Icons.Rounded.Edit, "Rename", rename)
-            Line(Icons.Rounded.Image, "Choose a cover", pickArt)
+            Line(Icons.Rounded.ImageSearch, "Find a cover", findArt)
+            Line(Icons.Rounded.Image, "Choose a picture as cover", pickArt)
             if (ownArt) Line(Icons.Rounded.Undo, "Go back to the original cover", clearArt)
             Line(Icons.Rounded.AddToHomeScreen, "Put on the home screen", pin)
             Line(Icons.Rounded.Delete, "Remove from library", remove, danger = true)
@@ -111,8 +114,8 @@ fun RemoveSheet(game: HomeGame, files: String?, close: () -> Unit, remove: (Bool
     var also by remember { mutableStateOf(false) }
     val sounds = LocalSounds.current
     Sheet("Remove ${game.ref.title}", close) {
-        SheetTitle("Remove ${game.ref.title}?")
-        SheetText(if (files == null) "It leaves the library. Its files stay on your phone." else "It leaves the library. Its files stay on your phone, unless you also delete them.")
+        SheetTitle("Remove ${game.ref.title} from the library?")
+        SheetText(if (files == null) "Its files stay on your phone." else "Its files stay on your phone, unless you also delete them.")
         if (files != null) {
             Row(
                 Modifier.fillMaxWidth().clip(Radius.cover).toggleable(also, role = Role.Checkbox) { also = it; sounds.play(if (it) Cue.ON else Cue.OFF) }.padding(vertical = Space.s),

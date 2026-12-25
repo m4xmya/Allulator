@@ -44,8 +44,8 @@ fun SetupScreen(state: SetupState, allow: () -> Unit, retry: () -> Unit, skip: (
         Column(Modifier.widthIn(max = 420.dp), Arrangement.spacedBy(Space.l), Alignment.CenterHorizontally) {
             when (state) {
                 SetupState.NeedsAccess -> {
-                    Title("Where are your games?")
-                    Body("Allulator plays games from your phone's storage. To find and run them it needs the \"All files access\" permission. Switch it on for Allulator, then come back.")
+                    Title("Allow access to your games")
+                    Body("Allulator finds and runs games in your phone's storage. Switch on \"All files access\" for it, then come back.")
                     Button(allow) { Text("Allow access") }
                 }
                 is SetupState.Working -> {

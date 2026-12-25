@@ -5,16 +5,26 @@ import android.view.InputDevice
 import android.view.InputEvent
 import android.view.KeyEvent
 import android.view.MotionEvent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import com.allulator.core.EngineId
 import com.allulator.core.GameRef
@@ -30,7 +40,7 @@ import com.allulator.shell.Screen
 import com.allulator.shell.ScreenTest
 import com.allulator.shell.Workers
 import com.allulator.shell.start.AGREEMENT_VERSION
-import com.allulator.shell.ui.line
+import com.allulator.shell.ui.platform
 import com.allulator.ui.Cue
 import com.allulator.ui.Sounds
 import com.allulator.ui.ThemeChoice
@@ -55,10 +65,10 @@ class HomeReachTest : ScreenTest() {
     private val gear = "Settings"
     private val plus = "Add a game"
 
-    private fun open(view: HomeView, count: Int, theme: ThemeChoice = ThemeChoice.DARK) {
-        AppPrefs(app).run { agreement = AGREEMENT_VERSION; homeView = view; this.theme = theme }
+    private fun open(view: HomeView, count: Int, theme: ThemeChoice = ThemeChoice.DARK, others: List<FakeEngine> = emptyList()) {
+        AppPrefs(app).run { agreement = AGREEMENT_VERSION; homeView = view; this.theme = theme; byPlatform = others.isNotEmpty() }
         win = FakeEngine(EngineId.WINDOWS, ".exe", *Array(count) { "Game %02d".format(it + 1) })
-        model = Model(app, listOf(win), About("1", "", emptyList()), Workers(now) { now }, sounds = recorder) { true }
+        model = Model(app, listOf(win) + others, About("1", "", emptyList()), Workers(now) { now }, sounds = recorder) { true }
         model.activity = compose.activity
         model.prepare()
         lateinit var modes: InputModeManager
@@ -206,6 +216,113 @@ class HomeReachTest : ScreenTest() {
         push(0f, -1f); assertEquals("Game 01", at())
     }
 
+    /** Three Windows games, two of Switch 2, one of the Nintendo 64. */
+    private fun openPlatforms(view: HomeView, count: Int = 3) = open(
+        view, count, others = listOf(FakeEngine(EngineId.N64, ".z64", "Star One"), FakeEngine(EngineId.SWITCH2, ".nsp", "Tide 1", "Tide 2")),
+    )
+
+    @Test @Config(qualifiers = PHONE_WIDE) fun upAndDownBetweenThePlatforms() {
+        openPlatforms(HomeView.CAROUSEL)
+        assertEquals(listOf(Cue.EDGE), press(up))
+        press(right); assertEquals("Game 02", middle())
+        picture("platforms_wide_first")
+        assertEquals(listOf(Cue.MOVE), press(down)); assertEquals("Tide 1", middle())
+        assertEquals("", at())
+        press(right); assertEquals("Tide 2", middle())
+        picture("platforms_wide_middle")
+        assertEquals(listOf(Cue.MOVE), press(down)); assertEquals("Star One", middle())
+        picture("platforms_wide_last")
+        // each row is where it was left
+        press(up); assertEquals("Tide 2", middle())
+        press(up); assertEquals("Game 02", middle())
+        // A starts the game that is in the middle, not one of another row
+        press(down); press(a)
+        assertEquals(emptyList<String>(), win.log.filter { it.startsWith("start ") })
+    }
+
+    @Test @Config(qualifiers = PHONE_WIDE) fun theButtonsBelowTheLastPlatform() {
+        openPlatforms(HomeView.CAROUSEL)
+        press(down); press(down); assertEquals("Star One", middle())
+        // held: it stops at the last platform
+        heard.clear()
+        for (i in 1..4) key(KeyEvent.ACTION_DOWN, down, i)
+        compose.waitForIdle()
+        assertEquals("", at()); assertEquals(emptyList<Cue>(), heard)
+        assertEquals(listOf(Cue.MOVE), press(down)); assertEquals(gear, at())
+        press(right); assertEquals(plus, at())
+        press(up); assertEquals("", at()); assertEquals("Star One", middle())
+        // and from the first platform they are right after its last game
+        press(up); press(up); press(right); press(right)
+        assertEquals("Game 03", middle())
+        assertEquals(listOf(Cue.MOVE), press(right)); assertEquals(gear, at())
+    }
+
+    @Test @Config(qualifiers = PHONE_WIDE) fun thePlatformsWithTheStick() {
+        openPlatforms(HomeView.CAROUSEL)
+        push(0f, 1f); assertEquals("Tide 1", middle())
+        push(1f, 0f); assertEquals("Tide 2", middle())
+        push(0f, -1f); assertEquals("Game 01", middle())
+    }
+
+    @Test fun thePlatformsWithAFinger() {
+        openPlatforms(HomeView.CAROUSEL)
+        picture("platforms_tall_first")
+        compose.onRoot().performTouchInput { swipeUp(centerY + 200, centerY - 200) }
+        compose.waitForIdle()
+        assertEquals("Tide 1", middle())
+        compose.onRoot().performTouchInput { swipeLeft(centerX + 200, centerX - 200) }
+        compose.waitForIdle()
+        assertEquals("Tide 2", middle())
+        picture("platforms_tall_middle")
+        // a tap on a cover of the row above goes there and starts nothing
+        compose.onNodeWithContentDescription("Game 01").performTouchInput { click(bottomCenter - Offset(0f, 30f)) }
+        compose.waitForIdle()
+        assertEquals("Game 01", middle())
+        assertEquals(emptyList<String>(), win.log.filter { it.startsWith("start ") })
+        compose.onRoot().performTouchInput { swipeDown(centerY - 200, centerY + 200) }   // nothing above the first
+        compose.waitForIdle()
+        assertEquals("Game 01", middle())
+    }
+
+    @Test @Config(qualifiers = PHONE_WIDE) fun theNamesAboveAndBelowAreButtons() {
+        openPlatforms(HomeView.CAROUSEL)
+        press(down); assertEquals("Tide 1", middle())
+        compose.onNode(hasText("Nintendo 64") and hasClickAction()).performClick(); compose.waitForIdle()
+        assertEquals("Star One", middle())
+        compose.onNode(hasText("Switch 2") and hasClickAction()).performClick(); compose.waitForIdle()
+        assertEquals("Tide 1", middle())
+    }
+
+    /** With one platform there is nothing to go up or down to. */
+    @Test @Config(qualifiers = PHONE_WIDE) fun onePlatformIsOneRow() {
+        open(HomeView.CAROUSEL, 3, others = listOf(FakeEngine(EngineId.N64, ".z64")))
+        assertEquals(listOf(Cue.EDGE), press(up))
+        assertEquals(listOf(Cue.MOVE), press(down)); assertEquals(gear, at())
+    }
+
+    @Test fun aPlatformThatGoesAway() {
+        openPlatforms(HomeView.CAROUSEL)
+        press(down); press(down); assertEquals("Star One", middle())
+        val gone = model.engines.first { it.id == EngineId.N64 } as FakeEngine
+        gone.games.clear()
+        compose.runOnUiThread { model.refresh() }; compose.waitForIdle()
+        press(up); press(down)
+        assertEquals("Tide 1", middle())
+    }
+
+    @Test fun thePlatformsInTheGrid() {
+        openPlatforms(HomeView.GRID, 4)
+        press(right); press(right); assertEquals("Game 03", at())
+        val seen = mutableListOf<String>()
+        repeat(4) { press(down); seen += at() }
+        assertEquals(listOf("Game 04", "Tide 1", "Star One", gear), seen)
+        picture("platforms_grid")
+        press(up); press(up); assertEquals("Tide 1", at())
+        press(right); press(up); assertEquals("Game 04", at())
+        press(up); assertEquals("Game 01", at())
+        assertEquals(listOf(Cue.EDGE), press(up))
+    }
+
     @Test fun withNoGames() {
         open(HomeView.CAROUSEL, 0, ThemeChoice.LIGHT)
         assertEquals(plus, at())   // the button in the middle
@@ -227,15 +344,14 @@ class HomeReachTest : ScreenTest() {
         compose.onNodeWithText("Windows").assertIsDisplayed()
         press(down)
         picture("reach_row_gear_light")
-        win.games[0] = win.games[0].copy(status = GameStatus.BUSY, detail = "Copying, 40 %")
+        win.games[0] = win.games[0].copy(status = GameStatus.BUSY, detail = "Copying, 40%")
         compose.runOnIdle { model.refresh() }
-        compose.onNodeWithText("Windows · Copying, 40 %").assertIsDisplayed()   // nothing of what was said there is lost
+        compose.onNodeWithText("Windows").assertIsDisplayed()
+        compose.onNodeWithText("Copying, 40%").assertIsDisplayed()
     }
 
     /** The words for all of them. */
     @Test fun everyPlatformHasItsName() {
-        fun line(engine: EngineId, status: GameStatus = GameStatus.READY) = GameRef(engine, "k", "t", "", 0, status).line
-        assertEquals(listOf("Windows", "Switch 2", "Mac", "Android", "PlayStation", "PlayStation 2", "PSP", "PS Vita", "Nintendo 64", "Nintendo DS", "Nintendo 3DS", "GameCube", "Game Boy Color", "Game Boy Advance"), EngineId.entries.map { line(it) })
-        assertEquals("Switch 2 · Set up", line(EngineId.SWITCH2, GameStatus.NEEDS_SETUP))
+        assertEquals(listOf("Windows", "Switch 2", "Mac", "Android", "PlayStation", "PlayStation 2", "PSP", "PS Vita", "Nintendo 64", "Nintendo DS", "Nintendo 3DS", "GameCube", "Game Boy Color", "Game Boy Advance"), EngineId.entries.map { GameRef(it, "k", "t", "", 0, GameStatus.READY).platform })
     }
 }

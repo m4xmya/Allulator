@@ -13,8 +13,8 @@ abstract class GameMenuSource {
     /** The game's name. */
     abstract val title: String
 
-    /** One short line under it, like "58 FPS · 41 °C". Read every second while the menu is open. */
-    open fun status(): String = ""
+    /** What stands on the line under it, like "58 FPS" and "41 °C". Read every second while the menu is open. */
+    open fun status(): List<String> = emptyList()
 
     /** All rows. Read when the menu opens and again after every change. */
     abstract fun sections(): List<SettingsSection>

@@ -45,18 +45,18 @@ internal class Saves(private val ctx: Context, private val g: Game) {
 
     fun rows(): List<Setting> {
         val now = files()
-        val shared = if (g.console == Console.PS2) " The memory cards are the same for all PlayStation 2 games." else ""
+        val shared = if (g.console == Console.PS2) "The memory cards are the same for all PlayStation 2 games." else ""
         if (g.console == Console.N3DS && title == null) return emptyList()   // a packed game: only its core can read which one it is
         return listOfNotNull(
-            if (now.isEmpty()) null else Setting.Task("saves_export", "Save a copy", "One file with what the game has saved.$shared", sizeText(now.sumOf { it.length() }),
+            if (now.isEmpty()) null else Setting.Task("saves_export", "Save a copy", shared, sizeText(now.sumOf { it.length() }),
                 pick = FilePick("Pick a folder for the copy", true)) { _, input, _ -> input.path?.let { export(File(it)) } ?: TaskResult.failed("Pick a folder.") },
             Setting.Task("saves_import", "Bring saves in", "A copy made here, or ${KINDS.getValue(g.console)}. The saves of now are kept in Older saves.",
                 pick = FilePick("Pick the saves", false, listOf(".zip") + CARDS.getValue(g.console))) { _, input, _ -> input.path?.let { bring(File(it)) } ?: TaskResult.failed("Pick a file.") },
             older().takeIf { it.isNotEmpty() }?.let { all ->
-                Setting.Page("saves_older", "Older saves", "Kept each time saves are brought in.", "${all.size}") {
+                Setting.Page("saves_older", "Older saves", "", "${all.size}") {
                     listOf(com.allulator.core.SettingsSection(com.allulator.core.Topic.SAVES, "Older saves", older().map { f ->
                         val day = SimpleDateFormat("d MMM yyyy, HH:mm", Locale.US).format(Date(f.lastModified()))
-                        Setting.Task("older ${f.name}", day, "Use these saves again.", sizeText(f.length()), confirm = "Go back to the saves of $day? The saves of now are kept too.") { _, _, _ -> bring(f) }
+                        Setting.Task("older ${f.name}", "Go back to $day", "", sizeText(f.length()), confirm = "Go back to the saves of $day? The saves of now are kept too.") { _, _, _ -> bring(f) }
                     }))
                 }
             },

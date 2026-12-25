@@ -56,7 +56,7 @@ internal object WineShaders {
     }
 
     fun page(key: String, work: (Context, (Shortcut) -> TaskResult) -> TaskResult) =
-        Setting.Page("shaders", "Ready-made shaders", "Less stutter the first time you see something") { c -> WineLibrary.open(c, key)?.let { rows(it, work) }.orEmpty() }
+        Setting.Page("shaders", "Ready-made shaders", "Less stutter in new places") { c -> WineLibrary.open(c, key)?.let { rows(it, work) }.orEmpty() }
 
     private fun rows(game: Shortcut, work: (Context, (Shortcut) -> TaskResult) -> TaskResult): List<SettingsSection> {
         val mine = mine(game)
@@ -67,7 +67,7 @@ internal object WineShaders {
         fun size(f: File) = formatBinarySize(f.length())
         return listOf(
             SettingsSection(Topic.PERFORMANCE, "This game", listOfNotNull(
-                if (mine?.isFile == true) Setting.Info("shaders_now", "Shaders it knows", size(mine)) else Setting.Info("shaders_now", "None yet", "The game makes its list while you play, if its DXVK version keeps one."),
+                if (mine?.isFile == true) Setting.Info("shaders_now", "Shaders it knows", size(mine)) else Setting.Info("shaders_now", "None yet", "The list grows while you play, if the game's DXVK version keeps one."),
                 Setting.Task("shaders_pick", "Use a file", "One that ends in $ENDING, from this phone", pick = FilePick("Pick a shader list", false, listOf(ENDING))) { c, input, _ -> work(c) { use(it, File(input.path!!)) } },
                 if (mine?.isFile == true) Setting.Task("shaders_save", "Save this game's list", "To use it on another phone") { c, _, _ ->
                     work(c) { g ->
@@ -75,7 +75,7 @@ internal object WineShaders {
                         try { to.parentFile!!.mkdirs(); mine.copyTo(to, overwrite = true); TaskResult.done("Saved in Winlator/Shaders.") } catch (_: IOException) { TaskResult.failed("The file could not be copied. Check the free space.") }
                     }
                 } else null,
-            ), "Works for games with DirectX 8 to 11 drawn by DXVK. A list from another phone is fine too. DXVK leaves out what does not fit. On newer graphics drivers DXVK 2 needs no list, so it may make no difference there."),
+            ), "Works for games with DirectX 8 to 11 drawn by DXVK. A list from another phone is fine too. DXVK leaves out what does not fit. On newer GPU drivers DXVK 2 needs no list, so it may make no difference there."),
             SettingsSection(Topic.PERFORMANCE, "Found on this phone", found.map { f ->
                 Setting.Task("shaders_use_${f.path}", f.name, "${WineFiles.words(f.parentFile!!, game.container)}\n${size(f)}", "Use") { c, _, _ -> work(c) { use(it, f) } }
             }),

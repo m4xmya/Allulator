@@ -175,14 +175,14 @@ open class ConsoleBridge internal constructor(protected val console: Console) : 
     }
 
     internal fun reset(v: Values): Setting? = if (!v.changed) null else
-        Setting.Task("reset", "As for all ${console.look.label} games", "This game has settings of its own.", confirm = "Take back every setting that was changed for this game?") { _, _, _ -> v.reset(); TaskResult.done() }
+        Setting.Task("reset", "As for all ${console.look.label} games", "", confirm = "Take back every setting that was changed for this game?") { _, _, _ -> v.reset(); TaskResult.done() }
 
     internal fun sections(r: Rows, driver: Boolean) = listOf(
         SettingsSection(Topic.PICTURE, "Graphics", r.graphics()),
         SettingsSection(Topic.PICTURE, "Screen", r.screen()),
         SettingsSection(Topic.PERFORMANCE, "Speed", r.speed() + listOfNotNull(r.fast())),
         SettingsSection(Topic.PERFORMANCE, "GPU driver", if (driver) listOfNotNull(r.driver()) else emptyList()),
-        SettingsSection(Topic.CONTROLS, "Touch buttons", r.touch(), "In the menu of the running game each button can be moved, sized and hidden."),
+        SettingsSection(Topic.CONTROLS, "Touch controls", r.touch(), "Move, size and hide the buttons in the menu of the running game."),
         SettingsSection(Topic.CONTROLS, "Controller", r.controller()),
         SettingsSection(Topic.SOUND, "Sound", r.sound()),
         SettingsSection(Topic.SYSTEM, "Console", r.system() + r.menuPauses()),
@@ -200,7 +200,7 @@ open class ConsoleBridge internal constructor(protected val console: Console) : 
         val name = console.look.label
         val r = Rows(ctx, Values(ctx, console, null))
         return listOf(SettingsSection(Topic.SYSTEM, "$name games", own(ctx) +
-            Setting.Page("retro_${console.key}", "Settings for all $name games", "A game's own settings come first.") { c ->
+            Setting.Page("retro_${console.key}", "Settings for all $name games") { c ->
                 val now = Rows(c, Values(c, console, null))
                 sections(now, driver = false) + SettingsSection(Topic.SAVES, "Saves", if (console == Console.VITA) emptyList() else listOf(now.keepPlace())) + SettingsSection(Topic.ADVANCED, "Everything", listOf(everything(r)))
             }))

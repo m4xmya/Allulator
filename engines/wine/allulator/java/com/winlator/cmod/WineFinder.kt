@@ -186,7 +186,7 @@ internal class WineFinder(private val containers: List<Container>, private val m
             val own = WineNames.clean(f.nameWithoutExtension)
             val name = if (i == 0) title else if (WineNames.plain(own) == WineNames.plain(title)) "$title (${f.name})" else "$title - $own"
             val place = f.parentFile?.let { WineFiles.unix(it).removePrefix(WineFiles.unix(picked)).trim('/') }.orEmpty()
-            val note = listOfNotNull("Installer".takeIf { isInstaller(f) }, place.ifEmpty { null }).joinToString(" · ")
+            val note = listOfNotNull("Installer".takeIf { isInstaller(f) }, place.ifEmpty { null }).joinToString()
             val rank = if (i > 0) 10 + i else if (lower(f.extension) == "bat") 5 else 0
             Found(EngineId.WINDOWS, f.absolutePath, name, note, rank, if (check) WineFiles.problem(f) else null)
         }

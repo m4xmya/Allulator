@@ -434,7 +434,23 @@ Rules for every patch:
   - *Left out:* the cores' OpenGL pictures (Vulkan is the one the host has), PPSSPP's VR mode, the emulators' own screens.
     A changed PS Vita game takes the place of the one that is there, which is kept until the new one is complete.
   - Seen on a virtual phone (Android 16, its processor translated) on 25 December 2026, with small test programs of our own: PlayStation on OpenBIOS, PSP and PS Vita run, with picture, buttons, sticks,
-    touch, the back of the PS Vita, menu, leaving and coming back. PlayStation 2 asks for its BIOS; its core has not been seen running. No real game and no real phone yet. Version 0.4.0 (code 7).
+    touch, the back of the PS Vita, menu, leaving and coming back. PlayStation 2 asks for its BIOS. Version 0.4.0 (code 7).
+    All four were then played on the owner's phone (OnePlus 15) on 25 December 2026, with real games, and work.
+- **P63 Nintendo 64, GameCube, DS, 3DS, Game Boy, Game Boy Color and Game Boy Advance games** (asked for on 25 December 2026, by the same measure as P62). Five more libretro cores behind the same host.
+  - *Which ones.* Game Boy, Color and Advance: mGBA. DS: melonDS, in its libretro form melonDS DS. Nintendo 64: Mupen64Plus-Next. GameCube: Dolphin, the only one there is, in the libretro team's form.
+    3DS: Azahar, which the people of Citra and Lime3DS carry on together. All are maintained, and each is the one most people use on a phone, or what that one is built on.
+  - *The host* learned what they need: OpenGL ES beside Vulkan (for the Nintendo 64's fast way), a finger on the picture, the phone's tilt, the microphone, and a file of the game inside a .zip.
+  - *Two screens.* DS and 3DS games start with both side by side, as a phone is held. The SCR button and "Change the screens" go through the other ways. The DS's lid is in the menu.
+  - *Finding games.* Each file is looked into: what it is, its title, and the picture DS and 3DS games carry. .z64 .n64 .v64, .nds .dsi, .3ds .cci .cxi .3dsx and the packed .zcci kind, .iso .gcm .rvz .wia .ciso .gcz .tgc .dol, .gb .gbc .gba,
+    and one game in a .zip. An encrypted 3DS game, a Wii game and a game for the DSi alone are refused with the reason.
+  - *BIOS.* None is needed. Own ones of the DS, DSi, Game Boy, Color and Advance can be added. A DS copy that is still encrypted needs the DS's two.
+  - *Microphone.* Android asks when a game begins to listen, not before, and only once.
+  - *Left out:* Wii games (and the Wii's keys), encrypted 3DS games, .cia installers and Nintendo's 3DS keys, the cameras (Game Boy Camera, DSi, 3DS), sharper DS pictures (its core draws them only with
+    desktop OpenGL), the Angrylion way for the Nintendo 64, playing together over a cable or the net, the GameCube's start screen, raw GameCube memory cards (single .gci saves come and go), .7z, a .zip with several games or above 1 GB,
+    both screens upright, saves and cheats of packed 3DS games.
+  - Seen on a virtual phone (Android 16, its processor translated) with small test programs of our own: every console runs, with picture, buttons, sticks, touch, the change of screens,
+    saving, saved moments, leaving and coming back, the DS's lid and microphone, and a cheat on the Game Boy.
+    Its graphics driver gives less memory than it says, so the GameCube core needs a trick there that is not in the app, and it lacks what the Nintendo 64's exact way needs: that way says so, and has not been seen drawing. No real game and no real phone yet. Version 0.5.0 (code 8).
 
 *Done* means: written, and its unit tests pass on a computer. What P57 does not name has not been seen on a phone.
 

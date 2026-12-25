@@ -2,7 +2,9 @@
 // does; it answers with what the window has to show. One game for each process: the core's own state is global.
 
 #include <android/native_window_jni.h>
+#include <fcntl.h>
 #include <jni.h>
+#include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -26,14 +28,20 @@
 #include <thread>
 #include <vector>
 
+#include "gles.h"
 #include "gpu.h"
 #include "log.h"
+#include "microphone.h"
+#include "motion.h"
 #include "sound.h"
 
 namespace retro {
 namespace {
 
 constexpr int PORTS = 8;
+constexpr int FINGERS = 4;
+/** A question of the Nintendo 64's core that libretro.h does not have. */
+constexpr unsigned GET_CLEAR_ALL_THREAD_WAITS = 3 | 0x800000;
 
 struct Core {
     void* library = nullptr;
@@ -52,10 +60,19 @@ struct Pad {
     std::atomic<int16_t> axes[6]{};   // left x, left y, right x, right y, left trigger, right trigger
 };
 
+/** A finger on the picture. */
+struct Finger {
+    std::atomic<int16_t> x{0}, y{0};   // from -0x7FFF at the picture's left and top to 0x7FFF at its right and bottom
+    std::atomic<bool> down{false};
+};
+
 struct Host {
     Core core;
     Gpu gpu;
+    Gles gles;
+    Screen* screen = &gpu;   // the one of the two that the core draws with. Pixels that it made itself go through Vulkan
     Sound sound;
+    Motion motion;
 
     // what the game was started with
     std::string corePath, gamePath, systemDir, saveDir, sramPath, driverDir, driverName, hookDir;
@@ -66,11 +83,11 @@ struct Host {
     std::map<int, unsigned> devices;               // the kind of controller in each port
 
     // the loop
-    std::thread thread;
     std::mutex lock;
     std::condition_variable wake;
     std::deque<std::function<void()>> work;
     std::atomic<bool> quit{false}, paused{false};
+    bool drew = false, gaveUp = false;   // a picture came; the core ended itself before any did
     std::atomic<float> speed{1.f};
     std::atomic<bool> redraw{false};
     bool once = false;   // one turn although the game is paused: what was loaded has to be seen
@@ -81,47 +98,80 @@ struct Host {
 
     // the core's own words
     retro_hw_render_callback hw{};
-    bool wantsVulkan = false;
+    bool wantsVulkan = false, wantsGles = false;
     const retro_hw_render_context_negotiation_interface_vulkan* negotiation = nullptr;
     retro_pixel_format format = RETRO_PIXEL_FORMAT_0RGB1555;
     double fps = 60, rate = 44100;
     float aspect = 0;
     retro_disk_control_ext_callback disk{};
     bool hasDisk = false;
+    retro_frame_time_callback frameTime{};
+    int64_t lastFrame = 0;   // when the last turn began, 0 after a pause
     std::string lastMessage, lastError;
 
     Look look;
     std::mutex lookLock;
 
     Pad pads[PORTS];
+    Finger fingers[FINGERS];
     std::atomic<int> shown{0}, ran{0};   // pictures and turns since they were last asked for
-    std::vector<uint8_t> sram;
+    std::map<unsigned, std::vector<uint8_t>> kept;   // what the core had in its save memories when they were last written
 
     // the window
     JavaVM* vm = nullptr;
     jobject listener = nullptr;
-    jmethodID onReady = nullptr, onFailed = nullptr, onEnded = nullptr, onMessage = nullptr, onRumble = nullptr, onPicture = nullptr;
-    JNIEnv* env = nullptr;   // the game thread's
+    jmethodID onReady = nullptr, onFailed = nullptr, onEnded = nullptr, onMessage = nullptr, onRumble = nullptr, onPicture = nullptr, onMicrophone = nullptr;
     Rect told;
+    std::mutex wordsLock;
+    std::condition_variable wordsWake;
+    std::deque<std::function<void(JNIEnv*)>> words;   // what the window has to hear
 };
 
 Host* h = nullptr;
 
-JNIEnv* env() {
-    JNIEnv* e = nullptr;
-    if (h->vm->GetEnv(reinterpret_cast<void**>(&e), JNI_VERSION_1_6) != JNI_OK) h->vm->AttachCurrentThread(&e, nullptr);
-    return e;
+/**
+ * Tells the window something, from a thread of its own. A core may speak from any of its threads, which the Java side does not know, and
+ * from a stack that it made itself, which the Java side takes for one that has run over.
+ */
+void say(std::function<void(JNIEnv*)> what) {
+    { std::lock_guard<std::mutex> l(h->wordsLock); h->words.push_back(std::move(what)); }
+    h->wordsWake.notify_one();
 }
 
+void speaker() {
+    pthread_setname_np(pthread_self(), "words");
+    JNIEnv* e = nullptr;
+    h->vm->AttachCurrentThread(&e, nullptr);
+    std::unique_lock<std::mutex> l(h->wordsLock);
+    for (;;) {
+        h->wordsWake.wait(l, [] { return !h->words.empty(); });
+        auto what = std::move(h->words.front());
+        h->words.pop_front();
+        l.unlock();
+        what(e);
+        if (e->ExceptionCheck()) { e->ExceptionDescribe(); e->ExceptionClear(); }
+        l.lock();
+    }
+}
+
+/** Some cores say how things stand with every picture; the log has it once. */
+void said(const char* text) {
+    const std::string now = text ? text : "";
+    if (now != h->lastMessage) LOGI("core says: %s", now.c_str());
+    h->lastMessage = now;
+}
+
+void tell(jmethodID method) { say([method](JNIEnv* e) { e->CallVoidMethod(h->listener, method); }); }
+
 void tell(jmethodID method, const std::string& text) {
-    JNIEnv* e = env();
-    // Not NewStringUTF: what a core says may be any bytes, and a wrong one would end the process.
-    const auto size = jsize(text.size());
-    jbyteArray bytes = e->NewByteArray(size);
-    e->SetByteArrayRegion(bytes, 0, size, reinterpret_cast<const jbyte*>(text.data()));
-    e->CallVoidMethod(h->listener, method, bytes);
-    if (e->ExceptionCheck()) e->ExceptionClear();
-    e->DeleteLocalRef(bytes);
+    say([method, text](JNIEnv* e) {
+        // Not NewStringUTF: what a core says may be any bytes, and a wrong one would end the process.
+        const auto size = jsize(text.size());
+        jbyteArray bytes = e->NewByteArray(size);
+        e->SetByteArrayRegion(bytes, 0, size, reinterpret_cast<const jbyte*>(text.data()));
+        e->CallVoidMethod(h->listener, method, bytes);
+        e->DeleteLocalRef(bytes);
+    });
 }
 
 Look look() {
@@ -130,10 +180,10 @@ Look look() {
 }
 
 void toldPicture() {
-    const Rect r = h->gpu.picture();
+    const Rect r = h->screen->picture();
     if (r.x == h->told.x && r.y == h->told.y && r.w == h->told.w && r.h == h->told.h) return;
     h->told = r;
-    env()->CallVoidMethod(h->listener, h->onPicture, r.x, r.y, r.w, r.h);
+    say([r](JNIEnv* e) { e->CallVoidMethod(h->listener, h->onPicture, r.x, r.y, r.w, r.h); });
 }
 
 // ---- what the core asks ----
@@ -157,8 +207,14 @@ bool RETRO_CALLCONV setRumble(unsigned port, retro_rumble_effect effect, uint16_
     static std::atomic<uint16_t> now[PORTS][2];
     const int which = effect == RETRO_RUMBLE_STRONG ? 0 : 1;
     if (now[port][which].exchange(strength) != strength)
-        env()->CallVoidMethod(h->listener, h->onRumble, jint(port), jint(now[port][0].load()), jint(now[port][1].load()));
+        say([port, strong = jint(now[port][0].load()), weak = jint(now[port][1].load())](JNIEnv* e) { e->CallVoidMethod(h->listener, h->onRumble, jint(port), strong, weak); });
     return true;
+}
+
+int64_t now() {
+    timespec t{};
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return int64_t(t.tv_sec) * 1'000'000'000 + t.tv_nsec;
 }
 
 void addDefault(const char* key, const char* value) {
@@ -175,11 +231,25 @@ void takeTiming(const retro_system_av_info& info) {
     h->rate = info.timing.sample_rate > 1000 ? info.timing.sample_rate : 44100;
     h->aspect = info.geometry.aspect_ratio;
     h->sound.rate(h->rate);
+    if (h->screen == &h->gles) h->gles.size(info.geometry.max_width, info.geometry.max_height);
     {
         std::lock_guard<std::recursive_mutex> l(h->windowLock);
         if (h->window) ANativeWindow_setFrameRate(h->window, float(h->fps), ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_FIXED_SOURCE);
     }
     LOGI("core: %.3f pictures a second, %.0f Hz, shape %.3f", h->fps, h->rate, h->aspect);
+}
+
+/** The phone's clock, for cores that measure themselves. */
+retro_perf_callback clocks() {
+    retro_perf_callback c{};
+    c.get_time_usec = []() -> retro_time_t { return now() / 1000; };
+    c.get_perf_counter = []() -> retro_perf_tick_t { return retro_perf_tick_t(now()); };
+    c.get_cpu_features = []() -> uint64_t { return RETRO_SIMD_NEON | RETRO_SIMD_ASIMD; };
+    c.perf_log = [] {};
+    c.perf_register = [](retro_perf_counter* p) { p->registered = true; };
+    c.perf_start = [](retro_perf_counter* p) { p->call_cnt++; p->start = retro_perf_tick_t(now()); };
+    c.perf_stop = [](retro_perf_counter* p) { p->total += retro_perf_tick_t(now()) - p->start; };
+    return c;
 }
 
 bool RETRO_CALLCONV environment(unsigned command, void* data) {
@@ -191,6 +261,7 @@ bool RETRO_CALLCONV environment(unsigned command, void* data) {
         case RETRO_ENVIRONMENT_GET_CORE_ASSETS_DIRECTORY: *static_cast<const char**>(data) = h->systemDir.c_str(); return true;
         case RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY: *static_cast<const char**>(data) = h->saveDir.c_str(); return true;
         case RETRO_ENVIRONMENT_GET_LANGUAGE: *static_cast<unsigned*>(data) = RETRO_LANGUAGE_ENGLISH; return true;
+        case RETRO_ENVIRONMENT_GET_USERNAME: *static_cast<const char**>(data) = "Player"; return true;
         case RETRO_ENVIRONMENT_GET_JIT_CAPABLE: *static_cast<bool*>(data) = true; return true;
         case RETRO_ENVIRONMENT_SET_SUPPORT_NO_GAME: return true;
         case RETRO_ENVIRONMENT_SET_PERFORMANCE_LEVEL: return true;
@@ -231,9 +302,16 @@ bool RETRO_CALLCONV environment(unsigned command, void* data) {
         case RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER: *static_cast<unsigned*>(data) = RETRO_HW_CONTEXT_VULKAN; return true;
         case RETRO_ENVIRONMENT_SET_HW_RENDER: {
             auto* wanted = static_cast<retro_hw_render_callback*>(data);
-            if (wanted->context_type != RETRO_HW_CONTEXT_VULKAN) return false;
+            const auto kind = wanted->context_type;
+            const bool gles = kind == RETRO_HW_CONTEXT_OPENGLES2 || kind == RETRO_HW_CONTEXT_OPENGLES3 || kind == RETRO_HW_CONTEXT_OPENGLES_VERSION;
+            if (!gles && kind != RETRO_HW_CONTEXT_VULKAN) return false;
+            if (gles) {
+                wanted->get_current_framebuffer = [] { return h->gles.framebuffer(); };
+                wanted->get_proc_address = Gles::function;
+            }
             h->hw = *wanted;
-            h->wantsVulkan = true;
+            h->wantsVulkan = !gles;
+            h->wantsGles = gles;
             return true;
         }
         case RETRO_ENVIRONMENT_SET_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE: {
@@ -243,6 +321,7 @@ bool RETRO_CALLCONV environment(unsigned command, void* data) {
             return true;
         }
         case RETRO_ENVIRONMENT_GET_HW_RENDER_INTERFACE:
+            if (!h->wantsVulkan) return false;
             *static_cast<const retro_hw_render_interface**>(data) = reinterpret_cast<const retro_hw_render_interface*>(h->gpu.interface());
             return true;
 
@@ -258,6 +337,24 @@ bool RETRO_CALLCONV environment(unsigned command, void* data) {
         case RETRO_ENVIRONMENT_SET_CONTROLLER_INFO: return true;
         case RETRO_ENVIRONMENT_GET_RUMBLE_INTERFACE: static_cast<retro_rumble_interface*>(data)->set_rumble_state = setRumble; return true;
 
+        case RETRO_ENVIRONMENT_GET_SENSOR_INTERFACE: {
+            auto* to = static_cast<retro_sensor_interface*>(data);
+            if (!to) return true;
+            to->set_sensor_state = [](unsigned port, retro_sensor_action action, unsigned) { return port == 0 && h->motion.want(action); };
+            to->get_sensor_input = [](unsigned port, unsigned id) { return port == 0 ? h->motion.read(id) : 0.f; };
+            return true;
+        }
+        case RETRO_ENVIRONMENT_GET_MICROPHONE_INTERFACE: return microphones(static_cast<retro_microphone_interface*>(data), [] { tell(h->onMicrophone); });
+
+        case RETRO_ENVIRONMENT_SET_FRAME_TIME_CALLBACK:
+            h->frameTime = data ? *static_cast<retro_frame_time_callback*>(data) : retro_frame_time_callback{};
+            return true;
+        case RETRO_ENVIRONMENT_GET_PERF_INTERFACE: *static_cast<retro_perf_callback*>(data) = clocks(); return true;
+        case GET_CLEAR_ALL_THREAD_WAITS:
+            // Nothing here makes one of a core's threads wait for the host
+            *static_cast<retro_environment_t*>(data) = [](unsigned, void*) { return true; };
+            return true;
+
         case RETRO_ENVIRONMENT_GET_DISK_CONTROL_INTERFACE_VERSION: *static_cast<unsigned*>(data) = 1; return true;
         case RETRO_ENVIRONMENT_SET_DISK_CONTROL_INTERFACE:
             h->hasDisk = data != nullptr;
@@ -271,20 +368,17 @@ bool RETRO_CALLCONV environment(unsigned command, void* data) {
 
         case RETRO_ENVIRONMENT_GET_MESSAGE_INTERFACE_VERSION: *static_cast<unsigned*>(data) = 1; return true;
         case RETRO_ENVIRONMENT_SET_MESSAGE: {
-            const char* text = static_cast<retro_message*>(data)->msg;
-            h->lastMessage = text ? text : "";
-            LOGI("core says: %s", h->lastMessage.c_str());
+            said(static_cast<retro_message*>(data)->msg);
             tell(h->onMessage, h->lastMessage);
             return true;
         }
         case RETRO_ENVIRONMENT_SET_MESSAGE_EXT: {
             const auto* m = static_cast<retro_message_ext*>(data);
-            h->lastMessage = m->msg ? m->msg : "";
-            LOGI("core says: %s", h->lastMessage.c_str());
+            said(m->msg);
             if (m->target != RETRO_MESSAGE_TARGET_LOG && m->type != RETRO_MESSAGE_TYPE_STATUS) tell(h->onMessage, h->lastMessage);
             return true;
         }
-        case RETRO_ENVIRONMENT_SHUTDOWN: h->quit = true; return true;
+        case RETRO_ENVIRONMENT_SHUTDOWN: h->gaveUp = !h->drew; h->quit = true; return true;
         default: return false;
     }
 }
@@ -292,7 +386,8 @@ bool RETRO_CALLCONV environment(unsigned command, void* data) {
 void RETRO_CALLCONV video(const void* data, unsigned width, unsigned height, size_t pitch) {
     if (!data) return;   // the last picture stays
     h->shown++;
-    h->gpu.frame(data == RETRO_HW_FRAME_BUFFER_VALID ? nullptr : data, width, height, pitch, h->format, h->aspect, look());
+    h->drew = true;
+    h->screen->frame(data == RETRO_HW_FRAME_BUFFER_VALID ? nullptr : data, width, height, pitch, h->format, h->aspect, look());
     toldPicture();
 }
 
@@ -328,6 +423,14 @@ int16_t RETRO_CALLCONV inputState(unsigned port, unsigned device, unsigned index
                 return id < 16 && ((p.buttons.load(std::memory_order_relaxed) >> id) & 1) ? 0x7FFF : 0;
             }
             return 0;
+        case RETRO_DEVICE_POINTER: {
+            if (port) return 0;
+            if (id == RETRO_DEVICE_ID_POINTER_COUNT) return int16_t(std::count_if(std::begin(h->fingers), std::end(h->fingers), [](const Finger& f) { return f.down.load(); }));
+            if (index >= FINGERS) return 0;
+            const Finger& f = h->fingers[index];
+            return id == RETRO_DEVICE_ID_POINTER_X ? f.x.load(std::memory_order_relaxed) : id == RETRO_DEVICE_ID_POINTER_Y ? f.y.load(std::memory_order_relaxed)
+                : id == RETRO_DEVICE_ID_POINTER_PRESSED ? f.down.load() : 0;
+        }
         default: return 0;
     }
 }
@@ -346,23 +449,32 @@ bool writeFile(const std::string& path, const void* data, size_t size) {
     return false;
 }
 
+/** A cartridge's memory, and the clock that some have beside it: in the file for the first with another ending. */
+std::string fileOf(unsigned memory) { return memory == RETRO_MEMORY_RTC ? h->sramPath.substr(0, h->sramPath.rfind('.')) + ".rtc" : h->sramPath; }
+constexpr unsigned MEMORIES[] = {RETRO_MEMORY_SAVE_RAM, RETRO_MEMORY_RTC};
+
 void loadSram() {
-    void* data = h->core.retro_get_memory_data(RETRO_MEMORY_SAVE_RAM);
-    const size_t size = h->core.retro_get_memory_size(RETRO_MEMORY_SAVE_RAM);
-    if (!data || !size) return;
-    if (FILE* f = fopen(h->sramPath.c_str(), "rb")) {
-        const size_t n = fread(data, 1, size, f);
-        fclose(f);
-        LOGI("save: %zu of %zu bytes read", n, size);
+    for (const unsigned memory : MEMORIES) {
+        void* data = h->core.retro_get_memory_data(memory);
+        const size_t size = h->core.retro_get_memory_size(memory);
+        if (!data || !size) continue;
+        if (FILE* f = fopen(fileOf(memory).c_str(), "rb")) {
+            const size_t n = fread(data, 1, size, f);
+            fclose(f);
+            LOGI("save: %zu of %zu bytes read", n, size);
+        }
+        h->kept[memory].assign(static_cast<uint8_t*>(data), static_cast<uint8_t*>(data) + size);
     }
-    h->sram.assign(static_cast<uint8_t*>(data), static_cast<uint8_t*>(data) + size);
 }
 
 void keepSram() {
-    void* data = h->core.retro_get_memory_data(RETRO_MEMORY_SAVE_RAM);
-    const size_t size = h->core.retro_get_memory_size(RETRO_MEMORY_SAVE_RAM);
-    if (!data || !size || (h->sram.size() == size && !memcmp(h->sram.data(), data, size))) return;
-    if (writeFile(h->sramPath, data, size)) h->sram.assign(static_cast<uint8_t*>(data), static_cast<uint8_t*>(data) + size);
+    for (const unsigned memory : MEMORIES) {
+        void* data = h->core.retro_get_memory_data(memory);
+        const size_t size = h->core.retro_get_memory_size(memory);
+        auto& kept = h->kept[memory];
+        if (!data || !size || (kept.size() == size && !memcmp(kept.data(), data, size))) continue;
+        if (writeFile(fileOf(memory), data, size)) kept.assign(static_cast<uint8_t*>(data), static_cast<uint8_t*>(data) + size);
+    }
 }
 
 constexpr char STATE_MARK[8] = {'A', 'L', 'S', 'T', 'A', 'T', 'E', '1'};
@@ -449,11 +561,27 @@ void* openDriver() {
     return driver;
 }
 
+/** The game's file in memory, for a core that wants no path. It stays until the end: some read on in it. */
+bool readGame(retro_game_info& game) {
+    const int file = open(h->gamePath.c_str(), O_RDONLY | O_CLOEXEC);
+    struct stat about{};
+    if (file < 0 || fstat(file, &about) != 0 || about.st_size <= 0) { if (file >= 0) close(file); return false; }
+    void* data = mmap(nullptr, size_t(about.st_size), PROT_READ | PROT_WRITE, MAP_PRIVATE, file, 0);   // what a core writes into it never gets to the file
+    close(file);
+    if (data == MAP_FAILED) return false;
+    game.data = data;
+    game.size = size_t(about.st_size);
+    return true;
+}
+
 bool startGame(std::string& why) {
     if (!h->gpu.load(openDriver())) { why = h->gpu.error(); return false; }
     if (!loadCore(why)) return false;
     retro_game_info game{};
     game.path = h->gamePath.c_str();
+    retro_system_info about{};
+    h->core.retro_get_system_info(&about);
+    if (!h->gamePath.empty() && !about.need_fullpath && !readGame(game)) { why = "The game's file could not be read."; return false; }
     if (!h->core.retro_load_game(h->gamePath.empty() ? nullptr : &game)) {
         why = !h->lastMessage.empty() ? h->lastMessage : !h->lastError.empty() ? h->lastError : "The game could not be read.";
         return false;
@@ -462,9 +590,13 @@ bool startGame(std::string& why) {
     {
         std::lock_guard<std::recursive_mutex> l(h->windowLock);
         h->opened = true;
-        if (!h->gpu.open(h->window, h->wantsVulkan ? h->negotiation : nullptr)) { why = h->gpu.error() + "."; return false; }
+        retro_system_av_info info{};
+        if (h->wantsGles) { h->screen = &h->gles; h->core.retro_get_system_av_info(&info); }
+        const bool open = h->wantsGles ? h->gles.open(h->window, h->hw, std::max(info.geometry.max_width, info.geometry.base_width), std::max(info.geometry.max_height, info.geometry.base_height))
+            : h->gpu.open(h->window, h->wantsVulkan ? h->negotiation : nullptr);
+        if (!open) { why = h->screen->error() + "."; return false; }
     }
-    if (h->wantsVulkan && h->hw.context_reset) h->hw.context_reset();
+    if ((h->wantsVulkan || h->wantsGles) && h->hw.context_reset) h->hw.context_reset();
     retro_system_av_info info{};
     h->core.retro_get_system_av_info(&info);
     takeTiming(info);
@@ -472,12 +604,6 @@ bool startGame(std::string& why) {
     loadSram();
     h->sound.start();
     return true;
-}
-
-int64_t now() {
-    timespec t{};
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return int64_t(t.tv_sec) * 1'000'000'000 + t.tv_nsec;
 }
 
 void sleepUntil(int64_t ns) {
@@ -496,10 +622,25 @@ void doWork() {
     }
 }
 
+/** One picture of the console. */
+void turn() {
+    if (h->frameTime.callback) {
+        const int64_t t = now();
+        h->frameTime.callback(h->lastFrame && h->speed.load() == 1.f ? (t - h->lastFrame) / 1000 : h->frameTime.reference);
+        h->lastFrame = t;
+    }
+    h->core.retro_run();
+}
+
+void rest(bool on) {
+    h->motion.rest(on);
+    restMicrophones(on);
+    h->lastFrame = 0;
+}
+
 void run() {
     pthread_setname_np(pthread_self(), "console");
     setpriority(PRIO_PROCESS, 0, -10);
-    env();
     std::string why;
     if (!startGame(why)) {
         LOGE("start: %s", why.c_str());
@@ -507,45 +648,47 @@ void run() {
         tell(h->onFailed, why);
         return;
     }
-    env()->CallVoidMethod(h->listener, h->onReady);
+    tell(h->onReady);
 
     int64_t next = now(), saved = next;
     bool sounded = true;
     while (!h->quit) {
         doWork();
         if (h->quit) break;
-        const bool still = h->paused || !h->gpu.hasWindow();
-        if (still && h->once && h->gpu.hasWindow()) {
+        const bool still = h->paused || !h->screen->hasWindow();
+        if (still && h->once && h->screen->hasWindow()) {
             h->once = false;
-            h->core.retro_run();
+            turn();
         }
         if (still) {
-            if (sounded) { h->sound.stop(); keepSram(); sounded = false; }
-            if (h->redraw.exchange(false)) { h->gpu.again(look()); toldPicture(); }
+            if (sounded) { h->sound.stop(); rest(true); keepSram(); sounded = false; }
+            if (h->redraw.exchange(false)) { h->screen->again(look()); toldPicture(); }
             std::unique_lock<std::mutex> l(h->lock);
-            h->wake.wait_for(l, std::chrono::milliseconds(200), [] { return !h->work.empty() || h->quit || h->redraw || (!h->paused && h->gpu.hasWindow()); });
+            h->wake.wait_for(l, std::chrono::milliseconds(200), [] { return !h->work.empty() || h->quit || h->redraw || (!h->paused && h->screen->hasWindow()); });
             next = now();
             continue;
         }
-        if (!sounded) { h->sound.start(); sounded = true; }
+        if (!sounded) { rest(false); h->sound.start(); sounded = true; }
         h->once = false;
         h->redraw = false;
-        h->core.retro_run();
+        turn();
         h->ran++;
 
-        const auto turn = int64_t(1e9 / (h->fps * std::max(h->speed.load(), 0.05f)));
-        next += turn;
+        const auto step = int64_t(1e9 / (h->fps * std::max(h->speed.load(), 0.05f)));
+        next += step;
         const int64_t t = now();
         if (next > t) sleepUntil(next);
-        else if (t - next > 4 * turn) next = t;   // far behind: it goes on from here, and does not hurry after what is lost
+        else if (t - next > 4 * step) next = t;   // far behind: it goes on from here, and does not hurry after what is lost
         if (t - saved > 5'000'000'000) { keepSram(); saved = t; }
     }
     LOGI("the game ends");
     h->sound.stop();
+    rest(true);
     keepSram();
-    h->gpu.idle();
+    h->screen->idle();
     h->core.retro_unload_game();
-    env()->CallVoidMethod(h->listener, h->onEnded);
+    if (h->gaveUp) tell(h->onFailed, !h->lastMessage.empty() ? h->lastMessage : !h->lastError.empty() ? h->lastError : "The game ended before its first picture.");
+    else tell(h->onEnded);
 }
 
 /** Does [job] on the game's thread, between two turns. */
@@ -605,6 +748,7 @@ JNI(void, nativeStart)(JNIEnv* e, jobject, jobject listener, jobjectArray paths,
     h->onMessage = e->GetMethodID(c, "message", "([B)V");
     h->onRumble = e->GetMethodID(c, "rumble", "(III)V");
     h->onPicture = e->GetMethodID(c, "picture", "(FFFF)V");
+    h->onMicrophone = e->GetMethodID(c, "microphone", "()V");
     std::string log;
     std::string* const to[] = {&h->corePath, &h->gamePath, &h->systemDir, &h->saveDir, &h->sramPath, &h->driverDir, &h->driverName, &h->hookDir, &log};
     for (jsize i = 0; i < 9 && i < e->GetArrayLength(paths); i++) *to[i] = text(e, static_cast<jstring>(e->GetObjectArrayElement(paths, i)));
@@ -617,7 +761,15 @@ JNI(void, nativeStart)(JNIEnv* e, jobject, jobject listener, jobjectArray paths,
         for (jsize i = 0; i < n; i++) if (kinds[size_t(i)] >= 0) h->devices[i] = unsigned(kinds[size_t(i)]);
     }
     h->window = surface ? ANativeWindow_fromSurface(e, surface) : nullptr;
-    h->thread = std::thread(run);
+    std::thread(speaker).detach();
+    // Some cores need far more room on their stack than the megabyte a thread has here by itself
+    pthread_attr_t room;
+    pthread_attr_init(&room);
+    pthread_attr_setstacksize(&room, 16 << 20);
+    pthread_attr_setdetachstate(&room, PTHREAD_CREATE_DETACHED);
+    pthread_t thread;
+    if (pthread_create(&thread, &room, [](void*) -> void* { run(); return nullptr; }, nullptr) != 0) tell(h->onFailed, "Android gave the game no thread.");
+    pthread_attr_destroy(&room);
 }
 
 void putWindow(ANativeWindow* w) {
@@ -636,7 +788,7 @@ JNI(void, nativeSurface)(JNIEnv* e, jobject, jobject surface) {
         if (!h->opened) { putWindow(w); return; }
     }
     ask<bool>([w] {
-        h->gpu.window(w);
+        h->screen->window(w);
         putWindow(w);
         h->redraw = true;
         return true;
@@ -682,15 +834,27 @@ JNI(void, nativePad)(JNIEnv*, jobject, jint port, jint buttons, jint lx, jint ly
     for (int i = 0; i < 6; i++) p.axes[i].store(int16_t(std::clamp(axes[i], -0x7FFF, 0x7FFF)), std::memory_order_relaxed);
 }
 
+/** A finger on the picture: from -32767 at its left and top to 32767 at its right and bottom. */
+JNI(void, nativeTouch)(JNIEnv*, jobject, jint finger, jint x, jint y, jboolean down) {
+    if (!h || finger < 0 || finger >= FINGERS) return;
+    Finger& f = h->fingers[finger];
+    f.x.store(int16_t(std::clamp(x, -0x7FFF, 0x7FFF)), std::memory_order_relaxed);
+    f.y.store(int16_t(std::clamp(y, -0x7FFF, 0x7FFF)), std::memory_order_relaxed);
+    f.down.store(down);
+}
+
+/** How the screen is turned, as Android numbers it. */
+JNI(void, nativeTurned)(JNIEnv*, jobject, jint quarters) { if (h) h->motion.turned(quarters); }
+
 JNI(void, nativeOptions)(JNIEnv* e, jobject, jobjectArray pairs) {
     if (!h) return;
     readChoices(e, pairs);
     h->optionsChanged = true;
 }
 
-JNI(void, nativeLook)(JNIEnv*, jobject, jint filter, jfloat aspect, jboolean whole, jfloat x, jfloat y) {
+JNI(void, nativeLook)(JNIEnv*, jobject, jint filter, jfloat aspect, jboolean whole, jfloat x, jfloat y, jint lines) {
     if (!h) return;
-    { std::lock_guard<std::mutex> l(h->lookLock); h->look = {filter, aspect, bool(whole), x, y}; }
+    { std::lock_guard<std::mutex> l(h->lookLock); h->look = {filter, aspect, bool(whole), x, y, lines}; }
     h->redraw = true;
     h->wake.notify_all();
 }
@@ -715,7 +879,7 @@ JNI(jstring, nativeLoadState)(JNIEnv* e, jobject, jstring path) {
 JNI(jlong, nativeCounts)(JNIEnv*, jobject) { return h ? jlong(h->shown.exchange(0)) << 32 | jlong(h->ran.exchange(0)) : 0; }
 JNI(jdouble, nativeRate)(JNIEnv*, jobject) { return h ? h->fps : 60; }
 JNI(jint, nativeSoundGaps)(JNIEnv*, jobject) { return h ? h->sound.missed() : 0; }
-JNI(jstring, nativeGpu)(JNIEnv* e, jobject) { return e->NewStringUTF(h ? h->gpu.name().c_str() : ""); }
+JNI(jstring, nativeGpu)(JNIEnv* e, jobject) { return e->NewStringUTF(h ? h->screen->name().c_str() : ""); }
 
 /** The disc in the drive (from 0) and how many there are: "at|count". Empty when the console has no drive. */
 JNI(jstring, nativeDiscs)(JNIEnv* e, jobject) {

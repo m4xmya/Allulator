@@ -8,7 +8,7 @@ reads at run time, and writes the pins and the checksum to engines/VENDOR.lock (
   vendor.py <core> <source tree> <finished ninja build> <pins file> [--ninja <ninja>]
 
 The pins file has a line for the repository and one for each of its submodules, and for what else its build fetches (shaderc's DEPS):
-"<path> <owner/repo> <commit>", the first with the path ".".
+"<path> <owner/repo> <commit>", the first with the path ".". What is not on GitHub has its whole address in the second place.
 Changes to upstream's files (CHANGED below) stay as they are in the project; their upstream checksums are kept in the lock.
 """
 import argparse
@@ -55,6 +55,23 @@ CORES = {
                     "vita3k/app/src/app_init.cpp", "vita3k/android/jni/native_bootstrap.cpp", "vita3k/android/jni/native_drivers.cpp", "vita3k/util/src/android_driver.cpp",
                     "vita3k/renderer/src/renderer.cpp"],
     },
+    "mupen64plus-next": {"name": "Mupen64Plus-Next", "license": "GPL-2.0", "also": [], "changed": ["libretro/libretro.c"]},
+    # what its CMake fetches is in deps/
+    "melonds-ds": {"name": "melonDS DS 1.4.0", "license": "GPL-3.0", "also": [], "changed": ["src/libretro/message/error.cpp"]},
+    "azahar": {
+        "name": "Azahar 2127.1.1", "license": "GPL-3.0",
+        "also": [r"externals/cryptopp/TestPrograms/.*"],   # small programs that CMake tries out, once for each new build folder
+        "changed": ["CMakeLists.txt", "CMakeModules/GenerateBuildInfo.cmake", "src/citra_libretro/input/input_factory.cpp", "src/common/error.cpp"],
+        "never": ["src/core/hw/default_keys.h"],   # Nintendo's keys
+    },
+    "dolphin": {
+        "name": "Dolphin 2609.2", "license": "GPL-2.0-or-later",
+        # what its version script reads, and what the core reads at run time (system_gc.zip), without what is only for the Wii: the names of
+        # GameCube games begin with C, D, G, P and U
+        "also": [r"Source/Core/Common/scmrev\.h\.in", r"Data/Sys/(codehandler\.bin|GC/.*|Shaders/.*)", r"Data/Sys/GameSettings/[CDGPU][^/]*\.ini"],
+        "changed": ["CMakeLists.txt", "Source/Android/jni/CMakeLists.txt", "Source/Core/Core/DSP/DSPCaptureLogger.h", "Source/Core/Core/IOS/IOSC.cpp", "Source/Core/DiscIO/VolumeWad.h"],
+    },
+    "mgba": {"name": "mGBA 0.11.0", "license": "MPL-2.0", "also": [], "changed": ["CMakeLists.txt", "src/platform/libretro/libretro.c"]},
 }
 LEGAL = re.compile(r"(licen[cs]e|copying|copyright|notice|authors|credits|patents)", re.I)
 NEVER = re.compile(r"(^|/)(\.git[^/]*|\.fetched-[^/]*)(/|$)")
@@ -69,7 +86,8 @@ def read_by_build(tree, build, ninja):
         names.update(line.strip() for line in out.splitlines())
     # CMake's own files are only in the rule that runs it again
     text = (build / "build.ninja").read_text(encoding="utf-8", errors="replace")
-    names.update(m.replace("$:", ":").replace("$ ", " ") for m in re.findall(r"(?:[A-Za-z]\$?:)?(?:[^\s$|:]|\$ )+", text))
+    names.update(m.replace("$:", ":").replace("$ ", " ").strip('"') for m in re.findall(r"(?:[A-Za-z]\$?:)?(?:[^\s$|:]|\$ )+", text))
+    names.update(re.findall(re.escape(low) + r'[^\s"$|:;,]+', text.replace("$:", ":").replace("\\", "/").lower()))   # in an option: --version-script=<file>
     used = set()
     for n in names:
         n = n.replace("\\", "/")
@@ -199,7 +217,7 @@ def main():
 
     pins = [line.split() for line in a.pins.read_text().splitlines() if line.strip()]
     top = next(p for p in pins if p[0] == ".")
-    subs = {path: {"url": f"https://github.com/{repo}.git", "commit": sha} for path, repo, sha in sorted(pins)
+    subs = {path: {"url": (repo if "://" in repo else f"https://github.com/{repo}") + ".git", "commit": sha} for path, repo, sha in sorted(pins)
             if path != "." and any(f.startswith(path + "/") for f in keep)}
     lock = json.loads(LOCK.read_text())
     lock.setdefault("cores", {})[a.core] = {

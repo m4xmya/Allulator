@@ -295,6 +295,315 @@
         "vita3k/renderer/src/renderer.cpp": "d53c921eb84530f8c5e355845b219a41e2aceceb",
         "vita3k/util/src/android_driver.cpp": "1f95111b27ee4601d723fa7f9c881f5afee0ed53"
       }
+    },
+    "mgba": {
+      "name": "mGBA 0.11.0",
+      "url": "https://github.com/mgba-emu/mgba.git",
+      "commit": "d93e4449b8b2ed334e70bd1eb629d3a4484851cb",
+      "license": "MPL-2.0",
+      "files": 268,
+      "digest": "639928e3a296a46226b7380ea3892d072dde6b3f0d2833920c3478cb74a1a5aa",
+      "changed": {
+        "CMakeLists.txt": "cd2128209f62afd2869d7a3f7423e7f5f08362ac",
+        "src/platform/libretro/libretro.c": "0fe9557a70e0c6d9e2b56c01de8f760690cabde3"
+      }
+    },
+    "mupen64plus-next": {
+      "name": "Mupen64Plus-Next",
+      "url": "https://github.com/libretro/mupen64plus-libretro-nx.git",
+      "commit": "8623e490a8773fcb6c10f424cebbdb0ac44e88ea",
+      "license": "GPL-2.0",
+      "files": 820,
+      "digest": "b4df1272f6c3ec78f454ff5cb57e909abf7d3d4aa21eaea8c3c88823878250ba",
+      "changed": {
+        "libretro/libretro.c": "4a9f1297ff16a2a1d34551c7bfa883d2a8baa6e9"
+      }
+    },
+    "melonds-ds": {
+      "name": "melonDS DS 1.4.0",
+      "url": "https://github.com/JesseTG/melonds-ds.git",
+      "commit": "f394adbacb5722ee97c1b37c8064da9a25818310",
+      "license": "GPL-3.0",
+      "submodules": {
+        "deps/date": {
+          "url": "https://github.com/HowardHinnant/date.git",
+          "commit": "179a6b921ccd6179b5b04dce812a89f71a51b4df"
+        },
+        "deps/embed-binaries": {
+          "url": "https://github.com/andoalon/embed-binaries.git",
+          "commit": "078b62beba97e8192c99bfb16d5e17220cfc7598"
+        },
+        "deps/fmt": {
+          "url": "https://github.com/fmtlib/fmt.git",
+          "commit": "1be298e1bd68957e4cd352e1f676f00e07dcfb57"
+        },
+        "deps/glm": {
+          "url": "https://github.com/g-truc/glm.git",
+          "commit": "6f14f4792a0cde5d0cf2c910506724d61cb95834"
+        },
+        "deps/libretro-common": {
+          "url": "https://github.com/libretro/libretro-common.git",
+          "commit": "fa8a1b572a444fcb552007019f8caf68281108aa"
+        },
+        "deps/libslirp": {
+          "url": "https://github.com/JesseTG/libslirp-mirror.git",
+          "commit": "e61dbd459c8c06607b3a84694489427e8ec60f17"
+        },
+        "deps/melonds": {
+          "url": "https://github.com/JesseTG/melonDS.git",
+          "commit": "16f127dbb587a73371827ce79689c5d237c4b59b"
+        },
+        "deps/pntr": {
+          "url": "https://github.com/robloach/pntr.git",
+          "commit": "a47fe167703b0ac3bfad00785b20b0dce6712509"
+        },
+        "deps/span-lite": {
+          "url": "https://github.com/martinmoene/span-lite.git",
+          "commit": "f63fe2974943b5f555b928b10d910e457fbb93d4"
+        },
+        "deps/yamc": {
+          "url": "https://github.com/yohhoy/yamc.git",
+          "commit": "4e015a7e8eb0d61c34e6928676c8c78881a72d73"
+        },
+        "deps/zlib": {
+          "url": "https://github.com/madler/zlib.git",
+          "commit": "da607da739fa6047df13e66a2af6b8bec7c2a498"
+        }
+      },
+      "files": 1117,
+      "digest": "b2a50b4fe6bba6b72568cd28d8c32cfd388a08acc1d1e11ef39c63f5b7b165b6",
+      "changed": {
+        "src/libretro/message/error.cpp": "066229faf4061288b55e9e3912c48fa54d85c0d8"
+      }
+    },
+    "azahar": {
+      "name": "Azahar 2127.1.1",
+      "url": "https://github.com/azahar-emu/azahar.git",
+      "commit": "5f885223e336d9059835cc37255a3999f7dcb042",
+      "license": "GPL-3.0",
+      "submodules": {
+        "dist/compatibility_list": {
+          "url": "https://github.com/azahar-emu/compatibility-list.git",
+          "commit": "6ec40d712a15a995bd9cbd36cf101e0c848feb85"
+        },
+        "externals/boost": {
+          "url": "https://github.com/azahar-emu/ext-boost.git",
+          "commit": "6a85c3100499e886e11c87a5c2109eedacea0a61"
+        },
+        "externals/cryptopp": {
+          "url": "https://github.com/cryptopp-modern/cryptopp-modern.git",
+          "commit": "8d92d788421483a43e09acf1cd4a2861cb2b8cab"
+        },
+        "externals/dds-ktx": {
+          "url": "https://github.com/septag/dds-ktx.git",
+          "commit": "c3ca8febc2457ab5c581604f3236a8a511fc2e45"
+        },
+        "externals/dynarmic": {
+          "url": "https://github.com/azahar-emu/dynarmic.git",
+          "commit": "a46601580d5512d324104f985b5f0209dc980ddc"
+        },
+        "externals/enet": {
+          "url": "https://github.com/lsalzman/enet.git",
+          "commit": "2662c0de09e36f2a2030ccc2c528a3e4c9e8138a"
+        },
+        "externals/faad2/faad2": {
+          "url": "https://github.com/knik0/faad2.git",
+          "commit": "216f00e8ddba6f2c64caf481a04f1ddd78b93e78"
+        },
+        "externals/fmt": {
+          "url": "https://github.com/fmtlib/fmt.git",
+          "commit": "e424e3f2e607da02742f73db84873b8084fc714c"
+        },
+        "externals/glslang": {
+          "url": "https://github.com/KhronosGroup/glslang.git",
+          "commit": "fc9889c889561c5882e83819dcaffef5ed45529b"
+        },
+        "externals/inih/inih": {
+          "url": "https://github.com/benhoyt/inih.git",
+          "commit": "5cc5e2c24642513aaa5b19126aad42d0e4e0923e"
+        },
+        "externals/libadrenotools": {
+          "url": "https://github.com/bylaws/libadrenotools.git",
+          "commit": "8fae8ce254dfc1344527e05301e43f37dea2df80"
+        },
+        "externals/libressl": {
+          "url": "https://github.com/azahar-emu/ext-libressl-portable.git",
+          "commit": "88b8e41b71099fabc57813bc06d8bc1aba050a19"
+        },
+        "externals/libretro-common/libretro-common": {
+          "url": "https://github.com/libretro/libretro-common.git",
+          "commit": "7fc7feeddca391be65c94e6541381467684b814d"
+        },
+        "externals/libyuv": {
+          "url": "https://github.com/lemenkov/libyuv.git",
+          "commit": "6f729fbe658a40dfd993fa8b22bd612bb17cde5c"
+        },
+        "externals/lodepng/lodepng": {
+          "url": "https://github.com/lvandeve/lodepng.git",
+          "commit": "0b1d9ccfc2093e5d6620cd9a11d03ee6ff6705f5"
+        },
+        "externals/microtar": {
+          "url": "https://github.com/azahar-emu/microtar.git",
+          "commit": "5c8004c333ee227549dea21d8d48f775a91fc70f"
+        },
+        "externals/nihstro": {
+          "url": "https://github.com/neobrain/nihstro.git",
+          "commit": "f4d8659decbfe5d234f04134b5002b82dc515a44"
+        },
+        "externals/oaknut": {
+          "url": "https://github.com/merryhime/oaknut.git",
+          "commit": "6b1d57ea7ed4882d32a91eeaa6557b0ecb4da152"
+        },
+        "externals/sirit/sirit": {
+          "url": "https://github.com/azahar-emu/sirit.git",
+          "commit": "37d49d2aa4c0a62f872720d6e5f2eaf90b2c95fa"
+        },
+        "externals/soundtouch": {
+          "url": "https://github.com/azahar-emu/soundtouch.git",
+          "commit": "9ef8458d8561d9471dd20e9619e3be4cfe564796"
+        },
+        "externals/spirv-headers": {
+          "url": "https://github.com/KhronosGroup/SPIRV-Headers.git",
+          "commit": "aa6cef192b8e693916eb713e7a9ccadf06062ceb"
+        },
+        "externals/spirv-tools": {
+          "url": "https://github.com/KhronosGroup/SPIRV-Tools.git",
+          "commit": "a62abcb402009b9ca5975e6167c09f237f630e0e"
+        },
+        "externals/teakra": {
+          "url": "https://github.com/wwylele/teakra.git",
+          "commit": "3d697a18df504f4677b65129d9ab14c7c597e3eb"
+        },
+        "externals/vma": {
+          "url": "https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator.git",
+          "commit": "c788c52156f3ef7bc7ab769cb03c110a53ac8fcb"
+        },
+        "externals/vulkan-headers": {
+          "url": "https://github.com/KhronosGroup/Vulkan-Headers.git",
+          "commit": "409c16be502e39fe70dd6fe2d9ad4842ef2c9a53"
+        },
+        "externals/xxHash": {
+          "url": "https://github.com/Cyan4973/xxHash.git",
+          "commit": "e626a72bc2321cd320e953a0ccf1584cad60f363"
+        },
+        "externals/zstd": {
+          "url": "https://github.com/facebook/zstd.git",
+          "commit": "f8745da6ff1ad1e7bab384bd1f9d742439278e99"
+        }
+      },
+      "files": 5749,
+      "digest": "f35d91533bafacc81014eb4e11d9a084cc7183ecd554b708a0aa83066a028e78",
+      "changed": {
+        "CMakeLists.txt": "5d2026598f870895a8d0ae16f1a26242de85d206",
+        "CMakeModules/GenerateBuildInfo.cmake": "a0f5a9266be480c12aa531c8b32be547543757c9",
+        "src/citra_libretro/input/input_factory.cpp": "6c06422972f207917a3d86020749e224509d3da1",
+        "src/common/error.cpp": "45683c9ba20378f48ae25f0fb0e3f353a7d5726b"
+      }
+    },
+    "dolphin": {
+      "name": "Dolphin 2609.2",
+      "url": "https://github.com/libretro/dolphin.git",
+      "commit": "5bd5ebed8074283a58ea0af1f9b0de376086382d",
+      "license": "GPL-2.0-or-later",
+      "submodules": {
+        "Externals/SFML/SFML": {
+          "url": "https://github.com/SFML/SFML.git",
+          "commit": "0fa201c969e48ecc253581c5841ce73f44d42f49"
+        },
+        "Externals/Vulkan-Headers": {
+          "url": "https://github.com/KhronosGroup/Vulkan-Headers.git",
+          "commit": "39f924b810e561fd86b2558b6711ca68d4363f68"
+        },
+        "Externals/VulkanMemoryAllocator": {
+          "url": "https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator.git",
+          "commit": "3bab6924988e5f19bf36586a496156cf72f70d9f"
+        },
+        "Externals/bzip2/bzip2": {
+          "url": "https://gitlab.com/bzip2/bzip2.git",
+          "commit": "6a8690fc8d26c815e798c588f796eabe9d684cf0"
+        },
+        "Externals/cpp-optparse/cpp-optparse": {
+          "url": "https://github.com/weisslj/cpp-optparse.git",
+          "commit": "2265d647232249a53a03b411099863ceca35f0d3"
+        },
+        "Externals/curl/curl": {
+          "url": "https://github.com/curl/curl.git",
+          "commit": "cfbfb65047e85e6b08af65fe9cdbcf68e9ad496a"
+        },
+        "Externals/enet/enet": {
+          "url": "https://github.com/lsalzman/enet.git",
+          "commit": "2662c0de09e36f2a2030ccc2c528a3e4c9e8138a"
+        },
+        "Externals/fmt/fmt": {
+          "url": "https://github.com/fmtlib/fmt.git",
+          "commit": "e424e3f2e607da02742f73db84873b8084fc714c"
+        },
+        "Externals/glslang/glslang": {
+          "url": "https://github.com/KhronosGroup/glslang.git",
+          "commit": "a57276bf558f5cf94d3a9854ebdf5a2236849a5a"
+        },
+        "Externals/imgui/imgui": {
+          "url": "https://github.com/ocornut/imgui.git",
+          "commit": "45acd5e0e82f4c954432533ae9985ff0e1aad6d5"
+        },
+        "Externals/implot/implot": {
+          "url": "https://github.com/epezent/implot.git",
+          "commit": "3da8bd34299965d3b0ab124df743fe3e076fa222"
+        },
+        "Externals/libadrenotools": {
+          "url": "https://github.com/bylaws/libadrenotools.git",
+          "commit": "8fae8ce254dfc1344527e05301e43f37dea2df80"
+        },
+        "Externals/libspng/libspng": {
+          "url": "https://github.com/randy408/libspng.git",
+          "commit": "fb768002d4288590083a476af628e51c3f1d47cd"
+        },
+        "Externals/lz4/lz4": {
+          "url": "https://github.com/lz4/lz4.git",
+          "commit": "5fc0630a0ed55e9755b0fe3990cd021ae1c3edc1"
+        },
+        "Externals/mGBA/mgba": {
+          "url": "https://github.com/mgba-emu/mgba.git",
+          "commit": "0b40863f64d0940f333fa1c638e75f86f8a26a33"
+        },
+        "Externals/minizip-ng/minizip-ng": {
+          "url": "https://github.com/zlib-ng/minizip-ng.git",
+          "commit": "55db144e03027b43263e5ebcb599bf0878ba58de"
+        },
+        "Externals/pugixml/pugixml": {
+          "url": "https://github.com/zeux/pugixml.git",
+          "commit": "ee86beb30e4973f5feffe3ce63bfa4fbadf72f38"
+        },
+        "Externals/tinygltf/tinygltf": {
+          "url": "https://github.com/syoyo/tinygltf.git",
+          "commit": "c5641f2c22d117da7971504591a8f6a41ece488b"
+        },
+        "Externals/watcher/watcher": {
+          "url": "https://github.com/e-dant/watcher.git",
+          "commit": "b03bdcfc11549df595b77239cefe2643943a3e2f"
+        },
+        "Externals/xxhash/xxHash": {
+          "url": "https://github.com/Cyan4973/xxHash.git",
+          "commit": "e626a72bc2321cd320e953a0ccf1584cad60f363"
+        },
+        "Externals/zlib-ng/zlib-ng": {
+          "url": "https://github.com/zlib-ng/zlib-ng.git",
+          "commit": "ce01b1e41da298334f8214389cc9369540a7560f"
+        },
+        "Externals/zstd/zstd": {
+          "url": "https://github.com/facebook/zstd.git",
+          "commit": "711e17da98510a3567bf47f85a08a76f64811474"
+        }
+      },
+      "files": 5804,
+      "digest": "5a296ad355d4e4d7477455f817d524c8818416700af98b47124e0489573e02f9",
+      "changed": {
+        "CMakeLists.txt": "ec6cac9c22fe877f390bfca27eb1ae6f9f8d305b",
+        "Source/Android/jni/CMakeLists.txt": "0ce0636997aaa59ae49b8f94d8fbeb2402e304ab",
+        "Source/Core/Core/DSP/DSPCaptureLogger.h": "cfa66f26d3b2377e0e7e8d051ca3ed623adce1aa",
+        "Source/Core/Core/IOS/IOSC.cpp": "09eeeaa36355a8ec7919df13d1124b673663ef7c",
+        "Source/Core/DiscIO/VolumeWad.h": "88a0847f80f6a318525d2dde70b3d3d82bf82076"
+      }
     }
   }
 }

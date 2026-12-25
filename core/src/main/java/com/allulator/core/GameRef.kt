@@ -14,7 +14,13 @@ enum class EngineId(val key: String, val title: String) {
     PS1("ps1", "PlayStation game"),
     PS2("ps2", "PlayStation 2 game"),
     PSP("psp", "PSP game"),
-    VITA("vita", "PS Vita game");
+    VITA("vita", "PS Vita game"),
+    N64("n64", "Nintendo 64 game"),
+    DS("ds", "Nintendo DS game"),
+    N3DS("3ds", "Nintendo 3DS game"),
+    GAMECUBE("gc", "GameCube game"),
+    GBC("gbc", "Game Boy Color game"),
+    GBA("gba", "Game Boy Advance game");
 
     companion object {
         @JvmStatic fun of(key: String): EngineId? = entries.firstOrNull { it.key == key }

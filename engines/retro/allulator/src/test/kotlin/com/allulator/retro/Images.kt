@@ -127,6 +127,49 @@ internal object Images {
         return head.array() + parts.reduce { a, b -> a + b }
     }
 
+    // ---- cartridges ----
+
+    private fun small(size: Int, vararg parts: Pair<Int, Any>): ByteArray = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN).also { b ->
+        for ((at, what) in parts) when (what) {
+            is String -> what.toByteArray(Charsets.ISO_8859_1).copyInto(b.array(), at)
+            is ByteArray -> what.copyInto(b.array(), at)
+            is Int -> b.putInt(at, what)
+            is Short -> b.putShort(at, what)
+            is Byte -> b.put(at, what)
+        }
+    }.array()
+
+    /** @param order 0 as the console reads it, 1 every two bytes swapped, 3 every four turned */
+    fun n64(serial: String = "NTEE", order: Int = 0): ByteArray = small(4096, 0 to Integer.reverseBytes(0x80371240.toInt()), 0x20 to "NIGHT FERRY", 0x3B to serial).let { b -> ByteArray(b.size) { b[it xor order] } }
+
+    fun gb(): ByteArray = small(32768, 0x104 to byteArrayOf(0xCE.toByte(), 0xED.toByte(), 0x66, 0x66, 0xCC.toByte(), 0x0D, 0, 0x0B), 0x134 to "NIGHTFERRY")
+    fun gba(): ByteArray = small(4096, 0 to 0xEA00002E.toInt(), 0xA0 to "NIGHTFERRY", 0xAC to "ANFE", 0xB2 to 0x96.toByte())
+
+    /** @param unit 0 for a DS, 3 for the DSi alone. Its picture has a red point at its left upper corner, the rest is nothing. */
+    fun ds(unit: Int = 0, program: Int = 0): ByteArray = small(4096, 0x20 to program, 0 to "NIGHTFERRY", 12 to "ANFE", 0x12 to unit.toByte(), 0x68 to 0x400, 0x15C to 0xCF56.toShort(),
+        0x400 to 1.toShort(), 0x420 to 1.toByte(), 0x622 to 31.toShort(), 0x740 to "Night\nFerry\nSome Studio".toByteArray(Charsets.UTF_16LE))
+
+    /** A card with one part, which has a picture whose second point, to the right of the first, is blue. */
+    fun n3ds(open: Boolean = true, title: Long = 0x0004000000ABCD00): ByteArray {
+        val icon = small(0x36C0, 0 to "SMDH", 0x208 to "Night  Ferry".toByteArray(Charsets.UTF_16LE), 0x24C2 to 31.toShort())
+        val files = small(0x200 + icon.size, 0 to ".code", 8 to 0, 16 to "icon", 24 to 0, 28 to icon.size, 0x200 to icon)
+        val part = small(0x400, 0x100 to "NCCH", 0x118 to title.toInt(), 0x11C to (title shr 32).toInt(), 0x150 to "CTR-P-ANFE", 0x18F to (if (open) 4 else 0).toByte(), 0x1A0 to 2)
+        return small(0x4000, 0x100 to "NCSD", 0x120 to 0x20) + part + files
+    }
+
+    /** The first bytes of a disc, and what kind it is. */
+    fun gc(number: String = "GNFE01", wii: Boolean = false): ByteArray = small(0x10000, 0 to number, (if (wii) 0x18 else 0x1C) to Integer.reverseBytes(if (wii) 0x5D1C9EA3 else 0xC2339F3D.toInt()), 0x20 to "Night Ferry")
+    fun rvz(): ByteArray = small(0x200, 0 to "RVZ\u0001", 0x58 to gc().copyOf(0x80))
+    fun gcz(): ByteArray {
+        val block = Deflater(9).run { setInput(gc().copyOf(0x4000)); finish(); ByteArray(0x4000).let { it.copyOf(deflate(it)) }.also { end() } }
+        return small(32 + 2 * 12 + block.size * 2, 0 to 0xB10BC001.toInt(), 8 to block.size * 2, 16 to 0x8000, 24 to 0x4000, 28 to 2, 40 to block.size, 56 to block, 56 + block.size to block)
+    }
+    fun ciso(): ByteArray = small(0x10000, 0 to "CISO", 4 to 0x200000, 8 to 1.toByte(), 0x8000 to gc().copyOf(0x80))
+    fun tgc(): ByteArray = small(0x10000, 0 to 0xA2380FAE.toInt(), 8 to Integer.reverseBytes(0x8000), 0x8000 to gc().copyOf(0x80))
+    fun dol(): ByteArray = small(0x1000, 0 to Integer.reverseBytes(0x100), 0x48 to Integer.reverseBytes(0x80003100.toInt()), 0xE0 to Integer.reverseBytes(0x80003100.toInt()))
+    /** One file of a memory card. */
+    fun gci(number: String, name: String): ByteArray = small(64 + 8192, 0 to number, 8 to name)
+
     fun File.with(data: ByteArray): File { parentFile?.mkdirs(); writeBytes(data); return this }
     fun File.with(text: String): File = with(text.toByteArray())
 }

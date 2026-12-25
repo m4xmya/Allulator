@@ -55,12 +55,73 @@ class FinderTest {
         assertEquals(Console.PS2, Identify.of(file("c.elf").with(elf(2, 0x20924001)))!!.console)
         assertEquals(Console.PSP, Identify.of(file("d.elf").with(elf(2, 0x10A23001)))!!.console)
         assertEquals(Console.PSP, Identify.of(file("e.prx").with(elf(0xFFA0, 0)))!!.console)
-        assertNull("another processor's", Identify.of(file("f.elf").with(elf(2, 0x20924001).also { it[18] = 40 })))
+        assertNull("another processor's", Identify.of(file("f.elf").with(elf(2, 0x20924001).also { it[18] = 62 })))
+        assertEquals(Console.N3DS, Identify.of(file("g.elf").with(elf(2, 0).also { it[18] = 40 }))!!.console)
+        assertEquals(Console.GAMECUBE, Identify.of(file("h.elf").with(elf(2, 0).also { it[5] = 2; it[18] = 0; it[19] = 20 }))!!.console)
     }
 
     @Test fun bothKindsOfPbp() {
         Identify.of(file("A/EBOOT.PBP").with(Images.pbp(mapOf("DISC_ID" to "UCUS98632", "TITLE" to "Small"), "~PSP")))!!.let { assertEquals(Console.PSP to "Small", it.console to it.title) }
         Identify.of(file("B/EBOOT.PBP").with(Images.pbp(mapOf("DISC_ID" to "SLUS00594", "TITLE" to "Old"), "PSISOIMG0000")))!!.let { assertEquals(Console.PS1 to "SLUS-00594", it.console to it.serial) }
+    }
+
+    // ---- cartridges ----
+
+    @Test fun eachCartridgeTellsItsConsole() {
+        for ((order, ending) in listOf(0 to "z64", 1 to "v64", 3 to "n64", 0 to "bin")) Identify.of(file("a.$ending").with(Images.n64(order = order)))!!.let { assertEquals(ending, Console.N64 to "NTEE", it.console to it.serial) }
+        assertEquals(Console.GBC, Identify.of(file("a.gb").with(Images.gb()))!!.console)
+        Identify.of(file("a.gba").with(Images.gba()))!!.let { assertEquals(Console.GBA to "ANFE", it.console to it.serial) }
+        Identify.of(file("a.nds").with(Images.ds()))!!.let {
+            assertEquals(listOf(Console.DS, "ANFE", "Night Ferry"), listOf(it.console, it.serial, it.title))
+            val p = android.graphics.BitmapFactory.decodeByteArray(it.icon, 0, it.icon!!.size)
+            assertEquals(192, p.width)
+            assertEquals(listOf(0xFFFF0000.toInt(), 0), listOf(p.getPixel(5, 5), p.getPixel(6, 5)))
+        }
+        Identify.of(file("a.3ds").with(Images.n3ds()))!!.let {
+            assertEquals(listOf(Console.N3DS, "CTR-P-ANFE", "Night Ferry", null), listOf(it.console, it.serial, it.title, it.problem))
+            val p = android.graphics.BitmapFactory.decodeByteArray(it.icon, 0, it.icon!!.size)
+            assertEquals(listOf(192, 0xFF0000FF.toInt(), 0xFF000000.toInt()), listOf(p.width, p.getPixel(4, 0), p.getPixel(0, 4)))
+        }
+        assertEquals(0x0004000000ABCD00, Cartridges.title(file("a.3ds")))
+        for (e in listOf("z64", "nds", "3ds", "gb", "gba", "gcm", "dol")) assertNull(e, Identify.of(file("noise.$e").with(ByteArray(70_000) { (it * 7).toByte() })))
+    }
+
+    @Test fun whatCannotBePlayedSaysWhy() {
+        assertTrue("encrypted" in Identify.of(file("a.3ds").with(Images.n3ds(open = false)))!!.problem!!)
+        assertTrue(".cia" in Identify.of(file("a.cia").with(byteArrayOf(0x20, 0x20, 0, 0, 0, 0, 0, 0).copyOf(4096)))!!.problem!!)
+        assertTrue("Wii" in Identify.of(file("a.iso").with(Images.gc(wii = true)))!!.problem!!)
+        assertTrue("Wii" in Identify.of(file("a.wbfs").with("WBFS".toByteArray().copyOf(4096)))!!.problem!!)
+        assertTrue("2 games" in Identify.of(file("two.zip").with(Images.zip(mapOf("a.gb" to Images.gb(), "b.gba" to Images.gba()))))!!.problem!!)
+    }
+
+    @Test fun gameCubeDiscsInAllTheirForms() {
+        for ((name, data) in mapOf("a.iso" to Images.gc(), "a.gcm" to Images.gc(), "a.rvz" to Images.rvz(), "a.gcz" to Images.gcz(), "a.ciso" to Images.ciso(), "a.tgc" to Images.tgc()))
+            Identify.of(file(name).with(data))!!.let { assertEquals(name, listOf(Console.GAMECUBE, "GNFE01", null), listOf(it.console, it.serial, it.problem)) }
+        assertEquals(Console.GAMECUBE, Identify.of(file("a.dol").with(Images.dol()))!!.console)
+        assertEquals("a PSP disc has the same ending", Console.PSP, Identify.of(file("b.ciso").with(Images.cso(Images.psp())))!!.console)
+    }
+
+    @Test fun packedCartridgesAreUnpackedOnce() {
+        val zip = file("Night Ferry.zip").with(Images.zip(mapOf("readme.txt" to "x".toByteArray(), "Night Ferry.gba" to Images.gba())))
+        assertEquals(Console.GBA, Identify.of(zip)!!.console)
+        assertNull(Identify.of(file("holiday.zip").with(Images.zip(mapOf("photo.jpg" to ByteArray(99))))))
+        val out = Packed.unpack(zip, file("out"), "id")
+        assertEquals("id.gba", out.name)
+        assertArrayEquals(Images.gba(), out.readBytes())
+        out.setLastModified(System.currentTimeMillis() + 60_000)
+        val then = out.lastModified()
+        Packed.unpack(zip, file("out"), "id")
+        assertEquals("not again", then, out.lastModified())
+    }
+
+    @Test fun cheatsAreReadAsPeopleWriteThem() {
+        val text = "Many lives\n8011A5D0 0063\n8011A5D2 0063\n\nNo name before the next one\n01FF16D0+010138CD\n"
+        assertEquals(listOf("8011A5D0 0063+8011A5D2 0063", "01FF16D0+010138CD"), Cheats.joined(text))
+        assertEquals(listOf("00A-17B-C49"), Cheats.joined("00a-17b-c49"))
+        assertEquals("[ActionReplay]\n\$One\n04003E90 38600001\n[ActionReplay_Enabled]\n\$One\n[Gecko]\n\$Two\n04003E94 4E800020\n[Gecko_Enabled]\n\$Two\n",
+            Cheats.gameCube("\$One [Somebody]\n04003E90 38600001", "Two\n*a note\n04003E94 4E800020"))
+        assertEquals("[Two]\n*citra_enabled\n00000000 00000001\n", Cheats.n3ds("[Two]\n00000000 00000001"))
+        assertEquals("", Cheats.gameCube("only words", ""))
     }
 
     @Test fun whatIsNoGameIsLeft() {

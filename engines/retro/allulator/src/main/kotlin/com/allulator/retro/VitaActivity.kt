@@ -66,16 +66,7 @@ class VitaActivity : Emulator() {
         override fun gpu(): String = VitaCore.gpu()
         override var middle: Boolean get() = back; set(on) { back(on) }
         override fun middleButton() = if (back) FRONT else BACK
-        override fun finger(id: Int, action: Int, x: Float, y: Float) {
-            if (!started) return
-            val (px, py, w, h) = picture
-            // One that begins beside the picture is no touch; one that slides off it ends at its edge
-            val inside = x >= px && y >= py && x < px + w && y < py + h
-            if (action == MotionEvent.ACTION_DOWN) { if (!inside) return; fingers += id } else if (id !in fingers) return
-            if (action == MotionEvent.ACTION_UP) fingers -= id
-            onNativeTouch(TOUCH, id, if (action == MotionEvent.ACTION_DOWN) MotionEvent.ACTION_DOWN else action, ((x - px) / w).coerceIn(0f, 1f), ((y - py) / h).coerceIn(0f, 1f), 1f)
-        }
-        private val fingers = HashSet<Int>()
+        override fun touched(finger: Int, action: Int, x: Float, y: Float) = onNativeTouch(TOUCH, finger, action, x, y, 1f)
     }
 
     // ---- the picture ----

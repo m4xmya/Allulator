@@ -22,6 +22,8 @@ internal object Dirs {
     fun playlist(ctx: Context, game: String) = File(root(ctx), "discs/$game.m3u")
     /** The disc made for a program without one. */
     fun packed(ctx: Context, game: String) = File(root(ctx), "discs/$game.iso")
+    /** All that was made from the game's own files for its start. */
+    fun made(ctx: Context, game: String): List<File> = File(root(ctx), "discs").listFiles().orEmpty().filter { it.name.startsWith("$game.") }
     fun drivers(ctx: Context) = File(root(ctx), "drivers")
     fun older(ctx: Context) = File(root(ctx), "older_saves")
     fun library(ctx: Context) = File(root(ctx), "library.json")
@@ -46,6 +48,17 @@ internal object Dirs {
     fun ps2Bios(ctx: Context) = File(pcsx2(ctx), "bios")
     fun ps2Cards(ctx: Context) = File(pcsx2(ctx), "memcards")
     fun ps2Cheats(ctx: Context) = File(pcsx2(ctx), "cheats")
+
+    /** The GameCube's core keeps everything of the player's there. */
+    private fun gc(ctx: Context) = File(saves(ctx, Console.GAMECUBE), "User")
+    /** The files on the first memory card, each one beside the other. */
+    fun gcCard(ctx: Context, region: String) = File(gc(ctx), "GC/$region/Card A")
+    fun gcCheats(ctx: Context, number: String) = File(gc(ctx), "GameSettings/$number.ini")
+
+    /** The same for the Nintendo 3DS, with the console's memory card below it. */
+    private fun n3ds(ctx: Context) = File(saves(ctx, Console.N3DS), "Azahar")
+    fun n3dsTitles(ctx: Context) = File(n3ds(ctx), "sdmc/Nintendo 3DS/${"0".repeat(32)}/${"0".repeat(32)}/title")
+    fun n3dsCheats(ctx: Context, title: Long) = File(n3ds(ctx), "cheats/%016X.txt".format(java.util.Locale.US, title))
 }
 
 /** A half-written file never takes the place of a whole one. */

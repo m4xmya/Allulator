@@ -38,7 +38,7 @@ import kotlin.math.roundToInt
 internal abstract class Over(val a: Activity, val game: Game, sink: PadSink) : PadView.Out {
     val values = Values(a, game.console, game.id)
     val main = Handler(Looper.getMainLooper())
-    val controllers = Controllers(a, game.console.players, sink)
+    val controllers = Controllers(a, game.console, sink)
     val side: SideView by lazy { Side(a) }
     val pad = PadView(a, game.console, this)
     val numbers: TextView
@@ -74,6 +74,9 @@ internal abstract class Over(val a: Activity, val game: Game, sink: PadSink) : P
     /** The round touch button in the middle, and the panel's third one: what it does is the console's. */
     abstract var middle: Boolean
     protected abstract fun middleButton(): SideButton
+
+    /** A finger on the console's own screen. @param finger 0 for the first one, @param action down, move or up, @param x from 0 to 1 over the picture */
+    protected open fun touched(finger: Int, action: Int, x: Float, y: Float) = Unit
 
     // ---- the window ----
 
@@ -146,7 +149,7 @@ internal abstract class Over(val a: Activity, val game: Game, sink: PadSink) : P
     fun pauseNow() { if (started) pause(!front || stopped || pad.editing || menu.isOpen && values.on(Values.MENU_PAUSES)) }
 
     fun menuShown() { letGo(); controllers.reread(); pauseNow() }
-    private fun letGo() { pad.letGo(); controllers.letGo(); controllers.stop() }
+    private fun letGo() { pad.letGo(); for (id in fingers.keys.toList()) finger(id, MotionEvent.ACTION_UP, -1f, -1f); controllers.letGo(); controllers.stop() }
 
     // ---- what the settings do ----
 
@@ -183,6 +186,7 @@ internal abstract class Over(val a: Activity, val game: Game, sink: PadSink) : P
 
     /** Where the picture is in the window, in its pixels. */
     fun picture(x: Float, y: Float, w: Float, h: Float) {
+        place = floatArrayOf(x, y, w, h)
         side.setPictureRect(x, y, w, h)
         numbers.translationX = x   // beside a panel the numbers are over the picture
         numbers.translationY = y
@@ -191,9 +195,41 @@ internal abstract class Over(val a: Activity, val game: Game, sink: PadSink) : P
 
     // ---- touch, keys ----
 
-    override fun pad(buttons: Int, sticks: FloatArray) { if (started) controllers.touch(buttons, sticks) }
+    override fun pad(buttons: Int, sticks: FloatArray) { if (started) controllers.touch(Buttons.onScreen(values, buttons), sticks) }
     override fun beside(x: Float, y: Float): Boolean = side.tap(x, y)
     override fun fast() { middle = !middle }
+
+    private var place = FloatArray(4)
+    /** The system's number of each finger on the picture, and ours. */
+    private val fingers = HashMap<Int, Int>()
+
+    override fun finger(id: Int, action: Int, x: Float, y: Float) {
+        if (!started) return
+        val (px, py, w, h) = place
+        // One that begins beside the picture is no touch; one that slides off it ends at its edge
+        if (action == MotionEvent.ACTION_DOWN) {
+            if (x < px || y < py || x >= px + w || y >= py + h) return
+            fingers[id] = generateSequence(0) { it + 1 }.first { it !in fingers.values }
+        }
+        val ours = fingers[id] ?: return
+        if (action == MotionEvent.ACTION_UP) fingers -= id
+        touched(ours, action, ((x - px) / w).coerceIn(0f, 1f), ((y - py) / h).coerceIn(0f, 1f))
+    }
+
+    /** Fingers while the touch buttons are away. The buttons of the panel and the console's own screen can still be touched. */
+    fun touch(e: MotionEvent): Boolean {
+        val i = e.actionIndex
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> if (!side.tap(e.getX(i), e.getY(i))) finger(e.getPointerId(i), MotionEvent.ACTION_DOWN, e.getX(i), e.getY(i))
+            MotionEvent.ACTION_MOVE -> for (p in 0 until e.pointerCount) finger(e.getPointerId(p), MotionEvent.ACTION_MOVE, e.getX(p), e.getY(p))
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> finger(e.getPointerId(i), MotionEvent.ACTION_UP, e.getX(i), e.getY(i))
+            MotionEvent.ACTION_CANCEL -> for (id in fingers.keys.toList()) finger(id, MotionEvent.ACTION_UP, e.x, e.y)
+        }
+        return true
+    }
+
+    /** From the menu: presses buttons of the console for a moment, once the game runs again. */
+    fun tap(bits: Int) { menu.close(); main.postDelayed({ controllers.also { it.touch(bits, FloatArray(4)) }; main.postDelayed({ controllers.touch(0, FloatArray(4)) }, 120) }, 300) }
     override fun edited() { applyAll(); pauseNow() }
 
     /** @return whether the key was the menu's or a controller's, else what the window should do with it */
@@ -237,7 +273,7 @@ internal abstract class Over(val a: Activity, val game: Game, sink: PadSink) : P
     private inner class Side(ctx: Context) : SideView(ctx, game.console.look) {
         init {
             art.hints = listOf("Menu, up here", "Back on the phone", "Home on a controller")
-            art.keys = KEYS.filter { (_, what) -> !game.console.small || what !in ONLY_LARGE }.map { (xbox, what) -> SideKey(Pads.cap(xbox), what) }
+            art.keys = Buttons.keys(game.console).map { (xbox, what) -> SideKey(Pads.cap(xbox), what) }
             setGameTitle(game.shown)
             Dirs.icon(ctx, game.id).takeIf(File::isFile)?.let { icon(BitmapFactory.decodeFile(it.path)) }
         }
@@ -261,11 +297,5 @@ internal abstract class Over(val a: Activity, val game: Game, sink: PadSink) : P
             art.advance()
             refreshState()
         }
-    }
-
-    private companion object {
-        /** What the handheld ones do not have. */
-        val ONLY_LARGE = setOf("L2", "R2", "L3", "R3")
-        val KEYS = listOf("A" to "Cross", "B" to "Circle", "X" to "Square", "Y" to "Triangle", "LB" to "L1", "RB" to "R1", "LT" to "L2", "RT" to "R2", "View" to "Select", "Menu" to "Start")
     }
 }

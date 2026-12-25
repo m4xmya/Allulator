@@ -14,6 +14,12 @@ OpenBIOS | The free PlayStation system program, from PCSX-Redux. MIT | engines/r
 ARMSX2 and PCSX2 | PlayStation 2 games. By the ARMSX2 team, the PCSX2 team and contributors. GPL 3.0 | engines/retro/armsx2/COPYING.GPLv3
 PPSSPP | PSP games. By Henrik Rydgård and contributors. GPL 2.0 or later | engines/retro/ppsspp/LICENSE.TXT
 Vita3K | PS Vita games. By the Vita3K team and contributors. GPL 2.0 or later | engines/retro/vita3k/COPYING.txt
+mGBA | Game Boy, Game Boy Color and Game Boy Advance games. By Jeffrey Pfau and contributors. MPL 2.0 | engines/retro/mgba/LICENSE
+melonDS DS | Nintendo DS games. By Jesse Talavera and contributors. GPL 3.0 or later | engines/retro/melonds-ds/LICENSE
+melonDS | Nintendo DS games. By the melonDS team and contributors. GPL 3.0 or later | engines/retro/melonds-ds/deps/melonds/LICENSE
+Mupen64Plus-Next | Nintendo 64 games. By the libretro team, the Mupen64Plus team and contributors. GPL 2.0 | engines/retro/mupen64plus-next/LICENSE
+Dolphin | GameCube games. By the Dolphin team, the libretro team and contributors. GPL 2.0 or later | engines/retro/dolphin/COPYING
+Azahar and Citra | Nintendo 3DS games. By the Azahar team, the Citra team and contributors. GPL 3.0 or later | engines/retro/azahar/LICENSE.txt
 libadrenotools | Loads graphics drivers. BSD 2-Clause | engines/nx/runtime/dm/third_party/libadrenotools/LICENSE
 liblinkernsbypass | BSD 2-Clause | engines/nx/runtime/dm/third_party/libadrenotools/lib/linkernsbypass/LICENSE
 PRoot | GPL 2.0 or later | engines/wine/app/src/main/cpp/proot/src/COPYING
@@ -116,3 +122,79 @@ Vulkan Memory Allocator | MIT | engines/retro/vita3k/external/VulkanMemoryAlloca
 Vulkan Memory Allocator: C++ | CC0 1.0 | engines/retro/vita3k/external/VulkanMemoryAllocator-Hpp/LICENSE
 yaml-cpp | MIT | engines/retro/vita3k/external/yaml-cpp/LICENSE
 yuv2rgb | BSD 3-Clause | engines/retro/vita3k/external/sdl/src/video/yuv2rgb/LICENSE
+GLideN64 | Draws Nintendo 64 games. GPL 2.0 | engines/retro/mupen64plus-next/GLideN64/LICENSE
+paraLLEl-RDP | Draws Nintendo 64 games. MIT | engines/retro/mupen64plus-next/mupen64plus-video-paraLLEl/parallel-rdp/LICENSE
+paraLLEl-RSP | MIT or LGPL 3.0 | engines/retro/mupen64plus-next/mupen64plus-rsp-paraLLEl/LICENSE
+paraLLEl-RSP: MIT text | MIT | engines/retro/mupen64plus-next/mupen64plus-rsp-paraLLEl/LICENSE.MIT
+paraLLEl-RSP: LGPL text | LGPL 3.0 | engines/retro/mupen64plus-next/mupen64plus-rsp-paraLLEl/LICENSE.LESSER
+GNU Lightning | LGPL 3.0 or later | engines/retro/mupen64plus-next/mupen64plus-rsp-paraLLEl/lightning/COPYING.LESSER
+GNU Lightning: GPL text | GPL 3.0 | engines/retro/mupen64plus-next/mupen64plus-rsp-paraLLEl/lightning/COPYING
+Mupen64Plus core | GPL 2.0 | engines/retro/mupen64plus-next/mupen64plus-core/LICENSES
+Mupen64Plus RSP HLE | GPL 2.0 | engines/retro/mupen64plus-next/mupen64plus-rsp-hle/LICENSES
+cxd4 RSP | CC0 1.0 | engines/retro/mupen64plus-next/mupen64plus-rsp-cxd4/COPYING
+inih in mGBA | BSD 3-Clause | engines/retro/mgba/src/third-party/inih/LICENSE.txt
+date | MIT | engines/retro/melonds-ds/deps/date/LICENSE.txt
+embed-binaries | MIT | engines/retro/melonds-ds/deps/embed-binaries/LICENSE
+{fmt} in the Nintendo DS engine | MIT | engines/retro/melonds-ds/deps/fmt/LICENSE
+GLM | MIT or Happy Bunny | engines/retro/melonds-ds/deps/glm/copying.txt
+libslirp | BSD 3-Clause | engines/retro/melonds-ds/deps/libslirp/COPYRIGHT
+blip_buf | LGPL 2.1 or later | engines/retro/melonds-ds/deps/melonds/src/blip-buf/license.txt
+FatFs in the Nintendo DS engine | FatFs licence | engines/retro/melonds-ds/deps/melonds/src/fatfs/LICENSE.txt
+Dolphin's code in melonDS | GPL 2.0 or later | engines/retro/melonds-ds/deps/melonds/src/dolphin/license_dolphin.txt
+Teakra in the Nintendo DS engine | MIT | engines/retro/melonds-ds/deps/melonds/src/teakra/LICENSE
+tiny-AES-c | Public domain | engines/retro/melonds-ds/deps/melonds/src/tiny-AES-c/unlicense.txt
+pntr | zlib | engines/retro/melonds-ds/deps/pntr/LICENSE.md
+span lite | Boost licence | engines/retro/melonds-ds/deps/span-lite/LICENSE.txt
+yamc | MIT | engines/retro/melonds-ds/deps/yamc/LICENSE
+zlib in the Nintendo DS engine | zlib | engines/retro/melonds-ds/deps/zlib/LICENSE
+Dolphin: other projects in it | | engines/retro/dolphin/Externals/licenses.md
+FatFs | FatFs licence | engines/retro/dolphin/Externals/FatFs/LICENSE.txt
+LZO | GPL 2.0 or later | engines/retro/dolphin/Externals/LZO/COPYING
+SFML | zlib | engines/retro/dolphin/Externals/SFML/license.txt
+bzip2 | bzip2 licence | engines/retro/dolphin/Externals/bzip2/bzip2/LICENSE
+cpp-optparse | MIT | engines/retro/dolphin/Externals/cpp-optparse/cpp-optparse/LICENSE
+curl in the GameCube engine | curl licence | engines/retro/dolphin/Externals/curl/curl/COPYING
+ENet | MIT | engines/retro/dolphin/Externals/enet/enet/LICENSE
+expr | MIT | engines/retro/dolphin/Externals/expr/LICENSE
+{fmt} in the GameCube engine | MIT | engines/retro/dolphin/Externals/fmt/fmt/LICENSE
+glslang in the GameCube engine | BSD 3-Clause and others | engines/retro/dolphin/Externals/glslang/glslang/LICENSE.txt
+Dear ImGui in the GameCube engine | MIT | engines/retro/dolphin/Externals/imgui/imgui/LICENSE.txt
+ImPlot | MIT | engines/retro/dolphin/Externals/implot/implot/LICENSE
+XZ Utils (liblzma) in the GameCube engine | Public domain and others | engines/retro/dolphin/Externals/liblzma/COPYING
+libspng | BSD 2-Clause | engines/retro/dolphin/Externals/libspng/libspng/LICENSE
+LZ4 in the GameCube engine | BSD 2-Clause | engines/retro/dolphin/Externals/lz4/lz4/lib/LICENSE
+mGBA in the GameCube engine | MPL 2.0 | engines/retro/dolphin/Externals/mGBA/mgba/LICENSE
+Mbed TLS in the GameCube engine | Apache 2.0 | engines/retro/dolphin/Externals/mbedtls/LICENSE
+minizip-ng | zlib | engines/retro/dolphin/Externals/minizip-ng/minizip-ng/LICENSE
+PicoJSON | BSD 2-Clause | engines/retro/dolphin/Externals/picojson/LICENSE
+pugixml in the GameCube engine | MIT | engines/retro/dolphin/Externals/pugixml/pugixml/LICENSE.md
+tinygltf | MIT | engines/retro/dolphin/Externals/tinygltf/tinygltf/LICENSE
+watcher | MIT | engines/retro/dolphin/Externals/watcher/watcher/license
+xxHash in the GameCube engine | BSD 2-Clause | engines/retro/dolphin/Externals/xxhash/xxHash/LICENSE
+zlib-ng | zlib | engines/retro/dolphin/Externals/zlib-ng/zlib-ng/LICENSE.md
+Zstandard in the GameCube engine | BSD | engines/retro/dolphin/Externals/zstd/zstd/LICENSE
+Vulkan Memory Allocator in the GameCube engine | MIT | engines/retro/dolphin/Externals/VulkanMemoryAllocator/LICENSE.txt
+Boost in the Nintendo 3DS engine | Boost licence | engines/retro/azahar/externals/boost/LICENSE_1_0.txt
+Crypto++ | Boost licence | engines/retro/azahar/externals/cryptopp/LICENSE
+dds-ktx | BSD 2-Clause | engines/retro/azahar/externals/dds-ktx/LICENSE
+Dynarmic in the Nintendo 3DS engine | 0BSD | engines/retro/azahar/externals/dynarmic/LICENSE.txt
+Dynarmic in the Nintendo 3DS engine: mcl | MIT | engines/retro/azahar/externals/dynarmic/externals/mcl/LICENSE
+Dynarmic in the Nintendo 3DS engine: robin-map | MIT | engines/retro/azahar/externals/dynarmic/externals/robin-map/LICENSE
+ENet in the Nintendo 3DS engine | MIT | engines/retro/azahar/externals/enet/LICENSE
+FAAD2 | Code from FAAD2 is copyright (c) Nero AG, www.nero.com. GPL 2.0 or later | engines/retro/azahar/externals/faad2/faad2/COPYING
+{fmt} in the Nintendo 3DS engine | MIT | engines/retro/azahar/externals/fmt/LICENSE
+glslang in the Nintendo 3DS engine | BSD 3-Clause and others | engines/retro/azahar/externals/glslang/LICENSE.txt
+inih in the Nintendo 3DS engine | BSD 3-Clause | engines/retro/azahar/externals/inih/inih/LICENSE.txt
+LibreSSL | OpenSSL, SSLeay and ISC licences | engines/retro/azahar/externals/libressl/COPYING
+libyuv | BSD 3-Clause | engines/retro/azahar/externals/libyuv/LICENSE
+LodePNG | zlib | engines/retro/azahar/externals/lodepng/lodepng/LICENSE
+microtar | MIT | engines/retro/azahar/externals/microtar/LICENSE
+nihstro | BSD 3-Clause | engines/retro/azahar/externals/nihstro/license.txt
+Oaknut in the Nintendo 3DS engine | MIT | engines/retro/azahar/externals/oaknut/LICENSE
+sirit | BSD 3-Clause | engines/retro/azahar/externals/sirit/sirit/LICENSE.txt
+SoundTouch in the Nintendo 3DS engine | LGPL 2.1 or later | engines/retro/azahar/externals/soundtouch/COPYING.TXT
+SPIRV-Tools in the Nintendo 3DS engine | Apache 2.0 | engines/retro/azahar/externals/spirv-tools/LICENSE
+Teakra | MIT | engines/retro/azahar/externals/teakra/LICENSE
+Vulkan Memory Allocator in the Nintendo 3DS engine | MIT | engines/retro/azahar/externals/vma/LICENSE.txt
+xxHash in the Nintendo 3DS engine | BSD 2-Clause | engines/retro/azahar/externals/xxHash/LICENSE
+Zstandard in the Nintendo 3DS engine | BSD | engines/retro/azahar/externals/zstd/LICENSE

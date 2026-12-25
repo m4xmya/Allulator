@@ -1,18 +1,22 @@
 package com.allulator.retro
 
+import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Bundle
 import android.os.Process
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
 import android.widget.FrameLayout
 import com.allulator.ui.Glyph
 import com.allulator.ui.SideButton
+import java.io.File
 import java.util.concurrent.Executors
 import kotlin.math.roundToInt
 
@@ -48,10 +52,11 @@ class RetroActivity : Activity(), SurfaceHolder.Callback, ConsoleHost.Listener {
     private inner class Hosted(g: Game) : Over(this@RetroActivity, g, ConsoleHost::nativePad) {
         override fun pause(on: Boolean) = ConsoleHost.nativePause(on)
         override fun look(beside: Boolean) {
-            if (started) ConsoleHost.nativeLook(values.int(Values.FILTER), values[Values.SHAPE].toFloatOrNull() ?: 0f, values.on(Values.WHOLE), if (beside) 1f else 0.5f, 0.5f)
+            if (started) ConsoleHost.nativeLook(values.int(Values.FILTER), values[Values.SHAPE].toFloatOrNull() ?: 0f, values.on(Values.WHOLE), if (beside) 1f else 0.5f, 0.5f, values.lines())
         }
-        override fun follow() { speed(); if (started) ConsoleHost.nativeSound(values.int(Values.VOLUME) / 100f, values.int(Values.LATENCY)) }
+        override fun follow() { turned(); speed(); if (started) ConsoleHost.nativeSound(values.int(Values.VOLUME) / 100f, values.int(Values.LATENCY)) }
         override fun count(seconds: Float) {
+            turned()
             val counts = ConsoleHost.nativeCounts()
             if (seconds > 5f || seconds < 0.2f) return
             fps = (counts shr 32).toInt() / seconds
@@ -60,6 +65,15 @@ class RetroActivity : Activity(), SurfaceHolder.Callback, ConsoleHost.Listener {
         override fun gpu(): String = ConsoleHost.nativeGpu()
         override var middle: Boolean get() = fast; set(on) { fast(on) }
         override fun middleButton() = if (fast) SLOW else FASTER
+        override fun touched(finger: Int, action: Int, x: Float, y: Float) =
+            ConsoleHost.nativeTouch(finger, ((x * 2 - 1) * 32767).roundToInt(), ((y * 2 - 1) * 32767).roundToInt(), action != MotionEvent.ACTION_UP)
+
+        /** Android says nothing when the phone is turned from one long side to the other. */
+        private fun turned() {
+            val now = runCatching { display?.rotation }.getOrNull() ?: return
+            if (over.started && now != quarters) { quarters = now; ConsoleHost.nativeTurned(now) }
+        }
+        private var quarters = -1
     }
 
     override fun onWindowFocusChanged(focus: Boolean) { super.onWindowFocusChanged(focus); if (::over.isInitialized) over.focus(focus) }
@@ -83,20 +97,34 @@ class RetroActivity : Activity(), SurfaceHolder.Callback, ConsoleHost.Listener {
 
     override fun surfaceCreated(holder: SurfaceHolder) = Unit
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-        if (over.started) { ConsoleHost.nativeSurface(holder.surface); return }
+        surface = holder.surface
+        if (over.started) { ConsoleHost.nativeSurface(surface); return }
+        if (starting) return
+        starting = true
+        if (!StartFile.packed(game)) { begin(StartFile.of(this, game)); return }
+        worker.execute {
+            val file = runCatching { StartFile.of(this, game) }.onFailure { note("unpacking ${game.path}: $it") }.getOrNull()
+            main.post { if (file != null) begin(file) else if (!leaving) failed("The game could not be unpacked. Is there free space?".toByteArray()) }
+        }
+    }
+    private var surface: Surface? = null
+    private var starting = false
+
+    private fun begin(file: File) {
+        if (leaving || isFinishing) return
         over.started = true
         // Everything that takes its time is on the game's own thread.
         val c = game.console
+        Cheats.write(this, game, values)
         val system = Dirs.system(this, c).apply { mkdirs() }
         val saves = Dirs.saves(this, c).apply { mkdirs() }
         val driver = Drivers.of(this, values[Values.DRIVER])
         val libraries = applicationInfo.nativeLibraryDir
-        val image = StartFile.of(this, game).path
-        ConsoleHost.nativeStart(this, arrayOf("$libraries/${c.library}", image, system.path, saves.path, Saves(this, game).card.path, driver?.first?.path.orEmpty(), driver?.second.orEmpty(),
-            libraries, Dirs.log(this).path), values.forCore(), IntArray(c.players) { c.device }, holder.surface)
+        ConsoleHost.nativeStart(this, arrayOf("$libraries/${c.library}", file.path, system.path, saves.path, Saves(this, game).card.path, driver?.first?.path.orEmpty(), driver?.second.orEmpty(),
+            libraries, Dirs.log(this).path), values.forCore(), IntArray(c.players) { c.device }, surface)
         over.applyAll()
     }
-    override fun surfaceDestroyed(holder: SurfaceHolder) { if (over.started) ConsoleHost.nativeSurface(null) }
+    override fun surfaceDestroyed(holder: SurfaceHolder) { surface = null; if (over.started) ConsoleHost.nativeSurface(null) }
 
     override fun ready() {
         val place = States(this, game.id).place
@@ -131,6 +159,19 @@ class RetroActivity : Activity(), SurfaceHolder.Callback, ConsoleHost.Listener {
     override fun rumble(port: Int, heavy: Int, light: Int) = over.controllers.rumble(port, heavy, light)
     override fun picture(x: Float, y: Float, w: Float, h: Float) { main.post { over.picture(x, y, w, h) } }
 
+    /** Asked when a game begins to listen, and once. Until then, and after a no, it hears nothing. */
+    override fun microphone() { main.post {
+        if (asked || isFinishing || checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) return@post
+        asked = true
+        requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+    } }
+    private var asked = false
+
+    override fun onRequestPermissionsResult(code: Int, permissions: Array<String>, answers: IntArray) {
+        super.onRequestPermissionsResult(code, permissions, answers)
+        if (answers.firstOrNull() == PackageManager.PERMISSION_DENIED) over.say("The game hears nothing. The permission is in Android's settings for Allulator.")
+    }
+
     private fun keepPlace(): Boolean {
         val f = States(this, game.id).place.apply { parentFile?.mkdirs() }
         return ConsoleHost.nativeSaveState(f.path).isEmpty()
@@ -144,7 +185,7 @@ class RetroActivity : Activity(), SurfaceHolder.Callback, ConsoleHost.Listener {
         over.say("Saving", stay = true)
         worker.execute {
             if (over.ready) if (values.on(Values.KEEP_PLACE)) keepPlace() else States(this, game.id).place.delete()
-            ConsoleHost.nativeQuit()
+            if (over.started) ConsoleHost.nativeQuit() else main.post { finish(); end() }
             main.postDelayed({ finish(); end() }, 8_000)   // a core that hangs does not hold the person
         }
     }
@@ -154,8 +195,11 @@ class RetroActivity : Activity(), SurfaceHolder.Callback, ConsoleHost.Listener {
     /** A setting was changed in the menu. */
     internal fun told(key: String) {
         when {
-            !key.startsWith("al_") -> ConsoleHost.nativeOptions(values.forCore())
-            key == Values.CHEATS -> cheats()
+            !key.startsWith("al_") -> {
+                if (game.console == Console.N3DS) over.applyAll()   // its screens may lie in another way
+                ConsoleHost.nativeOptions(values.forCore())
+            }
+            key == Values.CHEATS || key == Values.GECKO -> cheats()
             else -> over.applyAll()
         }
     }
@@ -164,8 +208,9 @@ class RetroActivity : Activity(), SurfaceHolder.Callback, ConsoleHost.Listener {
     internal fun fast(on: Boolean) { fast = on; speed(); over.middleChanged() }
 
     private fun cheats() {
-        if (game.console == Console.PS2) return   // its core reads them from files
-        val all = values[Values.CHEATS].lines().map { it.trim() }.filter { it.isNotEmpty() }
+        if (game.console.cheatFiles) return
+        val text = values[Values.CHEATS]
+        val all = if (game.console == Console.PS1 || game.console == Console.PSP) text.lines().map { it.trim() }.filter { it.isNotEmpty() } else Cheats.joined(text)
         if (all.isNotEmpty() || cheated) ConsoleHost.nativeCheats(all.toTypedArray())
         cheated = all.isNotEmpty()
     }
@@ -173,8 +218,7 @@ class RetroActivity : Activity(), SurfaceHolder.Callback, ConsoleHost.Listener {
 
     // ---- touch, keys ----
 
-    /** With the touch buttons away, the panel's own buttons still work. */
-    override fun onTouchEvent(e: MotionEvent): Boolean = ::over.isInitialized && e.actionMasked == MotionEvent.ACTION_DOWN && over.side.tap(e.x, e.y) || super.onTouchEvent(e)
+    override fun onTouchEvent(e: MotionEvent): Boolean = if (::over.isInitialized) over.touch(e) else super.onTouchEvent(e)
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean = if (!::over.isInitialized) super.dispatchKeyEvent(event) else over.key(event)?.let { super.dispatchKeyEvent(it) } ?: true
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean = ::over.isInitialized && over.motion(event) || super.dispatchGenericMotionEvent(event)

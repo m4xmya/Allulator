@@ -38,7 +38,7 @@ project(":engine-wine").projectDir = file("engines/wine/app")
 // The consoles: one engine for all, and a module for each console's core.
 include(":engine-retro")
 project(":engine-retro").projectDir = file("engines/retro/allulator")
-for (core in listOf("ps1", "ps2", "psp", "vita")) {
+for (core in listOf("ps1", "ps2", "psp", "vita", "n64", "ds", "3ds", "gc", "gb")) {
     include(":core-$core")
     project(":core-$core").projectDir = file("engines/retro/allulator/cores/$core")
 }

@@ -26,7 +26,7 @@ internal object NxEnd {
         ExitWatch.shown(ctx)
         if (end == null || verdict == null) return null   // stopped by the person, an update, or the game's own end
         val text = if (restarted && end.reason == ExitNotice.NONE && verdict.kind == "cut_short") RESTARTED else words(end, verdict) ?: return null
-        return GameEnd(title(ctx, rec), text, log?.let { l ->
+        return GameEnd("${title(ctx, rec)} stopped", text, log?.let { l ->
             val digest = ExitWatch.digestOf(l).takeIf { it.isFile }
             NxAppSettings.share("Share the log", listOfNotNull(l, digest))
         })

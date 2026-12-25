@@ -110,6 +110,20 @@ Copy the saves out first.
 | 68 | A PS Vita game: the menu, volume, Resolution, Trophies, Restart, Leave. | The game waits meanwhile, and each does what it says. |
 | 69 | A driver from Settings, GPU drivers, for a PS Vita game. | It starts, and the panel names the driver. |
 
+## Nintendo 64, GameCube, DS, 3DS and Game Boy (P63)
+
+| # | Do | Passes when |
+|---|---|---|
+| 70 | Add a game of each: .z64, .iso or .rvz, .nds, .3ds or .cci that is not encrypted, .gb, .gbc, .gba, and one of them inside a .zip. | Each is under its own console's name, with the game's title, DS and 3DS games with their picture. |
+| 71 | Each game for five minutes, with a controller, then without one. | Picture, sound without gaps, full speed, every button and both sticks. |
+| 72 | Checks 60, 61 and 64 for each of them. | The same as there. |
+| 73 | A DS and a 3DS game: touch what the lower screen shows, then the SCR button until the first way is back. | The game feels the touch where the finger is, in every way to show the screens. |
+| 74 | A DS game that listens: the MIC button, then blow at the phone. | Android asks for the microphone at that moment, not before. Both work. |
+| 75 | A game that is tilted, and a 3DS game with motion: tilt the phone. | It moves the same way as the phone. |
+| 76 | A Nintendo 64 game: Picture, Drawn, "Exact", start again, then with a GPU driver from Settings. | It draws, or says that this phone can't. It does not close by itself. |
+| 77 | A GameCube game at 1×, 2× and 3×, ten minutes each. | Full speed at 1× at least. Say from which one it slows down. |
+| 78 | An encrypted 3DS game, a Wii game, a game only for the DSi. | Each is refused with the reason, before it starts. |
+
 ## If something fails
 
 Send the number, what you saw, and right after it:

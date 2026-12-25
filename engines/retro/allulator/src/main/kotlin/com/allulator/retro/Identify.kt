@@ -32,13 +32,20 @@ internal object Identify {
                 "mds" -> disc(File(file.path.dropLast(3) + "mdf"))
                 "ecm" -> Identity(Console.PS1)   // only its core can read these
                 "pbp" -> pbp(file)
-                "exe", "elf", "prx" -> program(file)
-                "vpk", "zip", "pkg" -> vita(file)
+                "exe", "elf", "axf", "prx" -> program(file)
+                "vpk", "pkg" -> vita(file)
+                "zip" -> vita(file) ?: Packed.of(file)
                 "gz", "nrg" -> Identity(Console.PS2)
+                "gcm", "rvz", "wia", "gcz", "tgc", "dol", "wbfs" -> GameCube.of(file)
+                "iso", "ciso" -> GameCube.of(file) ?: disc(file)
+                "bin" -> Cartridges.of(file) ?: disc(file)
+                in CARTRIDGES -> Cartridges.of(file)
                 else -> disc(file)
             }
         }.getOrNull()
     }
+
+    private val CARTRIDGES = listOf(Console.N64, Console.DS, Console.N3DS, Console.GBC, Console.GBA).flatMapTo(HashSet()) { it.endings } - setOf("bin", "zip", "elf", "axf")
 
     /** An archive or a folder of the PS Vita. */
     fun vita(file: File): Identity? = VitaFiles.of(file).firstOrNull()?.let { Identity(Console.VITA, it.id, it.title, it.icon, it.problem) }
@@ -80,7 +87,10 @@ internal object Identify {
         if (String(b, 0, 4, Charsets.ISO_8859_1) == "~PSP") return Identity(Console.PSP)
         if (b[0].toInt() != 0x7F || String(b, 1, 3, Charsets.ISO_8859_1) != "ELF") return null
         val n = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN)
-        if (b[4].toInt() != 1 || b[5].toInt() != 1 || n.getShort(18).toInt() != 8) return null   // 32 bit, little endian, MIPS
+        if (b[4].toInt() != 1) return null   // 32 bit
+        if (b[5].toInt() == 2) return if (b[18].toInt() == 0 && b[19].toInt() == 20) Identity(Console.GAMECUBE) else null   // big endian: PowerPC
+        if (n.getShort(18).toInt() == 40 && file.extension.lowercase() in Console.N3DS.endings) return Identity(Console.N3DS)   // ARM
+        if (n.getShort(18).toInt() != 8) return null   // MIPS
         return when {
             n.getShort(16).toInt() and 0xFFFF == 0xFFA0 || n.getInt(36) and 0xFF0000 == 0xA20000 -> Identity(Console.PSP)
             n.getInt(36) and 0xFF0000 == 0x920000 -> Identity(Console.PS2)

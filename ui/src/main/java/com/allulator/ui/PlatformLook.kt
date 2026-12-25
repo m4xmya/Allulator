@@ -16,6 +16,12 @@ enum class PlatformLook(val label: String, val color: Int, val mark: Glyph) {
     PS2("PlayStation 2", 0xFF5C8DFF.toInt(), Glyph.TOWER),
     PSP("PSP", 0xFFF2B84B.toInt(), Glyph.POCKET),
     VITA("PS Vita", 0xFF45CBD6.toInt(), Glyph.SLATE),
+    N64("Nintendo 64", 0xFFC9DB55.toInt(), Glyph.PRONGS),
+    DS("Nintendo DS", 0xFFE3A587.toInt(), Glyph.PAIR),
+    N3DS("Nintendo 3DS", 0xFFFF8F3F.toInt(), Glyph.FOLD),
+    GAMECUBE("GameCube", 0xFF9A6BFF.toInt(), Glyph.CUBE),
+    GBC("Game Boy Color", 0xFFFF7AC6.toInt(), Glyph.BRICK),
+    GBA("Game Boy Advance", 0xFF2FD0A5.toInt(), Glyph.WIDE),
     ;
 
     companion object {
@@ -28,6 +34,12 @@ enum class PlatformLook(val label: String, val color: Int, val mark: Glyph) {
             EngineId.PS2 -> PS2
             EngineId.PSP -> PSP
             EngineId.VITA -> VITA
+            EngineId.N64 -> N64
+            EngineId.DS -> DS
+            EngineId.N3DS -> N3DS
+            EngineId.GAMECUBE -> GAMECUBE
+            EngineId.GBC -> GBC
+            EngineId.GBA -> GBA
         }
     }
 }
@@ -55,6 +67,12 @@ enum class Glyph(val lines: String = "", val solid: String = "") {
     TOWER("M8.5 3h7a1.5 1.5 0 0 1 1.5 1.5v15a1.5 1.5 0 0 1-1.5 1.5h-7a1.5 1.5 0 0 1-1.5-1.5v-15a1.5 1.5 0 0 1 1.5-1.5zM7 9h10M7 12.5h10", "M9.4 17.2a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0-2.2 0"),
     POCKET("M6 6.5h12a4 4 0 0 1 4 4v3a4 4 0 0 1-4 4h-12a4 4 0 0 1-4-4v-3a4 4 0 0 1 4-4zM7 6.5v11M17 6.5v11", "M3.6 12a1 1 0 1 0 2 0a1 1 0 1 0-2 0M18.4 12a1 1 0 1 0 2 0a1 1 0 1 0-2 0"),
     SLATE("M7 6h10a5.5 5.5 0 0 1 0 12h-10a5.5 5.5 0 0 1 0-12zM7.6 8.8h8.8v6.4h-8.8z", "M3.6 14.2a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0-2.2 0M18.2 14.2a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0-2.2 0"),
+    PRONGS("M4.5 7h15a2 2 0 0 1 2 2v7.5a1.7 1.7 0 0 1-3.4 0v-3.5h-4.2v5.5a1.9 1.9 0 0 1-3.8 0v-5.5h-4.2v3.5a1.7 1.7 0 0 1-3.4 0v-7.5a2 2 0 0 1 2-2z"),
+    PAIR("M6.5 3h11a1.5 1.5 0 0 1 1.5 1.5v6.5h-14v-6.5a1.5 1.5 0 0 1 1.5-1.5zM5 13.5h14v6a1.5 1.5 0 0 1-1.5 1.5h-11a1.5 1.5 0 0 1-1.5-1.5z"),
+    FOLD("M4 3.5h16a1.5 1.5 0 0 1 1.5 1.5v6h-19v-6a1.5 1.5 0 0 1 1.5-1.5zM6.5 14h11v5a1.5 1.5 0 0 1-1.5 1.5h-8a1.5 1.5 0 0 1-1.5-1.5z", "M2.2 17a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0-2.2 0"),
+    CUBE("M12 3l8 4.4v9.2l-8 4.4l-8-4.4v-9.2zM4 7.4l8 4.4l8-4.4M12 11.8v9.2"),
+    BRICK("M7.5 3h9a1.5 1.5 0 0 1 1.5 1.5v14a2.5 2.5 0 0 1-2.5 2.5h-8a1.5 1.5 0 0 1-1.5-1.5v-15a1.5 1.5 0 0 1 1.5-1.5zM9.2 6.2h5.6v5h-5.6z", "M8.2 15.8a1 1 0 1 0 2 0a1 1 0 1 0-2 0M13.8 15.8a1 1 0 1 0 2 0a1 1 0 1 0-2 0"),
+    WIDE("M5 6.5h14a3 3 0 0 1 3 3v3.5a4.5 4.5 0 0 1-4.5 4.5h-11a4.5 4.5 0 0 1-4.5-4.5v-3.5a3 3 0 0 1 3-3zM8.3 9.4h7.4v5h-7.4z", "M4.2 11.6a1 1 0 1 0 2 0a1 1 0 1 0-2 0M17.8 11.6a1 1 0 1 0 2 0a1 1 0 1 0-2 0"),
     ;
 
     private val linePath: Path? by lazy { lines.takeIf { it.isNotEmpty() }?.let(PathParser::createPathFromPathData) }

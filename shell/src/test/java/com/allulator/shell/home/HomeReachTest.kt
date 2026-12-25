@@ -235,7 +235,7 @@ class HomeReachTest : ScreenTest() {
     /** The words for all of them. */
     @Test fun everyPlatformHasItsName() {
         fun line(engine: EngineId, status: GameStatus = GameStatus.READY) = GameRef(engine, "k", "t", "", 0, status).line
-        assertEquals(listOf("Windows", "Switch 2", "Mac", "Android", "PlayStation", "PlayStation 2", "PSP", "PS Vita"), EngineId.entries.map { line(it) })
+        assertEquals(listOf("Windows", "Switch 2", "Mac", "Android", "PlayStation", "PlayStation 2", "PSP", "PS Vita", "Nintendo 64", "Nintendo DS", "Nintendo 3DS", "GameCube", "Game Boy Color", "Game Boy Advance"), EngineId.entries.map { line(it) })
         assertEquals("Switch 2 · Set up", line(EngineId.SWITCH2, GameStatus.NEEDS_SETUP))
     }
 }

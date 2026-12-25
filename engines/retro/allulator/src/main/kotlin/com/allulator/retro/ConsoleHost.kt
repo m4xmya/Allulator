@@ -14,6 +14,8 @@ internal object ConsoleHost {
         fun rumble(port: Int, heavy: Int, light: Int)
         /** Where the picture is in the window, in its pixels. */
         fun picture(x: Float, y: Float, w: Float, h: Float)
+        /** The game begins to listen to the microphone. */
+        fun microphone()
     }
 
     init { System.loadLibrary("alretro") }
@@ -32,8 +34,13 @@ internal object ConsoleHost {
     @JvmStatic external fun nativeCheats(codes: Array<String>)
     @JvmStatic external fun nativeQuit()
     @JvmStatic external fun nativePad(port: Int, buttons: Int, lx: Int, ly: Int, rx: Int, ry: Int, l2: Int, r2: Int)
+    /** A finger on the picture. @param x -32767 at its left, 32767 at its right, @param y the same from its top */
+    @JvmStatic external fun nativeTouch(finger: Int, x: Int, y: Int, down: Boolean)
+    /** How the screen is turned, in quarters, for the games that feel how the phone is held. */
+    @JvmStatic external fun nativeTurned(quarters: Int)
     @JvmStatic external fun nativeOptions(options: Array<String>)
-    @JvmStatic external fun nativeLook(filter: Int, aspect: Float, whole: Boolean, x: Float, y: Float)
+    /** @param lines [Values.lines] */
+    @JvmStatic external fun nativeLook(filter: Int, aspect: Float, whole: Boolean, x: Float, y: Float, lines: Int)
     @JvmStatic external fun nativeSound(volume: Float, latency: Int)
     /** @return why it did not work, or empty */
     @JvmStatic external fun nativeSaveState(path: String): String

@@ -14,12 +14,6 @@ import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-/** The buttons of a libretro controller, by their bit. */
-internal object Bit {
-    const val CROSS = 0; const val SQUARE = 1; const val SELECT = 2; const val START = 3; const val UP = 4; const val DOWN = 5; const val LEFT = 6; const val RIGHT = 7
-    const val CIRCLE = 8; const val TRIANGLE = 9; const val L1 = 10; const val R1 = 11; const val L2 = 12; const val R2 = 13; const val L3 = 14; const val R3 = 15
-}
-
 /**
  * The touch buttons over the game. Each can be moved, sized and hidden by itself ([edit]); where they are is kept for each console and each
  * shape of the screen.
@@ -37,18 +31,23 @@ internal class PadView(ctx: Context, private val console: Console, private val o
         fun edited()
     }
 
-    enum class Kind { ROUND, SHOULDER, SMALL, STICK, DPAD, FAST }
+    /** PUSH pushes the right stick one way: the four C buttons of the Nintendo 64. */
+    enum class Kind { ROUND, PUSH, SHOULDER, SMALL, STICK, DPAD, FAST }
 
-    /** @param side -1 from the left edge, 0 from the middle, 1 from the right edge, @param dx [dy] units from there and from the bottom, @param r units */
-    class Control(val key: String, val kind: Kind, val bit: Int, val label: String, val side: Int, val dx: Float, val dy: Float, val r: Float) {
+    /**
+     * @param bit [Bit]. Of a stick: 0 for the left one, 2 for the right one. Of a PUSH: 0 up, 1 down, 2 left, 3 right
+     * @param label a round one without has the sign of a PlayStation's
+     * @param side -1 from the left edge, 0 from the middle, 1 from the right edge, @param dx [dy] units from there and from the bottom, @param r units
+     */
+    class Control(val key: String, val kind: Kind, val bit: Int, val label: String, val side: Int, val dx: Float, val dy: Float, val r: Float, val color: Int = 0xFFFFFF) {
         var x = 0f; var y = 0f; var size = 0f
         /** What the person changed: units from its place, a factor, and whether it is there. */
         var mx = 0f; var my = 0f; var scale = 1f; var hidden = false
     }
 
-    private var controls = layoutOf(console)
+    private var controls = Buttons.layout(console)
     /** Whether the second pair of shoulder buttons and the clicks of the sticks are there, on a console that has them only sometimes. */
-    var more = true; set(on) { if (field == on) return; field = on; letGo(); controls = layoutOf(console, on); read(); place() }
+    var more = true; set(on) { if (field == on) return; field = on; letGo(); controls = Buttons.layout(console, on); read(); place() }
     private val store = Store.of(ctx, "touch_${console.key}")
     private var shape = ""
     private var unit = 1f
@@ -118,7 +117,7 @@ internal class PadView(ctx: Context, private val console: Console, private val o
                 val c = under(x, y).minByOrNull { hypot(x - it.x, y - it.y) / it.size }
                 if (c == null) {
                     if (!out.beside(x, y)) {
-                        if (console != Console.VITA) return e.actionMasked != MotionEvent.ACTION_DOWN
+                        if (!console.touched) return e.actionMasked != MotionEvent.ACTION_DOWN
                         loose += e.getPointerId(i)
                         out.finger(e.getPointerId(i), MotionEvent.ACTION_DOWN, x, y)
                     }
@@ -157,13 +156,15 @@ internal class PadView(ctx: Context, private val console: Console, private val o
                     if (turn in 3..5) now = now or (1 shl Bit.LEFT)
                     if (turn in 5..7) now = now or (1 shl Bit.UP)
                 }
+                Kind.PUSH -> for (b in under(x, y)) if (b.kind == c.kind) sticks[if (b.bit < 2) 3 else 2] = if (b.bit % 2 == 0) -1f else 1f
                 // A thumb between two buttons presses both, and one that slides over takes the next one along.
-                else -> for (b in under(x, y)) if (b.kind == c.kind || b == c) now = now or (1 shl b.bit)
+                else -> for (b in under(x, y)) if (b.kind != Kind.PUSH && (b.kind == c.kind || b == c)) now = now or (1 shl b.bit)
             }
         }
         if (tick && now and bits.inv() != 0) buzz()
-        if (now != bits || held.values.any { it.kind == Kind.STICK } || moved) out.pad(now, sticks)
-        moved = held.values.any { it.kind == Kind.STICK }
+        val moves = held.values.any { it.kind == Kind.STICK || it.kind == Kind.PUSH }
+        if (now != bits || moves || moved) out.pad(now, sticks)
+        moved = moves
         bits = now
         invalidate()
     }
@@ -245,7 +246,7 @@ internal class PadView(ctx: Context, private val console: Console, private val o
     private fun shade(of: Float) = ((if (editing) maxOf(strength, 0.6f) else strength) * of * 255).toInt().coerceIn(0, 255)
 
     private fun draw(k: Canvas, c: Control) {
-        val on = when (c.kind) { Kind.STICK, Kind.DPAD -> held.containsValue(c); Kind.FAST -> fastOn; else -> bits shr c.bit and 1 == 1 }
+        val on = when (c.kind) { Kind.STICK, Kind.DPAD -> held.containsValue(c); Kind.FAST -> fastOn; Kind.PUSH -> pushed(c); else -> bits shr c.bit and 1 == 1 }
         val dim = if (c.hidden) 0.35f else 1f
         val r = c.size
         fill.color = if (on) argb(shade(0.55f * dim), 0xFFFFFF) else argb(shade(0.42f * dim), 0x14161C)
@@ -265,13 +266,30 @@ internal class PadView(ctx: Context, private val console: Console, private val o
                 k.drawCircle(x, y, r * 0.42f, fill)
             }
             Kind.DPAD -> Unit
-            Kind.ROUND -> face(k, c, dim)
-            else -> {
-                text.color = argb(shade(dim), if (on) 0x14161C else 0xFFFFFF)
-                text.textSize = r * (if (c.label.length > 2) 0.62f else 0.8f)
-                k.drawText(c.label, c.x, c.y - (text.ascent() + text.descent()) / 2, text)
-            }
+            Kind.PUSH -> arrow(k, c, dim)
+            Kind.ROUND -> if (c.label.isEmpty()) face(k, c, dim) else word(k, c, argb(shade(dim), c.color), 1f)
+            else -> word(k, c, argb(shade(dim), if (on) 0x14161C else 0xFFFFFF), if (c.label.length > 2) 0.62f else 0.8f)
         }
+    }
+
+    private fun word(k: Canvas, c: Control, color: Int, size: Float) {
+        text.color = color
+        text.textSize = c.size * size
+        k.drawText(c.label, c.x, c.y - (text.ascent() + text.descent()) / 2, text)
+    }
+
+    private fun pushed(c: Control) = held.containsValue(c) && sticks[if (c.bit < 2) 3 else 2] == if (c.bit % 2 == 0) -1f else 1f
+
+    private fun arrow(k: Canvas, c: Control, dim: Float) {
+        val s = c.size * 0.5f
+        path.rewind()
+        for ((x, y) in listOf(0f to -s, s to s * 0.7f, -s to s * 0.7f)) {
+            val (px, py) = when (c.bit) { 0 -> x to y; 1 -> x to -y; 2 -> y to x; else -> -y to x }
+            if (path.isEmpty) path.moveTo(c.x + px, c.y + py) else path.lineTo(c.x + px, c.y + py)
+        }
+        path.close()
+        fill.color = argb(shade(dim), c.color)
+        k.drawPath(path, fill)
     }
 
     private fun dpad(k: Canvas, c: Control, dim: Float) {
@@ -288,10 +306,10 @@ internal class PadView(ctx: Context, private val console: Console, private val o
         k.drawPath(path, line)
     }
 
-    /** Four plain shapes, each in a color of its own. */
+    /** Four plain shapes. */
     private fun face(k: Canvas, c: Control, dim: Float) {
         val s = c.size * 0.42f
-        line.color = argb(shade(dim), when (c.bit) { Bit.CROSS -> 0x9DB8FF; Bit.CIRCLE -> 0xFF9A9A; Bit.SQUARE -> 0xF2A8E0; else -> 0x8FE3B4 })
+        line.color = argb(shade(dim), c.color)
         line.strokeWidth = c.size * 0.1f
         when (c.bit) {
             Bit.CROSS -> { k.drawLine(c.x - s * 0.8f, c.y - s * 0.8f, c.x + s * 0.8f, c.y + s * 0.8f, line); k.drawLine(c.x + s * 0.8f, c.y - s * 0.8f, c.x - s * 0.8f, c.y + s * 0.8f, line) }
@@ -322,29 +340,5 @@ internal class PadView(ctx: Context, private val console: Console, private val o
         private val TOOLS = listOf("Smaller", "Bigger", "Hide", "Reset", "Done")
 
         private fun argb(a: Int, rgb: Int) = (a shl 24) or (rgb and 0xFFFFFF)
-
-        /** Where a console's buttons are by themselves, for two thumbs. */
-        fun layoutOf(console: Console, more: Boolean = true): List<Control> {
-            val psp = console == Console.PSP
-            val two = console.small && !(console == Console.VITA && more)   // shoulder buttons
-            val l = if (console.small) "L" else "L1"
-            val r = if (console.small) "R" else "R1"
-            fun face(key: String, bit: Int, x: Float, y: Float) = Control(key, Kind.ROUND, bit, "", 1, -96 + x * 47, 196 + y * 47, 27f)
-            return listOfNotNull(
-                Control("dpad", Kind.DPAD, 0, "", -1, 96f, 196f, 64f),
-                Control("left", Kind.STICK, 0, "", -1, if (psp) 122f else 196f, 74f, 52f),
-                face("triangle", Bit.TRIANGLE, 0f, 1f), face("circle", Bit.CIRCLE, 1f, 0f), face("cross", Bit.CROSS, 0f, -1f), face("square", Bit.SQUARE, -1f, 0f),
-                if (psp) null else Control("right", Kind.STICK, 2, "", 1, -196f, 74f, 52f),
-                Control("l1", Kind.SHOULDER, Bit.L1, l, -1, 62f, if (two) 324f else 292f, 30f),
-                Control("r1", Kind.SHOULDER, Bit.R1, r, 1, -62f, if (two) 324f else 292f, 30f),
-                if (two) null else Control("l2", Kind.SHOULDER, Bit.L2, "L2", -1, 62f, 336f, 30f),
-                if (two) null else Control("r2", Kind.SHOULDER, Bit.R2, "R2", 1, -62f, 336f, 30f),
-                if (two) null else Control("l3", Kind.SMALL, Bit.L3, "L3", -1, 84f, 74f, 20f),
-                if (two) null else Control("r3", Kind.SMALL, Bit.R3, "R3", 1, -84f, 74f, 20f),
-                Control("select", Kind.SMALL, Bit.SELECT, "SEL", 0, -52f, 30f, 19f),
-                Control("start", Kind.SMALL, Bit.START, "STA", 0, 52f, 30f, 19f),
-                if (console == Console.VITA) Control("back", Kind.FAST, -1, "BACK", 0, 0f, 30f, 19f) else Control("fast", Kind.FAST, -1, "\u00BB", 0, 0f, 30f, 17f),
-            )
-        }
     }
 }

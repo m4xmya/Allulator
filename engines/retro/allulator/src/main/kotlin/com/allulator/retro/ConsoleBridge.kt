@@ -44,7 +44,7 @@ open class ConsoleBridge internal constructor(protected val console: Console) : 
     /** They change only with the app. */
     private fun version(ctx: Context) = ctx.packageManager.getPackageInfo(ctx.packageName, 0).lastUpdateTime.toString()
 
-    override fun needsSetup(ctx: Context): Boolean = (console == Console.PS2 || console == Console.PSP) && runCatching { stamp(ctx).readText() }.getOrNull() != version(ctx)
+    override fun needsSetup(ctx: Context): Boolean = console.hasFiles && runCatching { stamp(ctx).readText() }.getOrNull() != version(ctx)
 
     override fun setUp(ctx: Context, progress: Progress): String? = runCatching {
         val dir = Dirs.system(ctx, console)
@@ -96,8 +96,7 @@ open class ConsoleBridge internal constructor(protected val console: Console) : 
         val files = if (deleteFiles) all(g) else emptyList()
         Library.remove(ctx, g.id)
         Dirs.icon(ctx, g.id).delete()
-        Dirs.playlist(ctx, g.id).delete()
-        Dirs.packed(ctx, g.id).delete()
+        Dirs.made(ctx, g.id).forEach(File::delete)
         if (!deleteFiles) return null
         // With the files go the settings and the saved moments; what the game saved stays for the day it comes back.
         Dirs.states(ctx, g.id).deleteRecursively()
@@ -134,6 +133,14 @@ open class ConsoleBridge internal constructor(protected val console: Console) : 
             })
         problem(g)?.let { return Launch.Blocked(it) }
         if (needsSetup(ctx)) setUp(ctx, Progress.None)?.let { return Launch.Blocked(it) }   // the first start of the app was told to go on without it
+        if (console == Console.DS) {
+            val file = File(g.path)
+            val only = Cartridges.onlyDsi(file)
+            val dsi = only || Values(ctx, console, g.id)["melonds_console_mode"] == "dsi"
+            val missing = if (dsi || Cartridges.locked(file)) Bios.missing(ctx, dsi) else emptyList()
+            if (missing.isNotEmpty()) return Launch.Blocked((if (only) "This game is only for the DSi, which needs the files of real consoles." else if (dsi) "The console is set to the DSi in this game's settings. That needs the files of real consoles."
+                else "This copy is encrypted, and only the BIOS of a real DS can open it.") + " Still missing: ${missing.joinToString(", ")}.", Bios.add(console))
+        }
         if (console == Console.PS2 && Bios.ps2(ctx).isEmpty()) return Launch.Blocked("PlayStation 2 games need the BIOS of a console. Copy it from your own one and pick the file here.", Bios.add(console))
         return null
     }
@@ -161,8 +168,8 @@ open class ConsoleBridge internal constructor(protected val console: Console) : 
         val r = Rows(ctx, v)
         return sections(r, driver = true) + listOf(
             SettingsSection(Topic.SAVES, "Saves", Saves(ctx, g).rows() + States(ctx, g.id).kept() + r.keepPlace()),
-            SettingsSection(Topic.SYSTEM, "Cheats", if (console == Console.PS2) listOf(cheatFile()) else listOf(r.cheats())),
-            SettingsSection(Topic.STORAGE, "Files", listOf(Setting.Info("file", if (g.discs.size > 1) "${g.discs.size} discs" else "Disc", g.files.joinToString("\n") { it.path }))),
+            SettingsSection(Topic.SYSTEM, "Cheats", if (console == Console.PS2) listOf(cheatFile()) else r.cheats()),
+            SettingsSection(Topic.STORAGE, "Files", listOf(Setting.Info("file", if (g.discs.size > 1) "${g.discs.size} discs" else if (console.hasDiscs) "Disc" else "File", g.files.joinToString("\n") { it.path }))),
             SettingsSection(Topic.ADVANCED, "Everything", listOf(everything(r)) + listOfNotNull(reset(v))),
         ).filter { it.items.isNotEmpty() }
     }
@@ -174,7 +181,7 @@ open class ConsoleBridge internal constructor(protected val console: Console) : 
         SettingsSection(Topic.PICTURE, "Graphics", r.graphics()),
         SettingsSection(Topic.PICTURE, "Screen", r.screen()),
         SettingsSection(Topic.PERFORMANCE, "Speed", r.speed() + listOfNotNull(r.fast())),
-        SettingsSection(Topic.PERFORMANCE, "GPU driver", if (driver) listOf(r.driver()) else emptyList()),
+        SettingsSection(Topic.PERFORMANCE, "GPU driver", if (driver) listOfNotNull(r.driver()) else emptyList()),
         SettingsSection(Topic.CONTROLS, "Touch buttons", r.touch(), "In the menu of the running game each button can be moved, sized and hidden."),
         SettingsSection(Topic.CONTROLS, "Controller", r.controller()),
         SettingsSection(Topic.SOUND, "Sound", r.sound()),

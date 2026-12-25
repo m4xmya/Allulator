@@ -16,6 +16,11 @@ It is built from the projects below. Each one keeps its own copyright and licens
 | PSP (`engines/retro/ppsspp`) | [hrydgard/ppsspp](https://github.com/hrydgard/ppsspp) 2.0.2 | `facf1f401c5fe1cf56c66463352c80ec1f2f7419` | GPL-2.0-or-later; FFmpeg is LGPL-2.1-or-later, aemu_postoffice GPL-3.0 | `engines/retro/ppsspp/LICENSE.TXT`, the licence files in `…/ext/*` |
 | PS Vita (`engines/retro/vita3k`) | [Vita3K/Vita3K](https://github.com/Vita3K/Vita3K) | `97b44e28ae42419b902ecaa067fdb1a81d9e50b2` | GPL-2.0-or-later; FFmpeg and substitute are LGPL-2.1-or-later | `engines/retro/vita3k/COPYING.txt`, the licence files in `…/external/*` |
 | ↳ OpenSSL and curl, built by `engines/retro/allulator/cores/vita/libs.py` with [vcpkg](https://github.com/microsoft/vcpkg) | [openssl/openssl](https://github.com/openssl/openssl), [curl/curl](https://github.com/curl/curl) | vcpkg `77df67cfff9c12ccfdb52284e07c87c75092f723` | Apache-2.0, curl | `engines/retro/allulator/cores/vita/licenses/*` |
+| Game Boy, Color and Advance (`engines/retro/mgba`) | [mgba-emu/mgba](https://github.com/mgba-emu/mgba) 0.11.0 | `d93e4449b8b2ed334e70bd1eb629d3a4484851cb` | MPL-2.0; inih is BSD-3-Clause | `engines/retro/mgba/LICENSE` |
+| Nintendo DS (`engines/retro/melonds-ds`) | [JesseTG/melonds-ds](https://github.com/JesseTG/melonds-ds) 1.4.0, with [melonDS](https://github.com/melonDS-emu/melonDS) | `f394adbacb5722ee97c1b37c8064da9a25818310` | GPL-3.0-or-later | `engines/retro/melonds-ds/LICENSE`, the licence files in `…/deps/*` |
+| Nintendo 64 (`engines/retro/mupen64plus-next`) | [libretro/mupen64plus-libretro-nx](https://github.com/libretro/mupen64plus-libretro-nx), with [GLideN64](https://github.com/gonetz/GLideN64) and [paraLLEl-RDP](https://github.com/Themaister/parallel-rdp-standalone) | `8623e490a8773fcb6c10f424cebbdb0ac44e88ea` | GPL-2.0; paraLLEl-RDP is MIT, GNU Lightning LGPL-3.0-or-later | `engines/retro/mupen64plus-next/LICENSE`, the licence files of its parts beside it |
+| GameCube (`engines/retro/dolphin`) | [libretro/dolphin](https://github.com/libretro/dolphin) 2609.2, from [Dolphin](https://github.com/dolphin-emu/dolphin) | `5bd5ebed8074283a58ea0af1f9b0de376086382d` | GPL-2.0-or-later | `engines/retro/dolphin/COPYING`, the licence files in `…/Externals/*` |
+| Nintendo 3DS (`engines/retro/azahar`) | [azahar-emu/azahar](https://github.com/azahar-emu/azahar) 2127.1.1, from Citra | `5f885223e336d9059835cc37255a3999f7dcb042` | GPL-3.0-or-later; FAAD2 is GPL-2.0-or-later, SoundTouch LGPL-2.1-or-later | `engines/retro/azahar/LICENSE.txt`, the licence files in `…/externals/*` |
 
 [Raphix91/BananaNative](https://github.com/Raphix91/BananaNative) (`1d1f9fbf17635eb1260d7e8c587b85db9bce5598`) is not
 vendored: it is an earlier copy of the same Banana Native engine that `engines/nx` contains, and every game profile it
@@ -25,12 +30,12 @@ has is also in `engines/nx/runtime/dm/games`.
 after it: `engines/VENDOR.lock` pins it as "merged", and `engines/PATCHES.md` says how the two were joined.
 `git diff vendor-import HEAD -- engines/<name>` shows every change Allulator makes to an engine.
 
-The four console cores came later too, each with only the files its build needs. The lock's "cores" has their commits, their submodules' commits and a digest of
+The nine console cores came later too, each with only the files its build needs. The lock's "cores" has their commits, their submodules' commits and a digest of
 those files; `tools/verify_vendor.py` checks it at every build, and with `--upstream` it compares each file with its source.
 
 ## Not included
 
-- No game files, keys, BIOS or firmware of a console maker. PlayStation 2 games need the BIOS of your own console; PlayStation games start with OpenBIOS, a free one. PS Vita games need the system files of your own console. Allulator runs only games you own and dumped yourself.
+- No game files, keys, BIOS or firmware of a console maker. PlayStation 2 games need the BIOS of your own console; PlayStation games start with OpenBIOS, a free one. PS Vita games need the system files of your own console. The 3DS core comes without Nintendo's keys (`default_keys.h`) and the GameCube core without the Wii's, so 3DS games must not be encrypted and Wii games do not run. Allulator runs only games you own and dumped yourself.
 - Two parts of Vita3K: `psvpfstools` and `zrif`, which open encrypted packages. They came without a licence, so nobody may ship them. Allulator installs only PS Vita games that are not encrypted.
 - PS4 is not supported. Elden Native's own code for it is in the vendored tree, switched off, and no build of Allulator has it.
 - Cover art comes from [SteamGridDB](https://www.steamgriddb.com) with your own API key. Allulator is not affiliated

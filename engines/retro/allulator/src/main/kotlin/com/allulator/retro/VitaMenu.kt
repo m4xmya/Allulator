@@ -22,14 +22,14 @@ internal class VitaMenu(private val a: VitaActivity, private val game: Game) : G
         return listOf(
             SettingsSection(Topic.SYSTEM, "Game", listOfNotNull(
                 Setting.Toggle("back", "Touch the back of the console", "Fingers on the picture count as on the touch pad behind it. Also with the BACK button on the screen.", a.back) { a.back(it) },
-                r.menuPauses(), r.cheats(),
+                r.menuPauses(), *r.cheats().toTypedArray(),
                 if (a.over.ready) Setting.Page("trophies", "Trophies", "What this game has given you so far.") { trophies() } else null,
                 Setting.Action("restart", "Restart the game", "What the game has not saved is lost.", danger = true) { a.restart() },
             )),
             SettingsSection(Topic.PICTURE, "Graphics", r.graphics()),
             SettingsSection(Topic.PICTURE, "Screen", r.screen()),
             SettingsSection(Topic.PERFORMANCE, "Speed", r.speed()),
-            SettingsSection(Topic.PERFORMANCE, "GPU driver", listOf(r.driver())),
+            SettingsSection(Topic.PERFORMANCE, "GPU driver", listOfNotNull(r.driver())),
             SettingsSection(Topic.CONTROLS, "Touch buttons", r.touch() + Setting.Action("touch_edit", "Move, size and hide them", "Each button by itself.") { a.over.editTouch() }),
             SettingsSection(Topic.CONTROLS, "Controller", Pads.settings(a), "The same in every game."),
             SettingsSection(Topic.CONTROLS, "In this game", r.controller()),

@@ -11,14 +11,13 @@ import org.junit.Test
 class RowsTest : ConsoleTest() {
     /** A row whose name the core does not have would be missing without a word. */
     @Test fun everyNamedSettingIsOneOfTheCore() {
-        val source = File("src/main/kotlin/com/allulator/retro/Rows.kt").readText()
+        ps2Bios(File(Dirs.ps2Bios(ctx), "a.bin"))
         for (c in Console.entries) {
             val r = Rows(ctx, Values(ctx, c, null))
-            ps2Bios(File(Dirs.ps2Bios(ctx), "a.bin"))
-            val named = Regex("Console\\.$c -> listOfNotNull\\((.*?)\\n        (?:\\)|Console|\\})", RegexOption.DOT_MATCHES_ALL).findAll(source).sumOf { Regex("own\\(\"").findAll(it.value).count() }
-            val shown = r.graphics().size + r.speed().size + r.system().size + r.controller().size
-            assertTrue("$c", named > 8)
-            assertEquals("$c", named, shown)
+            val all = r.graphics() + r.speed() + r.system() + r.controller() + r.sound()
+            assertEquals("$c", emptyList<String>(), r.missing)
+            assertTrue("$c", all.size > if (c.option == "mgba_") 7 else 10)
+            assertEquals("$c", all.size, all.map { it.key }.toSet().size)
         }
     }
 
@@ -34,13 +33,16 @@ class RowsTest : ConsoleTest() {
             // every one is on the page of all of them, but the one that is told in the release notes
             val all = Rows(ctx, v).everything().flatMap { it.items }.map { it.key }
             assertEquals(all.size, all.toSet().size)
-            assertEquals(emptySet<String>(), v.options.map { it.key }.toSet() - all.toSet() - setOf("ppsspp_vr_mode", "armsx2_bios"))
+            assertEquals(emptySet<String>(), v.options.filter { it.values.size > 1 && Rows.shown(it.key) }.map { it.key }.toSet() - all.toSet() - setOf("armsx2_bios"))
+            val hidden = v.options.map { it.key }.filterNot(Rows::shown).map { it.removePrefix(c.option) }
+            if (c == Console.GAMECUBE) assertTrue("$hidden", hidden.all { h -> Regex("wii|dsu_|log_|ir_|swing|hotkey_(side|up)|libretro|mouse|vr_mode|cheats|speed|renderer|debug|widescreen|sensor_bar|bluetooth|save_load|audio_method|skip_gc_bios").containsMatchIn(h) })
+            else assertEquals(mapOf(Console.PSP to listOf("vr_mode"), Console.N3DS to listOf("use_libretro_save_path", "enable_mouse_touchscreen"), Console.DS to listOf("direct_network_interface", "show_camera_state"))[c].orEmpty().sorted(), hidden.sorted())
         }
     }
 
     @Test fun noRowSpeaksOfWhatIsNotHere() {
-        for (c in Console.entries) for (s in texts(Rows(ctx, Values(ctx, c, null)).run { graphics() + speed() + system() + controller() + screen() + sound() + touch() + listOfNotNull(fast()) + cheats() })) {
-            assertFalse(s, Regex("(?i)retroarch|frontend|opengl|swanstation|armsx2|pcsx2|ppsspp|duckstation|vita3k").containsMatchIn(s))
+        for (c in Console.entries) for (s in texts(Rows(ctx, Values(ctx, c, null)).run { graphics() + speed() + system() + controller() + screen() + sound() + touch() + listOfNotNull(fast(), driver()) + cheats() })) {
+            assertFalse(s, Regex("(?i)retroarch|frontend|opengl|swanstation|armsx2|pcsx2|ppsspp|duckstation|vita3k|mupen|gliden|parallel|melon|citra|azahar|dolphin|mgba|libretro|dynarec|\\bhle\\b").containsMatchIn(s))
         }
     }
 
@@ -68,13 +70,16 @@ class RowsTest : ConsoleTest() {
             val g = add(c, file("$c.${ending(c)}").also { it.writeBytes(image(c)) })
             val page = bridge(c).gameSettings(ctx, g)
             assertEquals(rows(page).map { it.key }.sorted(), rows(page).map { it.key }.distinct().sorted())
-            (page.row(c.option + if (c == Console.PS1) "GPU_ResolutionScale" else if (c == Console.PS2) "upscale" else if (c == Console.VITA) "resolutionMultiplier" else "internal_resolution") as Setting.Choice).run { set.set(options.last().value) }
+            (page.row(c.option + when (c) {
+                Console.PS1 -> "GPU_ResolutionScale"; Console.PS2 -> "upscale"; Console.PSP -> "internal_resolution"; Console.VITA -> "resolutionMultiplier"; Console.N64 -> "43screensize"; Console.DS -> "screen_layout1"
+                Console.N3DS -> "resolution_factor"; Console.GAMECUBE -> "efb_scale"; Console.GBC -> "gb_model"; Console.GBA -> "frameskip"
+            }) as Setting.Choice).run { set.set(options.last().value) }
             val again = bridge(c).gameSettings(ctx, g)
             assertTrue(again.row("reset").run().ok)
             assertTrue(rows(bridge(c).gameSettings(ctx, g)).none { it.key == "reset" })
             // and the page for all games of the console
             val everyGame: List<SettingsSection> = bridge(c).settings(ctx).row("retro_${c.key}").open()
-            assertTrue(rows(everyGame).size > 25)
+            assertTrue("$c ${rows(everyGame).size}", rows(everyGame).size > 20)
             everyGame.row("everything").open()
         }
     }

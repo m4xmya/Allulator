@@ -34,7 +34,7 @@ class ConsoleBridgeTest : ConsoleTest() {
             assertEquals(c.id, g.engine)
             assertEquals("Night Ferry", g.title)
             assertEquals(GameStatus.READY, g.status)
-            assertEquals("the handheld ones' games have a picture", c.small, g.icon != null)
+            assertEquals("$c: some have a picture in their file", c in listOf(Console.PSP, Console.VITA, Console.DS, Console.N3DS), g.icon != null)
             assertNull(b.rename(ctx, g, "  My   game "))
             assertEquals("My game", b.games(ctx).single().title)
             b.rename(ctx, g, "")
@@ -111,11 +111,13 @@ class ConsoleBridgeTest : ConsoleTest() {
     @Test fun savesGoOutAndComeBack() {
         val want = mapOf(Console.PS1 to mapOf("%id%.srm" to 128 * 1024), Console.PS2 to mapOf("Mcd001.ps2" to (8 shl 20), "Mcd002.ps2" to (8 shl 20)),
             Console.PSP to mapOf("PSP/SAVEDATA/ULUS10041S0/PARAM.SFO" to 900, "PSP/SAVEDATA/ULUS10041S0/DATA.BIN" to 5000),
-            Console.VITA to mapOf("ux0/user/00/savedata/ALLU00001/data/slot0.bin" to 900, "ux0/user/00/savedata/ALLU00001/sce_sys/param.sfo" to 5000))
+            Console.VITA to mapOf("ux0/user/00/savedata/ALLU00001/data/slot0.bin" to 900, "ux0/user/00/savedata/ALLU00001/sce_sys/param.sfo" to 5000),
+            Console.N64 to mapOf("%id%.srm" to 0x48800), Console.DS to mapOf("%id%.srm" to 512 * 1024), Console.GBC to mapOf("%id%.srm" to 32 * 1024, "%id%.rtc" to 48), Console.GBA to mapOf("%id%.srm" to 128 * 1024),
+            Console.N3DS to mapOf("title/00040000/00abcd00/data/00000001/main" to 900, "title/00040000/00abcd00/data/00000001/more/x.bin" to 200))
         for ((c, all) in want) {
             val g = game(add(c, file("$c/a.${ending(c)}").with(image(c))))
             val saves = Saves(ctx, g)
-            val base = if (c == Console.PS2) Dirs.ps2Cards(ctx) else if (c == Console.VITA) Dirs.vitaDrives(ctx) else Dirs.saves(ctx, c)
+            val base = if (c == Console.PS2) Dirs.ps2Cards(ctx) else if (c == Console.VITA) Dirs.vitaDrives(ctx) else if (c == Console.N3DS) Dirs.n3dsTitles(ctx).parentFile!! else Dirs.saves(ctx, c)
             val files = all.map { (n, size) -> File(base, n.replace("%id%", g.id)).with(ByteArray(size) { 7 }) }
             if (c == Console.PSP) File(base, "PSP/SAVEDATA/ULES99999/DATA.BIN").with("another game's")
             assertEquals(files.toSet(), saves.files().toSet())
@@ -126,11 +128,11 @@ class ConsoleBridgeTest : ConsoleTest() {
             assertEquals(all.size, ZipFile(zip).use { it.size() })
             files.forEach { it.with(ByteArray(it.length().toInt()) { 9 }) }
             assertEquals("The saves are there", rowsOf(saves).first { it.key == "saves_import" }.run(zip).message)
-            for (f in files) assertEquals("$f", 7, f.readBytes()[100].toInt())
+            for (f in files) assertEquals("$f", 7, f.readBytes()[40].toInt())
             // and the ones of before can be had again
             val older = (rowsOf(saves).first { it.key == "saves_older" }).open().flatMap { it.items }.single()
             assertTrue(older.run().ok)
-            for (f in files) assertEquals("$f", 9, f.readBytes()[100].toInt())
+            for (f in files) assertEquals("$f", 9, f.readBytes()[40].toInt())
         }
     }
 
@@ -148,6 +150,69 @@ class ConsoleBridgeTest : ConsoleTest() {
         assertEquals(listOf("SAVE.BIN"), psp.files().map { it.name })
         gameRuns(true)
         assertFalse("not under a running game", psp.bring(file("p.zip")).ok)
+    }
+
+    @Test fun savesOfOtherEmulatorsForTheCartridges() {
+        val n64 = Saves(ctx, game(add(Console.N64)))
+        val eep = file("Night Ferry.eep").with(ByteArray(512) { 5 })
+        assertTrue("its core has to make the file first", "once" in n64.bring(eep).message)
+        n64.card.with(ByteArray(0x48800) { 1 })
+        assertTrue(n64.bring(eep).ok)
+        assertTrue(n64.bring(file("Night Ferry.fla").with(ByteArray(0x20000) { 6 })).ok)
+        n64.card.readBytes().let { assertEquals(listOf(5, 5, 1, 1, 6, 6), listOf(0, 511, 512, 0x287FF, 0x28800, 0x487FF).map { i -> it[i].toInt() }); assertEquals(0x48800, it.size) }
+        assertFalse(n64.bring(file("large.sra").with(ByteArray(0x8001))).ok)
+
+        val ds = Saves(ctx, game(add(Console.DS)))
+        assertTrue(ds.bring(file("a.dsv").with(ByteArray(8192) { 4 } + "|<--Snip above here to create a raw sav by excluding this DeSmuME savedata footer:".toByteArray() + ByteArray(40))).ok)
+        assertArrayEquals(ByteArray(8192) { 4 }, ds.card.readBytes())
+        val gba = Saves(ctx, game(add(Console.GBA)))
+        assertTrue(gba.bring(zip("g.zip", "saves/Night Ferry.sav" to ByteArray(65536) { 2 })).ok)
+        assertEquals(65536L, gba.card.length())
+    }
+
+    @Test fun gameCubeSavesTellWhoseTheyAre() {
+        val gc = Saves(ctx, game(add(Console.GAMECUBE)))
+        assertFalse("another game's", gc.bring(file("x.gci").with(Images.gci("GXXE01", "other"))).ok)
+        assertTrue(gc.bring(zip("s.zip", "a/slot one.gci" to Images.gci("GNFE01", "night_ferry"), "a/b.gci" to Images.gci("GXXE01", "other"))).ok)
+        val f = gc.files().single()
+        assertEquals(File(Dirs.gcCard(ctx, "USA"), "01-GNFE-night_ferry.gci"), f)
+        f.resolveSibling("01-GXXE-other.gci").with("x")
+        assertEquals(listOf(f), gc.files())
+        val out = File(tmp.root, "out").apply { mkdirs() }
+        assertTrue(rowsOf(gc).first { it.key == "saves_export" }.run(out).ok)
+        f.delete()
+        assertTrue(gc.bring(out.listFiles()!!.single()).ok)
+        assertArrayEquals(Images.gci("GNFE01", "night_ferry"), f.readBytes())
+        assertEquals(listOf("USA", "EUR", "EUR", "JAP"), listOf("GNFE01", "GNFP01", "GNFD01", "GNFJ01").map(GameCube::region))
+    }
+
+    // ---- the consoles' own files ----
+
+    @Test fun aDsiGameNeedsTheFilesOfADsi() {
+        val g = add(Console.DS, file("dsi.nds").with(Images.ds(unit = 3)))
+        val b = bridge(Console.DS)
+        val first = b.play(ctx, g) as Launch.Blocked
+        assertTrue(first.reason, "NAND" in first.reason)
+        fun sized(name: String, size: Long) = file(name).also { f -> java.io.RandomAccessFile(f, "rw").use { it.setLength(size) } }
+        assertFalse("which of the two is it?", first.fix!!.run(sized("bios.bin", 65536)).ok)
+        for (f in listOf(sized("bios7i.bin", 65536), sized("bios9i.bin", 65536), sized("fw.bin", 131072), sized("nand.bin", 0xF000040), sized("ds7.bin", 16384), sized("ds9.bin", 4096))) assertTrue(f.name, first.fix!!.run(f).ok)
+        assertTrue(b.play(ctx, g) is Launch.Start)
+        assertEquals("dsi_firmware.bin", Values(ctx, Console.DS, g.key)["melonds_firmware_dsi_path"])
+        assertEquals("/notfound", Values(ctx, Console.DS, g.key)["melonds_firmware_nds_path"])
+        assertTrue(b.settings(ctx).row("bios_delete ds dsi_nand.bin").run().ok)
+        assertTrue(b.play(ctx, g) is Launch.Blocked)
+        val both = add(Console.DS)
+        assertTrue("a game for both needs nothing", b.play(ctx, both) is Launch.Start)
+        Values(ctx, Console.DS, both.key)["melonds_console_mode"] = "dsi"
+        assertTrue((b.play(ctx, both) as Launch.Blocked).reason, "settings" in (b.play(ctx, both) as Launch.Blocked).reason)
+        // One that is still locked needs the two of the plain DS
+        val rom = Images.ds(program = 0x4000).copyOf(0x5000)
+        val locked = add(Console.DS, file("locked.nds").with(rom))
+        assertTrue(b.play(ctx, locked) is Launch.Start)
+        assertTrue(b.settings(ctx).row("bios_delete ds bios9.bin").run().ok)
+        assertTrue("encrypted" in (b.play(ctx, locked) as Launch.Blocked).reason)
+        java.nio.ByteBuffer.wrap(rom).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(0x4000, 0xE7FFDEFF.toInt())
+        assertTrue(b.play(ctx, add(Console.DS, file("open.nds").with(rom))) is Launch.Start)
     }
 
     private fun zip(name: String, vararg files: Pair<String, ByteArray>): File = file(name).also { f ->

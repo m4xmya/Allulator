@@ -15,7 +15,7 @@ contents, so equal digests mean identical files, modes and paths.
 An engine's "merged" list names later upstream releases merged into its tree by hand (engines/PATCHES.md says how).
 Their files are not in the import commit; --upstream recomputes their digests from the source too.
 
-The lock's "cores" (engines/retro, the PlayStation, PlayStation 2, PSP and PS Vita cores) came after the import, and only the files their builds need are
+The lock's "cores" (engines/retro, the consoles' cores) came after the import, and only the files their builds need are
 here (engines/retro/allulator/tools/vendor.py). Their digest is over the lines "<git blob id> <path>" of those files. Files in "changed" are
 Allulator's versions: the digest has the ids that upstream's have. They are checked at HEAD (--cores-rev for another commit or tree), and
 --upstream compares every one of them with the pinned upstream commits.

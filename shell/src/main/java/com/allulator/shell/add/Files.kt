@@ -9,7 +9,9 @@ import java.text.Collator
 /** The endings of files that can be a game. Which engine takes one is found out from the file itself. */
 val GAME_FILES = listOf(".exe", ".msi", ".bat", ".nup", ".nsp", ".nx", ".dmg",
     // the consoles': disc images, their lists, and programs
-    ".cue", ".chd", ".iso", ".img", ".bin", ".pbp", ".cso", ".zso", ".ciso", ".m3u", ".mds", ".mdf", ".ecm", ".nrg", ".gz", ".elf", ".prx", ".vpk", ".zip", ".pkg")
+    ".cue", ".chd", ".iso", ".img", ".bin", ".pbp", ".cso", ".zso", ".ciso", ".m3u", ".mds", ".mdf", ".ecm", ".nrg", ".gz", ".elf", ".prx", ".vpk", ".zip", ".pkg",
+    ".z64", ".n64", ".v64", ".nds", ".dsi", ".ids", ".3ds", ".cci", ".cxi", ".app", ".3dsx", ".zcci", ".zcxi", ".z3dsx", ".axf", ".cia",
+    ".rvz", ".gcm", ".gcz", ".wia", ".tgc", ".dol", ".wbfs", ".gbc", ".gb", ".sgb", ".gba")
 
 /** A row of the file list. */
 class Entry(val file: File, val folder: Boolean, val label: String = file.name)

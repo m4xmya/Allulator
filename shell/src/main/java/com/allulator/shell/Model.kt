@@ -252,9 +252,9 @@ class Model(
     }
 
     private fun tellEnd(end: GameEnd) {
-        if (over != null || work != null) { message = "${end.title} stopped."; return }
+        if (over != null || work != null) { message = "${end.title}."; return }
         val share = end.share
-        over = Over.Note("${end.title} stopped", end.text, if (share == null) null else "Send the log", share?.let { { act(it) } })
+        over = Over.Note(end.title, end.text, if (share == null) null else "Send the log", share?.let { { act(it) } })
     }
 
     // ---- the library ----

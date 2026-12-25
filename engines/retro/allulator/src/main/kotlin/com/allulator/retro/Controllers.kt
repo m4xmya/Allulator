@@ -21,7 +21,8 @@ internal fun interface PadSink {
 }
 
 /** The controllers in the player's hands, and the touch buttons, which are the first player's too. */
-internal class Controllers(private val ctx: Context, private val players: Int, private val sink: PadSink) {
+internal class Controllers(private val ctx: Context, private val console: Console, private val sink: PadSink) {
+    private val players = console.players
     private class Pad(val port: Int) {
         var keys = 0
         var hats = 0
@@ -44,7 +45,7 @@ internal class Controllers(private val ctx: Context, private val players: Int, p
 
     /** @return whether it was a controller's button */
     fun key(e: KeyEvent): Boolean {
-        val bit = BITS[e.keyCode] ?: return false
+        val bit = Buttons.bit(console, BITS[e.keyCode] ?: return false)
         if (!e.isFromSource(InputDevice.SOURCE_GAMEPAD) && !e.isFromSource(InputDevice.SOURCE_JOYSTICK) && !e.isFromSource(InputDevice.SOURCE_DPAD) && !Pads.isMapped(e)) return false
         val p = pad(e.deviceId)
         val down = e.action == KeyEvent.ACTION_DOWN

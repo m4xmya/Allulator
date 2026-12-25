@@ -1,4 +1,4 @@
-// The picture of a console game: the Vulkan device it is drawn with, and the way from the core's image to the phone's screen.
+// A console game's picture with Vulkan: the device it is drawn with, and the way from the core's image or pixels to the phone's screen.
 #pragma once
 
 #include <android/native_window.h>
@@ -11,25 +11,11 @@
 #define VK_USE_PLATFORM_ANDROID_KHR
 #include "libretro.h"
 #include "libretro_vulkan.h"
+#include "screen.h"
 
 namespace retro {
 
-/** How the core's picture is put on the screen. */
-struct Look {
-    enum Filter { SMOOTH = 0, SHARP = 1, PIXELS = 2, LINES = 3 };
-    int filter = SMOOTH;
-    /** Width by height; 0: what the core says, below 0: the whole screen. */
-    float aspect = 0;
-    /** Only whole multiples of the console's own lines. */
-    bool whole = false;
-    /** Where the picture sits in the free space: 0 left or top, 0.5 in the middle, 1 right or bottom. */
-    float placeX = 0.5f, placeY = 0.5f;
-};
-
-/** The picture's place in the window, in pixels. */
-struct Rect { float x = 0, y = 0, w = 0, h = 0; };
-
-class Gpu {
+class Gpu final : public Screen {
 public:
     /** @param handle an open libvulkan (adrenotools), or null for the phone's own */
     bool load(void* handle);
@@ -40,20 +26,12 @@ public:
     /** What a core that draws with Vulkan gets from the host. */
     const retro_hw_render_interface_vulkan* interface() const { return &hw_; }
 
-    /** Another window, or null while there is none. The device stays. */
-    void window(ANativeWindow* window);
-    bool hasWindow() const { return swapchain_ != VK_NULL_HANDLE; }
-
-    /** The next picture. [pixels] is null when the core drew it into the image it named (set_image). */
-    void frame(const void* pixels, unsigned width, unsigned height, size_t pitch, retro_pixel_format format, float aspect, const Look& look);
-    /** The last picture once more, after a change of the window or of the look. */
-    void again(const Look& look);
-
-    Rect picture() const { return rect_; }
-    void idle();
-
-    const std::string& error() const { return error_; }
-    const std::string& name() const { return name_; }
+    void window(ANativeWindow* window) override;
+    bool hasWindow() const override { return swapchain_ != VK_NULL_HANDLE; }
+    /** Without [pixels] it is in the image that the core named (set_image). */
+    void frame(const void* pixels, unsigned width, unsigned height, size_t pitch, retro_pixel_format format, float aspect, const Look& look) override;
+    void again(const Look& look) override;
+    void idle() override;
 
 private:
     static constexpr unsigned FRAMES = 3;
@@ -83,7 +61,6 @@ private:
     void present(bool upload, const void* pixels, size_t pitch, retro_pixel_format format, const Look& look);
     bool uploadTo(Frame& f, const void* pixels, size_t pitch, retro_pixel_format format);
     uint32_t memoryType(uint32_t bits, VkMemoryPropertyFlags want) const;
-    Rect place(const Look& look) const;
     void waitFrame(unsigned index);
 
     // retro_hw_render_interface_vulkan
@@ -97,7 +74,6 @@ private:
     static void setSignal(void* self, VkSemaphore semaphore);
 
     void* library_ = nullptr;
-    std::string error_, name_;
     ANativeWindow* window_ = nullptr;
 
     VkInstance instance_ = VK_NULL_HANDLE;
@@ -141,9 +117,6 @@ private:
     std::vector<VkCommandBuffer> commands_;
     VkSemaphore signal_ = VK_NULL_HANDLE;
     bool software_ = false;
-    unsigned width_ = 0, height_ = 0;
-    float aspect_ = 4.0f / 3.0f;
-    Rect rect_;
 
     retro_hw_render_interface_vulkan hw_{};
 };

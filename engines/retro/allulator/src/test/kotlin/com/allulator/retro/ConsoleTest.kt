@@ -62,7 +62,9 @@ internal class ShadowHost {
         @JvmStatic @Implementation fun nativeQuit() = tell("quit")
         @JvmStatic @Implementation fun nativePad(port: Int, buttons: Int, lx: Int, ly: Int, rx: Int, ry: Int, l2: Int, r2: Int) = tell("pad $port ${buttons.toString(16)} $lx $ly $rx $ry $l2 $r2")
         @JvmStatic @Implementation fun nativeOptions(options: Array<String>) { this.options = map(options); tell("options") }
-        @JvmStatic @Implementation fun nativeLook(filter: Int, aspect: Float, whole: Boolean, x: Float, y: Float) = tell("look $filter $aspect $whole")
+        @JvmStatic @Implementation fun nativeLook(filter: Int, aspect: Float, whole: Boolean, x: Float, y: Float, lines: Int) = tell("look $filter $aspect $whole $lines")
+        @JvmStatic @Implementation fun nativeTouch(finger: Int, x: Int, y: Int, down: Boolean) = tell("touch $finger $x $y $down")
+        @JvmStatic @Implementation fun nativeTurned(quarters: Int) = tell("turned $quarters")
         @JvmStatic @Implementation fun nativeSound(volume: Float, latency: Int) = tell("sound $volume $latency")
         @JvmStatic @Implementation fun nativeSaveState(path: String): String { tell("save ${File(path).name}"); if (wrong.isEmpty()) File(path).with("state"); return wrong }
         @JvmStatic @Implementation fun nativeLoadState(path: String): String { tell("load ${File(path).name}"); return wrong }
@@ -122,8 +124,9 @@ abstract class ConsoleTest {
     }
 
     protected fun file(name: String) = File(tmp.root, name)
-    protected fun image(console: Console): ByteArray = when (console) { Console.PS1 -> Images.ps1(); Console.PS2 -> Images.ps2(); Console.PSP -> Images.psp(); Console.VITA -> Images.vita() }
-    protected fun ending(console: Console): String = when (console) { Console.PS1 -> "bin"; Console.VITA -> "vpk"; else -> "iso" }
+    protected fun image(console: Console): ByteArray = when (console) { Console.PS1 -> Images.ps1(); Console.PS2 -> Images.ps2(); Console.PSP -> Images.psp(); Console.VITA -> Images.vita()
+        Console.N64 -> Images.n64(); Console.DS -> Images.ds(); Console.N3DS -> Images.n3ds(); Console.GAMECUBE -> Images.gc(); Console.GBC -> Images.gb(); Console.GBA -> Images.gba() }
+    protected fun ending(console: Console): String = when (console) { Console.PS1 -> "bin"; Console.VITA -> "vpk"; Console.N64 -> "z64"; Console.DS -> "nds"; Console.N3DS -> "3ds"; Console.GBC -> "gbc"; Console.GBA -> "gba"; else -> "iso" }
     internal fun bridge(console: Console) = ConsoleBridge.all[console.ordinal]
 
     protected fun add(console: Console, file: File = file("Night Ferry (USA).${ending(console)}").with(image(console))): GameRef {

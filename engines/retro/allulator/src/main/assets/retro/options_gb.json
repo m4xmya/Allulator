@@ -1,0 +1,579 @@
+[
+ {
+  "key": "mgba_gb_model",
+  "title": "Game Boy Model (Restart)",
+  "info": "Runs loaded content with a specific Game Boy model. 'Autodetect' will select the most appropriate model for the current game.",
+  "group": "system",
+  "values": [
+   {
+    "value": "Autodetect",
+    "label": "Autodetect"
+   },
+   {
+    "value": "Game Boy",
+    "label": "Game Boy"
+   },
+   {
+    "value": "Super Game Boy",
+    "label": "Super Game Boy"
+   },
+   {
+    "value": "Game Boy Color",
+    "label": "Game Boy Color"
+   },
+   {
+    "value": "Super Game Boy Color",
+    "label": "Super Game Boy Color"
+   },
+   {
+    "value": "Game Boy Advance",
+    "label": "Game Boy Advance"
+   }
+  ],
+  "default": "Autodetect"
+ },
+ {
+  "key": "mgba_use_bios",
+  "title": "Use BIOS File if Found (Restart)",
+  "info": "Use official BIOS/bootloader for emulated hardware, if present in RetroArch's system directory.",
+  "group": "system",
+  "values": [
+   {
+    "value": "ON",
+    "label": "enabled"
+   },
+   {
+    "value": "OFF",
+    "label": "disabled"
+   }
+  ],
+  "default": "ON"
+ },
+ {
+  "key": "mgba_skip_bios",
+  "title": "Skip BIOS Intro (Restart)",
+  "info": "When using an official BIOS/bootloader, skip the start-up logo animation. This setting is ignored when 'Use BIOS File if Found' is disabled.",
+  "group": "system",
+  "values": [
+   {
+    "value": "OFF",
+    "label": "disabled"
+   },
+   {
+    "value": "ON",
+    "label": "enabled"
+   }
+  ],
+  "default": "OFF"
+ },
+ {
+  "key": "mgba_gb_colors",
+  "title": "Default Game Boy Palette",
+  "info": "Selects which palette is used for Game Boy games that are not Game Boy Color or Super Game Boy compatible, or if the model is forced to Game Boy.",
+  "group": "video",
+  "values": [
+   {
+    "value": "Grayscale",
+    "label": "Grayscale"
+   },
+   {
+    "value": "DMG Green",
+    "label": "DMG Green"
+   },
+   {
+    "value": "GB Pocket",
+    "label": "GB Pocket"
+   },
+   {
+    "value": "GB Light",
+    "label": "GB Light"
+   },
+   {
+    "value": "GBC Brown ↑",
+    "label": "GBC Brown ↑"
+   },
+   {
+    "value": "GBC Red ↑A",
+    "label": "GBC Red ↑A"
+   },
+   {
+    "value": "GBC Dark Brown ↑B",
+    "label": "GBC Dark Brown ↑B"
+   },
+   {
+    "value": "GBC Pale Yellow ↓",
+    "label": "GBC Pale Yellow ↓"
+   },
+   {
+    "value": "GBC Orange ↓A",
+    "label": "GBC Orange ↓A"
+   },
+   {
+    "value": "GBC Yellow ↓B",
+    "label": "GBC Yellow ↓B"
+   },
+   {
+    "value": "GBC Blue ←",
+    "label": "GBC Blue ←"
+   },
+   {
+    "value": "GBC Dark Blue ←A",
+    "label": "GBC Dark Blue ←A"
+   },
+   {
+    "value": "GBC Gray ←B",
+    "label": "GBC Gray ←B"
+   },
+   {
+    "value": "GBC Green →",
+    "label": "GBC Green →"
+   },
+   {
+    "value": "GBC Dark Green →A",
+    "label": "GBC Dark Green →A"
+   },
+   {
+    "value": "GBC Reverse →B",
+    "label": "GBC Reverse →B"
+   },
+   {
+    "value": "SGB 1-A",
+    "label": "SGB 1-A"
+   },
+   {
+    "value": "SGB 1-B",
+    "label": "SGB 1-B"
+   },
+   {
+    "value": "SGB 1-C",
+    "label": "SGB 1-C"
+   },
+   {
+    "value": "SGB 1-D",
+    "label": "SGB 1-D"
+   },
+   {
+    "value": "SGB 1-E",
+    "label": "SGB 1-E"
+   },
+   {
+    "value": "SGB 1-F",
+    "label": "SGB 1-F"
+   },
+   {
+    "value": "SGB 1-G",
+    "label": "SGB 1-G"
+   },
+   {
+    "value": "SGB 1-H",
+    "label": "SGB 1-H"
+   },
+   {
+    "value": "SGB 2-A",
+    "label": "SGB 2-A"
+   },
+   {
+    "value": "SGB 2-B",
+    "label": "SGB 2-B"
+   },
+   {
+    "value": "SGB 2-C",
+    "label": "SGB 2-C"
+   },
+   {
+    "value": "SGB 2-D",
+    "label": "SGB 2-D"
+   },
+   {
+    "value": "SGB 2-E",
+    "label": "SGB 2-E"
+   },
+   {
+    "value": "SGB 2-F",
+    "label": "SGB 2-F"
+   },
+   {
+    "value": "SGB 2-G",
+    "label": "SGB 2-G"
+   },
+   {
+    "value": "SGB 2-H",
+    "label": "SGB 2-H"
+   },
+   {
+    "value": "SGB 3-A",
+    "label": "SGB 3-A"
+   },
+   {
+    "value": "SGB 3-B",
+    "label": "SGB 3-B"
+   },
+   {
+    "value": "SGB 3-C",
+    "label": "SGB 3-C"
+   },
+   {
+    "value": "SGB 3-D",
+    "label": "SGB 3-D"
+   },
+   {
+    "value": "SGB 3-E",
+    "label": "SGB 3-E"
+   },
+   {
+    "value": "SGB 3-F",
+    "label": "SGB 3-F"
+   },
+   {
+    "value": "SGB 3-G",
+    "label": "SGB 3-G"
+   },
+   {
+    "value": "SGB 3-H",
+    "label": "SGB 3-H"
+   },
+   {
+    "value": "SGB 4-A",
+    "label": "SGB 4-A"
+   },
+   {
+    "value": "SGB 4-B",
+    "label": "SGB 4-B"
+   },
+   {
+    "value": "SGB 4-C",
+    "label": "SGB 4-C"
+   },
+   {
+    "value": "SGB 4-D",
+    "label": "SGB 4-D"
+   },
+   {
+    "value": "SGB 4-E",
+    "label": "SGB 4-E"
+   },
+   {
+    "value": "SGB 4-F",
+    "label": "SGB 4-F"
+   },
+   {
+    "value": "SGB 4-G",
+    "label": "SGB 4-G"
+   },
+   {
+    "value": "SGB 4-H",
+    "label": "SGB 4-H"
+   }
+  ],
+  "default": "Grayscale"
+ },
+ {
+  "key": "mgba_gb_colors_preset",
+  "title": "Hardware Preset Game Boy Palettes (Restart)",
+  "info": "Use the palettes for Game Boy games that have presets on the Game Boy Color or Super Game Boy.",
+  "group": "video",
+  "values": [
+   {
+    "value": "0",
+    "label": "Default Game Boy preset"
+   },
+   {
+    "value": "1",
+    "label": "Game Boy Color presets only"
+   },
+   {
+    "value": "2",
+    "label": "Super Game Boy presets only"
+   },
+   {
+    "value": "3",
+    "label": "Any available presets"
+   }
+  ],
+  "default": "0"
+ },
+ {
+  "key": "mgba_sgb_borders",
+  "title": "Use Super Game Boy Borders (Restart)",
+  "info": "Display Super Game Boy borders when running Super Game Boy enhanced games.",
+  "group": "video",
+  "values": [
+   {
+    "value": "ON",
+    "label": "enabled"
+   },
+   {
+    "value": "OFF",
+    "label": "disabled"
+   }
+  ],
+  "default": "ON"
+ },
+ {
+  "key": "mgba_audio_low_pass_filter",
+  "title": "Low Pass Filter",
+  "info": "Enables a low pass audio filter to reduce the 'harshness' of generated audio.",
+  "group": "audio",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "mgba_audio_low_pass_range",
+  "title": "Filter Level",
+  "info": "Specifies the cut-off frequency of the low pass audio filter. A higher value increases the perceived 'strength' of the filter, since a wider range of the high frequency spectrum is attenuated.",
+  "group": "audio",
+  "values": [
+   {
+    "value": "5",
+    "label": "5%"
+   },
+   {
+    "value": "10",
+    "label": "10%"
+   },
+   {
+    "value": "15",
+    "label": "15%"
+   },
+   {
+    "value": "20",
+    "label": "20%"
+   },
+   {
+    "value": "25",
+    "label": "25%"
+   },
+   {
+    "value": "30",
+    "label": "30%"
+   },
+   {
+    "value": "35",
+    "label": "35%"
+   },
+   {
+    "value": "40",
+    "label": "40%"
+   },
+   {
+    "value": "45",
+    "label": "45%"
+   },
+   {
+    "value": "50",
+    "label": "50%"
+   },
+   {
+    "value": "55",
+    "label": "55%"
+   },
+   {
+    "value": "60",
+    "label": "60%"
+   },
+   {
+    "value": "65",
+    "label": "65%"
+   },
+   {
+    "value": "70",
+    "label": "70%"
+   },
+   {
+    "value": "75",
+    "label": "75%"
+   },
+   {
+    "value": "80",
+    "label": "80%"
+   },
+   {
+    "value": "85",
+    "label": "85%"
+   },
+   {
+    "value": "90",
+    "label": "90%"
+   },
+   {
+    "value": "95",
+    "label": "95%"
+   }
+  ],
+  "default": "60"
+ },
+ {
+  "key": "mgba_allow_opposing_directions",
+  "title": "Allow Opposing Directional Input",
+  "info": "Enabling this will allow pressing / quickly alternating / holding both left and right (or up and down) directions at the same time. This may cause movement-based glitches.",
+  "group": "input",
+  "values": [
+   {
+    "value": "no",
+    "label": "disabled"
+   },
+   {
+    "value": "yes",
+    "label": "enabled"
+   }
+  ],
+  "default": "no"
+ },
+ {
+  "key": "mgba_solar_sensor_level",
+  "title": "Solar Sensor Level",
+  "info": "Sets ambient sunlight intensity. Can be used by games that included a solar sensor in their cartridges, e.g: the Boktai series.",
+  "group": "input",
+  "values": [
+   {
+    "value": "sensor",
+    "label": "Use device sensor if available"
+   },
+   {
+    "value": "0",
+    "label": "0"
+   },
+   {
+    "value": "1",
+    "label": "1"
+   },
+   {
+    "value": "2",
+    "label": "2"
+   },
+   {
+    "value": "3",
+    "label": "3"
+   },
+   {
+    "value": "4",
+    "label": "4"
+   },
+   {
+    "value": "5",
+    "label": "5"
+   },
+   {
+    "value": "6",
+    "label": "6"
+   },
+   {
+    "value": "7",
+    "label": "7"
+   },
+   {
+    "value": "8",
+    "label": "8"
+   },
+   {
+    "value": "9",
+    "label": "9"
+   },
+   {
+    "value": "10",
+    "label": "10"
+   }
+  ],
+  "default": "0"
+ },
+ {
+  "key": "mgba_force_gbp",
+  "title": "Game Boy Player Rumble (Restart)",
+  "info": "Enabling this will allow compatible games with the Game Boy Player boot logo to make the controller rumble. Due to how Nintendo decided this feature should work, it may cause glitches such as flickering or lag in some of these games.",
+  "group": "input",
+  "values": [
+   {
+    "value": "OFF",
+    "label": "disabled"
+   },
+   {
+    "value": "ON",
+    "label": "enabled"
+   }
+  ],
+  "default": "OFF"
+ },
+ {
+  "key": "mgba_idle_optimization",
+  "title": "Idle Loop Removal",
+  "info": "Reduce system load by optimizing so-called 'idle-loops' - sections in the code where nothing happens, but the CPU runs at full speed (like a car revving in neutral). Improves performance, and should be enabled on low-end hardware.",
+  "group": "performance",
+  "values": [
+   {
+    "value": "Remove Known",
+    "label": "Remove Known"
+   },
+   {
+    "value": "Detect and Remove",
+    "label": "Detect and Remove"
+   },
+   {
+    "value": "Don't Remove",
+    "label": "Don't Remove"
+   }
+  ],
+  "default": "Remove Known"
+ },
+ {
+  "key": "mgba_frameskip",
+  "title": "Frameskip",
+  "info": "Skip frames to improve performance at the expense of visual smoothness. The value set here is the number of frames omitted after a frame is rendered - i.e. '0' = 60fps, '1' = 30fps, '2' = 15fps, etc.",
+  "group": "performance",
+  "values": [
+   {
+    "value": "0",
+    "label": "0"
+   },
+   {
+    "value": "1",
+    "label": "1"
+   },
+   {
+    "value": "2",
+    "label": "2"
+   },
+   {
+    "value": "3",
+    "label": "3"
+   },
+   {
+    "value": "4",
+    "label": "4"
+   },
+   {
+    "value": "5",
+    "label": "5"
+   },
+   {
+    "value": "6",
+    "label": "6"
+   },
+   {
+    "value": "7",
+    "label": "7"
+   },
+   {
+    "value": "8",
+    "label": "8"
+   },
+   {
+    "value": "9",
+    "label": "9"
+   },
+   {
+    "value": "10",
+    "label": "10"
+   }
+  ],
+  "default": "0"
+ }
+]

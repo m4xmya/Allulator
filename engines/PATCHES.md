@@ -123,11 +123,19 @@ and are not listed.
 | P62 | `retro/vita3k/vita3k/app/src/app_init.cpp`, `vita3k/android/jni/native_bootstrap.cpp` | The core's shaders and icons are read from `assets/vita`. | The other engines have assets too, and two of them could have the same name. |
 | P62 | `retro/vita3k/vita3k/renderer/src/renderer.cpp` | The core's own "Resume / Exit" screen is not drawn over a paused game. | The shared menu is there. The core would show its screen under it. |
 | P62 | `retro/vita3k/vita3k/util/src/android_driver.cpp`, `vita3k/android/jni/native_drivers.cpp` | Added GPU drivers are looked for in `files/retro/drivers` and opened with `libnxadreno.so`. | One store and one loader for all consoles. Its own loader asks for `libhook_impl.so` and `libmain_hook.so`, which are the Windows engine's in this app. |
+| P63 | `retro/azahar/CMakeLists.txt`, `CMakeModules/GenerateBuildInfo.cmake`, `retro/dolphin/CMakeLists.txt`, `retro/mgba/CMakeLists.txt` | They build with CMake 3.22 and ask git nothing. Azahar's version is written in it: 2127.1.1. | One CMake for the whole app, and a build that gives the same each time. |
+| P63 | `retro/azahar/src/citra_libretro/input/input_factory.cpp`, `retro/mgba/src/platform/libretro/libretro.c` | The directions of the tilt are the phone's. | Tilting the phone moved the game the other way, or along another side. |
+| P63 | `retro/azahar/src/common/error.cpp` | Android's own `strerror_r` is used. | It was taken for the one of another system, and did not compile. |
+| P63 | `retro/dolphin/Source/Core/Core/IOS/IOSC.cpp` | The Wii's keys are zeros. | They are Nintendo's, and nobody may ship them. GameCube games need none. |
+| P63 | `retro/dolphin/Source/Core/Core/DSP/DSPCaptureLogger.h`, `Source/Core/DiscIO/VolumeWad.h` | Each includes the header whose class it holds. | They did not compile with the C++ library of the NDK. |
+| P63 | `retro/dolphin/Source/Android/jni/CMakeLists.txt` | It no longer copies `Data/Sys` into `Source/Android/app`. | The app packs that folder itself, and the copy of 2,172 files lay among the sources. |
+| P63 | `retro/melonds-ds/src/libretro/message/error.cpp` | The screen that says why a game could not start has no name of an engine on it. | The person sees Allulator, not its engines. |
+| P63 | `retro/mupen64plus-next/libretro/libretro.c` | A game that could not begin, or ended by itself, is told to the host. With the exact way to draw it says what the phone lacks. | The core went on with a thread that was gone, and Allulator closed. |
 
-## The console cores in `retro` (P62)
+## The console cores in `retro` (P62, P63)
 
-`retro/swanstation`, `retro/armsx2`, `retro/ppsspp` and `retro/vita3k` came after the import, and only with the files that their builds need, their licence texts and what they read
-at run time: about 11,000 of 67,000 files. `retro/allulator/tools/vendor.py` picks them (it asks ninja and CMake what they read) and writes the lock's `cores`.
+`retro/swanstation`, `retro/armsx2`, `retro/ppsspp` and `retro/vita3k` (P62), `retro/mgba`, `retro/melonds-ds`, `retro/mupen64plus-next`, `retro/dolphin` and `retro/azahar` (P63) came after the import, and only with the files that their builds need, their licence texts and what they read
+at run time: about 25,000 files. Azahar's `default_keys.h` (Nintendo's keys) is not among them. `retro/allulator/tools/vendor.py` picks them (it asks ninja and CMake what they read) and writes the lock's `cores`.
 Every file but those above is upstream's, byte for byte; `tools/verify_vendor.py --upstream` compares each one with the pinned commits.
 For a new version of a core: check out its commit with the submodules, carry the rows above over, build it once, run `vendor.py`, then `retro/allulator/tools/options.py` for its settings. The PS Vita's settings (`options_vita.json`) are written by hand from the fields of its `EmulatorConfig.kt`; a test compares the two.
 

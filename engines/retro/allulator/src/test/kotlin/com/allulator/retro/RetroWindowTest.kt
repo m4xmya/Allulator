@@ -174,6 +174,93 @@ class RetroWindowTest : ConsoleTest() {
         assertEquals("a trigger that is only a button is pressed all the way", "pad 0 ${(1 shl Bit.L2).toString(16)} 0 0 0 0 32767 0", told.last())
     }
 
+    @Test fun theGameCubesLettersAreTheSameLetters() {
+        open(Console.GAMECUBE)
+        for ((code, bit) in listOf(KeyEvent.KEYCODE_BUTTON_A to Bit.CIRCLE, KeyEvent.KEYCODE_BUTTON_B to Bit.CROSS, KeyEvent.KEYCODE_BUTTON_X to Bit.TRIANGLE, KeyEvent.KEYCODE_BUTTON_Y to Bit.SQUARE)) {
+            key(code, KeyEvent.ACTION_DOWN)
+            assertEquals("pad 0 ${(1 shl bit).toString(16)} 0 0 0 0 0 0", told.last())
+            key(code, KeyEvent.ACTION_UP)
+        }
+    }
+
+    // ---- the console's own touch screen ----
+
+    @Test fun fingersOnThePictureAreFingersOnTheConsole() {
+        open(Console.DS)
+        a.picture(372f, 200f, 2000f, 800f); idle()
+        val pad: PadView = part("pad")
+        touch(pad, MotionEvent.ACTION_DOWN, 1372f to 600f)
+        assertEquals("touch 0 0 0 true", told.last())
+        touch(pad, MotionEvent.ACTION_MOVE, 4000f to 1000f)
+        assertEquals("one that slides off ends at the edge", "touch 0 32767 32767 true", told.last())
+        touch(pad, MotionEvent.ACTION_UP, 4000f to 1000f)
+        assertEquals("touch 0 32767 32767 false", told.last())
+        told.clear()
+        touch(pad, MotionEvent.ACTION_DOWN, 1372f to 100f)
+        assertEquals("beside the picture", emptyList<String>(), told.filter { it.startsWith("touch") })
+        touch(pad, MotionEvent.ACTION_UP, 1372f to 100f)
+        // The same without the touch buttons
+        a.over.values[Values.TOUCH] = "off"; a.over.applyAll()
+        val e = MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, 372f, 200f, 0)
+        a.onTouchEvent(e)
+        assertEquals("touch 0 -32767 -32767 true", told.last())
+        e.action = MotionEvent.ACTION_UP
+        a.onTouchEvent(e)
+        assertEquals("touch 0 -32767 -32767 false", told.last())
+        // The menu changes how the screens lie
+        (sections().row("screens") as com.allulator.core.Setting.Action).run.run(a)
+        idle(350)
+        assertEquals("pad 0 ${(1 shl Bit.R3).toString(16)} 0 0 0 0 0 0", told.last { it.startsWith("pad") })
+        idle(500)
+        assertEquals("pad 0 0 0 0 0 0 0 0", told.last { it.startsWith("pad") })
+    }
+
+    @Test fun theCButtonsPushTheRightStick() {
+        open(Console.N64)
+        val pad: PadView = part("pad")
+        val c = controls(pad)
+        fun at(k: String) = c.getValue(k).let { it.x to it.y }
+        for ((k, want) in listOf("cup" to "0 -32767", "cdown" to "0 32767", "cleft" to "-32767 0", "cright" to "32767 0")) {
+            touch(pad, MotionEvent.ACTION_DOWN, at(k))
+            assertEquals(k, "pad 0 0 0 0 $want 0 0", told.last())
+            touch(pad, MotionEvent.ACTION_UP, at(k))
+            assertEquals("pad 0 0 0 0 0 0 0 0", told.last())
+        }
+        touch(pad, MotionEvent.ACTION_DOWN, at("r1"))
+        assertEquals("pad 0 ${(1 shl Bit.R1).toString(16)} 0 0 0 0 0 0", told.last())
+        touch(pad, MotionEvent.ACTION_UP, at("r1"))
+        a.over.values["mupen64plus-alt-map"] = "True"
+        touch(pad, MotionEvent.ACTION_DOWN, at("r1"))
+        assertEquals("R stays R", "pad 0 ${(1 shl Bit.R2).toString(16)} 0 0 0 0 0 32767", told.last())
+        touch(pad, MotionEvent.ACTION_UP, at("r1"))
+    }
+
+    @Test fun aPackedGameIsUnpackedBeforeItStarts() {
+        val g = add(Console.GBA, file("Night Ferry.zip").with(Images.zip(mapOf("Night Ferry.gba" to Images.gba()))))
+        shown = game(g)
+        a = Robolectric.buildActivity(RetroActivity::class.java, Intent(ctx, RetroActivity::class.java).putExtra(RetroActivity.GAME, g.key)).setup().get()
+        surface()
+        assertTrue("$told", told.none { it.startsWith("start") })
+        settle()
+        assertTrue("$told", told.any { it.startsWith("start") })
+        assertEquals("${shown.id}.gba", File(ShadowHost.paths[1]).name)
+        bridge(Console.GBA).remove(ctx, g, false)
+        assertFalse("what was made of it goes with it", File(ShadowHost.paths[1]).exists())
+    }
+
+    @Test fun cheatsForTheStartAreInTheirFile() {
+        open(Console.GAMECUBE) { Values(ctx, Console.GAMECUBE, it.id)[Values.GECKO] = "One\n04003E90 38600001" }
+        assertTrue("\$One" in Dirs.gcCheats(ctx, "GNFE01").readText())
+        assertEquals("enabled", ShadowHost.options["dolphin_cheats_enabled"])
+        assertTrue(told.none { it.startsWith("cheats") })
+        open(Console.N3DS) { Values(ctx, Console.N3DS, it.id)[Values.CHEATS] = "One\n00000000 00000001" }
+        assertEquals("0004000000ABCD00.txt", Dirs.n3dsCheats(ctx, 0x0004000000ABCD00).takeIf { it.isFile }?.name)
+        open(Console.DS) { Values(ctx, Console.DS, it.id)[Values.CHEATS] = "One\n02000000 00000001\n02000004 00000001" }
+        a.over.applyAll()
+        (sections().row(Values.CHEATS) as com.allulator.core.Setting.Text).run { set.set(value) }
+        assertEquals("cheats 02000000 00000001+02000004 00000001", told.last { it.startsWith("cheats") })
+    }
+
     // ---- touch ----
 
     private fun touch(pad: PadView, action: Int, vararg at: Pair<Float, Float>) {
@@ -278,8 +365,9 @@ class RetroWindowTest : ConsoleTest() {
         SharedDefaults.prefs(ctx).edit().putInt(SharedDefaults.SIDE_BARS, 3).commit()
         for (c in Console.entries - Console.VITA) {
             open(c) { ps2Bios(File(Dirs.ps2Bios(ctx), "a.bin")) }
-            val wide = if (c == Console.PSP) H * 480f / 272 else H * 4f / 3
-            a.picture(W - wide, 0f, wide, H.toFloat()); idle()
+            val shape = when (c) { Console.PSP -> 480f / 272; Console.DS -> 512f / 192; Console.N3DS -> 720f / 240; Console.GBC -> 160f / 144; Console.GBA -> 240f / 160; else -> 4f / 3 }
+            val wide = minOf(W.toFloat(), H * shape)
+            a.picture(W - wide, (H - wide / shape) / 2, wide, wide / shape); idle()
             idle(1100); idle(1100)
             shot(c.key)
             a.over.values[Values.TOUCH] = "off"

@@ -1,5 +1,5 @@
-// :engine-retro, the consoles: PlayStation, PlayStation 2, PSP and PS Vita. Their emulators are one library each (cores/, built from the
-// vendored trees beside this folder), the first three as libretro cores. Everything around them is here and the same for all: the host that
+// :engine-retro, the consoles: PlayStation, PlayStation 2, PSP, PS Vita, Nintendo 64, DS, 3DS, GameCube and Game Boy. Their emulators are one
+// library each (cores/, built from the vendored trees beside this folder), all but the PS Vita's as libretro cores. Everything around them is here and the same for all: the host that
 // runs a libretro core (host/), the library, settings, saves, controls and the window (src/).
 
 import com.android.build.api.variant.LibraryAndroidComponentsExtension
@@ -53,6 +53,11 @@ dependencies {
     runtimeOnly(project(":core-ps1"))
     runtimeOnly(project(":core-ps2"))
     runtimeOnly(project(":core-psp"))
+    runtimeOnly(project(":core-n64"))
+    runtimeOnly(project(":core-ds"))
+    runtimeOnly(project(":core-3ds"))
+    runtimeOnly(project(":core-gc"))
+    runtimeOnly(project(":core-gb"))
     implementation(project(":core-vita"))   // it brings its own window
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
@@ -86,7 +91,8 @@ abstract class CoreFiles : DefaultTask() {
 
 val coreFiles = tasks.register<CoreFiles>("coreFiles") {
     val retro = projectDir.parentFile
-    folders.set(listOf("ps2|pcsx2/resources|armsx2/bin/resources", "ps2|pcsx2/resources|armsx2/bin/resources-overlay", "psp|PPSSPP|ppsspp/assets"))
+    folders.set(listOf("ps2|pcsx2/resources|armsx2/bin/resources", "ps2|pcsx2/resources|armsx2/bin/resources-overlay", "psp|PPSSPP|ppsspp/assets",
+        "gc|dolphin-emu/Sys|dolphin/Data/Sys"))
     root.set(retro)
     files.from(folders.get().map { retro.resolve(it.split("|")[2]) })
     outputDir.set(layout.buildDirectory.dir("generated/coreFiles"))

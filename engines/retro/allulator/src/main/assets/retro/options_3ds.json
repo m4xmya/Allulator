@@ -1,0 +1,979 @@
+[
+ {
+  "key": "citra_use_cpu_jit",
+  "title": "CPU JIT",
+  "info": "Enable Just-In-Time compilation for ARM CPU emulation. Significantly improves performance but may reduce accuracy. Restart required.",
+  "group": "cpu",
+  "values": [
+   {
+    "value": "enabled",
+    "label": "Enabled"
+   },
+   {
+    "value": "disabled",
+    "label": "Disabled"
+   }
+  ],
+  "default": "enabled"
+ },
+ {
+  "key": "citra_use_fastinterp",
+  "title": "Fast Interpreter",
+  "info": "When the CPU JIT is disabled or unavailable, use the fast interpreter instead of the legacy interpreter. Restart required.",
+  "group": "cpu",
+  "values": [
+   {
+    "value": "enabled",
+    "label": "Enabled"
+   },
+   {
+    "value": "disabled",
+    "label": "Disabled"
+   }
+  ],
+  "default": "enabled"
+ },
+ {
+  "key": "citra_cpu_clock_percentage",
+  "title": "CPU Clock Speed",
+  "info": "Adjust the emulated 3DS CPU clock speed as a percentage of normal speed. Higher values may improve performance in some games but can cause issues. Lower values can help with games that run too fast.",
+  "group": "cpu",
+  "values": [
+   {
+    "value": "25",
+    "label": "25%"
+   },
+   {
+    "value": "50",
+    "label": "50%"
+   },
+   {
+    "value": "75",
+    "label": "75%"
+   },
+   {
+    "value": "100",
+    "label": "100% (Default)"
+   },
+   {
+    "value": "125",
+    "label": "125%"
+   },
+   {
+    "value": "150",
+    "label": "150%"
+   },
+   {
+    "value": "175",
+    "label": "175%"
+   },
+   {
+    "value": "200",
+    "label": "200%"
+   },
+   {
+    "value": "225",
+    "label": "225%"
+   },
+   {
+    "value": "250",
+    "label": "250%"
+   },
+   {
+    "value": "275",
+    "label": "275%"
+   },
+   {
+    "value": "300",
+    "label": "300%"
+   },
+   {
+    "value": "325",
+    "label": "325%"
+   },
+   {
+    "value": "350",
+    "label": "350%"
+   },
+   {
+    "value": "375",
+    "label": "375%"
+   },
+   {
+    "value": "400",
+    "label": "400%"
+   }
+  ],
+  "default": "100"
+ },
+ {
+  "key": "citra_is_new_3ds",
+  "title": "System Model",
+  "info": "Select whether to emulate the original 3DS or New 3DS. New 3DS has additional CPU power and memory, required for some games. Restart required.",
+  "group": "system",
+  "values": [
+   {
+    "value": "New 3DS",
+    "label": "New 3DS"
+   },
+   {
+    "value": "Old 3DS",
+    "label": "Original 3DS"
+   }
+  ],
+  "default": "New 3DS"
+ },
+ {
+  "key": "citra_region_value",
+  "title": "System Region",
+  "info": "Set the 3DS system region. Auto-select will choose based on the game. Some games are region-locked and require matching regions.",
+  "group": "system",
+  "values": [
+   {
+    "value": "Auto",
+    "label": "Auto"
+   },
+   {
+    "value": "Japan",
+    "label": "Japan"
+   },
+   {
+    "value": "USA",
+    "label": "USA"
+   },
+   {
+    "value": "Europe",
+    "label": "Europe"
+   },
+   {
+    "value": "Australia",
+    "label": "Australia"
+   },
+   {
+    "value": "China",
+    "label": "China"
+   },
+   {
+    "value": "Korea",
+    "label": "Korea"
+   },
+   {
+    "value": "Taiwan",
+    "label": "Taiwan"
+   }
+  ],
+  "default": "Auto"
+ },
+ {
+  "key": "citra_language_value",
+  "title": "System Language",
+  "info": "Set the system language for the emulated 3DS. This affects in-game text language when supported.",
+  "group": "system",
+  "values": [
+   {
+    "value": "English",
+    "label": "English"
+   },
+   {
+    "value": "Japanese",
+    "label": "Japanese"
+   },
+   {
+    "value": "French",
+    "label": "French"
+   },
+   {
+    "value": "Spanish",
+    "label": "Spanish"
+   },
+   {
+    "value": "German",
+    "label": "German"
+   },
+   {
+    "value": "Italian",
+    "label": "Italian"
+   },
+   {
+    "value": "Dutch",
+    "label": "Dutch"
+   },
+   {
+    "value": "Portuguese",
+    "label": "Portuguese"
+   },
+   {
+    "value": "Russian",
+    "label": "Russian"
+   },
+   {
+    "value": "Korean",
+    "label": "Korean"
+   },
+   {
+    "value": "Traditional Chinese",
+    "label": "Traditional Chinese"
+   },
+   {
+    "value": "Simplified Chinese",
+    "label": "Simplified Chinese"
+   }
+  ],
+  "default": "English"
+ },
+ {
+  "key": "citra_audio_emulation",
+  "title": "Audio Emulation",
+  "info": "Select audio emulation method. HLE is faster, LLE is more accurate.",
+  "group": "audio",
+  "values": [
+   {
+    "value": "hle",
+    "label": "HLE (Fast)"
+   },
+   {
+    "value": "lle",
+    "label": "LLE (Accurate)"
+   },
+   {
+    "value": "lle_multithread",
+    "label": "LLE Multithreaded"
+   }
+  ],
+  "default": "hle"
+ },
+ {
+  "key": "citra_input_type",
+  "title": "Microphone Input",
+  "info": "Select how microphone input is handled for games that support it.",
+  "group": "audio",
+  "values": [
+   {
+    "value": "auto",
+    "label": "Auto"
+   },
+   {
+    "value": "none",
+    "label": "None"
+   },
+   {
+    "value": "static_noise",
+    "label": "Static Noise"
+   },
+   {
+    "value": "frontend",
+    "label": "Frontend"
+   }
+  ],
+  "default": "auto"
+ },
+ {
+  "key": "citra_graphics_api",
+  "title": "Graphics API",
+  "info": "Select the graphics rendering API. Auto will choose the best available option. Restart required.",
+  "group": "graphics",
+  "values": [
+   {
+    "value": "Auto",
+    "label": "Auto"
+   },
+   {
+    "value": "Vulkan",
+    "label": "Vulkan"
+   },
+   {
+    "value": "OpenGL",
+    "label": "OpenGL"
+   },
+   {
+    "value": "Software",
+    "label": "Software"
+   }
+  ],
+  "default": "Auto"
+ },
+ {
+  "key": "citra_use_hw_shader",
+  "title": "Hardware Shaders",
+  "info": "Use GPU hardware to accelerate shader processing. Significantly improves performance but may reduce accuracy.",
+  "group": "graphics",
+  "values": [
+   {
+    "value": "enabled",
+    "label": "Enabled"
+   },
+   {
+    "value": "disabled",
+    "label": "Disabled"
+   }
+  ],
+  "default": "enabled"
+ },
+ {
+  "key": "citra_use_shader_jit",
+  "title": "Shader JIT",
+  "info": "Use Just-In-Time compilation for shaders. Improves performance but may cause graphical issues in some games.",
+  "group": "graphics",
+  "values": [
+   {
+    "value": "enabled",
+    "label": "Enabled"
+   },
+   {
+    "value": "disabled",
+    "label": "Disabled"
+   }
+  ],
+  "default": "enabled"
+ },
+ {
+  "key": "citra_shaders_accurate_mul",
+  "title": "Accurate Multiplication",
+  "info": "Use accurate multiplication in shaders. More accurate but can reduce performance. Only works with hardware shaders.",
+  "group": "graphics",
+  "values": [
+   {
+    "value": "enabled",
+    "label": "Enabled"
+   },
+   {
+    "value": "disabled",
+    "label": "Disabled"
+   }
+  ],
+  "default": "enabled"
+ },
+ {
+  "key": "citra_use_disk_shader_cache",
+  "title": "Shader Cache",
+  "info": "Save compiled shaders to disk to reduce loading times on subsequent runs.",
+  "group": "graphics",
+  "values": [
+   {
+    "value": "enabled",
+    "label": "Enabled"
+   },
+   {
+    "value": "disabled",
+    "label": "Disabled"
+   }
+  ],
+  "default": "enabled"
+ },
+ {
+  "key": "citra_resolution_factor",
+  "title": "Internal Resolution",
+  "info": "Render the 3DS screens at a higher resolution. Higher values improve visual quality but significantly impact performance.",
+  "group": "graphics",
+  "values": [
+   {
+    "value": "1",
+    "label": "1x (Native 400x240)"
+   },
+   {
+    "value": "2",
+    "label": "2x (800x480)"
+   },
+   {
+    "value": "3",
+    "label": "3x (1200x720)"
+   },
+   {
+    "value": "4",
+    "label": "4x (1600x960)"
+   },
+   {
+    "value": "5",
+    "label": "5x (2000x1200)"
+   },
+   {
+    "value": "6",
+    "label": "6x (2400x1440)"
+   },
+   {
+    "value": "7",
+    "label": "7x (2800x1680)"
+   },
+   {
+    "value": "8",
+    "label": "8x (3200x1920)"
+   },
+   {
+    "value": "9",
+    "label": "9x (3600x2160)"
+   },
+   {
+    "value": "10",
+    "label": "10x (4000x2400)"
+   },
+   {
+    "value": "11",
+    "label": "11x (4400x2640)"
+   },
+   {
+    "value": "12",
+    "label": "12x (4800x2880)"
+   },
+   {
+    "value": "13",
+    "label": "13x (5200x3120)"
+   },
+   {
+    "value": "14",
+    "label": "14x (5600x3360)"
+   },
+   {
+    "value": "15",
+    "label": "15x (6000x3600)"
+   },
+   {
+    "value": "16",
+    "label": "16x (6400x3840)"
+   },
+   {
+    "value": "17",
+    "label": "17x (6800x4080)"
+   },
+   {
+    "value": "18",
+    "label": "18x (7200x4320)"
+   }
+  ],
+  "default": "1"
+ },
+ {
+  "key": "citra_texture_filter",
+  "title": "Texture Filter",
+  "info": "Apply texture filtering to enhance visual quality. Some filters may significantly impact performance.",
+  "group": "graphics",
+  "values": [
+   {
+    "value": "none",
+    "label": "None"
+   },
+   {
+    "value": "Anime4K",
+    "label": "Anime4K"
+   },
+   {
+    "value": "Bicubic",
+    "label": "Bicubic"
+   },
+   {
+    "value": "ScaleForce",
+    "label": "ScaleForce"
+   },
+   {
+    "value": "xBRZ",
+    "label": "xBRZ"
+   },
+   {
+    "value": "MMPX",
+    "label": "MMPX"
+   }
+  ],
+  "default": "none"
+ },
+ {
+  "key": "citra_texture_sampling",
+  "title": "Texture Sampling",
+  "info": "Control how textures are sampled and filtered.",
+  "group": "graphics",
+  "values": [
+   {
+    "value": "GameControlled",
+    "label": "Game Controlled"
+   },
+   {
+    "value": "NearestNeighbor",
+    "label": "Nearest Neighbor"
+   },
+   {
+    "value": "Linear",
+    "label": "Linear"
+   }
+  ],
+  "default": "GameControlled"
+ },
+ {
+  "key": "citra_custom_textures",
+  "title": "Custom Textures",
+  "info": "Enable loading of custom texture packs to replace original game textures.",
+  "group": "graphics",
+  "values": [
+   {
+    "value": "enabled",
+    "label": "Enabled"
+   },
+   {
+    "value": "disabled",
+    "label": "Disabled"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "citra_dump_textures",
+  "title": "Dump Textures",
+  "info": "Save original game textures to disk for creating custom texture packs. May impact performance.",
+  "group": "graphics",
+  "values": [
+   {
+    "value": "enabled",
+    "label": "Enabled"
+   },
+   {
+    "value": "disabled",
+    "label": "Disabled"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "citra_layout_option",
+  "title": "Screen Layout",
+  "info": "Choose how the 3DS screens are arranged in the display.",
+  "group": "layout",
+  "values": [
+   {
+    "value": "default",
+    "label": "Default Top-Bottom"
+   },
+   {
+    "value": "single_screen",
+    "label": "Single Screen Only"
+   },
+   {
+    "value": "large_screen",
+    "label": "Large Screen, Small Screen"
+   },
+   {
+    "value": "side_by_side",
+    "label": "Side by Side"
+   }
+  ],
+  "default": "default"
+ },
+ {
+  "key": "citra_swap_screen",
+  "title": "Prominent Screen",
+  "info": "Choose which screen is displayed prominently in single screen or large screen layouts.",
+  "group": "layout",
+  "values": [
+   {
+    "value": "Top",
+    "label": "Top Screen"
+   },
+   {
+    "value": "Bottom",
+    "label": "Bottom Screen"
+   }
+  ],
+  "default": "Top"
+ },
+ {
+  "key": "citra_swap_screen_mode",
+  "title": "Swap Mode",
+  "info": "How screen swapping behaves when using the screen swap hotkey.",
+  "group": "layout",
+  "values": [
+   {
+    "value": "Toggle",
+    "label": "Toggle"
+   },
+   {
+    "value": "Hold",
+    "label": "Hold"
+   }
+  ],
+  "default": "Toggle"
+ },
+ {
+  "key": "citra_large_screen_proportion",
+  "title": "Large Screen Proportion",
+  "info": "How many times larger the main screen is compared to the small screen in the Large Screen layout.",
+  "group": "layout",
+  "values": [
+   {
+    "value": "1.00",
+    "label": "1.00x (Equal Size)"
+   },
+   {
+    "value": "1.25",
+    "label": "1.25x"
+   },
+   {
+    "value": "1.50",
+    "label": "1.50x"
+   },
+   {
+    "value": "1.75",
+    "label": "1.75x"
+   },
+   {
+    "value": "2.00",
+    "label": "2.00x"
+   },
+   {
+    "value": "2.25",
+    "label": "2.25x"
+   },
+   {
+    "value": "2.50",
+    "label": "2.50x"
+   },
+   {
+    "value": "2.75",
+    "label": "2.75x"
+   },
+   {
+    "value": "3.00",
+    "label": "3.00x"
+   },
+   {
+    "value": "3.25",
+    "label": "3.25x"
+   },
+   {
+    "value": "3.50",
+    "label": "3.50x"
+   },
+   {
+    "value": "3.75",
+    "label": "3.75x"
+   },
+   {
+    "value": "4.00",
+    "label": "4.00x (Default)"
+   },
+   {
+    "value": "4.25",
+    "label": "4.25x"
+   },
+   {
+    "value": "4.50",
+    "label": "4.50x"
+   },
+   {
+    "value": "4.75",
+    "label": "4.75x"
+   },
+   {
+    "value": "5.00",
+    "label": "5.00x"
+   },
+   {
+    "value": "5.25",
+    "label": "5.25x"
+   },
+   {
+    "value": "5.50",
+    "label": "5.50x"
+   },
+   {
+    "value": "5.75",
+    "label": "5.75x"
+   },
+   {
+    "value": "6.00",
+    "label": "6.00x"
+   }
+  ],
+  "default": "4.00"
+ },
+ {
+  "key": "citra_render_3d",
+  "title": "Stereo 3D Mode",
+  "info": "Stereoscopic 3D output, used when a game is rendering in 3D. 'Off' shows a single 2D image. 'Side by Side' places the left and right eye images beside each other in one frame, each at half width. 'Side by Side (Full)' does the same but keeps each eye at full width. 'Anaglyph' merges both eyes into a single red/cyan image for use with red/cyan glasses. 'Interlaced' alternates the eyes on odd and even scanlines for interlaced 3D displays, and 'Reverse Interlaced' swaps which eye is on which line. 'Cardboard VR' outputs side by side with lens-distortion correction for Cardboard-style viewers.",
+  "group": "layout",
+  "values": [
+   {
+    "value": "off",
+    "label": "Off (2D)"
+   },
+   {
+    "value": "side-by-side",
+    "label": "Side by Side"
+   },
+   {
+    "value": "side-by-side-full",
+    "label": "Side by Side (Full)"
+   },
+   {
+    "value": "anaglyph",
+    "label": "Anaglyph (Red/Cyan)"
+   },
+   {
+    "value": "interlaced",
+    "label": "Interlaced"
+   },
+   {
+    "value": "reverse-interlaced",
+    "label": "Reverse Interlaced"
+   },
+   {
+    "value": "cardboard",
+    "label": "Cardboard VR"
+   }
+  ],
+  "default": "off"
+ },
+ {
+  "key": "citra_factor_3d",
+  "title": "Stereo 3D Depth",
+  "info": "Depth intensity of the stereoscopic 3D effect, as a percentage. Only used when a 3D mode is active.",
+  "group": "layout",
+  "values": [
+   {
+    "value": "0",
+    "label": "0%"
+   },
+   {
+    "value": "10",
+    "label": "10%"
+   },
+   {
+    "value": "20",
+    "label": "20%"
+   },
+   {
+    "value": "30",
+    "label": "30%"
+   },
+   {
+    "value": "40",
+    "label": "40%"
+   },
+   {
+    "value": "50",
+    "label": "50%"
+   },
+   {
+    "value": "60",
+    "label": "60%"
+   },
+   {
+    "value": "70",
+    "label": "70%"
+   },
+   {
+    "value": "80",
+    "label": "80%"
+   },
+   {
+    "value": "90",
+    "label": "90%"
+   },
+   {
+    "value": "100",
+    "label": "100%"
+   }
+  ],
+  "default": "0"
+ },
+ {
+  "key": "citra_use_virtual_sd",
+  "title": "Virtual SD Card",
+  "info": "Enable virtual SD card support for homebrew and some commercial games.",
+  "group": "storage",
+  "values": [
+   {
+    "value": "enabled",
+    "label": "Enabled"
+   },
+   {
+    "value": "disabled",
+    "label": "Disabled"
+   }
+  ],
+  "default": "enabled"
+ },
+ {
+  "key": "citra_use_libretro_save_path",
+  "title": "Save Location",
+  "info": "Choose where save data and system files are stored.",
+  "group": "storage",
+  "values": [
+   {
+    "value": "LibRetro Default",
+    "label": "LibRetro Default"
+   },
+   {
+    "value": "Azahar Default",
+    "label": "Azahar Default"
+   }
+  ],
+  "default": "LibRetro Default"
+ },
+ {
+  "key": "citra_analog_function",
+  "title": "Right Analog Function",
+  "info": "Configure what the right analog stick controls.",
+  "group": "input",
+  "values": [
+   {
+    "value": "c_stick_and_touchscreen",
+    "label": "C-Stick and Touchscreen Pointer"
+   },
+   {
+    "value": "touchscreen_pointer",
+    "label": "Touchscreen Pointer"
+   },
+   {
+    "value": "c_stick",
+    "label": "C-Stick"
+   }
+  ],
+  "default": "c_stick_and_touchscreen"
+ },
+ {
+  "key": "citra_analog_deadzone",
+  "title": "Analog Deadzone",
+  "info": "Set the deadzone percentage for analog input to reduce drift.",
+  "group": "input",
+  "values": [
+   {
+    "value": "0",
+    "label": "0%"
+   },
+   {
+    "value": "5",
+    "label": "5%"
+   },
+   {
+    "value": "10",
+    "label": "10%"
+   },
+   {
+    "value": "15",
+    "label": "15%"
+   },
+   {
+    "value": "20",
+    "label": "20%"
+   },
+   {
+    "value": "25",
+    "label": "25%"
+   },
+   {
+    "value": "30",
+    "label": "30%"
+   },
+   {
+    "value": "35",
+    "label": "35%"
+   }
+  ],
+  "default": "15"
+ },
+ {
+  "key": "citra_enable_mouse_touchscreen",
+  "title": "Mouse Touchscreen",
+  "info": "Enable mouse input for touchscreen interactions.",
+  "group": "input",
+  "values": [
+   {
+    "value": "enabled",
+    "label": "Enabled"
+   },
+   {
+    "value": "disabled",
+    "label": "Disabled"
+   }
+  ],
+  "default": "enabled"
+ },
+ {
+  "key": "citra_enable_touch_touchscreen",
+  "title": "Touch Support",
+  "info": "Enable touch device input for touchscreen interactions.",
+  "group": "input",
+  "values": [
+   {
+    "value": "enabled",
+    "label": "Enabled"
+   },
+   {
+    "value": "disabled",
+    "label": "Disabled"
+   }
+  ],
+  "default": "enabled"
+ },
+ {
+  "key": "citra_enable_touch_pointer_timeout",
+  "title": "Touch Pointer Timeout",
+  "info": "Whether or not the touchscreen pointer should disappear during inactivity.",
+  "group": "input",
+  "values": [
+   {
+    "value": "enabled",
+    "label": "Enabled"
+   },
+   {
+    "value": "disabled",
+    "label": "Disabled"
+   }
+  ],
+  "default": "enabled"
+ },
+ {
+  "key": "citra_enable_motion",
+  "title": "Motion Support",
+  "info": "Enable gyroscope and accelerometer input for games that support motion controls.",
+  "group": "input",
+  "values": [
+   {
+    "value": "enabled",
+    "label": "Enabled"
+   },
+   {
+    "value": "disabled",
+    "label": "Disabled"
+   }
+  ],
+  "default": "enabled"
+ },
+ {
+  "key": "citra_motion_sensitivity",
+  "title": "Motion Sensitivity",
+  "info": "Adjust sensitivity of motion controls (gyroscope/accelerometer).",
+  "group": "input",
+  "values": [
+   {
+    "value": "0.1",
+    "label": "10%"
+   },
+   {
+    "value": "0.25",
+    "label": "25%"
+   },
+   {
+    "value": "0.5",
+    "label": "50%"
+   },
+   {
+    "value": "0.75",
+    "label": "75%"
+   },
+   {
+    "value": "1.0",
+    "label": "100%"
+   },
+   {
+    "value": "1.25",
+    "label": "125%"
+   },
+   {
+    "value": "1.5",
+    "label": "150%"
+   },
+   {
+    "value": "2.0",
+    "label": "200%"
+   }
+  ],
+  "default": "1.0"
+ }
+]

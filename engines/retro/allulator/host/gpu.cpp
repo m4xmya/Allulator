@@ -448,25 +448,6 @@ uint32_t Gpu::memoryType(uint32_t bits, VkMemoryPropertyFlags want) const {
     return UINT32_MAX;
 }
 
-Rect Gpu::place(const Look& look) const {
-    const float w = float(extent_.width), h = float(extent_.height);
-    const float aspect = look.aspect < 0 ? w / h : look.aspect > 0 ? look.aspect : aspect_ > 0 ? aspect_ : float(width_) / float(std::max(height_, 1u));
-    Rect r;
-    r.h = std::min(h, w / aspect);
-    // The console's lines, not those of a picture that the core already enlarged.
-    if (look.whole && look.aspect >= 0 && height_) {
-        const float lines = height_ > 300 && height_ % 240 == 0 ? 240 : height_ > 300 && height_ % 224 == 0 ? 224 : height_ > 300 && height_ % 272 == 0 ? 272 : float(height_);
-        const float times = std::floor(r.h / lines);
-        if (times >= 1) r.h = times * lines;
-    }
-    r.w = std::min(w, r.h * aspect);
-    r.w = std::round(r.w);
-    r.h = std::round(r.h);
-    r.x = std::round((w - r.w) * std::clamp(look.placeX, 0.f, 1.f));
-    r.y = std::round((h - r.h) * std::clamp(look.placeY, 0.f, 1.f));
-    return r;
-}
-
 void Gpu::frame(const void* pixels, unsigned width, unsigned height, size_t pitch, retro_pixel_format format, float aspect, const Look& look) {
     if (!width || !height) return;
     width_ = width;
@@ -612,7 +593,7 @@ void Gpu::present(bool upload, const void* pixels, size_t pitch, retro_pixel_for
         drawn.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
         vkCmdPipelineBarrier(f.commands, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                              VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 1, &drawn, 0, nullptr, 0, nullptr);
-        rect_ = place(look);
+        rect_ = place(look, float(extent_.width), float(extent_.height));
         VkDescriptorImageInfo texture{};
         texture.sampler = look.filter == Look::PIXELS ? nearest_ : linear_;
         texture.imageView = software_ ? textureView_ : image.image_view;
@@ -638,7 +619,7 @@ void Gpu::present(bool upload, const void* pixels, size_t pitch, retro_pixel_for
         const VkRect2D scissor{{0, 0}, extent_};
         vkCmdSetViewport(f.commands, 0, 1, &viewport);
         vkCmdSetScissor(f.commands, 0, 1, &scissor);
-        const Push push{{float(width_), float(height_)}, {rect_.w, rect_.h}, look.filter, height_ > 300 ? 240.f : float(height_)};
+        const Push push{{float(width_), float(height_)}, {rect_.w, rect_.h}, look.filter, tubeLines(look)};
         vkCmdPushConstants(f.commands, layout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), &push);
         vkCmdDraw(f.commands, 4, 1, 0, 0);
         vkCmdEndRenderPass(f.commands);

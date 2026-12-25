@@ -2,11 +2,13 @@ package com.allulator.ui
 
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Path
 import kotlin.math.max
 
 /** The quiet pattern of a platform: on the bars beside a running game, and on the card of a game that has no picture. */
 class PlatformPattern(private val platform: PlatformLook) {
     private val pen = Paint()
+    private val path = Path()
 
     /**
      * @param u one dp of the pattern
@@ -21,6 +23,12 @@ class PlatformPattern(private val platform: PlatformLook) {
         PlatformLook.PS2 -> towers(c, x0, y0, x1, y1, u)
         PlatformLook.PSP -> pockets(c, x0, y0, x1, y1, u)
         PlatformLook.VITA -> bubbles(c, x0, y0, x1, y1, u)
+        PlatformLook.N64 -> peaks(c, x0, y0, x1, y1, u)
+        PlatformLook.DS -> pairs(c, x0, y0, x1, y1, u, 22f, 22f)
+        PlatformLook.N3DS -> pairs(c, x0, y0, x1, y1, u, 28f, 20f)
+        PlatformLook.GAMECUBE -> cubes(c, x0, y0, x1, y1, u)
+        PlatformLook.GBC -> cartridges(c, x0, y0, x1, y1, u, 20f, 22f)
+        PlatformLook.GBA -> cartridges(c, x0, y0, x1, y1, u, 26f, 15f)
     }
 
     private fun fill(strength: Float) {
@@ -139,6 +147,70 @@ class PlatformPattern(private val platform: PlatformLook) {
             fill(lit)
             c.drawRoundRect(x + 8f * u, y + 3f * u, x + wide - 8f * u, y + tall - 3f * u, 1.5f * u, 1.5f * u, pen)
         }
+    }
+
+    /** Nintendo 64: peaks, one before the other. */
+    private fun peaks(c: Canvas, x0: Float, y0: Float, x1: Float, y1: Float, u: Float) {
+        grid(x0, y0, x1, y1, 38f * u) { x, y, n ->
+            val lit = if (n % 5 == 0) LIT else QUIET
+            shape(x + 2f * u, y + 25f * u, x + 14f * u, y + 3f * u, x + 26f * u, y + 25f * u)
+            fill(lit * 0.45f)
+            c.drawPath(path, pen)
+            line(1.4f * u, lit + 0.03f)
+            c.drawPath(path, pen)
+        }
+    }
+
+    /** Nintendo DS and 3DS: the upper screen and the lower one, each [upper] and [lower] wide. */
+    private fun pairs(c: Canvas, x0: Float, y0: Float, x1: Float, y1: Float, u: Float, upper: Float, lower: Float) {
+        val tall = 13f * u
+        grid(x0, y0, x1, y1, 44f * u) { x, y, n ->
+            val lit = if (n % 5 == 0) LIT else QUIET
+            val middle = x + 15f * u
+            fill(lit)
+            c.drawRoundRect(middle - upper * u / 2f, y, middle + upper * u / 2f, y + tall, 2.5f * u, 2.5f * u, pen)
+            line(1.4f * u, lit + 0.03f)
+            c.drawRoundRect(middle - lower * u / 2f, y + tall + 3f * u, middle + lower * u / 2f, y + 2 * tall + 3f * u, 2.5f * u, 2.5f * u, pen)
+        }
+    }
+
+    /** GameCube: cubes, seen from above one of their corners. */
+    private fun cubes(c: Canvas, x0: Float, y0: Float, x1: Float, y1: Float, u: Float) {
+        grid(x0, y0, x1, y1, 40f * u) { x, y, n ->
+            val lit = if (n % 5 == 0) LIT else QUIET
+            val mx = x + 14f * u
+            val my = y + 15f * u
+            val w = 12f * u
+            val h = 6.5f * u
+            fill(lit * 0.6f)
+            shape(mx, my - 2 * h, mx + w, my - h, mx, my, mx - w, my - h)
+            c.drawPath(path, pen)
+            line(1.4f * u, lit + 0.03f)
+            shape(mx, my - 2 * h, mx + w, my - h, mx + w, my + h, mx, my + 2 * h, mx - w, my + h, mx - w, my - h)
+            c.drawPath(path, pen)
+            c.drawLine(mx - w, my - h, mx, my, pen)
+            c.drawLine(mx + w, my - h, mx, my, pen)
+            c.drawLine(mx, my, mx, my + 2 * h, pen)
+        }
+    }
+
+    /** Game Boy Color and Advance: cartridges with their labels. */
+    private fun cartridges(c: Canvas, x0: Float, y0: Float, x1: Float, y1: Float, u: Float, wide: Float, tall: Float) {
+        grid(x0, y0, x1, y1, 40f * u) { x, y, n ->
+            val lit = if (n % 5 == 0) LIT else QUIET
+            line(1.4f * u, lit + 0.03f)
+            c.drawRoundRect(x, y, x + wide * u, y + tall * u, 2.5f * u, 2.5f * u, pen)
+            fill(lit)
+            c.drawRoundRect(x + 4f * u, y + 4f * u, x + (wide - 4f) * u, y + tall * 0.68f * u, 1.5f * u, 1.5f * u, pen)
+        }
+    }
+
+    /** Puts a closed shape with these corners, x and y in turn, into [path]. */
+    private fun shape(vararg at: Float) {
+        path.rewind()
+        path.moveTo(at[0], at[1])
+        for (i in 2 until at.size step 2) path.lineTo(at[i], at[i + 1])
+        path.close()
     }
 
     private inline fun grid(x0: Float, y0: Float, x1: Float, y1: Float, step: Float, each: (Float, Float, Int) -> Unit) {

@@ -1,0 +1,12 @@
+# From the strings "@ASM_DEFINE name 0x..." in an object file to the header the assembly includes (upstream does it with awk).
+file(STRINGS "${FROM}" lines REGEX "@ASM_DEFINE offsetof_struct_")
+set(text "")
+foreach(line ${lines})
+    if(line MATCHES "@ASM_DEFINE (offsetof_struct_[A-Za-z_0-9]+) (0x[0-9A-Fa-f]+)")
+        string(APPEND text "#define ${CMAKE_MATCH_1} (${CMAKE_MATCH_2})\n")
+    endif()
+endforeach()
+if(text STREQUAL "")
+    message(FATAL_ERROR "no offsets in ${FROM}")
+endif()
+file(WRITE "${TO}" "${text}")

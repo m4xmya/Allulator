@@ -137,7 +137,7 @@ internal class VitaBridge : ConsoleBridge(Console.VITA) {
         val r = Rows(ctx, v)
         return sections(r, driver = true) + listOf(
             SettingsSection(Topic.SAVES, "Saves", Saves(ctx, g).rows()),
-            SettingsSection(Topic.SYSTEM, "Cheats", listOf(r.cheats())),
+            SettingsSection(Topic.SYSTEM, "Cheats", r.cheats()),
             SettingsSection(Topic.PICTURE, "Textures", textures(ctx, g)),
             SettingsSection(Topic.STORAGE, "Files", listOf(
                 more(g),

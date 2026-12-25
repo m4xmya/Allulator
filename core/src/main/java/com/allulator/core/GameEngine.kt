@@ -115,6 +115,7 @@ class AddResult private constructor(val game: GameRef?, val error: String?, val 
 /**
  * A game that stopped without the person asking for it.
  *
+ * @param title the headline, with the game's name: "Glass Garden stopped"
  * @param text what is known about it, and what helps, in sentences
  * @param share hands the game's log to another app, or null when there is none
  */

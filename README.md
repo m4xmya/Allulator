@@ -4,7 +4,7 @@
 
 # Allulator
 
-**Your Windows, Switch 2, Mac, PlayStation, PlayStation 2, PSP and PS Vita games, on your Android phone. One app, one library.**
+**Your Windows, Switch 2, Mac, PlayStation, PlayStation 2, PSP, PS Vita, Nintendo 64, GameCube, DS, 3DS and Game Boy games, on your Android phone. One app, one library.**
 
 [![Downloads](https://img.shields.io/github/downloads/m4xmya/Allulator/total?style=for-the-badge&label=Downloads&color=FF6A22&labelColor=1A1A1E)](https://github.com/m4xmya/Allulator/releases)
 [![Build](https://img.shields.io/github/actions/workflow/status/m4xmya/Allulator/build.yml?branch=main&style=for-the-badge&label=Build&labelColor=1A1A1E)](https://github.com/m4xmya/Allulator/actions/workflows/build.yml)
@@ -69,7 +69,7 @@ A OnePlus 15, three kinds of game, one app. The bar on the left is Allulator's o
 
 ## What it does
 
-- 🎮 **One library.** Windows, Switch 2, Mac, PlayStation, PlayStation 2, PSP, PS Vita and Android games side by side, as a grid or a carousel. Pick a game's file or folder and Allulator finds out what it is.
+- 🎮 **One library.** Windows, Switch 2, Mac, PlayStation, PlayStation 2, PSP, PS Vita, Nintendo 64, GameCube, Nintendo DS, Nintendo 3DS, Game Boy (Color and Advance too) and Android games side by side, as a grid or a carousel. Pick a game's file or folder and Allulator finds out what it is.
 - 🕹️ **Made for a controller.** Every screen works without touching the phone. One page sets up an Xbox or PlayStation controller, a Razer Kishi or any other, for all games at once, with a live test of every button.
 - 📋 **One menu in every game.** Swipe in from the left, or press the controller's middle button: pause, picture, speed, controls and saves, always in the same place.
 - 🖼️ **Settings by what they do.** Picture, performance, controls, saves, storage. For every game, or for one.
@@ -114,6 +114,8 @@ If you hold rights to something and think it should not be here, please [open an
 | **Games** | Your own, original copies |
 | **PlayStation 2** | The BIOS file of your own console. The app asks for it at the first game |
 | **PS Vita** | The two system files of your own console, for games from the shop. Homebrew needs none. Games must not be encrypted |
+| **Nintendo 3DS** | Nothing else. Games must not be encrypted |
+| **Nintendo DS** | Nothing else. Only games for the DSi alone, and encrypted copies, need the files of your own console |
 | **Controller** | Optional. Xbox, PlayStation, Razer Kishi, and most others that Android knows |
 
 ## What it is made of
@@ -130,6 +132,11 @@ that are built in as services behind one interface. **Thank you to everyone who 
 | **PlayStation 2** | The same, with the BIOS of your own console | [ARMSX2](https://github.com/ARMSX2/ARMSX2), built on [PCSX2](https://github.com/PCSX2/pcsx2) |
 | **PSP** | The same, no BIOS needed | [PPSSPP](https://github.com/hrydgard/ppsspp) |
 | **PS Vita** | Its ARM processor translated to the phone's, graphics on Vulkan. Still young: many games run, many do not yet | [Vita3K](https://github.com/Vita3K/Vita3K) |
+| **Nintendo 64** | Its processor recompiled for ARM. Two ways to draw: sharp and fast, or exact on Vulkan | [Mupen64Plus-Next](https://github.com/libretro/mupen64plus-libretro-nx), with [GLideN64](https://github.com/gonetz/GLideN64) and [paraLLEl-RDP](https://github.com/Themaister/parallel-rdp-standalone) |
+| **GameCube** | Its processor recompiled for ARM, graphics on Vulkan | [Dolphin](https://github.com/dolphin-emu/dolphin), in the [libretro](https://github.com/libretro/dolphin) form |
+| **Nintendo DS** | Its two processors recompiled for ARM, both screens, touch and microphone. No BIOS needed | [melonDS DS](https://github.com/JesseTG/melonds-ds), built on [melonDS](https://github.com/melonDS-emu/melonDS) |
+| **Nintendo 3DS** | Its processors recompiled for ARM, graphics on Vulkan, both screens and touch | [Azahar](https://github.com/azahar-emu/azahar), which carries Citra on |
+| **Game Boy, Color and Advance** | No BIOS needed | [mGBA](https://github.com/mgba-emu/mgba) |
 | **Android** | They are already at home: Allulator starts them and gets out of the way | |
 
 Also in it: Ryujinx's shader translator, SPIRV-Cross, AMD FidelityFX Super Resolution, Snapdragon Game Super Resolution, libadrenotools, dav1d, libvpx and more. Covers come from
@@ -143,7 +150,7 @@ core/           the interface an engine implements, settings as data, the librar
 engines/wine/   Winlator-Ludashi   (vendored; our bridge is in allulator/)
 engines/nx/     Elden Native, with Banana Native 0.4.0 merged in (vendored)
 engines/mac/    Machlator          (vendored)
-engines/retro/  SwanStation, ARMSX2, PPSSPP and Vita3K (vendored); the window, the library and the settings they share are in allulator/
+engines/retro/  SwanStation, ARMSX2, PPSSPP, Vita3K, mGBA, melonDS DS, Mupen64Plus-Next, Dolphin and Azahar (vendored); the window, the library and the settings they share are in allulator/
 tools/          checks that run in CI: the vendored code, collisions between the engines, "is this APK one app"
 docs/           the plan, the terms of use, signing, the phone check
 ```

@@ -389,7 +389,7 @@ class NxLibraryTest : NxTest() {
         assertNull("it still runs", NxBridge.ended(ctx))
         playing(false)
         val e = NxBridge.ended(ctx)!!
-        assertEquals("Mine", e.title)
+        assertEquals("Mine stopped", e.title)
         assertTrue(e.text, e.text.startsWith("The game crashed."))
         assertNotNull(e.share)
         assertNull(NxBridge.ended(ctx))

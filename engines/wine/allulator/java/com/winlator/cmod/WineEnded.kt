@@ -13,7 +13,7 @@ internal object WineEnded {
         val info = try {
             ctx.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(null, pid, 1).firstOrNull()
         } catch (_: RuntimeException) { null } ?: return null
-        return words(info.reason, info.status)?.let { GameEnd(WineLaunch.lastTitle(ctx) ?: "The Windows game", it) }
+        return words(info.reason, info.status)?.let { GameEnd("${WineLaunch.lastTitle(ctx) ?: "The Windows game"} stopped", it) }
     }
 
     /** null: the person or Android's own business (an app update, closed from the list of recent apps) ended it. */

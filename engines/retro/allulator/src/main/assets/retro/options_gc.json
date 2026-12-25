@@ -1,0 +1,4968 @@
+[
+ {
+  "key": "dolphin_cpu_core",
+  "title": "CPU Core",
+  "info": "Select CPU emulation method - JIT provides best performance.",
+  "group": "core",
+  "values": [
+   {
+    "value": "0",
+    "label": "Interpreter (slowest)"
+   },
+   {
+    "value": "4",
+    "label": "JITARM64 (Recommended)"
+   },
+   {
+    "value": "5",
+    "label": "Cached Interpreter (slower)"
+   }
+  ],
+  "default": "4"
+ },
+ {
+  "key": "dolphin_cpu_clock_rate",
+  "title": "CPU Clock Rate",
+  "info": "Adjust emulated CPU speed.",
+  "group": "core",
+  "values": [
+   {
+    "value": "0.05",
+    "label": "5%"
+   },
+   {
+    "value": "0.10",
+    "label": "10%"
+   },
+   {
+    "value": "0.20",
+    "label": "20%"
+   },
+   {
+    "value": "0.30",
+    "label": "30%"
+   },
+   {
+    "value": "0.40",
+    "label": "40%"
+   },
+   {
+    "value": "0.50",
+    "label": "50%"
+   },
+   {
+    "value": "0.60",
+    "label": "60%"
+   },
+   {
+    "value": "0.70",
+    "label": "70%"
+   },
+   {
+    "value": "0.80",
+    "label": "80%"
+   },
+   {
+    "value": "0.90",
+    "label": "90%"
+   },
+   {
+    "value": "1.00",
+    "label": "100% (Default)"
+   },
+   {
+    "value": "1.50",
+    "label": "150%"
+   },
+   {
+    "value": "2.00",
+    "label": "200%"
+   },
+   {
+    "value": "2.50",
+    "label": "250%"
+   },
+   {
+    "value": "3.00",
+    "label": "300%"
+   }
+  ],
+  "default": "1.00"
+ },
+ {
+  "key": "dolphin_emulation_speed",
+  "title": "Emulation Speed",
+  "info": "Set speed limit for emulation.",
+  "group": "core",
+  "values": [
+   {
+    "value": "1.0",
+    "label": "100% (Normal Speed)"
+   },
+   {
+    "value": "0.0",
+    "label": "Unlimited"
+   }
+  ],
+  "default": "0.0"
+ },
+ {
+  "key": "dolphin_main_cpu_thread",
+  "title": "Dual Core Mode",
+  "info": "Enable dual-core CPU emulation. Requires core RESTART.",
+  "group": "core",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "Disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "Enabled"
+   }
+  ],
+  "default": "enabled"
+ },
+ {
+  "key": "dolphin_sync_gpu",
+  "title": "Synchronize GPU Thread",
+  "info": "Keeps the dual-core GPU thread in step with the CPU thread, which stops FIFO desyncs at some speed cost. Requires core RESTART.",
+  "group": "core",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "Disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "Enabled"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "dolphin_main_load_game_into_memory",
+  "title": "Load Whole Game Into Memory",
+  "info": "Load Whole Game Into Memory. Requires core RESTART.",
+  "group": "core",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "Disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "Enabled"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "dolphin_precision_frame_timing",
+  "title": "Precision Frame Timing",
+  "info": "Use busy-wait for more accurate frame timing.",
+  "group": "core",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "dolphin_fastmem",
+  "title": "Fastmem",
+  "info": "Enable fastmem optimization - which uses memory mapping for faster access.",
+  "group": "core",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "enabled"
+ },
+ {
+  "key": "dolphin_fastmem_arena",
+  "title": "Fastmem Arena",
+  "info": "Enable fastmem arena - reserves 12 GiB of virtual memory for super fast access.",
+  "group": "core",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "enabled"
+ },
+ {
+  "key": "dolphin_main_accurate_cpu_cache",
+  "title": "Accurate CPU cache",
+  "info": "Enabled - fast, Disabled - guarantees correctness involving cache behaviour.",
+  "group": "core",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "dolphin_cheats_enabled",
+  "title": "Internal Cheats",
+  "info": "Enable built-in cheat codes. Restart core to take effect.",
+  "group": "core",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "dolphin_skip_gc_bios",
+  "title": "Skip GameCube BIOS",
+  "info": "Skip the GameCube BIOS animation/menu and start the game directly.",
+  "group": "core",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "enabled"
+ },
+ {
+  "key": "dolphin_disc_based_games_boot_to_wii_menu",
+  "title": "Disc Based Games Boot to Wii System Menu",
+  "info": "When a Wii System Menu is installed in the save location and the game is a disc based game, it will start the Wii Menu with the disc inserted in the drive instead of directly booting the game. Beware: The game region must match the Wii Menu region otherwise the game will not be recognized.",
+  "group": "core",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "dolphin_language",
+  "title": "System Language",
+  "info": "Set system language.",
+  "group": "core",
+  "values": [
+   {
+    "value": "1",
+    "label": "English"
+   },
+   {
+    "value": "0",
+    "label": "Japanese"
+   },
+   {
+    "value": "2",
+    "label": "German"
+   },
+   {
+    "value": "3",
+    "label": "French"
+   },
+   {
+    "value": "4",
+    "label": "Spanish"
+   },
+   {
+    "value": "5",
+    "label": "Italian"
+   },
+   {
+    "value": "6",
+    "label": "Dutch"
+   },
+   {
+    "value": "7",
+    "label": "Simplified Chinese"
+   },
+   {
+    "value": "8",
+    "label": "Traditional Chinese"
+   },
+   {
+    "value": "9",
+    "label": "Korean"
+   }
+  ],
+  "default": "1"
+ },
+ {
+  "key": "dolphin_fast_disc_speed",
+  "title": "Speed Up Disc Transfer",
+  "info": "Reduce loading times.",
+  "group": "core",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "dolphin_main_mmu",
+  "title": "Enable MMU",
+  "info": "Enable emulation of the Memory Management Unit.",
+  "group": "core",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "dolphin_rush_presentation",
+  "title": "Rush Frame Presentation",
+  "info": "Enable rushing frame presentation for lower latency.",
+  "group": "core",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "dolphin_early_presentation",
+  "title": "Smooth Early Presentation",
+  "info": "Enable smoother early frame presentation timing.",
+  "group": "core",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "dolphin_osd_enabled",
+  "title": "On-Screen Display",
+  "info": "Show OSD messages.",
+  "group": "interface",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "enabled"
+ },
+ {
+  "key": "dolphin_log_level",
+  "title": "Log Level",
+  "info": "Set log verbosity.",
+  "group": "interface",
+  "values": [
+   {
+    "value": "1",
+    "label": "Notice"
+   },
+   {
+    "value": "2",
+    "label": "Error"
+   },
+   {
+    "value": "3",
+    "label": "Warning"
+   },
+   {
+    "value": "4",
+    "label": "Info"
+   }
+  ],
+  "default": "4"
+ },
+ {
+  "key": "dolphin_log_boot_enabled",
+  "title": "Boot Logging",
+  "info": "Enable Boot log messages.",
+  "group": "interface",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "enabled"
+ },
+ {
+  "key": "dolphin_log_core_enabled",
+  "title": "Core Logging",
+  "info": "Enable Core log messages.",
+  "group": "interface",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "enabled"
+ },
+ {
+  "key": "dolphin_log_video_enabled",
+  "title": "Video Logging",
+  "info": "Enable Video log messages.",
+  "group": "interface",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "enabled"
+ },
+ {
+  "key": "dolphin_log_common_enabled",
+  "title": "Common Logging",
+  "info": "Enable Common log messages.",
+  "group": "interface",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "enabled"
+ },
+ {
+  "key": "dolphin_log_host_gpu_enabled",
+  "title": "Host GPU Logging",
+  "info": "Enable Host GPU log messages.",
+  "group": "interface",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "dolphin_log_memmap_enabled",
+  "title": "MemMap Logging",
+  "info": "Enable MemMap log messages.",
+  "group": "interface",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "dolphin_log_dspinterface_enabled",
+  "title": "DSP Interface Logging",
+  "info": "Enable DSP Interface log messages.",
+  "group": "interface",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "dolphin_log_dsphle_enabled",
+  "title": "DSP HLE Logging",
+  "info": "Enable DSP HLE log messages.",
+  "group": "interface",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "dolphin_log_dsplle_enabled",
+  "title": "DSP LLE Logging",
+  "info": "Enable DSP LLE log messages.",
+  "group": "interface",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "dolphin_log_dsp_mail_enabled",
+  "title": "DSP MAIL Logging",
+  "info": "Enable DSP MAIL log messages.",
+  "group": "interface",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "dolphin_debug_mode_enabled",
+  "title": "Enable debugging",
+  "info": "Enable the debugger.",
+  "group": "interface",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "dolphin_dsp_hle",
+  "title": "DSP HLE",
+  "info": "Choose DSP method - HLE is faster, LLE is more accurate.",
+  "group": "audio",
+  "values": [
+   {
+    "value": "enabled",
+    "label": "HLE (Fast)"
+   },
+   {
+    "value": "disabled",
+    "label": "LLE (Accurate)"
+   }
+  ],
+  "default": "enabled"
+ },
+ {
+  "key": "dolphin_dsp_jit",
+  "title": "DSP JIT",
+  "info": "Enable JIT for DSP LLE.",
+  "group": "audio",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "enabled"
+ },
+ {
+  "key": "dolphin_call_back_audio_method",
+  "title": "Async Audio Callback",
+  "info": "Pushes audio asynchronously instead of synchronously. Restart core to take affect.",
+  "group": "audio",
+  "values": [
+   {
+    "value": "0",
+    "label": "Sync - Dolphin will push samples"
+   },
+   {
+    "value": "1",
+    "label": "Sync - Per Frame using target refresh rate"
+   },
+   {
+    "value": "2",
+    "label": "Async - driven by callbacks using refresh rate and audio buffer status"
+   }
+  ],
+  "default": "1"
+ },
+ {
+  "key": "dolphin_gc_sp1",
+  "title": "SP1 Device",
+  "info": "Select the device connected to the GameCube SP1 slot.",
+  "group": "sysconf_gc",
+  "values": [
+   {
+    "value": "255",
+    "label": "None"
+   },
+   {
+    "value": "0",
+    "label": "Dummy"
+   },
+   {
+    "value": "5",
+    "label": "Ethernet"
+   },
+   {
+    "value": "10",
+    "label": "Ethernet XLink"
+   },
+   {
+    "value": "11",
+    "label": "Ethernet TapServer"
+   },
+   {
+    "value": "12",
+    "label": "Ethernet Built-In"
+   },
+   {
+    "value": "13",
+    "label": "Modem TapServer"
+   },
+   {
+    "value": "6",
+    "label": "Baseboard"
+   }
+  ],
+  "default": "255"
+ },
+ {
+  "key": "dolphin_enable_gamecube_mic",
+  "title": "GameCube Microphone",
+  "info": "Emulate the official GameCube microphone accessory. Restart core after changing this option.",
+  "group": "sysconf_gc",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "dolphin_hotkey_activate_microphone",
+  "title": "Microphone Button",
+  "info": "Button to hold or press to activate the microphone input. Selecting OFF disables microphone activation.",
+  "group": "sysconf_gc",
+  "values": [
+   {
+    "value": "Disabled",
+    "label": "Disabled"
+   },
+   {
+    "value": "L3",
+    "label": "L3"
+   },
+   {
+    "value": "R3",
+    "label": "R3"
+   },
+   {
+    "value": "L1",
+    "label": "L1"
+   },
+   {
+    "value": "R1",
+    "label": "R1"
+   },
+   {
+    "value": "L2",
+    "label": "L2"
+   },
+   {
+    "value": "R2",
+    "label": "R2"
+   },
+   {
+    "value": "A",
+    "label": "A"
+   },
+   {
+    "value": "B",
+    "label": "B"
+   },
+   {
+    "value": "X",
+    "label": "X"
+   },
+   {
+    "value": "Y",
+    "label": "Y"
+   },
+   {
+    "value": "Start",
+    "label": "Start"
+   },
+   {
+    "value": "Select",
+    "label": "Select"
+   }
+  ],
+  "default": "Disabled"
+ },
+ {
+  "key": "dolphin_widescreen",
+  "title": "Widescreen (Wii)",
+  "info": "Enable widescreen for Wii.",
+  "group": "sysconf",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "enabled"
+ },
+ {
+  "key": "dolphin_progressive_scan",
+  "title": "Progressive Scan",
+  "info": "Enable progressive scan.",
+  "group": "sysconf",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "enabled"
+ },
+ {
+  "key": "dolphin_pal60",
+  "title": "PAL60 Mode",
+  "info": "Enable 60Hz for PAL games.",
+  "group": "sysconf",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "enabled"
+ },
+ {
+  "key": "dolphin_sensor_bar_position",
+  "title": "Sensor Bar Position",
+  "info": "Set Wiimote sensor bar position.",
+  "group": "sysconf",
+  "values": [
+   {
+    "value": "0",
+    "label": "Bottom"
+   },
+   {
+    "value": "1",
+    "label": "Top"
+   }
+  ],
+  "default": "0"
+ },
+ {
+  "key": "dolphin_enable_rumble",
+  "title": "Controller Rumble",
+  "info": "Enable rumble feedback.",
+  "group": "sysconf",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "enabled"
+ },
+ {
+  "key": "dolphin_wiimote_continuous_scanning",
+  "title": "Wiimote Continuous Scanning",
+  "info": "Continuously scan for Wiimotes.",
+  "group": "sysconf",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "dolphin_alt_gc_ports_on_wii",
+  "title": "Alt GC Ports (Wii)",
+  "info": "Use ports 5-8 for GameCube controllers in Wii mode.",
+  "group": "sysconf",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "dolphin_bluetooth_passthrough",
+  "title": "Bluetooth passthrough mode",
+  "info": "Pass all traffic directly to the host's Bluetooth adapter. Press F12 to begin the sync process.",
+  "group": "sysconf",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "dolphin_wiispeak_enable",
+  "title": "Wii Speak",
+  "info": "Emulate the Wii Speak microphone. Restart when changing this option.",
+  "group": "sysconf",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "dolphin_wiispeak_muted",
+  "title": "Wii Speak Muted",
+  "info": "Mute or unmute the Wii Speak microphone.",
+  "group": "sysconf",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "enabled"
+ },
+ {
+  "key": "dolphin_wii_logi_microphone_enable",
+  "title": "Logitech USB Microphone",
+  "info": "Emulate the Logitech USB microphone. Restart when changing this option.",
+  "group": "sysconf",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "dolphin_renderer",
+  "title": "Graphics Backend",
+  "info": "Select rendering backend.",
+  "group": "graphics_settings",
+  "values": [
+   {
+    "value": "Hardware",
+    "label": "Hardware"
+   }
+  ],
+  "default": "Hardware"
+ },
+ {
+  "key": "dolphin_widescreen_hack",
+  "title": "Widescreen Hack",
+  "info": "Force 16:9 rendering.",
+  "group": "graphics_settings",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "dolphin_aspect_ratio",
+  "title": "Aspect Ratio",
+  "info": "Control how the game's image is scaled.",
+  "group": "graphics_settings",
+  "values": [
+   {
+    "value": "0",
+    "label": "Auto"
+   },
+   {
+    "value": "1",
+    "label": "Force Wide"
+   },
+   {
+    "value": "2",
+    "label": "Force Standard"
+   },
+   {
+    "value": "3",
+    "label": "Stretch"
+   },
+   {
+    "value": "4",
+    "label": "Custom"
+   },
+   {
+    "value": "5",
+    "label": "Custom Stretch"
+   },
+   {
+    "value": "6",
+    "label": "Raw"
+   }
+  ],
+  "default": "3"
+ },
+ {
+  "key": "dolphin_crop_overscan",
+  "title": "Crop Overscan",
+  "info": "Report standard TV output resolution to the frontend (NTSC: 480, PAL: 576). Recommended for CRT displays with SwitchRes.",
+  "group": "graphics_settings",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "dolphin_efb_scale",
+  "title": "Internal Resolution",
+  "info": "Multiply native resolution.",
+  "group": "graphics_settings",
+  "values": [
+   {
+    "value": "1",
+    "label": "1x Native (640x528)"
+   },
+   {
+    "value": "2",
+    "label": "2x Native (1280x1056) for 720p"
+   },
+   {
+    "value": "3",
+    "label": "3x Native (1920x1584) for 1080p"
+   },
+   {
+    "value": "4",
+    "label": "4x Native (2560x2112) for 1440p"
+   },
+   {
+    "value": "5",
+    "label": "5x Native (3200x2640)"
+   },
+   {
+    "value": "6",
+    "label": "6x Native (3840x3168) for 4K"
+   },
+   {
+    "value": "7",
+    "label": "7x Native (4480x3696)"
+   },
+   {
+    "value": "8",
+    "label": "8x Native (5120x4224) for 5K"
+   },
+   {
+    "value": "9",
+    "label": "9x Native (5760x4752)"
+   },
+   {
+    "value": "10",
+    "label": "10x Native (6400x5280)"
+   },
+   {
+    "value": "11",
+    "label": "11x Native (7040x5808)"
+   },
+   {
+    "value": "12",
+    "label": "12x Native (7680x6336) for 8K"
+   }
+  ],
+  "default": "1"
+ },
+ {
+  "key": "dolphin_shader_compilation_mode",
+  "title": "Shader Compilation",
+  "info": "Control shader compilation.",
+  "group": "graphics_settings",
+  "values": [
+   {
+    "value": "0",
+    "label": "Synchronous"
+   },
+   {
+    "value": "3",
+    "label": "Async (Skip Rendering)"
+   },
+   {
+    "value": "1",
+    "label": "Sync (UberShaders)"
+   },
+   {
+    "value": "2",
+    "label": "Async (UberShaders)"
+   }
+  ],
+  "default": "0"
+ },
+ {
+  "key": "dolphin_wait_for_shaders",
+  "title": "Wait for Shaders",
+  "info": "Precompile shaders before starting.",
+  "group": "graphics_settings",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "dolphin_anti_aliasing",
+  "title": "Anti-Aliasing",
+  "info": "Reduce jagged edges.",
+  "group": "graphics_settings",
+  "values": [
+   {
+    "value": "0",
+    "label": "None"
+   },
+   {
+    "value": "1",
+    "label": "2x MSAA"
+   },
+   {
+    "value": "2",
+    "label": "4x MSAA"
+   },
+   {
+    "value": "3",
+    "label": "8x MSAA"
+   },
+   {
+    "value": "4",
+    "label": "2x SSAA"
+   },
+   {
+    "value": "5",
+    "label": "4x SSAA"
+   },
+   {
+    "value": "6",
+    "label": "8x SSAA"
+   }
+  ],
+  "default": "0"
+ },
+ {
+  "key": "dolphin_texture_cache_accuracy",
+  "title": "Texture Cache Accuracy",
+  "info": "Texture cache safety level.",
+  "group": "graphics_settings",
+  "values": [
+   {
+    "value": "128",
+    "label": "Fast"
+   },
+   {
+    "value": "512",
+    "label": "Middle"
+   },
+   {
+    "value": "0",
+    "label": "Safe"
+   }
+  ],
+  "default": "128"
+ },
+ {
+  "key": "dolphin_gpu_texture_decoding",
+  "title": "GPU Texture Decoding",
+  "info": "Decode textures on GPU.",
+  "group": "graphics_settings",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "dolphin_pixel_lighting",
+  "title": "Pixel Lighting",
+  "info": "Enable per-pixel lighting calculations instead of per-vertex.",
+  "group": "graphics_settings",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "dolphin_fast_depth_calculation",
+  "title": "Fast Depth Calculation",
+  "info": "Use faster depth calculation.",
+  "group": "graphics_settings",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "enabled"
+ },
+ {
+  "key": "dolphin_disable_fog",
+  "title": "Disable Fog",
+  "info": "Disable fog rendering effects. May improve performance but reduces visual accuracy.",
+  "group": "graphics_settings",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "dolphin_mods_enabled",
+  "title": "Enable Mods",
+  "info": "Loads graphic mods from User/Load/GraphicsMods.",
+  "group": "graphics_settings",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "dolphin_vr_mode",
+  "title": "VR Mode",
+  "info": "'Stereoscopic' shows the game on a virtual screen in 3D. 'Immersive' also turns the game camera with your head. Expect odd things in immersive mode. Requires a frontend with VR support.",
+  "group": "graphics_settings",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "stereo",
+    "label": "Stereoscopic"
+   },
+   {
+    "value": "immersive",
+    "label": "Immersive (Free Look)"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "dolphin_force_texture_filtering_mode",
+  "title": "Texture Filtering",
+  "info": "Override texture filtering.",
+  "group": "graphics_enhancements",
+  "values": [
+   {
+    "value": "0",
+    "label": "Default"
+   },
+   {
+    "value": "1",
+    "label": "Nearest (Sharp)"
+   },
+   {
+    "value": "2",
+    "label": "Linear (Smooth)"
+   }
+  ],
+  "default": "0"
+ },
+ {
+  "key": "dolphin_max_anisotropy",
+  "title": "Anisotropic Filtering",
+  "info": "Improve texture quality at angles.",
+  "group": "graphics_enhancements",
+  "values": [
+   {
+    "value": "0",
+    "label": "1x (Off)"
+   },
+   {
+    "value": "1",
+    "label": "2x"
+   },
+   {
+    "value": "2",
+    "label": "4x"
+   },
+   {
+    "value": "3",
+    "label": "8x"
+   },
+   {
+    "value": "4",
+    "label": "16x"
+   }
+  ],
+  "default": "0"
+ },
+ {
+  "key": "dolphin_load_custom_textures",
+  "title": "Load Custom Textures",
+  "info": "Load high-res texture packs.",
+  "group": "graphics_enhancements",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "dolphin_cache_custom_textures",
+  "title": "Prefetch Custom Textures",
+  "info": "Preload custom textures.",
+  "group": "graphics_enhancements",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "dolphin_enhance_output_resampling",
+  "title": "Output Resampling",
+  "info": "Select the resampling filter used when scaling the final image.",
+  "group": "graphics_enhancements",
+  "values": [
+   {
+    "value": "0",
+    "label": "Default"
+   },
+   {
+    "value": "1",
+    "label": "Bilinear"
+   },
+   {
+    "value": "2",
+    "label": "B-Spline"
+   },
+   {
+    "value": "3",
+    "label": "Mitchell-Netravali"
+   },
+   {
+    "value": "4",
+    "label": "Catmull-Rom"
+   },
+   {
+    "value": "5",
+    "label": "Sharp Bilinear"
+   },
+   {
+    "value": "6",
+    "label": "Area Sampling"
+   }
+  ],
+  "default": "0"
+ },
+ {
+  "key": "dolphin_force_true_color",
+  "title": "Force True Color",
+  "info": "Disable dithering and force 24-bit color output instead of 18-bit.",
+  "group": "graphics_enhancements",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "enabled"
+ },
+ {
+  "key": "dolphin_disable_copy_filter",
+  "title": "Disable Copy Filter",
+  "info": "Disable the GameCube/Wii copy filter. Removes blur from some games but may reduce accuracy.",
+  "group": "graphics_enhancements",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "enabled"
+ },
+ {
+  "key": "dolphin_enhance_hdr_output",
+  "title": "HDR Output",
+  "info": "Enable High Dynamic Range output when supported by the graphics backend and display.",
+  "group": "graphics_enhancements",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "Disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "Enabled"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "dolphin_mipmap_detection",
+  "title": "Arbitrary Mipmap Detection",
+  "info": "Enable detection of arbitrary mipmaps. Improves accuracy in some games but may reduce performance.",
+  "group": "graphics_enhancements",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "dolphin_efb_access_enable",
+  "title": "EFB Access from CPU",
+  "info": "Allow CPU EFB access. Required for some games but slow.",
+  "group": "graphics_hacks",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "dolphin_efb_access_defer_invalidation",
+  "title": "EFB Access Defer Invalidation",
+  "info": "Defer EFB cache invalidation.",
+  "group": "graphics_hacks",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "dolphin_efb_access_tile_size",
+  "title": "EFB Access Tile Size",
+  "info": "EFB access granularity.",
+  "group": "graphics_hacks",
+  "values": [
+   {
+    "value": "1",
+    "label": "1 (per-pixel, slowest/most accurate)"
+   },
+   {
+    "value": "4",
+    "label": "4"
+   },
+   {
+    "value": "8",
+    "label": "8"
+   },
+   {
+    "value": "16",
+    "label": "16"
+   },
+   {
+    "value": "32",
+    "label": "32"
+   },
+   {
+    "value": "64",
+    "label": "64 (default)"
+   }
+  ],
+  "default": "64"
+ },
+ {
+  "key": "dolphin_bbox_enabled",
+  "title": "Bounding Box",
+  "info": "Emulate bounding box hardware. Required for Paper Mario TTYD.",
+  "group": "graphics_hacks",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "dolphin_force_progressive",
+  "title": "Force Progressive",
+  "info": "Force progressive scan.",
+  "group": "graphics_hacks",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "enabled"
+ },
+ {
+  "key": "dolphin_efb_to_texture",
+  "title": "Skip EFB Copy to RAM",
+  "info": "Store EFB in texture memory.",
+  "group": "graphics_hacks",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "enabled"
+ },
+ {
+  "key": "dolphin_xfb_to_texture_enable",
+  "title": "Skip XFB Copy to RAM",
+  "info": "Store XFB in texture memory.",
+  "group": "graphics_hacks",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "enabled"
+ },
+ {
+  "key": "dolphin_efb_to_vram",
+  "title": "Disable EFB to VRAM",
+  "info": "Disable EFB VRAM copies.",
+  "group": "graphics_hacks",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "dolphin_defer_efb_copies",
+  "title": "Defer EFB Copies",
+  "info": "Defer EFB copies until needed.",
+  "group": "graphics_hacks",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "enabled"
+ },
+ {
+  "key": "dolphin_immediate_xfb",
+  "title": "Immediate XFB",
+  "info": "Display XFB immediately.",
+  "group": "graphics_hacks",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "dolphin_skip_dupe_frames",
+  "title": "Skip Duplicate Frames",
+  "info": "Don't present duplicate frames.",
+  "group": "graphics_hacks",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "enabled"
+ },
+ {
+  "key": "dolphin_early_xfb_output",
+  "title": "Early XFB Output",
+  "info": "Output XFB early.",
+  "group": "graphics_hacks",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "enabled"
+ },
+ {
+  "key": "dolphin_efb_scaled_copy",
+  "title": "EFB Scaled Copy",
+  "info": "Scale EFB copy by IR.",
+  "group": "graphics_hacks",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "enabled"
+ },
+ {
+  "key": "dolphin_efb_emulate_format_changes",
+  "title": "EFB Emulate Format Changes",
+  "info": "Emulate EFB format changes (needed for some effects).",
+  "group": "graphics_hacks",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "dolphin_vertex_rounding",
+  "title": "Vertex Rounding",
+  "info": "Round vertex positions to avoid gaps.",
+  "group": "graphics_hacks",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "dolphin_vi_skip",
+  "title": "VI Skip",
+  "info": "Skip VI updates to improve performance.",
+  "group": "graphics_hacks",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "dolphin_override_game_hacks",
+  "title": "Ignore Per-Game Hack Settings",
+  "info": "Keep the EFB Access, EFB to Texture and VI Skip choices above even when a game's INI asks otherwise. Faster on weak hardware, but effects that depend on them can break (e.g. Wind Waker's Picto Box and sun glare).",
+  "group": "graphics_hacks",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "dolphin_fast_texture_sampling",
+  "title": "Fast Texture Sampling",
+  "info": "Use faster but less accurate texture sampling.",
+  "group": "graphics_hacks",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "enabled"
+ },
+ {
+  "key": "dolphin_per_queries_enable",
+  "title": "Performance Queries",
+  "info": "Enable performance queries.",
+  "group": "graphics_gamespecific",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "dolphin_wiimote_default_device",
+  "title": "Device",
+  "info": "Device to use on every Wii port, in place of the one set for that port. Real WiiMote plays with Wiimotes connected to this device, for example through a DolphinBar, and scans for them continuously.",
+  "group": "wiimote",
+  "values": [
+   {
+    "value": "frontend",
+    "label": "Set per port"
+   },
+   {
+    "value": "upright",
+    "label": "WiiMote (upright)"
+   },
+   {
+    "value": "sideways",
+    "label": "WiiMote (sideways)"
+   },
+   {
+    "value": "nunchuk",
+    "label": "WiiMote + Nunchuk"
+   },
+   {
+    "value": "classic",
+    "label": "WiiMote + Classic Controller"
+   },
+   {
+    "value": "classic_pro",
+    "label": "WiiMote + Classic Controller Pro"
+   },
+   {
+    "value": "motionplus",
+    "label": "WiiMote + MotionPlus"
+   },
+   {
+    "value": "motionplus_sideways",
+    "label": "WiiMote + MotionPlus (sideways)"
+   },
+   {
+    "value": "motionplus_nunchuk",
+    "label": "WiiMote + MotionPlus + Nunchuk"
+   },
+   {
+    "value": "motionplus_classic",
+    "label": "WiiMote + MotionPlus + Classic Controller"
+   },
+   {
+    "value": "motionplus_classic_pro",
+    "label": "WiiMote + MotionPlus + Classic Controller Pro"
+   },
+   {
+    "value": "real",
+    "label": "Real WiiMote"
+   },
+   {
+    "value": "gamecube",
+    "label": "GameCube Controller"
+   }
+  ],
+  "default": "frontend"
+ },
+ {
+  "key": "dolphin_hotkey_sideways_toggle",
+  "title": "Sideways Toggle Button",
+  "info": "Button used to toggle sideways mode. Can be disabled.",
+  "group": "wiimote",
+  "values": [
+   {
+    "value": "Disabled",
+    "label": "Disabled"
+   },
+   {
+    "value": "L3",
+    "label": "L3 (Default)"
+   },
+   {
+    "value": "R3",
+    "label": "R3"
+   },
+   {
+    "value": "L1",
+    "label": "L1"
+   },
+   {
+    "value": "R1",
+    "label": "R1"
+   },
+   {
+    "value": "L2",
+    "label": "L2"
+   },
+   {
+    "value": "R2",
+    "label": "R2"
+   },
+   {
+    "value": "A",
+    "label": "A"
+   },
+   {
+    "value": "B",
+    "label": "B"
+   },
+   {
+    "value": "X",
+    "label": "X"
+   },
+   {
+    "value": "Y",
+    "label": "Y"
+   },
+   {
+    "value": "Start",
+    "label": "Start"
+   },
+   {
+    "value": "Select",
+    "label": "Select"
+   }
+  ],
+  "default": "L3"
+ },
+ {
+  "key": "dolphin_hotkey_upright_toggle",
+  "title": "Upright Toggle Button",
+  "info": "Button used to toggle upright mode. Can be disabled.",
+  "group": "wiimote",
+  "values": [
+   {
+    "value": "Disabled",
+    "label": "Disabled"
+   },
+   {
+    "value": "L3",
+    "label": "L3"
+   },
+   {
+    "value": "R3",
+    "label": "R3"
+   },
+   {
+    "value": "L1",
+    "label": "L1"
+   },
+   {
+    "value": "R1",
+    "label": "R1"
+   },
+   {
+    "value": "L2",
+    "label": "L2"
+   },
+   {
+    "value": "R2",
+    "label": "R2"
+   },
+   {
+    "value": "A",
+    "label": "A"
+   },
+   {
+    "value": "B",
+    "label": "B"
+   },
+   {
+    "value": "X",
+    "label": "X"
+   },
+   {
+    "value": "Y",
+    "label": "Y"
+   },
+   {
+    "value": "Start",
+    "label": "Start"
+   },
+   {
+    "value": "Select",
+    "label": "Select"
+   }
+  ],
+  "default": "Disabled"
+ },
+ {
+  "key": "dolphin_ir_mode",
+  "title": "Wiimote IR Mode",
+  "info": "Control method for Wiimote pointer.",
+  "group": "wiimote",
+  "values": [
+   {
+    "value": "0",
+    "label": "Right Stick controls pointer (relative)"
+   },
+   {
+    "value": "1",
+    "label": "Right Stick controls pointer (absolute)"
+   },
+   {
+    "value": "2",
+    "label": "Mouse controls pointer"
+   }
+  ],
+  "default": "1"
+ },
+ {
+  "key": "dolphin_ir_offset",
+  "title": "Wiimote IR Vertical Offset",
+  "info": "Adjust vertical center of Wiimote pointer.",
+  "group": "wiimote",
+  "values": [
+   {
+    "value": "10",
+    "label": "10"
+   },
+   {
+    "value": "11",
+    "label": "11"
+   },
+   {
+    "value": "12",
+    "label": "12"
+   },
+   {
+    "value": "13",
+    "label": "13"
+   },
+   {
+    "value": "14",
+    "label": "14"
+   },
+   {
+    "value": "15",
+    "label": "15"
+   },
+   {
+    "value": "16",
+    "label": "16"
+   },
+   {
+    "value": "17",
+    "label": "17"
+   },
+   {
+    "value": "18",
+    "label": "18"
+   },
+   {
+    "value": "19",
+    "label": "19"
+   },
+   {
+    "value": "20",
+    "label": "20"
+   },
+   {
+    "value": "21",
+    "label": "21"
+   },
+   {
+    "value": "22",
+    "label": "22"
+   },
+   {
+    "value": "23",
+    "label": "23"
+   },
+   {
+    "value": "24",
+    "label": "24"
+   },
+   {
+    "value": "25",
+    "label": "25"
+   },
+   {
+    "value": "26",
+    "label": "26"
+   },
+   {
+    "value": "27",
+    "label": "27"
+   },
+   {
+    "value": "28",
+    "label": "28"
+   },
+   {
+    "value": "29",
+    "label": "29"
+   },
+   {
+    "value": "30",
+    "label": "30"
+   },
+   {
+    "value": "31",
+    "label": "31"
+   },
+   {
+    "value": "32",
+    "label": "32"
+   },
+   {
+    "value": "33",
+    "label": "33"
+   },
+   {
+    "value": "34",
+    "label": "34"
+   },
+   {
+    "value": "35",
+    "label": "35"
+   },
+   {
+    "value": "36",
+    "label": "36"
+   },
+   {
+    "value": "37",
+    "label": "37"
+   },
+   {
+    "value": "38",
+    "label": "38"
+   },
+   {
+    "value": "39",
+    "label": "39"
+   },
+   {
+    "value": "40",
+    "label": "40"
+   },
+   {
+    "value": "41",
+    "label": "41"
+   },
+   {
+    "value": "42",
+    "label": "42"
+   },
+   {
+    "value": "43",
+    "label": "43"
+   },
+   {
+    "value": "44",
+    "label": "44"
+   },
+   {
+    "value": "45",
+    "label": "45"
+   },
+   {
+    "value": "46",
+    "label": "46"
+   },
+   {
+    "value": "47",
+    "label": "47"
+   },
+   {
+    "value": "48",
+    "label": "48"
+   },
+   {
+    "value": "49",
+    "label": "49"
+   },
+   {
+    "value": "50",
+    "label": "50"
+   },
+   {
+    "value": "-50",
+    "label": "-50"
+   },
+   {
+    "value": "-49",
+    "label": "-49"
+   },
+   {
+    "value": "-48",
+    "label": "-48"
+   },
+   {
+    "value": "-47",
+    "label": "-47"
+   },
+   {
+    "value": "-46",
+    "label": "-46"
+   },
+   {
+    "value": "-45",
+    "label": "-45"
+   },
+   {
+    "value": "-44",
+    "label": "-44"
+   },
+   {
+    "value": "-43",
+    "label": "-43"
+   },
+   {
+    "value": "-42",
+    "label": "-42"
+   },
+   {
+    "value": "-41",
+    "label": "-41"
+   },
+   {
+    "value": "-40",
+    "label": "-40"
+   },
+   {
+    "value": "-39",
+    "label": "-39"
+   },
+   {
+    "value": "-38",
+    "label": "-38"
+   },
+   {
+    "value": "-37",
+    "label": "-37"
+   },
+   {
+    "value": "-36",
+    "label": "-36"
+   },
+   {
+    "value": "-35",
+    "label": "-35"
+   },
+   {
+    "value": "-34",
+    "label": "-34"
+   },
+   {
+    "value": "-33",
+    "label": "-33"
+   },
+   {
+    "value": "-32",
+    "label": "-32"
+   },
+   {
+    "value": "-31",
+    "label": "-31"
+   },
+   {
+    "value": "-30",
+    "label": "-30"
+   },
+   {
+    "value": "-29",
+    "label": "-29"
+   },
+   {
+    "value": "-28",
+    "label": "-28"
+   },
+   {
+    "value": "-27",
+    "label": "-27"
+   },
+   {
+    "value": "-26",
+    "label": "-26"
+   },
+   {
+    "value": "-25",
+    "label": "-25"
+   },
+   {
+    "value": "-24",
+    "label": "-24"
+   },
+   {
+    "value": "-23",
+    "label": "-23"
+   },
+   {
+    "value": "-22",
+    "label": "-22"
+   },
+   {
+    "value": "-21",
+    "label": "-21"
+   },
+   {
+    "value": "-20",
+    "label": "-20"
+   },
+   {
+    "value": "-19",
+    "label": "-19"
+   },
+   {
+    "value": "-18",
+    "label": "-18"
+   },
+   {
+    "value": "-17",
+    "label": "-17"
+   },
+   {
+    "value": "-16",
+    "label": "-16"
+   },
+   {
+    "value": "-15",
+    "label": "-15"
+   },
+   {
+    "value": "-14",
+    "label": "-14"
+   },
+   {
+    "value": "-13",
+    "label": "-13"
+   },
+   {
+    "value": "-12",
+    "label": "-12"
+   },
+   {
+    "value": "-11",
+    "label": "-11"
+   },
+   {
+    "value": "-10",
+    "label": "-10"
+   },
+   {
+    "value": "-9",
+    "label": "-9"
+   },
+   {
+    "value": "-8",
+    "label": "-8"
+   },
+   {
+    "value": "-7",
+    "label": "-7"
+   },
+   {
+    "value": "-6",
+    "label": "-6"
+   },
+   {
+    "value": "-5",
+    "label": "-5"
+   },
+   {
+    "value": "-4",
+    "label": "-4"
+   },
+   {
+    "value": "-3",
+    "label": "-3"
+   },
+   {
+    "value": "-2",
+    "label": "-2"
+   },
+   {
+    "value": "-1",
+    "label": "-1"
+   },
+   {
+    "value": "0",
+    "label": "0 (Center)"
+   },
+   {
+    "value": "1",
+    "label": "1"
+   },
+   {
+    "value": "2",
+    "label": "2"
+   },
+   {
+    "value": "3",
+    "label": "3"
+   },
+   {
+    "value": "4",
+    "label": "4"
+   },
+   {
+    "value": "5",
+    "label": "5"
+   },
+   {
+    "value": "6",
+    "label": "6"
+   },
+   {
+    "value": "7",
+    "label": "7"
+   },
+   {
+    "value": "8",
+    "label": "8"
+   },
+   {
+    "value": "9",
+    "label": "9"
+   }
+  ],
+  "default": "0"
+ },
+ {
+  "key": "dolphin_ir_yaw",
+  "title": "Wiimote IR Total Yaw",
+  "info": "Horizontal field of view for Wiimote pointer.",
+  "group": "wiimote",
+  "values": [
+   {
+    "value": "15",
+    "label": "15"
+   },
+   {
+    "value": "16",
+    "label": "16"
+   },
+   {
+    "value": "17",
+    "label": "17"
+   },
+   {
+    "value": "18",
+    "label": "18"
+   },
+   {
+    "value": "19",
+    "label": "19"
+   },
+   {
+    "value": "20",
+    "label": "20"
+   },
+   {
+    "value": "21",
+    "label": "21"
+   },
+   {
+    "value": "22",
+    "label": "22"
+   },
+   {
+    "value": "23",
+    "label": "23"
+   },
+   {
+    "value": "24",
+    "label": "24"
+   },
+   {
+    "value": "25",
+    "label": "25 (Default)"
+   },
+   {
+    "value": "26",
+    "label": "26"
+   },
+   {
+    "value": "27",
+    "label": "27"
+   },
+   {
+    "value": "28",
+    "label": "28"
+   },
+   {
+    "value": "29",
+    "label": "29"
+   },
+   {
+    "value": "30",
+    "label": "30"
+   },
+   {
+    "value": "31",
+    "label": "31"
+   },
+   {
+    "value": "32",
+    "label": "32"
+   },
+   {
+    "value": "33",
+    "label": "33"
+   },
+   {
+    "value": "34",
+    "label": "34"
+   },
+   {
+    "value": "35",
+    "label": "35"
+   },
+   {
+    "value": "36",
+    "label": "36"
+   },
+   {
+    "value": "37",
+    "label": "37"
+   },
+   {
+    "value": "38",
+    "label": "38"
+   },
+   {
+    "value": "39",
+    "label": "39"
+   },
+   {
+    "value": "40",
+    "label": "40"
+   },
+   {
+    "value": "41",
+    "label": "41"
+   },
+   {
+    "value": "42",
+    "label": "42"
+   },
+   {
+    "value": "43",
+    "label": "43"
+   },
+   {
+    "value": "44",
+    "label": "44"
+   },
+   {
+    "value": "45",
+    "label": "45"
+   },
+   {
+    "value": "46",
+    "label": "46"
+   },
+   {
+    "value": "47",
+    "label": "47"
+   },
+   {
+    "value": "48",
+    "label": "48"
+   },
+   {
+    "value": "49",
+    "label": "49"
+   },
+   {
+    "value": "50",
+    "label": "50"
+   },
+   {
+    "value": "51",
+    "label": "51"
+   },
+   {
+    "value": "52",
+    "label": "52"
+   },
+   {
+    "value": "53",
+    "label": "53"
+   },
+   {
+    "value": "54",
+    "label": "54"
+   },
+   {
+    "value": "55",
+    "label": "55"
+   },
+   {
+    "value": "56",
+    "label": "56"
+   },
+   {
+    "value": "57",
+    "label": "57"
+   },
+   {
+    "value": "58",
+    "label": "58"
+   },
+   {
+    "value": "59",
+    "label": "59"
+   },
+   {
+    "value": "60",
+    "label": "60"
+   },
+   {
+    "value": "61",
+    "label": "61"
+   },
+   {
+    "value": "62",
+    "label": "62"
+   },
+   {
+    "value": "63",
+    "label": "63"
+   },
+   {
+    "value": "64",
+    "label": "64"
+   },
+   {
+    "value": "65",
+    "label": "65"
+   },
+   {
+    "value": "66",
+    "label": "66"
+   },
+   {
+    "value": "67",
+    "label": "67"
+   },
+   {
+    "value": "68",
+    "label": "68"
+   },
+   {
+    "value": "69",
+    "label": "69"
+   },
+   {
+    "value": "70",
+    "label": "70"
+   },
+   {
+    "value": "71",
+    "label": "71"
+   },
+   {
+    "value": "72",
+    "label": "72"
+   },
+   {
+    "value": "73",
+    "label": "73"
+   },
+   {
+    "value": "74",
+    "label": "74"
+   },
+   {
+    "value": "75",
+    "label": "75"
+   },
+   {
+    "value": "76",
+    "label": "76"
+   },
+   {
+    "value": "77",
+    "label": "77"
+   },
+   {
+    "value": "78",
+    "label": "78"
+   },
+   {
+    "value": "79",
+    "label": "79"
+   },
+   {
+    "value": "80",
+    "label": "80"
+   },
+   {
+    "value": "81",
+    "label": "81"
+   },
+   {
+    "value": "82",
+    "label": "82"
+   },
+   {
+    "value": "83",
+    "label": "83"
+   },
+   {
+    "value": "84",
+    "label": "84"
+   },
+   {
+    "value": "85",
+    "label": "85"
+   },
+   {
+    "value": "86",
+    "label": "86"
+   },
+   {
+    "value": "87",
+    "label": "87"
+   },
+   {
+    "value": "88",
+    "label": "88"
+   },
+   {
+    "value": "89",
+    "label": "89"
+   },
+   {
+    "value": "90",
+    "label": "90"
+   },
+   {
+    "value": "91",
+    "label": "91"
+   },
+   {
+    "value": "92",
+    "label": "92"
+   },
+   {
+    "value": "93",
+    "label": "93"
+   },
+   {
+    "value": "94",
+    "label": "94"
+   },
+   {
+    "value": "95",
+    "label": "95"
+   },
+   {
+    "value": "96",
+    "label": "96"
+   },
+   {
+    "value": "97",
+    "label": "97"
+   },
+   {
+    "value": "98",
+    "label": "98"
+   },
+   {
+    "value": "99",
+    "label": "99"
+   },
+   {
+    "value": "100",
+    "label": "100"
+   },
+   {
+    "value": "0",
+    "label": "0"
+   },
+   {
+    "value": "1",
+    "label": "1"
+   },
+   {
+    "value": "2",
+    "label": "2"
+   },
+   {
+    "value": "3",
+    "label": "3"
+   },
+   {
+    "value": "4",
+    "label": "4"
+   },
+   {
+    "value": "5",
+    "label": "5"
+   },
+   {
+    "value": "6",
+    "label": "6"
+   },
+   {
+    "value": "7",
+    "label": "7"
+   },
+   {
+    "value": "8",
+    "label": "8"
+   },
+   {
+    "value": "9",
+    "label": "9"
+   },
+   {
+    "value": "10",
+    "label": "10"
+   },
+   {
+    "value": "11",
+    "label": "11"
+   },
+   {
+    "value": "12",
+    "label": "12"
+   },
+   {
+    "value": "13",
+    "label": "13"
+   },
+   {
+    "value": "14",
+    "label": "14"
+   }
+  ],
+  "default": "25"
+ },
+ {
+  "key": "dolphin_ir_pitch",
+  "title": "Wiimote IR Total Pitch",
+  "info": "Vertical field of view for Wiimote pointer.",
+  "group": "wiimote",
+  "values": [
+   {
+    "value": "15",
+    "label": "15"
+   },
+   {
+    "value": "16",
+    "label": "16"
+   },
+   {
+    "value": "17",
+    "label": "17"
+   },
+   {
+    "value": "18",
+    "label": "18"
+   },
+   {
+    "value": "19",
+    "label": "19"
+   },
+   {
+    "value": "20",
+    "label": "20"
+   },
+   {
+    "value": "21",
+    "label": "21"
+   },
+   {
+    "value": "22",
+    "label": "22"
+   },
+   {
+    "value": "23",
+    "label": "23"
+   },
+   {
+    "value": "24",
+    "label": "24"
+   },
+   {
+    "value": "25",
+    "label": "25 (Default)"
+   },
+   {
+    "value": "26",
+    "label": "26"
+   },
+   {
+    "value": "27",
+    "label": "27"
+   },
+   {
+    "value": "28",
+    "label": "28"
+   },
+   {
+    "value": "29",
+    "label": "29"
+   },
+   {
+    "value": "30",
+    "label": "30"
+   },
+   {
+    "value": "31",
+    "label": "31"
+   },
+   {
+    "value": "32",
+    "label": "32"
+   },
+   {
+    "value": "33",
+    "label": "33"
+   },
+   {
+    "value": "34",
+    "label": "34"
+   },
+   {
+    "value": "35",
+    "label": "35"
+   },
+   {
+    "value": "36",
+    "label": "36"
+   },
+   {
+    "value": "37",
+    "label": "37"
+   },
+   {
+    "value": "38",
+    "label": "38"
+   },
+   {
+    "value": "39",
+    "label": "39"
+   },
+   {
+    "value": "40",
+    "label": "40"
+   },
+   {
+    "value": "41",
+    "label": "41"
+   },
+   {
+    "value": "42",
+    "label": "42"
+   },
+   {
+    "value": "43",
+    "label": "43"
+   },
+   {
+    "value": "44",
+    "label": "44"
+   },
+   {
+    "value": "45",
+    "label": "45"
+   },
+   {
+    "value": "46",
+    "label": "46"
+   },
+   {
+    "value": "47",
+    "label": "47"
+   },
+   {
+    "value": "48",
+    "label": "48"
+   },
+   {
+    "value": "49",
+    "label": "49"
+   },
+   {
+    "value": "50",
+    "label": "50"
+   },
+   {
+    "value": "51",
+    "label": "51"
+   },
+   {
+    "value": "52",
+    "label": "52"
+   },
+   {
+    "value": "53",
+    "label": "53"
+   },
+   {
+    "value": "54",
+    "label": "54"
+   },
+   {
+    "value": "55",
+    "label": "55"
+   },
+   {
+    "value": "56",
+    "label": "56"
+   },
+   {
+    "value": "57",
+    "label": "57"
+   },
+   {
+    "value": "58",
+    "label": "58"
+   },
+   {
+    "value": "59",
+    "label": "59"
+   },
+   {
+    "value": "60",
+    "label": "60"
+   },
+   {
+    "value": "61",
+    "label": "61"
+   },
+   {
+    "value": "62",
+    "label": "62"
+   },
+   {
+    "value": "63",
+    "label": "63"
+   },
+   {
+    "value": "64",
+    "label": "64"
+   },
+   {
+    "value": "65",
+    "label": "65"
+   },
+   {
+    "value": "66",
+    "label": "66"
+   },
+   {
+    "value": "67",
+    "label": "67"
+   },
+   {
+    "value": "68",
+    "label": "68"
+   },
+   {
+    "value": "69",
+    "label": "69"
+   },
+   {
+    "value": "70",
+    "label": "70"
+   },
+   {
+    "value": "71",
+    "label": "71"
+   },
+   {
+    "value": "72",
+    "label": "72"
+   },
+   {
+    "value": "73",
+    "label": "73"
+   },
+   {
+    "value": "74",
+    "label": "74"
+   },
+   {
+    "value": "75",
+    "label": "75"
+   },
+   {
+    "value": "76",
+    "label": "76"
+   },
+   {
+    "value": "77",
+    "label": "77"
+   },
+   {
+    "value": "78",
+    "label": "78"
+   },
+   {
+    "value": "79",
+    "label": "79"
+   },
+   {
+    "value": "80",
+    "label": "80"
+   },
+   {
+    "value": "81",
+    "label": "81"
+   },
+   {
+    "value": "82",
+    "label": "82"
+   },
+   {
+    "value": "83",
+    "label": "83"
+   },
+   {
+    "value": "84",
+    "label": "84"
+   },
+   {
+    "value": "85",
+    "label": "85"
+   },
+   {
+    "value": "86",
+    "label": "86"
+   },
+   {
+    "value": "87",
+    "label": "87"
+   },
+   {
+    "value": "88",
+    "label": "88"
+   },
+   {
+    "value": "89",
+    "label": "89"
+   },
+   {
+    "value": "90",
+    "label": "90"
+   },
+   {
+    "value": "91",
+    "label": "91"
+   },
+   {
+    "value": "92",
+    "label": "92"
+   },
+   {
+    "value": "93",
+    "label": "93"
+   },
+   {
+    "value": "94",
+    "label": "94"
+   },
+   {
+    "value": "95",
+    "label": "95"
+   },
+   {
+    "value": "96",
+    "label": "96"
+   },
+   {
+    "value": "97",
+    "label": "97"
+   },
+   {
+    "value": "98",
+    "label": "98"
+   },
+   {
+    "value": "99",
+    "label": "99"
+   },
+   {
+    "value": "100",
+    "label": "100"
+   },
+   {
+    "value": "0",
+    "label": "0"
+   },
+   {
+    "value": "1",
+    "label": "1"
+   },
+   {
+    "value": "2",
+    "label": "2"
+   },
+   {
+    "value": "3",
+    "label": "3"
+   },
+   {
+    "value": "4",
+    "label": "4"
+   },
+   {
+    "value": "5",
+    "label": "5"
+   },
+   {
+    "value": "6",
+    "label": "6"
+   },
+   {
+    "value": "7",
+    "label": "7"
+   },
+   {
+    "value": "8",
+    "label": "8"
+   },
+   {
+    "value": "9",
+    "label": "9"
+   },
+   {
+    "value": "10",
+    "label": "10"
+   },
+   {
+    "value": "11",
+    "label": "11"
+   },
+   {
+    "value": "12",
+    "label": "12"
+   },
+   {
+    "value": "13",
+    "label": "13"
+   },
+   {
+    "value": "14",
+    "label": "14"
+   }
+  ],
+  "default": "25"
+ },
+ {
+  "key": "dolphin_ir_deadzone",
+  "title": "IR Deadzone",
+  "info": "Amount of small IR‑cursor movement to ignore (0–50%).",
+  "group": "wiimote",
+  "values": [
+   {
+    "value": "0",
+    "label": "0% (No Deadzone)"
+   },
+   {
+    "value": "1",
+    "label": "1"
+   },
+   {
+    "value": "2",
+    "label": "2"
+   },
+   {
+    "value": "3",
+    "label": "3"
+   },
+   {
+    "value": "4",
+    "label": "4"
+   },
+   {
+    "value": "5",
+    "label": "5"
+   },
+   {
+    "value": "6",
+    "label": "6"
+   },
+   {
+    "value": "7",
+    "label": "7"
+   },
+   {
+    "value": "8",
+    "label": "8"
+   },
+   {
+    "value": "9",
+    "label": "9"
+   },
+   {
+    "value": "10",
+    "label": "10"
+   },
+   {
+    "value": "11",
+    "label": "11"
+   },
+   {
+    "value": "12",
+    "label": "12"
+   },
+   {
+    "value": "13",
+    "label": "13"
+   },
+   {
+    "value": "14",
+    "label": "14"
+   },
+   {
+    "value": "15",
+    "label": "15"
+   },
+   {
+    "value": "16",
+    "label": "16"
+   },
+   {
+    "value": "17",
+    "label": "17"
+   },
+   {
+    "value": "18",
+    "label": "18"
+   },
+   {
+    "value": "19",
+    "label": "19"
+   },
+   {
+    "value": "20",
+    "label": "20"
+   },
+   {
+    "value": "21",
+    "label": "21"
+   },
+   {
+    "value": "22",
+    "label": "22"
+   },
+   {
+    "value": "23",
+    "label": "23"
+   },
+   {
+    "value": "24",
+    "label": "24"
+   },
+   {
+    "value": "25",
+    "label": "25"
+   },
+   {
+    "value": "26",
+    "label": "26"
+   },
+   {
+    "value": "27",
+    "label": "27"
+   },
+   {
+    "value": "28",
+    "label": "28"
+   },
+   {
+    "value": "29",
+    "label": "29"
+   },
+   {
+    "value": "30",
+    "label": "30"
+   },
+   {
+    "value": "31",
+    "label": "31"
+   },
+   {
+    "value": "32",
+    "label": "32"
+   },
+   {
+    "value": "33",
+    "label": "33"
+   },
+   {
+    "value": "34",
+    "label": "34"
+   },
+   {
+    "value": "35",
+    "label": "35"
+   },
+   {
+    "value": "36",
+    "label": "36"
+   },
+   {
+    "value": "37",
+    "label": "37"
+   },
+   {
+    "value": "38",
+    "label": "38"
+   },
+   {
+    "value": "39",
+    "label": "39"
+   },
+   {
+    "value": "40",
+    "label": "40"
+   },
+   {
+    "value": "41",
+    "label": "41"
+   },
+   {
+    "value": "42",
+    "label": "42"
+   },
+   {
+    "value": "43",
+    "label": "43"
+   },
+   {
+    "value": "44",
+    "label": "44"
+   },
+   {
+    "value": "45",
+    "label": "45"
+   },
+   {
+    "value": "46",
+    "label": "46"
+   },
+   {
+    "value": "47",
+    "label": "47"
+   },
+   {
+    "value": "48",
+    "label": "48"
+   },
+   {
+    "value": "49",
+    "label": "49"
+   },
+   {
+    "value": "50",
+    "label": "50"
+   }
+  ],
+  "default": "0"
+ },
+ {
+  "key": "dolphin_ir_modifier",
+  "title": "IR Modifier Button",
+  "info": "Button used as a modifier for IR control. With no modifier selected, IR is always active with right thumbstick.",
+  "group": "wiimote",
+  "values": [
+   {
+    "value": "None",
+    "label": "None (Default)"
+   },
+   {
+    "value": "L3",
+    "label": "L3"
+   },
+   {
+    "value": "R3",
+    "label": "R3"
+   },
+   {
+    "value": "L1",
+    "label": "L1"
+   },
+   {
+    "value": "R1",
+    "label": "R1"
+   },
+   {
+    "value": "L2",
+    "label": "L2"
+   },
+   {
+    "value": "R2",
+    "label": "R2"
+   },
+   {
+    "value": "A",
+    "label": "A"
+   },
+   {
+    "value": "B",
+    "label": "B"
+   },
+   {
+    "value": "X",
+    "label": "X"
+   },
+   {
+    "value": "Y",
+    "label": "Y"
+   },
+   {
+    "value": "Start",
+    "label": "Start"
+   },
+   {
+    "value": "Select",
+    "label": "Select"
+   }
+  ],
+  "default": "None"
+ },
+ {
+  "key": "dolphin_swing_modifier",
+  "title": "Swing Modifier Button",
+  "info": "Button to hold while using right thumbstick to activate swing. OFF turns off swing. Selecting none will allow free use of right thumb stick to swing (It will automatically filter out L3).",
+  "group": "wiimote",
+  "values": [
+   {
+    "value": "Disabled",
+    "label": "Disabled"
+   },
+   {
+    "value": "None",
+    "label": "None"
+   },
+   {
+    "value": "L3",
+    "label": "L3"
+   },
+   {
+    "value": "R3",
+    "label": "R3"
+   },
+   {
+    "value": "L1",
+    "label": "L1"
+   },
+   {
+    "value": "R1",
+    "label": "R1"
+   },
+   {
+    "value": "L2",
+    "label": "L2"
+   },
+   {
+    "value": "R2",
+    "label": "R2"
+   },
+   {
+    "value": "A",
+    "label": "A"
+   },
+   {
+    "value": "B",
+    "label": "B"
+   },
+   {
+    "value": "X",
+    "label": "X"
+   },
+   {
+    "value": "Y",
+    "label": "Y"
+   },
+   {
+    "value": "Start",
+    "label": "Start"
+   },
+   {
+    "value": "Select",
+    "label": "Select"
+   }
+  ],
+  "default": "Disabled"
+ },
+ {
+  "key": "dolphin_swing_angle",
+  "title": "Swing Angle",
+  "info": "Rotation applied at the extremities of a swing (1-180°).",
+  "group": "wiimote",
+  "values": [
+   {
+    "value": "1",
+    "label": "1"
+   },
+   {
+    "value": "5",
+    "label": "5"
+   },
+   {
+    "value": "10",
+    "label": "10"
+   },
+   {
+    "value": "15",
+    "label": "15"
+   },
+   {
+    "value": "20",
+    "label": "20"
+   },
+   {
+    "value": "25",
+    "label": "25"
+   },
+   {
+    "value": "30",
+    "label": "30"
+   },
+   {
+    "value": "35",
+    "label": "35"
+   },
+   {
+    "value": "40",
+    "label": "40"
+   },
+   {
+    "value": "45",
+    "label": "45"
+   },
+   {
+    "value": "50",
+    "label": "50"
+   },
+   {
+    "value": "55",
+    "label": "55"
+   },
+   {
+    "value": "60",
+    "label": "60"
+   },
+   {
+    "value": "65",
+    "label": "65"
+   },
+   {
+    "value": "70",
+    "label": "70"
+   },
+   {
+    "value": "75",
+    "label": "75"
+   },
+   {
+    "value": "80",
+    "label": "80"
+   },
+   {
+    "value": "85",
+    "label": "85"
+   },
+   {
+    "value": "90",
+    "label": "90° (Default)"
+   },
+   {
+    "value": "100",
+    "label": "100"
+   },
+   {
+    "value": "110",
+    "label": "110"
+   },
+   {
+    "value": "120",
+    "label": "120"
+   },
+   {
+    "value": "130",
+    "label": "130"
+   },
+   {
+    "value": "140",
+    "label": "140"
+   },
+   {
+    "value": "150",
+    "label": "150"
+   },
+   {
+    "value": "160",
+    "label": "160"
+   },
+   {
+    "value": "170",
+    "label": "170"
+   },
+   {
+    "value": "180",
+    "label": "180"
+   }
+  ],
+  "default": "90"
+ },
+ {
+  "key": "dolphin_cheats_import",
+  "title": "Automatically Import Cheats into RetroArch",
+  "info": "Import dolphin ini files into RetroArch. Restart core to take effect.",
+  "group": "retroarch_core",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "enabled"
+ },
+ {
+  "key": "dolphin_save_load_settings",
+  "title": "Load & Prevent Save Settings",
+  "info": "Choose whether to load core settings from GCPad.ini/WiimoteNew.ini and also prevent saving to them. Core options may no longer be reflected correctly in RetroArch interface. Editing ini files incorrectly will likely crash the emulator.",
+  "group": "retroarch_core",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "dolphin_ir_passthrough",
+  "title": "Wiimote IR Passthrough",
+  "info": "Take the Wiimote camera's view of the sensor bar straight from the frontend, instead of deriving it from a cursor position. The frontend supplies up to four IR objects on pointer indices 1-4; Wiimote IR Mode, Total Yaw, Total Pitch and Vertical Offset are all bypassed. For frontends that know the real geometry (a VR room, a tracked light gun) this is exact, and it carries roll and distance, which a cursor cannot. Leave off for a mouse or a gamepad.",
+  "group": "wiimote",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "dolphin_libretro_vfs_enabled",
+  "title": "Enable Virtual File System (VFS)",
+  "info": "Enable VFS for SAF/SMB etc. Requires core RESTART. This feature is NEW and EXPERIMENTAL. Backup your saves regularly.",
+  "group": "retroarch_core",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "enabled"
+ },
+ {
+  "key": "dolphin_default_mouse_bindings_enabled",
+  "title": "Enable Default Mouse Bindings",
+  "info": "Enable default Mouse Bindings, disable for more control on bindings.",
+  "group": "retroarch_core",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "enabled"
+ },
+ {
+  "key": "dolphin_dsu_enabled",
+  "title": "Enable DSU Client",
+  "info": "Enable DSU client for DualShock motion data. Restart core to take effect.",
+  "group": "wiimote_dsu",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "disabled"
+ },
+ {
+  "key": "dolphin_dsu_ip_octet1",
+  "title": "Server IP Octet 1",
+  "info": "First octet of DSU server IP. e.g. for 192.168.1.10 set this to 192.",
+  "group": "wiimote_dsu",
+  "values": [
+   {
+    "value": "127",
+    "label": "127"
+   },
+   {
+    "value": "192",
+    "label": "192"
+   }
+  ],
+  "default": "127"
+ },
+ {
+  "key": "dolphin_dsu_ip_octet2",
+  "title": "Server IP Octet 2",
+  "info": "Second octet of DSU server IP. e.g. for 192.168.1.10 set this to 168.",
+  "group": "wiimote_dsu",
+  "values": [
+   {
+    "value": "0",
+    "label": "0"
+   },
+   {
+    "value": "168",
+    "label": "168"
+   }
+  ],
+  "default": "0"
+ },
+ {
+  "key": "dolphin_dsu_ip_octet3",
+  "title": "Server IP Octet 3",
+  "info": "Third octet of DSU server IP. e.g. for 192.168.1.10 set this to 1.",
+  "group": "wiimote_dsu",
+  "values": [
+   {
+    "value": "0",
+    "label": "0"
+   },
+   {
+    "value": "1",
+    "label": "1"
+   },
+   {
+    "value": "2",
+    "label": "2"
+   },
+   {
+    "value": "3",
+    "label": "3"
+   },
+   {
+    "value": "4",
+    "label": "4"
+   },
+   {
+    "value": "5",
+    "label": "5"
+   },
+   {
+    "value": "6",
+    "label": "6"
+   },
+   {
+    "value": "7",
+    "label": "7"
+   },
+   {
+    "value": "8",
+    "label": "8"
+   },
+   {
+    "value": "9",
+    "label": "9"
+   },
+   {
+    "value": "10",
+    "label": "10"
+   },
+   {
+    "value": "11",
+    "label": "11"
+   },
+   {
+    "value": "12",
+    "label": "12"
+   },
+   {
+    "value": "13",
+    "label": "13"
+   },
+   {
+    "value": "14",
+    "label": "14"
+   },
+   {
+    "value": "15",
+    "label": "15"
+   },
+   {
+    "value": "16",
+    "label": "16"
+   },
+   {
+    "value": "17",
+    "label": "17"
+   },
+   {
+    "value": "18",
+    "label": "18"
+   },
+   {
+    "value": "19",
+    "label": "19"
+   },
+   {
+    "value": "20",
+    "label": "20"
+   },
+   {
+    "value": "21",
+    "label": "21"
+   },
+   {
+    "value": "22",
+    "label": "22"
+   },
+   {
+    "value": "23",
+    "label": "23"
+   },
+   {
+    "value": "24",
+    "label": "24"
+   },
+   {
+    "value": "25",
+    "label": "25"
+   },
+   {
+    "value": "26",
+    "label": "26"
+   },
+   {
+    "value": "27",
+    "label": "27"
+   },
+   {
+    "value": "28",
+    "label": "28"
+   },
+   {
+    "value": "29",
+    "label": "29"
+   },
+   {
+    "value": "30",
+    "label": "30"
+   },
+   {
+    "value": "31",
+    "label": "31"
+   },
+   {
+    "value": "32",
+    "label": "32"
+   },
+   {
+    "value": "33",
+    "label": "33"
+   },
+   {
+    "value": "34",
+    "label": "34"
+   },
+   {
+    "value": "35",
+    "label": "35"
+   },
+   {
+    "value": "36",
+    "label": "36"
+   },
+   {
+    "value": "37",
+    "label": "37"
+   },
+   {
+    "value": "38",
+    "label": "38"
+   },
+   {
+    "value": "39",
+    "label": "39"
+   },
+   {
+    "value": "40",
+    "label": "40"
+   },
+   {
+    "value": "41",
+    "label": "41"
+   },
+   {
+    "value": "42",
+    "label": "42"
+   },
+   {
+    "value": "43",
+    "label": "43"
+   },
+   {
+    "value": "44",
+    "label": "44"
+   },
+   {
+    "value": "45",
+    "label": "45"
+   },
+   {
+    "value": "46",
+    "label": "46"
+   },
+   {
+    "value": "47",
+    "label": "47"
+   },
+   {
+    "value": "48",
+    "label": "48"
+   },
+   {
+    "value": "49",
+    "label": "49"
+   },
+   {
+    "value": "50",
+    "label": "50"
+   },
+   {
+    "value": "51",
+    "label": "51"
+   },
+   {
+    "value": "52",
+    "label": "52"
+   },
+   {
+    "value": "53",
+    "label": "53"
+   },
+   {
+    "value": "54",
+    "label": "54"
+   },
+   {
+    "value": "55",
+    "label": "55"
+   },
+   {
+    "value": "56",
+    "label": "56"
+   },
+   {
+    "value": "57",
+    "label": "57"
+   },
+   {
+    "value": "58",
+    "label": "58"
+   },
+   {
+    "value": "59",
+    "label": "59"
+   },
+   {
+    "value": "60",
+    "label": "60"
+   },
+   {
+    "value": "61",
+    "label": "61"
+   },
+   {
+    "value": "62",
+    "label": "62"
+   },
+   {
+    "value": "63",
+    "label": "63"
+   },
+   {
+    "value": "64",
+    "label": "64"
+   },
+   {
+    "value": "65",
+    "label": "65"
+   },
+   {
+    "value": "66",
+    "label": "66"
+   },
+   {
+    "value": "67",
+    "label": "67"
+   },
+   {
+    "value": "68",
+    "label": "68"
+   },
+   {
+    "value": "69",
+    "label": "69"
+   },
+   {
+    "value": "70",
+    "label": "70"
+   },
+   {
+    "value": "71",
+    "label": "71"
+   },
+   {
+    "value": "72",
+    "label": "72"
+   },
+   {
+    "value": "73",
+    "label": "73"
+   },
+   {
+    "value": "74",
+    "label": "74"
+   },
+   {
+    "value": "75",
+    "label": "75"
+   },
+   {
+    "value": "76",
+    "label": "76"
+   },
+   {
+    "value": "77",
+    "label": "77"
+   },
+   {
+    "value": "78",
+    "label": "78"
+   },
+   {
+    "value": "79",
+    "label": "79"
+   },
+   {
+    "value": "80",
+    "label": "80"
+   },
+   {
+    "value": "81",
+    "label": "81"
+   },
+   {
+    "value": "82",
+    "label": "82"
+   },
+   {
+    "value": "83",
+    "label": "83"
+   },
+   {
+    "value": "84",
+    "label": "84"
+   },
+   {
+    "value": "85",
+    "label": "85"
+   },
+   {
+    "value": "86",
+    "label": "86"
+   },
+   {
+    "value": "87",
+    "label": "87"
+   },
+   {
+    "value": "88",
+    "label": "88"
+   },
+   {
+    "value": "89",
+    "label": "89"
+   },
+   {
+    "value": "90",
+    "label": "90"
+   },
+   {
+    "value": "91",
+    "label": "91"
+   },
+   {
+    "value": "92",
+    "label": "92"
+   },
+   {
+    "value": "93",
+    "label": "93"
+   },
+   {
+    "value": "94",
+    "label": "94"
+   },
+   {
+    "value": "95",
+    "label": "95"
+   },
+   {
+    "value": "96",
+    "label": "96"
+   },
+   {
+    "value": "97",
+    "label": "97"
+   },
+   {
+    "value": "98",
+    "label": "98"
+   },
+   {
+    "value": "99",
+    "label": "99"
+   },
+   {
+    "value": "100",
+    "label": "100"
+   },
+   {
+    "value": "101",
+    "label": "101"
+   },
+   {
+    "value": "102",
+    "label": "102"
+   },
+   {
+    "value": "103",
+    "label": "103"
+   },
+   {
+    "value": "104",
+    "label": "104"
+   },
+   {
+    "value": "105",
+    "label": "105"
+   },
+   {
+    "value": "106",
+    "label": "106"
+   },
+   {
+    "value": "107",
+    "label": "107"
+   },
+   {
+    "value": "108",
+    "label": "108"
+   },
+   {
+    "value": "109",
+    "label": "109"
+   },
+   {
+    "value": "110",
+    "label": "110"
+   },
+   {
+    "value": "111",
+    "label": "111"
+   },
+   {
+    "value": "112",
+    "label": "112"
+   },
+   {
+    "value": "113",
+    "label": "113"
+   },
+   {
+    "value": "114",
+    "label": "114"
+   },
+   {
+    "value": "115",
+    "label": "115"
+   },
+   {
+    "value": "116",
+    "label": "116"
+   },
+   {
+    "value": "117",
+    "label": "117"
+   },
+   {
+    "value": "118",
+    "label": "118"
+   },
+   {
+    "value": "119",
+    "label": "119"
+   },
+   {
+    "value": "120",
+    "label": "120"
+   },
+   {
+    "value": "121",
+    "label": "121"
+   },
+   {
+    "value": "122",
+    "label": "122"
+   },
+   {
+    "value": "123",
+    "label": "123"
+   },
+   {
+    "value": "124",
+    "label": "124"
+   }
+  ],
+  "default": "0"
+ },
+ {
+  "key": "dolphin_dsu_ip_octet4",
+  "title": "Server IP Octet 4",
+  "info": "Fourth octet of DSU server IP. e.g. for 192.168.1.10 set this to 10.",
+  "group": "wiimote_dsu",
+  "values": [
+   {
+    "value": "0",
+    "label": "0"
+   },
+   {
+    "value": "1",
+    "label": "1"
+   },
+   {
+    "value": "2",
+    "label": "2"
+   },
+   {
+    "value": "3",
+    "label": "3"
+   },
+   {
+    "value": "4",
+    "label": "4"
+   },
+   {
+    "value": "5",
+    "label": "5"
+   },
+   {
+    "value": "6",
+    "label": "6"
+   },
+   {
+    "value": "7",
+    "label": "7"
+   },
+   {
+    "value": "8",
+    "label": "8"
+   },
+   {
+    "value": "9",
+    "label": "9"
+   },
+   {
+    "value": "10",
+    "label": "10"
+   },
+   {
+    "value": "11",
+    "label": "11"
+   },
+   {
+    "value": "12",
+    "label": "12"
+   },
+   {
+    "value": "13",
+    "label": "13"
+   },
+   {
+    "value": "14",
+    "label": "14"
+   },
+   {
+    "value": "15",
+    "label": "15"
+   },
+   {
+    "value": "16",
+    "label": "16"
+   },
+   {
+    "value": "17",
+    "label": "17"
+   },
+   {
+    "value": "18",
+    "label": "18"
+   },
+   {
+    "value": "19",
+    "label": "19"
+   },
+   {
+    "value": "20",
+    "label": "20"
+   },
+   {
+    "value": "21",
+    "label": "21"
+   },
+   {
+    "value": "22",
+    "label": "22"
+   },
+   {
+    "value": "23",
+    "label": "23"
+   },
+   {
+    "value": "24",
+    "label": "24"
+   },
+   {
+    "value": "25",
+    "label": "25"
+   },
+   {
+    "value": "26",
+    "label": "26"
+   },
+   {
+    "value": "27",
+    "label": "27"
+   },
+   {
+    "value": "28",
+    "label": "28"
+   },
+   {
+    "value": "29",
+    "label": "29"
+   },
+   {
+    "value": "30",
+    "label": "30"
+   },
+   {
+    "value": "31",
+    "label": "31"
+   },
+   {
+    "value": "32",
+    "label": "32"
+   },
+   {
+    "value": "33",
+    "label": "33"
+   },
+   {
+    "value": "34",
+    "label": "34"
+   },
+   {
+    "value": "35",
+    "label": "35"
+   },
+   {
+    "value": "36",
+    "label": "36"
+   },
+   {
+    "value": "37",
+    "label": "37"
+   },
+   {
+    "value": "38",
+    "label": "38"
+   },
+   {
+    "value": "39",
+    "label": "39"
+   },
+   {
+    "value": "40",
+    "label": "40"
+   },
+   {
+    "value": "41",
+    "label": "41"
+   },
+   {
+    "value": "42",
+    "label": "42"
+   },
+   {
+    "value": "43",
+    "label": "43"
+   },
+   {
+    "value": "44",
+    "label": "44"
+   },
+   {
+    "value": "45",
+    "label": "45"
+   },
+   {
+    "value": "46",
+    "label": "46"
+   },
+   {
+    "value": "47",
+    "label": "47"
+   },
+   {
+    "value": "48",
+    "label": "48"
+   },
+   {
+    "value": "49",
+    "label": "49"
+   },
+   {
+    "value": "50",
+    "label": "50"
+   },
+   {
+    "value": "51",
+    "label": "51"
+   },
+   {
+    "value": "52",
+    "label": "52"
+   },
+   {
+    "value": "53",
+    "label": "53"
+   },
+   {
+    "value": "54",
+    "label": "54"
+   },
+   {
+    "value": "55",
+    "label": "55"
+   },
+   {
+    "value": "56",
+    "label": "56"
+   },
+   {
+    "value": "57",
+    "label": "57"
+   },
+   {
+    "value": "58",
+    "label": "58"
+   },
+   {
+    "value": "59",
+    "label": "59"
+   },
+   {
+    "value": "60",
+    "label": "60"
+   },
+   {
+    "value": "61",
+    "label": "61"
+   },
+   {
+    "value": "62",
+    "label": "62"
+   },
+   {
+    "value": "63",
+    "label": "63"
+   },
+   {
+    "value": "64",
+    "label": "64"
+   },
+   {
+    "value": "65",
+    "label": "65"
+   },
+   {
+    "value": "66",
+    "label": "66"
+   },
+   {
+    "value": "67",
+    "label": "67"
+   },
+   {
+    "value": "68",
+    "label": "68"
+   },
+   {
+    "value": "69",
+    "label": "69"
+   },
+   {
+    "value": "70",
+    "label": "70"
+   },
+   {
+    "value": "71",
+    "label": "71"
+   },
+   {
+    "value": "72",
+    "label": "72"
+   },
+   {
+    "value": "73",
+    "label": "73"
+   },
+   {
+    "value": "74",
+    "label": "74"
+   },
+   {
+    "value": "75",
+    "label": "75"
+   },
+   {
+    "value": "76",
+    "label": "76"
+   },
+   {
+    "value": "77",
+    "label": "77"
+   },
+   {
+    "value": "78",
+    "label": "78"
+   },
+   {
+    "value": "79",
+    "label": "79"
+   },
+   {
+    "value": "80",
+    "label": "80"
+   },
+   {
+    "value": "81",
+    "label": "81"
+   },
+   {
+    "value": "82",
+    "label": "82"
+   },
+   {
+    "value": "83",
+    "label": "83"
+   },
+   {
+    "value": "84",
+    "label": "84"
+   },
+   {
+    "value": "85",
+    "label": "85"
+   },
+   {
+    "value": "86",
+    "label": "86"
+   },
+   {
+    "value": "87",
+    "label": "87"
+   },
+   {
+    "value": "88",
+    "label": "88"
+   },
+   {
+    "value": "89",
+    "label": "89"
+   },
+   {
+    "value": "90",
+    "label": "90"
+   },
+   {
+    "value": "91",
+    "label": "91"
+   },
+   {
+    "value": "92",
+    "label": "92"
+   },
+   {
+    "value": "93",
+    "label": "93"
+   },
+   {
+    "value": "94",
+    "label": "94"
+   },
+   {
+    "value": "95",
+    "label": "95"
+   },
+   {
+    "value": "96",
+    "label": "96"
+   },
+   {
+    "value": "97",
+    "label": "97"
+   },
+   {
+    "value": "98",
+    "label": "98"
+   },
+   {
+    "value": "99",
+    "label": "99"
+   },
+   {
+    "value": "100",
+    "label": "100"
+   },
+   {
+    "value": "101",
+    "label": "101"
+   },
+   {
+    "value": "102",
+    "label": "102"
+   },
+   {
+    "value": "103",
+    "label": "103"
+   },
+   {
+    "value": "104",
+    "label": "104"
+   },
+   {
+    "value": "105",
+    "label": "105"
+   },
+   {
+    "value": "106",
+    "label": "106"
+   },
+   {
+    "value": "107",
+    "label": "107"
+   },
+   {
+    "value": "108",
+    "label": "108"
+   },
+   {
+    "value": "109",
+    "label": "109"
+   },
+   {
+    "value": "110",
+    "label": "110"
+   },
+   {
+    "value": "111",
+    "label": "111"
+   },
+   {
+    "value": "112",
+    "label": "112"
+   },
+   {
+    "value": "113",
+    "label": "113"
+   },
+   {
+    "value": "114",
+    "label": "114"
+   },
+   {
+    "value": "115",
+    "label": "115"
+   },
+   {
+    "value": "116",
+    "label": "116"
+   },
+   {
+    "value": "117",
+    "label": "117"
+   },
+   {
+    "value": "118",
+    "label": "118"
+   },
+   {
+    "value": "119",
+    "label": "119"
+   },
+   {
+    "value": "120",
+    "label": "120"
+   },
+   {
+    "value": "121",
+    "label": "121"
+   },
+   {
+    "value": "122",
+    "label": "122"
+   },
+   {
+    "value": "123",
+    "label": "123"
+   },
+   {
+    "value": "124",
+    "label": "124"
+   }
+  ],
+  "default": "1"
+ },
+ {
+  "key": "dolphin_dsu_port",
+  "title": "Server Port",
+  "info": "UDP port of DSU server. Default is 26760.",
+  "group": "wiimote_dsu",
+  "values": [
+   {
+    "value": "26760",
+    "label": "26760 (default)"
+   },
+   {
+    "value": "26761",
+    "label": "26761"
+   },
+   {
+    "value": "26762",
+    "label": "26762"
+   },
+   {
+    "value": "26763",
+    "label": "26763"
+   },
+   {
+    "value": "26764",
+    "label": "26764"
+   },
+   {
+    "value": "26765",
+    "label": "26765"
+   }
+  ],
+  "default": "26760"
+ },
+ {
+  "key": "dolphin_log_popups_enabled",
+  "title": "Popup Logging",
+  "info": "Enable Popup log messages. Some messages will still appear despite setting this to false, such as when dolphin cannot find a suitable Bluetooth USB adapter (if passthrough enabled), as this leads to a failed boot.",
+  "group": "retroarch_core",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "disabled"
+   },
+   {
+    "value": "enabled",
+    "label": "enabled"
+   }
+  ],
+  "default": "disabled"
+ }
+]

@@ -290,7 +290,7 @@ class AppTest : ScreenTest() {
     @Test fun aGameThatStoppedIsToldOnce() {
         val model = start()
         var sent = 0
-        mac.end = GameEnd("Glass Garden", "The phone ran out of memory.") { sent++ }
+        mac.end = GameEnd("Glass Garden stopped", "The phone ran out of memory.") { sent++ }
         model.prepare()
         val note = model.over as Over.Note
         assertEquals("Glass Garden stopped" to "The phone ran out of memory.", note.title to note.text)

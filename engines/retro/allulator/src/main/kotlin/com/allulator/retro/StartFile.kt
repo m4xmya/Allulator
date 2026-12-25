@@ -12,7 +12,11 @@ internal object StartFile {
     /** No program is larger than the console's memory. */
     private const val LARGEST = 2L shl 20
 
+    /** Whether it first has to be unpacked, which takes its time. */
+    fun packed(game: Game): Boolean = game.discs.isEmpty() && game.console != Console.VITA && game.path.endsWith(".zip", ignoreCase = true)
+
     fun of(ctx: Context, game: Game): File {
+        if (packed(game)) return Packed.unpack(File(game.path), Dirs.playlist(ctx, game.id).parentFile!!, game.id)
         if (game.discs.size > 1) return Dirs.playlist(ctx, game.id).also { it.writeSafely(game.discs.joinToString("\n", postfix = "\n").toByteArray()) }
         val own = File(game.path)
         // The free BIOS starts only discs, a real one also takes a bare program, but no disc that Sony did not sign

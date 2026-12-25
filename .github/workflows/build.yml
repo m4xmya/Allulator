@@ -1,6 +1,7 @@
 name: Build
 
-# One build for each merge to main. A branch is built by hand (Run workflow): a build takes 15 to 30 minutes.
+# One build for each merge to main. A branch is built by hand (Run workflow). The tests, each console's core and the APK are built at the same time.
+# A build of main whose version (versionName in app/build.gradle.kts) has a text in docs/releases/ and no release yet is published at its end.
 on:
   push:
     branches: [main]
@@ -23,7 +24,10 @@ jobs:
   # Publishing from here and not from a PC: the APK is 680 MB and is already on GitHub, as the run's artifact.
   release:
     name: Release
-    if: ${{ inputs.release_run }}
+    needs: [checks, core, apk]   # by hand they are skipped, and the run that is named must have passed
+    if: >-
+      ${{ !cancelled() && (inputs.release_run || (github.event_name == 'push' && github.repository == 'm4xmya/Allulator' &&
+      needs.checks.result == 'success' && needs.core.result == 'success' && needs.apk.result == 'success')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -32,14 +36,30 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      RUN: ${{ inputs.release_run }}
-      TAG: ${{ inputs.release_tag }}
+      RUN: ${{ inputs.release_run || github.run_id }}
     steps:
+      - name: A new version?
+        id: version
+        if: ${{ !inputs.release_run }}
+        run: |
+          version=$(gh api "repos/$GH_REPO/contents/app/build.gradle.kts?ref=$GITHUB_SHA" -H "Accept: application/vnd.github.raw" | sed -n 's/^ *versionName = "\([^"]*\)".*/\1/p')
+          [ -n "$version" ] || { echo "no versionName in app/build.gradle.kts"; exit 1; }
+          tag="v$version"
+          tags=$(gh release list --exclude-drafts --limit 1000 --json tagName --jq '.[].tagName')   # a draft: this job was stopped halfway and is tried again
+          texts=$(gh api "repos/$GH_REPO/contents/docs/releases?ref=$GITHUB_SHA" --jq '.[].name')
+          if grep -qxF "$tag" <<< "$tags"; then echo "::notice::$tag has a release already: nothing to publish."
+          elif ! grep -qxF "$tag.md" <<< "$texts"; then echo "::notice::docs/releases/$tag.md is not there: $tag is not published."
+          else echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          fi
       - name: Publish the run's APK
+        if: ${{ inputs.release_run || steps.version.outputs.tag }}
+        env:
+          TAG: ${{ inputs.release_tag || steps.version.outputs.tag }}
         run: |
           [[ "$RUN" =~ ^[0-9]+$ && "$TAG" =~ ^v[0-9A-Za-z.-]+$ ]] || { echo "release_run is a run id, release_tag a tag like v0.1.0-test1"; exit 1; }
-          read -r result commit < <(gh run view "$RUN" --json conclusion,headSha --jq '"\(.conclusion) \(.headSha)"')
-          [ "$result" = success ] || { echo "run $RUN ended with: $result"; exit 1; }
+          read -r commit result < <(gh run view "$RUN" --json conclusion,headSha --jq '"\(.headSha) \(.conclusion)"')
+          # This very run is not over yet: its other jobs have passed, or this one would not have started.
+          [ "$result" = success ] || [ "$RUN" = "$GITHUB_RUN_ID" ] || { echo "run $RUN ended with: $result"; exit 1; }
           gh run download "$RUN" -n allulator-test-apk -D apk
           file="Allulator-${TAG#v}.apk"
           mv apk/*.apk "$file"
@@ -72,7 +92,7 @@ jobs:
         run: |
           python3 tools/test_audit.py
           python3 tools/audit.py
-      # The tests come before the long build and need none of its native code, so a failing one is known in a few minutes.
+      # The tests need none of the native code, so a failing one is known in a few minutes. Only a run in which everything passed can be published.
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -102,11 +122,79 @@ jobs:
           name: test-reports
           path: '**/build/reports/tests/'
 
+  # The consoles' cores (P62, P63): each on a machine of its own, all at once. One is one library, and what an earlier build made is used again
+  # as long as no file of that core is another.
+  core:
+    name: Core ${{ matrix.core }}
+    if: ${{ !inputs.release_run }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false   # the others are kept for the next build
+      matrix:
+        include:
+          - { core: ps1, tree: swanstation }
+          - { core: ps2, tree: armsx2 }
+          - { core: psp, tree: ppsspp }
+          - { core: vita, tree: vita3k }
+          - { core: n64, tree: mupen64plus-next }
+          - { core: ds, tree: melonds-ds }
+          - { core: 3ds, tree: azahar }
+          - { core: gc, tree: dolphin }
+          - { core: gb, tree: mgba }
+    steps:
+      - uses: actions/checkout@v4
+      - name: The core from an earlier build
+        id: earlier
+        uses: actions/cache@v4
+        with:
+          path: core-libs
+          key: core-${{ matrix.core }}-${{ hashFiles(format('engines/retro/{0}/**', matrix.tree), format('engines/retro/allulator/cores/{0}/**', matrix.core), 'engines/retro/allulator/cores/name.cmake', 'engines/retro/allulator/cores/exports.map', 'gradle/libs.versions.toml') }}
+      - uses: actions/setup-java@v4
+        if: steps.earlier.outputs.cache-hit != 'true'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Android SDK packages
+        if: steps.earlier.outputs.cache-hit != 'true'
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" "cmake;3.22.1" \
+            "ndk;${{ matrix.core == 'vita' && '30.0.16248370' || '28.2.13676358' }}" > /dev/null
+      - name: The PS Vita core's OpenSSL, curl and zlib from an earlier build
+        if: matrix.core == 'vita' && steps.earlier.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: build/vita-libs/arm64-android
+          key: vita-libs-${{ hashFiles('engines/retro/allulator/cores/vita/libs.py', 'engines/retro/allulator/cores/vita/triplets/**') }}
+      - name: The PS Vita core's OpenSSL, curl and zlib
+        if: matrix.core == 'vita' && steps.earlier.outputs.cache-hit != 'true'
+        run: python3 engines/retro/allulator/cores/vita/libs.py build/vita-libs --ndk "$ANDROID_HOME/ndk/30.0.16248370"
+      - name: Build
+        if: steps.earlier.outputs.cache-hit != 'true'
+        run: |
+          ./gradlew --no-daemon --stacktrace -PnxPackEngine=fake :core-${{ matrix.core }}:mergeReleaseNativeLibs
+          mkdir -p core-libs/arm64-v8a
+          find engines/retro/allulator/cores/${{ matrix.core }}/build/intermediates/merged_native_libs/release -name '*.so' -exec cp {} core-libs/arm64-v8a/ \;
+      - name: One library, with the core's name
+        run: '[ "$(ls core-libs/arm64-v8a)" = "lib${{ matrix.core }}core.so" ] || { ls -lR core-libs; exit 1; }'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: core-${{ matrix.core }}
+          path: core-libs
+          retention-days: 3   # the APK of the same run takes it; the next build has the cache
+          overwrite: true     # a second try of the same run
+          if-no-files-found: error
+
+  # Starts together with the cores and builds everything else, then takes them.
   apk:
     name: APK
-    needs: checks
+    if: ${{ !inputs.release_run }}
     runs-on: ubuntu-24.04
     timeout-minutes: 180
+    permissions:
+      actions: read
+      contents: read
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -136,24 +224,6 @@ jobs:
         with:
           path: .deps
           key: deps-${{ hashFiles('engines/nx/build-standalone.py', 'engines/nx/allulator/make_stage.py', 'engines/mac/tools/zink_libs.py') }}
-      # The console cores (P62, P63) are large and seldom change: what an earlier build compiled is used again as long as no file of theirs is another.
-      # Ninja goes by the files' times, and a checkout gives them new ones.
-      - name: Console cores from an earlier build
-        uses: actions/cache@v4
-        with:
-          path: |
-            build/cxx
-            engines/retro/allulator/cores/*/build/intermediates/cxx
-          key: cores-${{ hashFiles('engines/VENDOR.lock', 'engines/retro/armsx2/**', 'engines/retro/azahar/**', 'engines/retro/dolphin/**', 'engines/retro/melonds-ds/**', 'engines/retro/mgba/**', 'engines/retro/mupen64plus-next/**', 'engines/retro/ppsspp/**', 'engines/retro/swanstation/**', 'engines/retro/vita3k/**', 'engines/retro/allulator/cores/**') }}
-      - name: The PS Vita core's OpenSSL, curl and zlib from an earlier build
-        uses: actions/cache@v4
-        with:
-          path: build/vita-libs/arm64-android
-          key: vita-libs-${{ hashFiles('engines/retro/allulator/cores/vita/libs.py', 'engines/retro/allulator/cores/vita/triplets/**') }}
-      - name: The PS Vita core's OpenSSL, curl and zlib
-        run: python3 engines/retro/allulator/cores/vita/libs.py build/vita-libs --ndk "$ANDROID_HOME/ndk/30.0.16248370"
-      - name: The console cores' files get one time
-        run: find engines/retro/armsx2 engines/retro/azahar engines/retro/dolphin engines/retro/melonds-ds engines/retro/mgba engines/retro/mupen64plus-next engines/retro/ppsspp engines/retro/swanstation engines/retro/vita3k engines/retro/allulator/cores -type f -not -path '*/build/intermediates/*' -exec touch -d '2026-01-01 00:00:00 UTC' {} +
       - name: nx online sources (P59)
         # mbedTLS and nghttp2, each checked against its pinned SHA-256: the host links them
         run: python3 engines/nx/runtime/scripts/fetch_online_deps.py
@@ -175,8 +245,19 @@ jobs:
             echo "ALLULATOR_KEY_ALIAS=${ALIAS:-allulator}"
           } >> "$GITHUB_ENV"
       # Only the release type: a debug APK would build every native library a second time.
+      - name: Everything but the cores
+        run: >
+          ./gradlew --stacktrace -PcoreLibs=build/core-libs :app:compileReleaseKotlin
+          :engine-mac:mergeReleaseNativeLibs :engine-nx:mergeReleaseNativeLibs :engine-retro:mergeReleaseNativeLibs :engine-wine:mergeReleaseNativeLibs
+      - name: The cores
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: python3 tools/fetch_cores.py "$GITHUB_RUN_ID" build/core-libs
       - name: Build
-        run: ./gradlew --no-daemon --stacktrace :app:assembleRelease
+        run: |
+          ./gradlew --stacktrace -PcoreLibs=build/core-libs :app:assembleRelease
+          ./gradlew --stop
       - name: The engines are in the APK
         run: |
           unzip -Z1 app/build/outputs/apk/release/app-release.apk > files.txt
@@ -184,7 +265,7 @@ jobs:
           has() { grep -qxF "$1" files.txt || { echo "missing: $1"; missing=1; }; }
           # P03: Machlator's libraries and Zink. P04-P06, P59: the Switch 2 host (one for all games), the GPU driver loader and its hooks, the real packer.
           # P07: Winlator's libraries. P62, P63: the consoles' host and cores, and the files that some of the cores read.
-          for so in libmachlator libmlr_vkhook libmlr_lsfg libmlr_fsr4lite libEGL_mesa \
+          for so in libmachlator libmlr_vkhook libmlr_lsfg libmlr_fsr4lite libmlr_sqlite3 libEGL_mesa \
               libnxhost libnxlaunch libnxpack_decoder \
               libnxadreno libnxhook_impl libnxmain_hook libnxpack libpython3.14 libdmsh_xlate liber_dcx libVkLayer_malibridge_compat \
               libwinlator libvulkan_renderer libludashix11 libhook_impl libmain_hook \

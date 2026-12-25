@@ -9,6 +9,11 @@ Elden Native, Banana Native and nxnative | Switch 2 games. By 0xm3trix, Raphix91
 Elden Native: other projects in it | | engines/nx/runtime/android/NOTICE.md
 Machlator | Mac games. By K1rAQu and contributors. MIT | engines/mac/LICENSE
 Machlator: other projects in it | | engines/mac/THIRD_PARTY_NOTICES.md
+SwanStation | PlayStation games. By Connor McLaughlin (Stenzek), the libretro team and contributors. GPL 3.0 | engines/retro/swanstation/LICENSE
+OpenBIOS | The free PlayStation system program, from PCSX-Redux. MIT | engines/retro/swanstation/dep/openbios/LICENSE.txt
+ARMSX2 and PCSX2 | PlayStation 2 games. By the ARMSX2 team, the PCSX2 team and contributors. GPL 3.0 | engines/retro/armsx2/COPYING.GPLv3
+PPSSPP | PSP games. By Henrik Rydgård and contributors. GPL 2.0 or later | engines/retro/ppsspp/LICENSE.TXT
+Vita3K | PS Vita games. By the Vita3K team and contributors. GPL 2.0 or later | engines/retro/vita3k/COPYING.txt
 libadrenotools | Loads graphics drivers. BSD 2-Clause | engines/nx/runtime/dm/third_party/libadrenotools/LICENSE
 liblinkernsbypass | BSD 2-Clause | engines/nx/runtime/dm/third_party/libadrenotools/lib/linkernsbypass/LICENSE
 PRoot | GPL 2.0 or later | engines/wine/app/src/main/cpp/proot/src/COPYING
@@ -40,3 +45,74 @@ Mbed TLS and TF-PSA-Crypto | Secure connections. Apache 2.0 | engines/nx/allulat
 nghttp2 | MIT | engines/nx/allulator/licenses/nghttp2.txt
 Zstandard | BSD | engines/nx/runtime/dm/third_party/zstd/LICENSE
 Zstandard with ZBIC | BSD | engines/nx/runtime/dm/third_party/zstd-zbic/LICENSE
+FFmpeg | Video and sound in PSP games | engines/retro/ppsspp/ext/ffmpeg/LICENSE.md
+FFmpeg: licence text | LGPL 2.1 or later | engines/retro/ppsspp/ext/ffmpeg/COPYING.LGPLv2.1
+libchdr | Reads .chd disc images. BSD 3-Clause | engines/retro/ppsspp/ext/libchdr/LICENSE.txt
+LZMA SDK | Public domain | engines/retro/ppsspp/ext/libchdr/deps/lzma-26.02/LICENSE
+VIXL | BSD 3-Clause | engines/retro/swanstation/dep/vixl/LICENCE
+xxHash | BSD 2-Clause | engines/retro/swanstation/dep/xxhash/LICENSE
+rcheevos | MIT | engines/retro/armsx2/3rdparty/rcheevos/LICENSE
+cpuinfo | BSD 2-Clause | engines/retro/armsx2/platforms/android/app/src/main/cpp/3rdparty/cpuinfo/LICENSE
+cubeb | ISC | engines/retro/armsx2/platforms/android/app/src/main/cpp/3rdparty/cubeb/LICENSE
+GNU demangler | LGPL 2.0 or later | engines/retro/armsx2/platforms/android/app/src/main/cpp/3rdparty/demangler/DemanglerLicenseLGPL.txt
+GNU demangler: GPL parts | GPL 2.0 or later | engines/retro/armsx2/platforms/android/app/src/main/cpp/3rdparty/demangler/DemanglerLicenseGPL.txt
+discord-rpc | MIT | engines/retro/armsx2/platforms/android/app/src/main/cpp/3rdparty/discord-rpc/LICENSE
+fast_float | MIT, Apache 2.0 or Boost | engines/retro/armsx2/platforms/android/app/src/main/cpp/3rdparty/fast_float/LICENSE-MIT
+FreeType | FreeType licence or GPL 2.0 | engines/retro/armsx2/platforms/android/app/src/main/cpp/3rdparty/freetype/LICENSE.TXT
+Dear ImGui | MIT | engines/retro/armsx2/platforms/android/app/src/main/cpp/3rdparty/imgui/LICENSE.txt
+libjpeg-turbo | IJG and BSD 3-Clause | engines/retro/armsx2/platforms/android/app/src/main/cpp/3rdparty/libjpeg-turbo/LICENSE.md
+libpng | PNG licence | engines/retro/armsx2/platforms/android/app/src/main/cpp/3rdparty/libpng/LICENSE.md
+libwebp | BSD 3-Clause | engines/retro/armsx2/platforms/android/app/src/main/cpp/3rdparty/libwebp/COPYING
+libzip | BSD 3-Clause | engines/retro/armsx2/platforms/android/app/src/main/cpp/3rdparty/libzip/LICENSE
+LZ4 | BSD 2-Clause | engines/retro/armsx2/platforms/android/app/src/main/cpp/3rdparty/lz4/lib/LICENSE
+Oboe | Apache 2.0 | engines/retro/armsx2/platforms/android/app/src/main/cpp/3rdparty/oboe/LICENSE
+PlutoSVG | MIT | engines/retro/armsx2/platforms/android/app/src/main/cpp/3rdparty/plutosvg/LICENSE
+PlutoVG | MIT | engines/retro/armsx2/platforms/android/app/src/main/cpp/3rdparty/plutovg/LICENSE
+RapidJSON | MIT | engines/retro/armsx2/platforms/android/app/src/main/cpp/3rdparty/rapidjson/license.txt
+SDL | zlib | engines/retro/armsx2/platforms/android/app/src/main/cpp/3rdparty/sdl3/LICENSE.txt
+Shaderc | Apache 2.0 | engines/retro/armsx2/platforms/android/app/src/main/cpp/3rdparty/shaderc/LICENSE
+SPIRV-Tools | Apache 2.0 | engines/retro/armsx2/platforms/android/app/src/main/cpp/3rdparty/shaderc/third_party/spirv-tools/LICENSE
+SimpleIni | MIT | engines/retro/armsx2/platforms/android/app/src/main/cpp/3rdparty/simpleini/LICENCE.txt
+SoundTouch | LGPL 2.1 | engines/retro/armsx2/platforms/android/app/src/main/cpp/3rdparty/soundtouch/COPYING.TXT
+RAISR filters | BSD 3-Clause | engines/retro/armsx2/bin/resources/upscale/raisr/LICENSE.Intel
+PromptFont | SIL Open Font License | engines/retro/armsx2/bin/resources/fonts/promptfont-license
+Twemoji Mozilla | Apache 2.0 and Creative Commons Attribution 4.0 | engines/retro/armsx2/bin/resources/fonts/Twemoji.Mozilla-license
+aemu_postoffice | GPL 3.0 | engines/retro/ppsspp/ext/aemu_postoffice/LICENSE
+armips | MIT | engines/retro/ppsspp/ext/armips/LICENSE.txt
+CityHash | MIT | engines/retro/ppsspp/ext/cityhash/COPYING
+cpu_features | Apache 2.0 | engines/retro/ppsspp/ext/cpu_features/LICENSE
+gason | MIT | engines/retro/ppsspp/ext/gason/LICENSE
+glslang | BSD, MIT, Apache 2.0 and GPL 3.0 with the Bison exception | engines/retro/ppsspp/ext/glslang/LICENSE.txt
+libdeflate | MIT | engines/retro/ppsspp/ext/libdeflate/COPYING
+MiniUPnP | BSD 3-Clause | engines/retro/ppsspp/ext/miniupnp/LICENSE
+naett | MIT | engines/retro/ppsspp/ext/naett-lib/LICENSE
+Snappy | BSD 3-Clause | engines/retro/ppsspp/ext/snappy/COPYING
+udis86 | BSD 2-Clause | engines/retro/ppsspp/ext/udis86/LICENSE
+zlib | zlib | engines/retro/ppsspp/ext/zlib/LICENSE
+OpenSSL | Secure connections in PS Vita games. Apache 2.0 | engines/retro/allulator/cores/vita/licenses/openssl.txt
+curl | curl licence | engines/retro/allulator/cores/vita/licenses/curl.txt
+FFmpeg in the PS Vita engine | LGPL 2.1 or later | engines/retro/vita3k/external/ffmpeg/copyright
+Boost | Boost licence | engines/retro/vita3k/external/boost/LICENSE_1_0.txt
+Capstone | BSD 3-Clause | engines/retro/vita3k/external/capstone/LICENSE.TXT
+Capstone: LLVM parts | University of Illinois/NCSA | engines/retro/vita3k/external/capstone/LICENSE_LLVM.TXT
+Concurrent queue | BSD 2-Clause or Boost | engines/retro/vita3k/external/concurrentqueue/LICENSE.md
+ddspp | MIT | engines/retro/vita3k/external/ddspp/LICENSE
+Dynarmic | 0BSD | engines/retro/vita3k/external/dynarmic/LICENSE.txt
+Dynarmic: mcl | MIT | engines/retro/vita3k/external/dynarmic/externals/mcl/LICENSE
+Dynarmic: Oaknut | MIT | engines/retro/vita3k/external/dynarmic/externals/oaknut/LICENSE
+Dynarmic: robin-map | MIT | engines/retro/vita3k/external/dynarmic/externals/robin-map/LICENSE
+{fmt} in the PS Vita engine | MIT | engines/retro/vita3k/external/fmt/LICENSE
+HIDAPI | BSD 3-Clause | engines/retro/vita3k/external/sdl/src/hidapi/LICENSE-bsd.txt
+LibAtrac9 | MIT | engines/retro/vita3k/external/LibAtrac9/LICENSE
+libfat16 | MIT | engines/retro/vita3k/external/libfat16/LICENSE
+miniz | MIT | engines/retro/vita3k/external/miniz/LICENSE
+printf | MIT | engines/retro/vita3k/external/printf/LICENSE
+pugixml | MIT | engines/retro/vita3k/external/pugixml/LICENSE.md
+spdlog | MIT | engines/retro/vita3k/external/spdlog/LICENSE
+stb | MIT or public domain | engines/retro/vita3k/external/stb/LICENSE
+substitute | LGPL 2.1 or later | engines/retro/vita3k/external/substitute/LICENSE.txt
+vita-toolchain | MIT | engines/retro/vita3k/external/vita-toolchain/COPYING
+Vulkan Memory Allocator | MIT | engines/retro/vita3k/external/VulkanMemoryAllocator-Hpp/VulkanMemoryAllocator/LICENSE.txt
+Vulkan Memory Allocator: C++ | CC0 1.0 | engines/retro/vita3k/external/VulkanMemoryAllocator-Hpp/LICENSE
+yaml-cpp | MIT | engines/retro/vita3k/external/yaml-cpp/LICENSE
+yuv2rgb | BSD 3-Clause | engines/retro/vita3k/external/sdl/src/video/yuv2rgb/LICENSE

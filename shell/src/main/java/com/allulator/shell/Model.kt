@@ -212,6 +212,7 @@ class Model(
         setup = SetupState.Checking
         on(null, {
             val todo = running.filter { it.needsSetup(app) }
+            var problem: String? = null
             for ((i, engine) in todo.withIndex()) {
                 val progress = object : Progress {
                     override fun step(text: String, percent: Int) = workers.main.execute {
@@ -219,13 +220,13 @@ class Model(
                     }
                     override fun cancelled() = false
                 }
-                FutureTask { engine.setUp(app, progress) }.also { workers.of(engine).execute(it) }.answer()?.let { return@on it }
+                FutureTask { engine.setUp(app, progress) }.also { workers.of(engine).execute(it) }.answer()?.let { if (problem == null) problem = it }
             }
-            null
+            problem   // the engines after the one that failed are ready all the same
         }) { result ->
             preparing = false
-            val problem = result.fold({ it }, { words(it) })
-            if (problem == null) ready() else setup = SetupState.Failed(problem)
+            val failed = result.fold({ it }, { words(it) })
+            if (failed == null) ready() else setup = SetupState.Failed(failed)
         }
     }
 
@@ -401,7 +402,8 @@ class Model(
             when {
                 found.isEmpty() -> failed("No game found", "\"${picked.name}\" is not a game Allulator can run. Pick the game's own file, or the folder the game is in.")
                 playable.isEmpty() -> failed(found.first().title, found.first().problem.orEmpty())
-                else -> show(Over.Pick(found))
+                // A PlayStation program is called .exe too: what Windows says about it is no news when another engine plays that very file
+                else -> show(Over.Pick(found.filter { f -> f.problem == null || playable.none { it.path == f.path } }))
             }
         }
     }

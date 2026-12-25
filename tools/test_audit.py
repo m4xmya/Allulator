@@ -40,6 +40,8 @@ class AuditTest(unittest.TestCase):
             self.assertNotIn(key, self.found)
         self.assertEqual({"nx"}, set(self.out.d["process"][":nx_game"]))
         self.assertEqual({"mac"}, set(self.out.d["process"][":mac_game"]))
+        for name in (":retro_game", ":vita_tool"):
+            self.assertEqual({"retro"}, set(self.out.d["process"][name]))
         self.assertNotIn(":game", self.out.d["process-literal"])
 
     def test_ps4_stays_off(self):

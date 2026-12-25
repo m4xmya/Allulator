@@ -232,10 +232,10 @@ class HomeReachTest : ScreenTest() {
         compose.onNodeWithText("Windows · Copying, 40 %").assertIsDisplayed()   // nothing of what was said there is lost
     }
 
-    /** The words for all four. */
+    /** The words for all of them. */
     @Test fun everyPlatformHasItsName() {
         fun line(engine: EngineId, status: GameStatus = GameStatus.READY) = GameRef(engine, "k", "t", "", 0, status).line
-        assertEquals(listOf("Windows", "Switch 2", "Mac", "Android"), listOf(EngineId.WINDOWS, EngineId.SWITCH2, EngineId.MACOS, EngineId.ANDROID).map { line(it) })
+        assertEquals(listOf("Windows", "Switch 2", "Mac", "Android", "PlayStation", "PlayStation 2", "PSP", "PS Vita"), EngineId.entries.map { line(it) })
         assertEquals("Switch 2 · Set up", line(EngineId.SWITCH2, GameStatus.NEEDS_SETUP))
     }
 }

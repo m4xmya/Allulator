@@ -16,7 +16,8 @@ class LegalTest {
     /** Allulator is GPL: the people whose work it is are named, the notices file first. */
     @Test fun everyEngineIsNamed() {
         assertEquals(listOf("LICENSE", "NOTICE.md"), rows.take(2).map { it[2] })
-        for (engine in listOf("wine", "nx", "mac")) assertTrue(engine, rows.any { it[2].startsWith("engines/$engine/") && "LICENSE" in it[2] })
+        for (engine in listOf("wine", "nx", "mac", "retro/swanstation", "retro/armsx2", "retro/ppsspp", "retro/vita3k"))
+            assertTrue(engine, rows.any { it[2].startsWith("engines/$engine/") && ("LICENSE" in it[2] || "COPYING" in it[2]) })
     }
 
     @Test fun theIndexIsRead() {

@@ -95,6 +95,9 @@ object PadFeel {
         })
     }
 
+    /** The platform of the game that is about to be shown, in a process that runs more than one. Before its window is in front. */
+    fun platform(color: Int) { this.color = color }
+
     private val inputs get() = app.getSystemService(InputManager::class.java)
     private val audio get() = app.getSystemService(AudioManager::class.java)
     private val usb: UsbManager? get() = app.getSystemService(UsbManager::class.java)

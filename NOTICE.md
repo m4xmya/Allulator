@@ -11,6 +11,11 @@ It is built from the projects below. Each one keeps its own copyright and licens
 | ↳↳ liblinkernsbypass (`…/adrenotools/lib/linkernsbypass`) | [Pipetto-crypto/liblinkernsbypass](https://github.com/Pipetto-crypto/liblinkernsbypass) | `b10d48548d608dfca38ffc449d0350335b2f3737` | BSD-2-Clause | `…/adrenotools/lib/linkernsbypass/LICENSE` |
 | Switch 2 (`engines/nx`) | [0xm3trix/elden-native](https://github.com/0xm3trix/elden-native), built on Banana Native v0.3.54, with [Banana Native r0.4.0-preview](https://git.eden-emu.dev/Wick3dPhant0m/BananaNative) (`3b3805f29b14a73b9a6439ebe146bc70f9886d0b`) merged into it, an Android port of [nxnative](https://github.com/seedds/nxnative) by seedds | `e615918ee4ebc62fe2eb3da34baa729ef2c81896` | MIT; Lossless Scaling frame generation and the shader translator are GPL-3.0-or-later | `engines/nx/LICENSE`, `engines/nx/runtime/LICENSE`, `engines/nx/runtime/android/NOTICE.md` |
 | macOS (`engines/mac`) | [K1rAQu/Machlator](https://github.com/K1rAQu/Machlator) | `9bcc0bdd8352c08da1ed72db61d84aaa396318fb` | MIT | `engines/mac/LICENSE`, `engines/mac/THIRD_PARTY_NOTICES.md` |
+| PlayStation (`engines/retro/swanstation`) | [libretro/swanstation](https://github.com/libretro/swanstation), from DuckStation by Connor McLaughlin while it was GPL | `c79458aa0b1ec2b19705e4d1f2a9971db9b2590e` | GPL-3.0; OpenBIOS (from PCSX-Redux) is MIT | `engines/retro/swanstation/LICENSE`, `…/dep/*/LICENSE*` |
+| PlayStation 2 (`engines/retro/armsx2`) | [ARMSX2/ARMSX2](https://github.com/ARMSX2/ARMSX2) 3.0.6, from [PCSX2](https://github.com/PCSX2/pcsx2) | `70413bf911e59142b5f8c7eeac3f0373c078f3fd` | GPL-3.0 | `engines/retro/armsx2/COPYING.GPLv3`, the licence files in `…/cpp/3rdparty/*` |
+| PSP (`engines/retro/ppsspp`) | [hrydgard/ppsspp](https://github.com/hrydgard/ppsspp) 2.0.2 | `facf1f401c5fe1cf56c66463352c80ec1f2f7419` | GPL-2.0-or-later; FFmpeg is LGPL-2.1-or-later, aemu_postoffice GPL-3.0 | `engines/retro/ppsspp/LICENSE.TXT`, the licence files in `…/ext/*` |
+| PS Vita (`engines/retro/vita3k`) | [Vita3K/Vita3K](https://github.com/Vita3K/Vita3K) | `97b44e28ae42419b902ecaa067fdb1a81d9e50b2` | GPL-2.0-or-later; FFmpeg and substitute are LGPL-2.1-or-later | `engines/retro/vita3k/COPYING.txt`, the licence files in `…/external/*` |
+| ↳ OpenSSL and curl, built by `engines/retro/allulator/cores/vita/libs.py` with [vcpkg](https://github.com/microsoft/vcpkg) | [openssl/openssl](https://github.com/openssl/openssl), [curl/curl](https://github.com/curl/curl) | vcpkg `77df67cfff9c12ccfdb52284e07c87c75092f723` | Apache-2.0, curl | `engines/retro/allulator/cores/vita/licenses/*` |
 
 [Raphix91/BananaNative](https://github.com/Raphix91/BananaNative) (`1d1f9fbf17635eb1260d7e8c587b85db9bce5598`) is not
 vendored: it is an earlier copy of the same Banana Native engine that `engines/nx` contains, and every game profile it
@@ -20,9 +25,13 @@ has is also in `engines/nx/runtime/dm/games`.
 after it: `engines/VENDOR.lock` pins it as "merged", and `engines/PATCHES.md` says how the two were joined.
 `git diff vendor-import HEAD -- engines/<name>` shows every change Allulator makes to an engine.
 
+The four console cores came later too, each with only the files its build needs. The lock's "cores" has their commits, their submodules' commits and a digest of
+those files; `tools/verify_vendor.py` checks it at every build, and with `--upstream` it compares each file with its source.
+
 ## Not included
 
-- No game files, keys or firmware of any kind. Allulator runs only games you own and dumped yourself.
+- No game files, keys, BIOS or firmware of a console maker. PlayStation 2 games need the BIOS of your own console; PlayStation games start with OpenBIOS, a free one. PS Vita games need the system files of your own console. Allulator runs only games you own and dumped yourself.
+- Two parts of Vita3K: `psvpfstools` and `zrif`, which open encrypted packages. They came without a licence, so nobody may ship them. Allulator installs only PS Vita games that are not encrypted.
 - PS4 is not supported. Elden Native's own code for it is in the vendored tree, switched off, and no build of Allulator has it.
 - Cover art comes from [SteamGridDB](https://www.steamgriddb.com) with your own API key. Allulator is not affiliated
   with SteamGridDB, Valve, Nintendo, Sony, Apple, Microsoft or any game publisher.

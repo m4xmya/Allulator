@@ -65,6 +65,16 @@ UNITS = {
         "res": ["engines/mac/android-app/src/main/res"],
         "cmake": ["engines/mac/android-app/CMakeLists.txt", "engines/mac/allulator/CMakeLists.txt"],
     },
+    # The consoles: all of it is Allulator's, and the cores are only libraries (engines/retro/allulator/cores). The PS Vita's brings Java classes too
+    "retro": {
+        "package": "com.allulator.retro",
+        "gradle": ["engines/retro/allulator/build.gradle.kts"],
+        "manifests": ["engines/retro/allulator/src/main/AndroidManifest.xml"],
+        "code": ["engines/retro/allulator/src/main/kotlin", "engines/retro/allulator/cores/vita/src/main/java",
+                 "engines/retro/vita3k/android/app/src/main/java", "engines/retro/vita3k/external/sdl/android-project/app/src/main/java"],
+        "res": ["engines/retro/allulator/src/main/res"],
+        "cmake": ["engines/retro/allulator/host/CMakeLists.txt"],
+    },
 }
 
 # The package names of the original apps: an authority or process name built from one of them

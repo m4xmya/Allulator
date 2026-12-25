@@ -15,6 +15,11 @@ contents, so equal digests mean identical files, modes and paths.
 An engine's "merged" list names later upstream releases merged into its tree by hand (engines/PATCHES.md says how).
 Their files are not in the import commit; --upstream recomputes their digests from the source too.
 
+The lock's "cores" (engines/retro, the PlayStation, PlayStation 2, PSP and PS Vita cores) came after the import, and only the files their builds need are
+here (engines/retro/allulator/tools/vendor.py). Their digest is over the lines "<git blob id> <path>" of those files. Files in "changed" are
+Allulator's versions: the digest has the ids that upstream's have. They are checked at HEAD (--cores-rev for another commit or tree), and
+--upstream compares every one of them with the pinned upstream commits.
+
 Later patches change files under engines/ on purpose. To see every change made to an
 engine since the import: git diff vendor-import HEAD -- engines/<name>
 """
@@ -79,11 +84,33 @@ def clone_at(url, commit, into):
     return into
 
 
+def core_entries(rev, name, core):
+    """path -> upstream's blob id, for every file of a core."""
+    changed = core.get("changed", {})
+    return {path: changed.get(path, oid) for _, _, oid, path in ls_tree(ROOT, f"{rev}:engines/retro/{name}")}
+
+
+def core_digest(entries):
+    return hashlib.sha256("\n".join(sorted(f"{o} {p}" for p, o in entries.items())).encode()).hexdigest()
+
+
+def core_upstream(core, into):
+    """path -> blob id of everything the pinned commits have, without the files themselves."""
+    all_files = {}
+    for path, pin in {"": core, **core.get("submodules", {})}.items():
+        clone = into / (path.replace("/", "_") or "top")
+        subprocess.run(["git", "init", "-q", str(clone)], check=True)
+        subprocess.run(["git", "-C", str(clone), "fetch", "-q", "--depth=1", "--filter=blob:none", pin["url"], pin["commit"]], check=True)
+        all_files.update({f"{path}/{p}" if path else p: oid for _, _, oid, p in ls_tree(clone, pin["commit"])})
+    return all_files
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     # The import is the tag vendor-import, and also the first commit of main. A clone without the tag (a push that
     # carried only branches) checks that commit.
     ap.add_argument("--rev", default=None)
+    ap.add_argument("--cores-rev", default="HEAD")
     ap.add_argument("--upstream", action="store_true")
     ap.add_argument("--write-lock", metavar="CLONES_DIR")
     a = ap.parse_args()
@@ -112,6 +139,19 @@ def main():
         good = d == e["digest"] and n == e["files"]
         ok &= good
         print(f"{'OK  ' if good else 'FAIL'} engines/{name} @ {a.rev}: {n} files, {d[:16]}… (lock {e['files']} files, {e['digest'][:16]}…)")
+
+    for name, e in lock.get("cores", {}).items():
+        files = core_entries(a.cores_rev, name, e)
+        d = core_digest(files)
+        good = d == e["digest"] and len(files) == e["files"]
+        ok &= good
+        print(f"{'OK  ' if good else 'FAIL'} engines/retro/{name} @ {a.cores_rev}: {len(files)} files, {d[:16]}… (lock {e['files']} files, {e['digest'][:16]}…)")
+        if a.upstream:
+            with tempfile.TemporaryDirectory() as tmp:
+                theirs = core_upstream(e, Path(tmp))
+            wrong = [p for p, oid in files.items() if theirs.get(p) != oid]
+            ok &= not wrong
+            print(f"{'FAIL' if wrong else 'OK  '} upstream {e['url']} @ {e['commit'][:12]}: {len(files) - len(wrong)} of {len(files)} files are its own {wrong[:5] or ''}")
 
     if a.upstream:
         with tempfile.TemporaryDirectory() as tmp:

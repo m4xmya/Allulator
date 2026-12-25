@@ -4,7 +4,7 @@
 
 # Allulator
 
-**Your Windows, Switch 2 and Mac games, on your Android phone. One app, one library.**
+**Your Windows, Switch 2, Mac, PlayStation, PlayStation 2, PSP and PS Vita games, on your Android phone. One app, one library.**
 
 [![Downloads](https://img.shields.io/github/downloads/m4xmya/Allulator/total?style=for-the-badge&label=Downloads&color=FF6A22&labelColor=1A1A1E)](https://github.com/m4xmya/Allulator/releases)
 [![Build](https://img.shields.io/github/actions/workflow/status/m4xmya/Allulator/build.yml?branch=main&style=for-the-badge&label=Build&labelColor=1A1A1E)](https://github.com/m4xmya/Allulator/actions/workflows/build.yml)
@@ -69,7 +69,7 @@ A OnePlus 15, three kinds of game, one app. The bar on the left is Allulator's o
 
 ## What it does
 
-- 🎮 **One library.** Windows, Switch 2, Mac and Android games side by side, as a grid or a carousel. Pick a game's file or folder and Allulator finds out what it is.
+- 🎮 **One library.** Windows, Switch 2, Mac, PlayStation, PlayStation 2, PSP, PS Vita and Android games side by side, as a grid or a carousel. Pick a game's file or folder and Allulator finds out what it is.
 - 🕹️ **Made for a controller.** Every screen works without touching the phone. One page sets up an Xbox or PlayStation controller, a Razer Kishi or any other, for all games at once, with a live test of every button.
 - 📋 **One menu in every game.** Swipe in from the left, or press the controller's middle button: pause, picture, speed, controls and saves, always in the same place.
 - 🖼️ **Settings by what they do.** Picture, performance, controls, saves, storage. For every game, or for one.
@@ -91,7 +91,7 @@ A OnePlus 15, three kinds of game, one app. The bar on the left is Allulator's o
 
 - **It does not hack anything.** It does not break into, unlock, jailbreak or change any console, computer, phone, account, store or online
   service, and it gives no way to do that.
-- **It contains nothing that belongs to a console or system maker.** No games, no BIOS or firmware, no encryption keys, no system software.
+- **It contains nothing that belongs to a console or system maker.** No games, none of their BIOS or firmware, no encryption keys, no system software.
   It does not say where to get them.
 - **Piracy is not allowed.** The [terms of use](docs/TERMS.md) forbid using Allulator with games you did not buy, with cracked copies, or to get around
   copy protection. The app asks you to agree to this before it opens for the first time.
@@ -112,6 +112,8 @@ If you hold rights to something and think it should not be here, please [open an
 | **Phone** | 64-bit ARM, Android 13 or newer. The engines are developed on Snapdragon phones with an Adreno graphics chip; others may not work |
 | **Memory and space** | A lot of both: large games need all the memory a phone has. The app takes several GB once it is set up, then each game its own size |
 | **Games** | Your own, original copies |
+| **PlayStation 2** | The BIOS file of your own console. The app asks for it at the first game |
+| **PS Vita** | The two system files of your own console, for games from the shop. Homebrew needs none. Games must not be encrypted |
 | **Controller** | Optional. Xbox, PlayStation, Razer Kishi, and most others that Android knows |
 
 ## What it is made of
@@ -124,6 +126,10 @@ that are built in as services behind one interface. **Thank you to everyone who 
 | **Windows** | Wine, with Box64 or FEX for the processor and DXVK for the graphics | [Winlator-Ludashi](https://github.com/StevenMXZ/Winlator-Ludashi), Winlator by brunodev85 |
 | **Switch 2** | Natively on the phone's ARM processor, graphics on Vulkan | [Elden Native](https://github.com/0xm3trix/elden-native), [Banana Native](https://git.eden-emu.dev/Wick3dPhant0m/BananaNative), [nxnative](https://github.com/seedds/nxnative) |
 | **Mac** (Apple silicon) | A native Mach-O loader, Metal translated to Vulkan | [Machlator](https://github.com/K1rAQu/Machlator) |
+| **PlayStation** | Sony's processor recompiled for ARM, graphics on Vulkan. Starts with a free BIOS (OpenBIOS) | [SwanStation](https://github.com/libretro/swanstation) |
+| **PlayStation 2** | The same, with the BIOS of your own console | [ARMSX2](https://github.com/ARMSX2/ARMSX2), built on [PCSX2](https://github.com/PCSX2/pcsx2) |
+| **PSP** | The same, no BIOS needed | [PPSSPP](https://github.com/hrydgard/ppsspp) |
+| **PS Vita** | Its ARM processor translated to the phone's, graphics on Vulkan. Still young: many games run, many do not yet | [Vita3K](https://github.com/Vita3K/Vita3K) |
 | **Android** | They are already at home: Allulator starts them and gets out of the way | |
 
 Also in it: Ryujinx's shader translator, SPIRV-Cross, AMD FidelityFX Super Resolution, Snapdragon Game Super Resolution, libadrenotools, dav1d, libvpx and more. Covers come from
@@ -137,6 +143,7 @@ core/           the interface an engine implements, settings as data, the librar
 engines/wine/   Winlator-Ludashi   (vendored; our bridge is in allulator/)
 engines/nx/     Elden Native, with Banana Native 0.4.0 merged in (vendored)
 engines/mac/    Machlator          (vendored)
+engines/retro/  SwanStation, ARMSX2, PPSSPP and Vita3K (vendored); the window, the library and the settings they share are in allulator/
 tools/          checks that run in CI: the vendored code, collisions between the engines, "is this APK one app"
 docs/           the plan, the terms of use, signing, the phone check
 ```

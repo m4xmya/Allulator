@@ -96,6 +96,9 @@ class SideArt @JvmOverloads constructor(private val view: View, private val plat
     /** What opens the menu, in a few words each. */
     var hints: List<String> = emptyList()
 
+    /** The marks in the middle of the pattern. Without them where touch buttons lie on it. */
+    var emblems = true
+
     private val colors = Accent.of(view.context).scheme(dark = true)
     private val text = colors.onSurface.toArgb()
     private val quiet = colors.onSurfaceVariant.toArgb()
@@ -158,7 +161,7 @@ class SideArt @JvmOverloads constructor(private val view: View, private val plat
         if (w - picture.right > 2f) fill(c, picture.right, 0f, w, h, Edge.LEFT)
         if (panel) {
             if (picture.left >= MIN_W * dp) panel(c, side, picture.left, h, hole, buttons)
-        } else {
+        } else if (emblems) {
             emblem(c, 0f, picture.left, h, hole)
             emblem(c, picture.right, w, h, hole)
         }

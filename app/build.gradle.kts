@@ -17,8 +17,8 @@ android {
         // 28 on purpose: the Windows engine runs Wine / Box64 binaries from app storage, which Android
         // blocks for apps that target 29 or newer (engines/wine/app/build.gradle keeps 28 for this). C2 in the plan.
         targetSdk = 28
-        versionCode = 6
-        versionName = "0.3.2"
+        versionCode = 7
+        versionName = "0.4.0"
 
         ndk { abiFilters += listOf("arm64-v8a") }
     }
@@ -143,6 +143,7 @@ dependencies {
     implementation(project(":engine-wine"))
     implementation(project(":engine-nx"))
     implementation(project(":engine-mac"))
+    implementation(project(":engine-retro"))
 
     implementation(platform(libs.compose.bom))
     implementation(libs.androidx.core.ktx)

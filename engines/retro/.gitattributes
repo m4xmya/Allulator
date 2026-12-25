@@ -1,0 +1,5 @@
+# The cores are kept byte for byte as upstream has them (tools/verify_vendor.py compares them).
+swanstation/** -text
+armsx2/** -text
+ppsspp/** -text
+vita3k/** -text

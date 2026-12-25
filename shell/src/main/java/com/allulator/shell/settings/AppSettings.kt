@@ -86,7 +86,7 @@ private fun Model.sharedRows(app: Application, topic: Topic): List<SettingsSecti
 
             listOf(SettingsSection(topic, "Controllers", listOf<Setting>(
                 Setting.Action("pad_test", "Try your controller", names.joinToString(", ").ifEmpty { "None is connected" }) { go(Screen.Pad(PadTest(app) { back() })) },
-            ) + Pads.settings(app), "The same for an Xbox or PlayStation controller, a Razer Kishi and any other, in every Windows, Switch 2 and Mac game. Android games have their own."))
+            ) + Pads.settings(app), "The same for an Xbox or PlayStation controller, a Razer Kishi and any other, in every game but Android games. Android games have their own."))
         }
         else -> emptyList()
     }

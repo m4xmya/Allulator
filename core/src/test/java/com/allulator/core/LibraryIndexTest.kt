@@ -64,6 +64,6 @@ class LibraryIndexTest {
     /** Uids and engine keys are on disk (artwork, the index): this fails if one changes. */
     @Test fun uidsAreStable() {
         assertEquals("win:/a/b.desktop", game(EngineId.WINDOWS, "/a/b.desktop").uid)
-        assertEquals(listOf("win", "ns2", "mac", "android"), EngineId.entries.map { it.key })
+        assertEquals(listOf("win", "ns2", "mac", "android", "ps1", "ps2", "psp", "vita"), EngineId.entries.map { it.key })
     }
 }

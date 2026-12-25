@@ -10,7 +10,11 @@ enum class EngineId(val key: String, val title: String) {
     WINDOWS("win", "Windows game"),
     SWITCH2("ns2", "Switch 2 game"),
     MACOS("mac", "Mac game"),
-    ANDROID("android", "Android game");
+    ANDROID("android", "Android game"),
+    PS1("ps1", "PlayStation game"),
+    PS2("ps2", "PlayStation 2 game"),
+    PSP("psp", "PSP game"),
+    VITA("vita", "PS Vita game");
 
     companion object {
         @JvmStatic fun of(key: String): EngineId? = entries.firstOrNull { it.key == key }

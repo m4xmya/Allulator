@@ -1,0 +1,1373 @@
+[
+ {
+  "key": "vita3k_resolutionMultiplier",
+  "title": "Internal Resolution Upscaling (Restart)",
+  "info": "Scale the game's resolution by a multiplier. Experimental: games are not guaranteed to render properly at more than 1x.",
+  "group": "video",
+  "values": [
+   {
+    "value": "0.5",
+    "label": "480 × 272 (0.5×)"
+   },
+   {
+    "value": "0.75",
+    "label": "720 × 408 (0.75×)"
+   },
+   {
+    "value": "1.0",
+    "label": "960 × 544 (1×)"
+   },
+   {
+    "value": "1.25",
+    "label": "1200 × 680 (1.25×)"
+   },
+   {
+    "value": "1.5",
+    "label": "1440 × 816 (1.5×)"
+   },
+   {
+    "value": "1.75",
+    "label": "1680 × 952 (1.75×)"
+   },
+   {
+    "value": "2.0",
+    "label": "1920 × 1088 (2×)"
+   },
+   {
+    "value": "2.5",
+    "label": "2400 × 1360 (2.5×)"
+   },
+   {
+    "value": "3.0",
+    "label": "2880 × 1632 (3×)"
+   },
+   {
+    "value": "4.0",
+    "label": "3840 × 2176 (4×)"
+   },
+   {
+    "value": "5.0",
+    "label": "4800 × 2720 (5×)"
+   },
+   {
+    "value": "6.0",
+    "label": "5760 × 3264 (6×)"
+   },
+   {
+    "value": "8.0",
+    "label": "7680 × 4352 (8×)"
+   }
+  ],
+  "default": "1.0"
+ },
+ {
+  "key": "vita3k_screenFilter",
+  "title": "Screen Filter",
+  "info": "Select the final image filter to apply.",
+  "group": "video",
+  "values": [
+   {
+    "value": "Nearest",
+    "label": "Nearest"
+   },
+   {
+    "value": "Bilinear",
+    "label": "Bilinear"
+   },
+   {
+    "value": "Bicubic",
+    "label": "Bicubic"
+   },
+   {
+    "value": "FXAA",
+    "label": "FXAA"
+   },
+   {
+    "value": "SMAA",
+    "label": "SMAA"
+   },
+   {
+    "value": "FSR",
+    "label": "FSR"
+   }
+  ],
+  "default": "Bilinear"
+ },
+ {
+  "key": "vita3k_anisotropicFiltering",
+  "title": "Anisotropic Filtering",
+  "info": "Technique to increase the sharpness of textures which are sloped relative to the viewer. It has no drawbacks but can impact performance on older GPUs.",
+  "group": "video",
+  "values": [
+   {
+    "value": "1",
+    "label": "1x"
+   },
+   {
+    "value": "2",
+    "label": "2x"
+   },
+   {
+    "value": "4",
+    "label": "4x"
+   },
+   {
+    "value": "8",
+    "label": "8x"
+   },
+   {
+    "value": "16",
+    "label": "16x"
+   }
+  ],
+  "default": "1"
+ },
+ {
+  "key": "vita3k_highAccuracy",
+  "title": "Rendering Accuracy (Restart)",
+  "info": "High accuracy may improve visuals but reduce performance.",
+  "group": "video",
+  "values": [
+   {
+    "value": "false",
+    "label": "Standard"
+   },
+   {
+    "value": "true",
+    "label": "High"
+   }
+  ],
+  "default": "false"
+ },
+ {
+  "key": "vita3k_vSync",
+  "title": "V-Sync",
+  "info": "Reduces screen tearing.",
+  "group": "video",
+  "values": [
+   {
+    "value": "true",
+    "label": "enabled"
+   },
+   {
+    "value": "false",
+    "label": "disabled"
+   }
+  ],
+  "default": "true"
+ },
+ {
+  "key": "vita3k_disableSurfaceSync",
+  "title": "Disable Surface Sync",
+  "info": "Speed hack, turns off surface syncing between CPU and GPU. Surface syncing is needed by a few games. Gives a big performance boost if disabled, in particular when upscaling is on.",
+  "group": "video",
+  "values": [
+   {
+    "value": "true",
+    "label": "enabled"
+   },
+   {
+    "value": "false",
+    "label": "disabled"
+   }
+  ],
+  "default": "true"
+ },
+ {
+  "key": "vita3k_asyncPipelineCompilation",
+  "title": "Asynchronous Pipeline Compilation",
+  "info": "Allow pipelines to be compiled concurrently on multiple threads. This decreases pipeline compilation stutter at the cost of temporary graphical glitches.",
+  "group": "video",
+  "values": [
+   {
+    "value": "true",
+    "label": "enabled"
+   },
+   {
+    "value": "false",
+    "label": "disabled"
+   }
+  ],
+  "default": "true"
+ },
+ {
+  "key": "vita3k_memoryMapping",
+  "title": "Memory Mapping (Restart)",
+  "info": "Memory mapping improves performance, reduces memory usage and fixes many graphical issues. However, it may be unstable on some GPUs. One that the GPU does not have counts as Disabled.",
+  "group": "video",
+  "values": [
+   {
+    "value": "disabled",
+    "label": "Disabled"
+   },
+   {
+    "value": "double-buffer",
+    "label": "Double Buffer"
+   },
+   {
+    "value": "external-host",
+    "label": "External Host"
+   },
+   {
+    "value": "page-table",
+    "label": "Page Table"
+   },
+   {
+    "value": "native-buffer",
+    "label": "Native Buffer"
+   }
+  ],
+  "default": "double-buffer"
+ },
+ {
+  "key": "vita3k_exportTextures",
+  "title": "Export Textures",
+  "info": "Export textures used by the game to the textures folder.",
+  "group": "video",
+  "values": [
+   {
+    "value": "true",
+    "label": "enabled"
+   },
+   {
+    "value": "false",
+    "label": "disabled"
+   }
+  ],
+  "default": "false"
+ },
+ {
+  "key": "vita3k_importTextures",
+  "title": "Import Textures",
+  "info": "Import replacement textures from the textures folder.",
+  "group": "video",
+  "values": [
+   {
+    "value": "true",
+    "label": "enabled"
+   },
+   {
+    "value": "false",
+    "label": "disabled"
+   }
+  ],
+  "default": "false"
+ },
+ {
+  "key": "vita3k_exportAsPng",
+  "title": "Texture Exporting Format",
+  "info": "Format to export textures in.",
+  "group": "video",
+  "values": [
+   {
+    "value": "true",
+    "label": "PNG"
+   },
+   {
+    "value": "false",
+    "label": "DDS"
+   }
+  ],
+  "default": "true"
+ },
+ {
+  "key": "vita3k_shaderCache",
+  "title": "Enable Shader Cache (Restart)",
+  "info": "Enable shader caching. Reduces stuttering on subsequent runs.",
+  "group": "video",
+  "values": [
+   {
+    "value": "true",
+    "label": "enabled"
+   },
+   {
+    "value": "false",
+    "label": "disabled"
+   }
+  ],
+  "default": "true"
+ },
+ {
+  "key": "vita3k_spirvShader",
+  "title": "Use SPIR-V Shader (deprecated) (Restart)",
+  "info": "Pass generated SPIR-V shaders directly to the driver. Note that some beneficial extensions will be disabled, and not all GPUs are compatible with this.",
+  "group": "video",
+  "values": [
+   {
+    "value": "true",
+    "label": "enabled"
+   },
+   {
+    "value": "false",
+    "label": "disabled"
+   }
+  ],
+  "default": "false"
+ },
+ {
+  "key": "vita3k_textureCache",
+  "title": "Enable Texture Cache (Restart)",
+  "info": "Improves performance in games at the cost of additional memory usage.",
+  "group": "video",
+  "values": [
+   {
+    "value": "true",
+    "label": "enabled"
+   },
+   {
+    "value": "false",
+    "label": "disabled"
+   }
+  ],
+  "default": "true"
+ },
+ {
+  "key": "vita3k_showCompileShaders",
+  "title": "Show Shader Compilation Hint",
+  "info": "Show a hint when shaders are being compiled during gameplay.",
+  "group": "video",
+  "values": [
+   {
+    "value": "true",
+    "label": "enabled"
+   },
+   {
+    "value": "false",
+    "label": "disabled"
+   }
+  ],
+  "default": "true"
+ },
+ {
+  "key": "vita3k_performanceOverlay",
+  "title": "Performance Overlay",
+  "info": "Show a performance overlay with FPS and other statistics.",
+  "group": "video",
+  "values": [
+   {
+    "value": "true",
+    "label": "enabled"
+   },
+   {
+    "value": "false",
+    "label": "disabled"
+   }
+  ],
+  "default": "false"
+ },
+ {
+  "key": "vita3k_performanceOverlayDetail",
+  "title": "Overlay Detail",
+  "info": "Select the detail level for the performance overlay.",
+  "group": "video",
+  "values": [
+   {
+    "value": "0",
+    "label": "Minimum"
+   },
+   {
+    "value": "1",
+    "label": "Low"
+   },
+   {
+    "value": "2",
+    "label": "Medium"
+   },
+   {
+    "value": "3",
+    "label": "Maximum"
+   }
+  ],
+  "default": "0"
+ },
+ {
+  "key": "vita3k_performanceOverlayPosition",
+  "title": "Overlay Position",
+  "info": "Select the location to display the performance overlay in.",
+  "group": "video",
+  "values": [
+   {
+    "value": "0",
+    "label": "Top left"
+   },
+   {
+    "value": "1",
+    "label": "Top center"
+   },
+   {
+    "value": "2",
+    "label": "Top right"
+   },
+   {
+    "value": "3",
+    "label": "Bottom left"
+   },
+   {
+    "value": "4",
+    "label": "Bottom center"
+   },
+   {
+    "value": "5",
+    "label": "Bottom right"
+   }
+  ],
+  "default": "0"
+ },
+ {
+  "key": "vita3k_cpuOpt",
+  "title": "Enable CPU Optimizations (Restart)",
+  "info": "Enable Dynarmic JIT optimizations. Improves performance.",
+  "group": "performance",
+  "values": [
+   {
+    "value": "true",
+    "label": "enabled"
+   },
+   {
+    "value": "false",
+    "label": "disabled"
+   }
+  ],
+  "default": "true"
+ },
+ {
+  "key": "vita3k_turboMode",
+  "title": "Turbo Mode",
+  "info": "Provides a way to force the GPU to run at the maximum possible clocks. Thermal constraints will still be applied.",
+  "group": "performance",
+  "values": [
+   {
+    "value": "true",
+    "label": "enabled"
+   },
+   {
+    "value": "false",
+    "label": "disabled"
+   }
+  ],
+  "default": "false"
+ },
+ {
+  "key": "vita3k_vblankRate",
+  "title": "VBlank Rate",
+  "info": "How many times a second the console's screen starts a new picture. Games that count them run faster or slower with another one.",
+  "group": "performance",
+  "values": [
+   {
+    "value": "30",
+    "label": "30 Hz"
+   },
+   {
+    "value": "60",
+    "label": "60 Hz"
+   },
+   {
+    "value": "90",
+    "label": "90 Hz"
+   },
+   {
+    "value": "120",
+    "label": "120 Hz"
+   }
+  ],
+  "default": "60"
+ },
+ {
+  "key": "vita3k_fileLoadingDelay",
+  "title": "File Loading Delay",
+  "info": "Add an artificial delay to file loading. This is required for some games that load files too quickly compared to real hardware.",
+  "group": "performance",
+  "values": [
+   {
+    "value": "0",
+    "label": "0 ms"
+   },
+   {
+    "value": "1",
+    "label": "1 ms"
+   },
+   {
+    "value": "2",
+    "label": "2 ms"
+   },
+   {
+    "value": "3",
+    "label": "3 ms"
+   },
+   {
+    "value": "5",
+    "label": "5 ms"
+   },
+   {
+    "value": "8",
+    "label": "8 ms"
+   },
+   {
+    "value": "10",
+    "label": "10 ms"
+   },
+   {
+    "value": "15",
+    "label": "15 ms"
+   },
+   {
+    "value": "20",
+    "label": "20 ms"
+   },
+   {
+    "value": "30",
+    "label": "30 ms"
+   }
+  ],
+  "default": "0"
+ },
+ {
+  "key": "vita3k_modulesMode",
+  "title": "Modules Mode (Restart)",
+  "info": "Which of the console's own modules are used instead of the built-in ones. Automatic takes a preset list, Automatic and manual adds the ones you turn on, Manual takes only those.",
+  "group": "system",
+  "values": [
+   {
+    "value": "0",
+    "label": "Automatic"
+   },
+   {
+    "value": "1",
+    "label": "Automatic and manual"
+   },
+   {
+    "value": "2",
+    "label": "Manual"
+   }
+  ],
+  "default": "0"
+ },
+ {
+  "key": "vita3k_pstvMode",
+  "title": "PlayStation TV Mode (PSTV) (Restart)",
+  "info": "Enable PlayStation TV mode.",
+  "group": "system",
+  "values": [
+   {
+    "value": "true",
+    "label": "enabled"
+   },
+   {
+    "value": "false",
+    "label": "disabled"
+   }
+  ],
+  "default": "false"
+ },
+ {
+  "key": "vita3k_showMode",
+  "title": "Show Mode (Restart)",
+  "info": "Enable Show Mode.",
+  "group": "system",
+  "values": [
+   {
+    "value": "true",
+    "label": "enabled"
+   },
+   {
+    "value": "false",
+    "label": "disabled"
+   }
+  ],
+  "default": "false"
+ },
+ {
+  "key": "vita3k_demoMode",
+  "title": "Demo Mode (Restart)",
+  "info": "Enable Demo Mode.",
+  "group": "system",
+  "values": [
+   {
+    "value": "true",
+    "label": "enabled"
+   },
+   {
+    "value": "false",
+    "label": "disabled"
+   }
+  ],
+  "default": "false"
+ },
+ {
+  "key": "vita3k_sysLang",
+  "title": "System Language (Restart)",
+  "info": "Set the system language reported to games.",
+  "group": "system",
+  "values": [
+   {
+    "value": "0",
+    "label": "Japanese"
+   },
+   {
+    "value": "1",
+    "label": "English (United States)"
+   },
+   {
+    "value": "2",
+    "label": "French"
+   },
+   {
+    "value": "3",
+    "label": "Spanish"
+   },
+   {
+    "value": "4",
+    "label": "German"
+   },
+   {
+    "value": "5",
+    "label": "Italian"
+   },
+   {
+    "value": "6",
+    "label": "Dutch"
+   },
+   {
+    "value": "7",
+    "label": "Portuguese (Portugal)"
+   },
+   {
+    "value": "8",
+    "label": "Russian"
+   },
+   {
+    "value": "9",
+    "label": "Korean"
+   },
+   {
+    "value": "10",
+    "label": "Chinese (Traditional)"
+   },
+   {
+    "value": "11",
+    "label": "Chinese (Simplified)"
+   },
+   {
+    "value": "12",
+    "label": "Finnish"
+   },
+   {
+    "value": "13",
+    "label": "Swedish"
+   },
+   {
+    "value": "14",
+    "label": "Danish"
+   },
+   {
+    "value": "15",
+    "label": "Norwegian"
+   },
+   {
+    "value": "16",
+    "label": "Polish"
+   },
+   {
+    "value": "17",
+    "label": "Portuguese (Brazil)"
+   },
+   {
+    "value": "18",
+    "label": "English (United Kingdom)"
+   },
+   {
+    "value": "19",
+    "label": "Turkish"
+   }
+  ],
+  "default": "1"
+ },
+ {
+  "key": "vita3k_sysButton",
+  "title": "Enter Button Assignment (Restart)",
+  "info": "Select which button acts as the Enter/Confirm button. Some games ignore this setting.",
+  "group": "system",
+  "values": [
+   {
+    "value": "0",
+    "label": "Circle"
+   },
+   {
+    "value": "1",
+    "label": "Cross"
+   }
+  ],
+  "default": "1"
+ },
+ {
+  "key": "vita3k_sysDateFormat",
+  "title": "Date Format (Restart)",
+  "info": "Set the date format used by the console.",
+  "group": "system",
+  "values": [
+   {
+    "value": "0",
+    "label": "Year, month, day"
+   },
+   {
+    "value": "1",
+    "label": "Day, month, year"
+   },
+   {
+    "value": "2",
+    "label": "Month, day, year"
+   }
+  ],
+  "default": "2"
+ },
+ {
+  "key": "vita3k_sysTimeFormat",
+  "title": "Time Format (Restart)",
+  "info": "Set the time format used by the console.",
+  "group": "system",
+  "values": [
+   {
+    "value": "0",
+    "label": "12 hours"
+   },
+   {
+    "value": "1",
+    "label": "24 hours"
+   }
+  ],
+  "default": "0"
+ },
+ {
+  "key": "vita3k_imeLangs",
+  "title": "IME Languages (Restart)",
+  "info": "Select which keyboard language is available to games.",
+  "group": "system",
+  "values": [
+   {
+    "value": "4",
+    "label": "English (United States)"
+   },
+   {
+    "value": "262144",
+    "label": "English (United Kingdom)"
+   },
+   {
+    "value": "131072",
+    "label": "Portuguese (Brazil)"
+   },
+   {
+    "value": "524288",
+    "label": "Turkish"
+   },
+   {
+    "value": "1",
+    "label": "Danish"
+   },
+   {
+    "value": "2",
+    "label": "German"
+   },
+   {
+    "value": "8",
+    "label": "Spanish"
+   },
+   {
+    "value": "16",
+    "label": "French"
+   },
+   {
+    "value": "32",
+    "label": "Italian"
+   },
+   {
+    "value": "64",
+    "label": "Dutch"
+   },
+   {
+    "value": "128",
+    "label": "Norwegian"
+   },
+   {
+    "value": "256",
+    "label": "Polish"
+   },
+   {
+    "value": "512",
+    "label": "Portuguese (Portugal)"
+   },
+   {
+    "value": "1024",
+    "label": "Russian"
+   },
+   {
+    "value": "2048",
+    "label": "Finnish"
+   },
+   {
+    "value": "4096",
+    "label": "Swedish"
+   },
+   {
+    "value": "8192",
+    "label": "Japanese"
+   },
+   {
+    "value": "16384",
+    "label": "Korean"
+   },
+   {
+    "value": "32768",
+    "label": "Chinese (Simplified)"
+   },
+   {
+    "value": "65536",
+    "label": "Chinese (Traditional)"
+   }
+  ],
+  "default": "4"
+ },
+ {
+  "key": "vita3k_controllerAnalogMultiplier",
+  "title": "Analog Stick Multiplier",
+  "info": "Scale analog stick input before it reaches the game. Higher values make sticks feel more aggressive.",
+  "group": "input",
+  "values": [
+   {
+    "value": "0.5",
+    "label": "0.5×"
+   },
+   {
+    "value": "0.75",
+    "label": "0.75×"
+   },
+   {
+    "value": "1.0",
+    "label": "1.0×"
+   },
+   {
+    "value": "1.25",
+    "label": "1.25×"
+   },
+   {
+    "value": "1.5",
+    "label": "1.5×"
+   },
+   {
+    "value": "1.75",
+    "label": "1.75×"
+   },
+   {
+    "value": "2.0",
+    "label": "2.0×"
+   }
+  ],
+  "default": "1.0"
+ },
+ {
+  "key": "vita3k_disableMotion",
+  "title": "Disable Motion Controls",
+  "info": "Ignore the motion sensors for games that expect gyro or accelerometer input.",
+  "group": "input",
+  "values": [
+   {
+    "value": "true",
+    "label": "enabled"
+   },
+   {
+    "value": "false",
+    "label": "disabled"
+   }
+  ],
+  "default": "false"
+ },
+ {
+  "key": "vita3k_audioBackend",
+  "title": "Audio Backend (Restart)",
+  "info": "Select the audio backend.",
+  "group": "audio",
+  "values": [
+   {
+    "value": "SDL",
+    "label": "SDL"
+   },
+   {
+    "value": "Cubeb",
+    "label": "Cubeb"
+   }
+  ],
+  "default": "SDL"
+ },
+ {
+  "key": "vita3k_ngsEnable",
+  "title": "Enable NGS Support (Restart)",
+  "info": "Enable advanced audio library NGS support.",
+  "group": "audio",
+  "values": [
+   {
+    "value": "true",
+    "label": "enabled"
+   },
+   {
+    "value": "false",
+    "label": "disabled"
+   }
+  ],
+  "default": "true"
+ },
+ {
+  "key": "vita3k_frontCameraType",
+  "title": "Front Camera (Restart)",
+  "info": "What a game sees through this camera of the console.",
+  "group": "camera",
+  "values": [
+   {
+    "value": "0",
+    "label": "Solid Color"
+   },
+   {
+    "value": "1",
+    "label": "Static Image"
+   },
+   {
+    "value": "2",
+    "label": "The phone's camera"
+   }
+  ],
+  "default": "0"
+ },
+ {
+  "key": "vita3k_frontCameraColor",
+  "title": "Front Camera Color (Restart)",
+  "info": "The color when the camera is Solid Color.",
+  "group": "camera",
+  "values": [
+   {
+    "value": "4278190080",
+    "label": "Black"
+   },
+   {
+    "value": "4286611584",
+    "label": "Grey"
+   },
+   {
+    "value": "4294967295",
+    "label": "White"
+   }
+  ],
+  "default": "4278190080"
+ },
+ {
+  "key": "vita3k_backCameraType",
+  "title": "Back Camera (Restart)",
+  "info": "What a game sees through this camera of the console.",
+  "group": "camera",
+  "values": [
+   {
+    "value": "0",
+    "label": "Solid Color"
+   },
+   {
+    "value": "1",
+    "label": "Static Image"
+   },
+   {
+    "value": "2",
+    "label": "The phone's camera"
+   }
+  ],
+  "default": "0"
+ },
+ {
+  "key": "vita3k_backCameraColor",
+  "title": "Back Camera Color (Restart)",
+  "info": "The color when the camera is Solid Color.",
+  "group": "camera",
+  "values": [
+   {
+    "value": "4278190080",
+    "label": "Black"
+   },
+   {
+    "value": "4286611584",
+    "label": "Grey"
+   },
+   {
+    "value": "4294967295",
+    "label": "White"
+   }
+  ],
+  "default": "4278190080"
+ },
+ {
+  "key": "vita3k_psnSignedIn",
+  "title": "PSN Signed In (Restart)",
+  "info": "Pretend to be signed in to PlayStation Network (but offline).",
+  "group": "network",
+  "values": [
+   {
+    "value": "true",
+    "label": "enabled"
+   },
+   {
+    "value": "false",
+    "label": "disabled"
+   }
+  ],
+  "default": "false"
+ },
+ {
+  "key": "vita3k_httpEnable",
+  "title": "Enable HTTP Networking (Restart)",
+  "info": "Enable HTTP networking support for games that use it.",
+  "group": "network",
+  "values": [
+   {
+    "value": "true",
+    "label": "enabled"
+   },
+   {
+    "value": "false",
+    "label": "disabled"
+   }
+  ],
+  "default": "true"
+ },
+ {
+  "key": "vita3k_httpTimeoutAttempts",
+  "title": "Timeout Attempts (Restart)",
+  "info": "How many times to retry connecting when the server doesn't respond.",
+  "group": "network",
+  "values": [
+   {
+    "value": "0",
+    "label": "0"
+   },
+   {
+    "value": "10",
+    "label": "10"
+   },
+   {
+    "value": "25",
+    "label": "25"
+   },
+   {
+    "value": "50",
+    "label": "50"
+   },
+   {
+    "value": "75",
+    "label": "75"
+   },
+   {
+    "value": "100",
+    "label": "100"
+   }
+  ],
+  "default": "50"
+ },
+ {
+  "key": "vita3k_httpTimeoutSleepMs",
+  "title": "Timeout Sleep (Restart)",
+  "info": "How long to wait between connection retries.",
+  "group": "network",
+  "values": [
+   {
+    "value": "50",
+    "label": "50 ms"
+   },
+   {
+    "value": "100",
+    "label": "100 ms"
+   },
+   {
+    "value": "250",
+    "label": "250 ms"
+   },
+   {
+    "value": "500",
+    "label": "500 ms"
+   },
+   {
+    "value": "1000",
+    "label": "1000 ms"
+   },
+   {
+    "value": "2000",
+    "label": "2000 ms"
+   },
+   {
+    "value": "3000",
+    "label": "3000 ms"
+   }
+  ],
+  "default": "100"
+ },
+ {
+  "key": "vita3k_httpReadEndAttempts",
+  "title": "Read End Attempts (Restart)",
+  "info": "How many retries to attempt when there isn't more data to read. Lower can improve performance but can make games unstable if the network is bad.",
+  "group": "network",
+  "values": [
+   {
+    "value": "0",
+    "label": "0"
+   },
+   {
+    "value": "5",
+    "label": "5"
+   },
+   {
+    "value": "10",
+    "label": "10"
+   },
+   {
+    "value": "25",
+    "label": "25"
+   },
+   {
+    "value": "50",
+    "label": "50"
+   },
+   {
+    "value": "100",
+    "label": "100"
+   }
+  ],
+  "default": "10"
+ },
+ {
+  "key": "vita3k_httpReadEndSleepMs",
+  "title": "Read End Sleep (Restart)",
+  "info": "How long to wait between those retries.",
+  "group": "network",
+  "values": [
+   {
+    "value": "50",
+    "label": "50 ms"
+   },
+   {
+    "value": "100",
+    "label": "100 ms"
+   },
+   {
+    "value": "250",
+    "label": "250 ms"
+   },
+   {
+    "value": "500",
+    "label": "500 ms"
+   },
+   {
+    "value": "1000",
+    "label": "1000 ms"
+   },
+   {
+    "value": "2000",
+    "label": "2000 ms"
+   },
+   {
+    "value": "3000",
+    "label": "3000 ms"
+   }
+  ],
+  "default": "250"
+ },
+ {
+  "key": "vita3k_adhocAddr",
+  "title": "Ad-Hoc Address (Restart)",
+  "info": "Which of the phone's network addresses is used for play with others nearby.",
+  "group": "network",
+  "values": [
+   {
+    "value": "0",
+    "label": "The first one"
+   },
+   {
+    "value": "1",
+    "label": "The second one"
+   },
+   {
+    "value": "2",
+    "label": "The third one"
+   },
+   {
+    "value": "3",
+    "label": "The fourth one"
+   }
+  ],
+  "default": "0"
+ },
+ {
+  "key": "vita3k_logLevel",
+  "title": "Log Level",
+  "info": "Select the verbosity of the logging system.",
+  "group": "advanced",
+  "values": [
+   {
+    "value": "0",
+    "label": "Trace"
+   },
+   {
+    "value": "1",
+    "label": "Debug"
+   },
+   {
+    "value": "2",
+    "label": "Info"
+   },
+   {
+    "value": "3",
+    "label": "Warning"
+   },
+   {
+    "value": "4",
+    "label": "Error"
+   },
+   {
+    "value": "5",
+    "label": "Critical"
+   },
+   {
+    "value": "6",
+    "label": "Off"
+   }
+  ],
+  "default": "2"
+ },
+ {
+  "key": "vita3k_logImports",
+  "title": "Import Logging",
+  "info": "Log module import symbols.",
+  "group": "advanced",
+  "values": [
+   {
+    "value": "true",
+    "label": "enabled"
+   },
+   {
+    "value": "false",
+    "label": "disabled"
+   }
+  ],
+  "default": "false"
+ },
+ {
+  "key": "vita3k_logExports",
+  "title": "Export Logging",
+  "info": "Log module export symbols.",
+  "group": "advanced",
+  "values": [
+   {
+    "value": "true",
+    "label": "enabled"
+   },
+   {
+    "value": "false",
+    "label": "disabled"
+   }
+  ],
+  "default": "false"
+ },
+ {
+  "key": "vita3k_logActiveShaders",
+  "title": "Log Active Shaders",
+  "info": "Log active shader programs.",
+  "group": "advanced",
+  "values": [
+   {
+    "value": "true",
+    "label": "enabled"
+   },
+   {
+    "value": "false",
+    "label": "disabled"
+   }
+  ],
+  "default": "false"
+ },
+ {
+  "key": "vita3k_logUniforms",
+  "title": "Log Shader Uniforms",
+  "info": "Log shader uniform values.",
+  "group": "advanced",
+  "values": [
+   {
+    "value": "true",
+    "label": "enabled"
+   },
+   {
+    "value": "false",
+    "label": "disabled"
+   }
+  ],
+  "default": "false"
+ },
+ {
+  "key": "vita3k_logCompatWarn",
+  "title": "Log Compatibility Warnings",
+  "info": "Log compatibility database related warnings.",
+  "group": "advanced",
+  "values": [
+   {
+    "value": "true",
+    "label": "enabled"
+   },
+   {
+    "value": "false",
+    "label": "disabled"
+   }
+  ],
+  "default": "false"
+ },
+ {
+  "key": "vita3k_archiveLog",
+  "title": "Archive Log",
+  "info": "Keep a duplicate of the log file named after the current title when a game runs.",
+  "group": "advanced",
+  "values": [
+   {
+    "value": "true",
+    "label": "enabled"
+   },
+   {
+    "value": "false",
+    "label": "disabled"
+   }
+  ],
+  "default": "false"
+ },
+ {
+  "key": "vita3k_colorSurfaceDebug",
+  "title": "Save color surfaces",
+  "info": "Save color surfaces to files.",
+  "group": "advanced",
+  "values": [
+   {
+    "value": "true",
+    "label": "enabled"
+   },
+   {
+    "value": "false",
+    "label": "disabled"
+   }
+  ],
+  "default": "false"
+ },
+ {
+  "key": "vita3k_dumpElfs",
+  "title": "ELF Dumping",
+  "info": "Dump loaded code as ELFs.",
+  "group": "advanced",
+  "values": [
+   {
+    "value": "true",
+    "label": "enabled"
+   },
+   {
+    "value": "false",
+    "label": "disabled"
+   }
+  ],
+  "default": "false"
+ }
+]

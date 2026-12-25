@@ -11,6 +11,7 @@ import com.allulator.shell.Workers
 import com.allulator.core.PadFeel
 import com.allulator.ui.PlatformLook
 import com.allulator.ui.UiSounds
+import com.allulator.retro.ConsoleBridge
 import com.allulator.shell.android.AndroidGames
 import com.winlator.cmod.WineBridge
 import com.winlator.cmod.WinlatorApplication
@@ -31,7 +32,7 @@ class AllulatorApp : Application() {
     /** What the app shows and does. Only the main process asks for it. */
     val model: Model by lazy {
         Model(
-            this, listOf(WineBridge, NxBridge, MacBridge, AndroidGames), About(BuildConfig.VERSION_NAME, SOURCE, Legal.texts(assets)),
+            this, listOf(WineBridge, NxBridge, MacBridge) + ConsoleBridge.all + AndroidGames, About(BuildConfig.VERSION_NAME, SOURCE, Legal.texts(assets)),
             Workers(mainExecutor) { name -> Executors.newSingleThreadExecutor { Thread(it, "allulator-$name") } }, sounds = sounds,
         )
     }
@@ -83,14 +84,20 @@ object Processes {
         "labs_gpu_test" to setOf(Engine.WINE),   // wine GpuTestWorkerService
         "nx_game" to setOf(Engine.NX),           // nx GameActivity
         "mac_game" to emptySet(),                // Machlator GameActivity, GameKeepAliveService: Machlator has no Application
+        "retro_game" to emptySet(),              // RetroActivity, VitaActivity: the consoles' cores have nothing to start before them
+        "vita_tool" to emptySet(),               // VitaTool: the PS Vita's core installs a game, without a window
         "pack" to setOf(Engine.NX),              // nx PackService, LayerService
         "pack_decoder" to setOf(Engine.NX),      // nx PackDecoderService: a game's own code that unpacks its files, apart from the rest
         "selftest" to setOf(Engine.NX),
         "readiness" to setOf(Engine.NX),
     )
 
-    /** The processes that show a window, with the platform of the games in it: a PlayStation controller's light is in its colour. */
-    val windows: Map<String, PlatformLook?> = mapOf("" to null, "win_game" to PlatformLook.WINDOWS, "nx_game" to PlatformLook.SWITCH2, "mac_game" to PlatformLook.MAC)
+    /**
+     * The processes that show a window, with the platform of the games in it: a PlayStation controller's light is in its colour. Null
+     * without one, and where the window says it itself (the consoles' windows have a colour for each console).
+     */
+    val windows: Map<String, PlatformLook?> = mapOf("" to null, "win_game" to PlatformLook.WINDOWS, "nx_game" to PlatformLook.SWITCH2, "mac_game" to PlatformLook.MAC,
+        "retro_game" to null)
 
     fun suffix(processName: String, packageName: String): String = if (processName == packageName) "" else processName.removePrefix("$packageName:")
 

@@ -12,6 +12,10 @@ enum class PlatformLook(val label: String, val color: Int, val mark: Glyph) {
     SWITCH2("Switch 2", 0xFFFF6B5E.toInt(), Glyph.HANDHELD),
     MAC("Mac", 0xFFCBD0DC.toInt(), Glyph.LAPTOP),
     ANDROID("Android", 0xFF7ADB95.toInt(), Glyph.PHONE),
+    PS1("PlayStation", 0xFFB9A6FF.toInt(), Glyph.DISC),
+    PS2("PlayStation 2", 0xFF5C8DFF.toInt(), Glyph.TOWER),
+    PSP("PSP", 0xFFF2B84B.toInt(), Glyph.POCKET),
+    VITA("PS Vita", 0xFF45CBD6.toInt(), Glyph.SLATE),
     ;
 
     companion object {
@@ -20,6 +24,10 @@ enum class PlatformLook(val label: String, val color: Int, val mark: Glyph) {
             EngineId.SWITCH2 -> SWITCH2
             EngineId.MACOS -> MAC
             EngineId.ANDROID -> ANDROID
+            EngineId.PS1 -> PS1
+            EngineId.PS2 -> PS2
+            EngineId.PSP -> PSP
+            EngineId.VITA -> VITA
         }
     }
 }
@@ -43,6 +51,10 @@ enum class Glyph(val lines: String = "", val solid: String = "") {
     HANDHELD("M7.4 5h-1.4a4 4 0 0 0-4 4v6a4 4 0 0 0 4 4h1.4zM16.6 5h1.4a4 4 0 0 1 4 4v6a4 4 0 0 1-4 4h-1.4zM10 6h4M10 18h4", "M3.7 9.4a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0-2.2 0M18.1 14.6a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0-2.2 0"),
     LAPTOP("M6.5 5h11a2 2 0 0 1 2 2v8.2h-15v-8.2a2 2 0 0 1 2-2zM2.5 19h19"),
     PHONE("M8.5 3h7a2.5 2.5 0 0 1 2.5 2.5v13a2.5 2.5 0 0 1-2.5 2.5h-7a2.5 2.5 0 0 1-2.5-2.5v-13a2.5 2.5 0 0 1 2.5-2.5zM10.8 17.8h2.4"),
+    DISC("M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0M9.6 12a2.4 2.4 0 1 0 4.8 0a2.4 2.4 0 1 0-4.8 0M6.4 12a5.6 5.6 0 0 1 5.6-5.6"),
+    TOWER("M8.5 3h7a1.5 1.5 0 0 1 1.5 1.5v15a1.5 1.5 0 0 1-1.5 1.5h-7a1.5 1.5 0 0 1-1.5-1.5v-15a1.5 1.5 0 0 1 1.5-1.5zM7 9h10M7 12.5h10", "M9.4 17.2a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0-2.2 0"),
+    POCKET("M6 6.5h12a4 4 0 0 1 4 4v3a4 4 0 0 1-4 4h-12a4 4 0 0 1-4-4v-3a4 4 0 0 1 4-4zM7 6.5v11M17 6.5v11", "M3.6 12a1 1 0 1 0 2 0a1 1 0 1 0-2 0M18.4 12a1 1 0 1 0 2 0a1 1 0 1 0-2 0"),
+    SLATE("M7 6h10a5.5 5.5 0 0 1 0 12h-10a5.5 5.5 0 0 1 0-12zM7.6 8.8h8.8v6.4h-8.8z", "M3.6 14.2a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0-2.2 0M18.2 14.2a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0-2.2 0"),
     ;
 
     private val linePath: Path? by lazy { lines.takeIf { it.isNotEmpty() }?.let(PathParser::createPathFromPathData) }

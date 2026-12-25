@@ -416,6 +416,25 @@ Rules for every patch:
   with the rule, 0.2 to 0.7 % without it, at the same battery current (Elden Native: 0.9 to 4.3 %). Measured with a live switch, not with the build.
   "Move and resize the buttons" in the menu over a Switch game now takes one button at a time in both kinds, with Smaller, Bigger and Hide. Windows and Mac games had that already.
   Version 0.3.2 (code 6).
+- **P62 PlayStation, PlayStation 2, PSP and PS Vita games** (asked for on 24 December 2026: the most used, most stable and still maintained emulators). For the first three, libretro cores behind one host of
+  ours (`engines/retro/allulator`): one window, one set of touch buttons, one menu, one library for all of them, so a further console with such a core is a small step.
+  - *Which ones.* PSP: PPSSPP, the only one anybody uses. PlayStation 2: ARMSX2, the PCSX2 for ARM that is being worked on; AetherSX2 has stopped, and NetherSX2 is a patch of its
+    closed app, so nobody may ship it. PlayStation: SwanStation, DuckStation's last GPL version, kept up by the libretro team; DuckStation itself is under CC BY-NC-ND now, which forbids this.
+    PS Vita: Vita3K, the only one there is.
+  - *The host* (`host/`): loads a core, gives it Vulkan through libadrenotools (so added GPU drivers work), sound (AAudio) and up to eight controllers, shows its picture with one of three filters,
+    and runs the game's clock. A core never gets a window, a file picker or a menu of its own.
+  - *Finding games.* Each image is looked into (.iso, .bin and .cue, .chd, .cso, .zso, .pbp, .m3u and more), so a disc goes to the right console whatever its name is. Several discs are one game.
+  - *BIOS.* PlayStation 2 needs the person's own; the app asks for it at the first game and checks that it is one. PlayStation starts with OpenBIOS and takes an own one too.
+  - *Settings.* The important ones have a name of ours under Picture, Performance, Sound, Controls and System; every other setting of a core is on one page, "Every setting".
+  - *Saves.* Memory cards go out and come in as one file, with the five before that kept. Saved moments in the menu, and "Go on from where you left".
+  - *PS Vita.* Vita3K is no libretro core. It is built as one library (`libvitacore.so`) and brings SDL's window (`VitaActivity`); the panel, touch buttons, numbers and menu over it are the same class
+    as over the other consoles (`Over`). Games are installed, so adding one copies it in, and that runs in a process of its own (`:vita_tool`). Games from the shop need the console's own
+    system files, homebrew does not. The back of the console is the "BACK" touch button. It has no saved moments and no fast forward, because its core has none.
+  - *PS Vita, left out for its licence:* `psvpfstools` and `zrif`, which open encrypted packages, came without one. Encrypted games and encrypted saves can't be used.
+  - *Left out:* the cores' OpenGL pictures (Vulkan is the one the host has), PPSSPP's VR mode, the emulators' own screens.
+    A changed PS Vita game takes the place of the one that is there, which is kept until the new one is complete.
+  - Seen on a virtual phone (Android 16, its processor translated) on 25 December 2026, with small test programs of our own: PlayStation on OpenBIOS, PSP and PS Vita run, with picture, buttons, sticks,
+    touch, the back of the PS Vita, menu, leaving and coming back. PlayStation 2 asks for its BIOS; its core has not been seen running. No real game and no real phone yet. Version 0.4.0 (code 7).
 
 *Done* means: written, and its unit tests pass on a computer. What P57 does not name has not been seen on a phone.
 

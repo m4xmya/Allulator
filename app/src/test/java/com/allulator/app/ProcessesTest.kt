@@ -36,6 +36,7 @@ class ProcessesTest {
             "engines/nx/runtime/android/app/src/main/AndroidManifest.xml",
             "engines/nx/runtime/android/app/src/ondevice/AndroidManifest.xml",   // the debug and release manifest of nx: PackService, LayerService
             "engines/mac/android-app/src/main/AndroidManifest.xml",
+            "engines/retro/allulator/src/main/AndroidManifest.xml",
             "app/src/main/AndroidManifest.xml",
         ).map { File(root, it) }
         val removed = removedComponents(File(root, "app/src/main/AndroidManifest.xml"))

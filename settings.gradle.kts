@@ -34,3 +34,11 @@ if (providers.gradleProperty("nxPackEngine").orNull == "native" && providers.gra
 project(":engine-nx").projectDir = file("engines/nx/runtime/android/app")
 include(":engine-wine")
 project(":engine-wine").projectDir = file("engines/wine/app")
+
+// The consoles: one engine for all, and a module for each console's core.
+include(":engine-retro")
+project(":engine-retro").projectDir = file("engines/retro/allulator")
+for (core in listOf("ps1", "ps2", "psp", "vita")) {
+    include(":core-$core")
+    project(":core-$core").projectDir = file("engines/retro/allulator/cores/$core")
+}

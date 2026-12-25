@@ -1,0 +1,288 @@
+// Vita3K emulator project
+// Copyright (C) 2026 Vita3K team
+//
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation; either version 2 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License along
+// with this program; if not, write to the Free Software Foundation, Inc.,
+// 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+
+#include <memory>
+
+#include <gxm/functions.h>
+#include <gxm/types.h>
+#include <renderer/color_store.h>
+#include <renderer/commands.h>
+#include <renderer/driver_functions.h>
+#include <renderer/state.h>
+#include <renderer/surface_tracking.h>
+#include <renderer/types.h>
+
+#include <renderer/gl/functions.h>
+#include <renderer/gl/types.h>
+
+#include <renderer/vulkan/functions.h>
+#include <renderer/vulkan/state.h>
+#include <renderer/vulkan/types.h>
+
+#include <config/state.h>
+#include <util/log.h>
+#include <util/tracy.h>
+
+#define DEBUG_FRAMEBUFFER 1
+
+#if DEBUG_FRAMEBUFFER
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include <stb_image_write.h>
+#endif
+
+namespace renderer {
+template <typename T>
+static T read_payload(const Command &cmd, const size_t offset) {
+    T value;
+    memcpy(&value, cmd.data + offset, sizeof(T));
+    return value;
+}
+
+void destroy_command_payload(Command &cmd) {
+    switch (cmd.opcode) {
+    case CommandOpcode::SetContext: {
+        auto *color_surface = reinterpret_cast<SceGxmColorSurface **>(&cmd.data[sizeof(RenderTarget *)]);
+        auto *depth_stencil_surface = reinterpret_cast<SceGxmDepthStencilSurface **>(&cmd.data[sizeof(RenderTarget *) + sizeof(SceGxmColorSurface *)]);
+        delete *color_surface;
+        delete *depth_stencil_surface;
+        break;
+    }
+
+    case CommandOpcode::SetScreenFilter:
+        delete read_payload<std::string *>(cmd, 0);
+        break;
+
+    case CommandOpcode::TransferCopy:
+        delete[] read_payload<SceGxmTransferImage *>(cmd, 2 * sizeof(uint32_t) + sizeof(SceGxmTransferColorKeyMode));
+        break;
+
+    case CommandOpcode::TransferDownscale:
+        delete read_payload<SceGxmTransferImage *>(cmd, 0);
+        delete read_payload<SceGxmTransferImage *>(cmd, sizeof(SceGxmTransferImage *));
+        break;
+
+    case CommandOpcode::TransferFill:
+        delete read_payload<SceGxmTransferImage *>(cmd, sizeof(uint32_t));
+        break;
+
+    default:
+        break;
+    }
+}
+
+// The samples a scene can draw to
+static std::pair<uint32_t, uint32_t> get_samples(const RenderTarget &target) {
+    return { target.guest_width * (target.multisample_mode == SCE_GXM_MULTISAMPLE_4X ? 2 : 1),
+        target.guest_height * (target.multisample_mode == SCE_GXM_MULTISAMPLE_NONE ? 1 : 2) };
+}
+
+// The part of the surface a scene can draw to
+static ColorSurfaceDesc describe_drawn_surface(const SceGxmColorSurface &color_surface, const RenderTarget &target) {
+    ColorSurfaceDesc surface = describe_color_surface(color_surface);
+    // It has a pixel for each sample unless it is downscaled
+    const auto [samples_x, samples_y] = get_samples(target);
+    const uint32_t width = std::min<uint32_t>(surface.width, color_surface.downscale ? target.guest_width : samples_x);
+    const uint32_t height = std::min<uint32_t>(surface.height, color_surface.downscale ? target.guest_height : samples_y);
+    if (surface.layout != layout::Type::Swizzled) {
+        surface.width = width;
+        surface.height = height;
+    } else if (width < surface.width || height < surface.height) {
+        surface.drawn_width = width;
+        surface.drawn_height = height;
+    }
+    return surface;
+}
+
+COMMAND(handle_set_context) {
+    TRACY_FUNC_COMMANDS(handle_set_context);
+    RenderTarget *rt = helper.pop<RenderTarget *>();
+    const SceGxmColorSurface *color_surface = helper.pop<SceGxmColorSurface *>();
+    const SceGxmDepthStencilSurface *depth_stencil_surface = helper.pop<SceGxmDepthStencilSurface *>();
+
+    render_context->current_render_target = rt;
+
+    const auto [width, height] = get_samples(*rt);
+
+    if (color_surface && !color_surface->disabled) {
+        render_context->record.color_surface = *color_surface;
+        const ColorSurfaceDesc drawn = describe_drawn_surface(*color_surface, *rt);
+        store_overwritten_surfaces(renderer, mem, drawn);
+        renderer.surface_writes.next_scene(drawn);
+    } else {
+        renderer.surface_writes.next_scene(std::nullopt);
+        render_context->record.color_surface.data = nullptr;
+        render_context->record.color_surface.downscale = false;
+    }
+
+    if (depth_stencil_surface && !depth_stencil_surface->disabled()) {
+        render_context->record.depth_stencil_surface = *depth_stencil_surface;
+        renderer.surface_writes.use_samples(describe_depth(*depth_stencil_surface, width, height), describe_stencil(*depth_stencil_surface, width, height), depth_stencil_surface->force_store);
+    } else {
+        render_context->record.depth_stencil_surface = {};
+        render_context->record.depth_stencil_surface.background_depth = 1.0f;
+        render_context->record.depth_stencil_surface.mask = 1;
+        render_context->record.depth_stencil_surface.unk2 = 1;
+    }
+
+    destroy_command_payload(*helper.cmd);
+
+    switch (renderer.current_backend) {
+    case Backend::OpenGL:
+        gl::set_context(dynamic_cast<gl::GLState &>(renderer), *reinterpret_cast<gl::GLContext *>(render_context), mem, reinterpret_cast<const gl::GLRenderTarget *>(rt), features);
+        break;
+
+    case Backend::Vulkan:
+        vulkan::set_context(*reinterpret_cast<vulkan::VKContext *>(render_context), mem, reinterpret_cast<vulkan::VKRenderTarget *>(rt), features);
+        break;
+
+    default:
+        REPORT_MISSING(renderer.current_backend);
+        break;
+    }
+}
+
+void signal_notifications(State &state, MemState &mem, const SceGxmNotification &vertex_notification, const SceGxmNotification &fragment_notification) {
+    if (!vertex_notification.address && !fragment_notification.address)
+        return;
+
+    std::unique_lock<std::mutex> lock(state.notification_mutex);
+
+    if (vertex_notification.address)
+        *vertex_notification.address.get(mem) = vertex_notification.value;
+    if (fragment_notification.address)
+        *fragment_notification.address.get(mem) = fragment_notification.value;
+
+    // unlocking before a notify should be faster
+    lock.unlock();
+    state.notification_ready.notify_all();
+}
+
+COMMAND(handle_sync_surface_data) {
+    TRACY_FUNC_COMMANDS(handle_sync_surface_data);
+
+    const SceGxmNotification vertex_notification = helper.pop<SceGxmNotification>();
+    const SceGxmNotification fragment_notification = helper.pop<SceGxmNotification>();
+    // The scene leaves the rest of the memory as it was
+    const ColorSurfaceDesc surface = describe_drawn_surface(render_context->record.color_surface, *render_context->current_render_target);
+
+    const bool store = surface.address && renderer.cpu_read_watch.should_store(renderer, mem, surface);
+    // The store writes to the pages it shares with other surfaces
+    if (store)
+        store_skipped_surfaces(renderer, mem, surface.address, surface.end());
+    renderer.end_scene(*render_context, mem, surface, store, renderer.disable_surface_sync);
+
+#if DEBUG_FRAMEBUFFER
+    // Before the notification, the game can use the memory for something else after it
+    if (store && config.color_surface_debug && gxm::bits_per_pixel(gxm::get_base_format(surface.format)) == 32) {
+        renderer.completions.push(HostWork{ [&mem, surface]() {
+            const std::string filename = fmt::format("color_surface_0x{:X}.png", surface.address);
+
+            const layout::Image image{ surface.layout, surface.width, surface.height, surface.stride, 4 };
+            const uint32_t row_bytes = surface.width * 4;
+            std::vector<uint8_t> pixels(static_cast<size_t>(row_bytes) * surface.height);
+            layout::to_linear(image, Ptr<uint8_t>(surface.address).get(mem), pixels.data(), row_bytes, { 0, 0, surface.width, surface.height });
+
+            // Assuming output is RGBA
+            const int result = stbi_write_png(filename.c_str(), surface.width, surface.height, 4, pixels.data(), row_bytes);
+
+            if (!result) {
+                LOG_TRACE("Fail to save color surface 0x{:X}", surface.address);
+            }
+        } });
+    }
+#endif
+
+    if (vertex_notification.address || fragment_notification.address)
+        renderer.completions.push(NotificationSignal{ vertex_notification, fragment_notification });
+    renderer.completions.run(renderer, mem, false);
+}
+
+COMMAND(handle_mid_scene_flush) {
+    TRACY_FUNC_COMMANDS(handle_mid_scene_flush);
+
+    if (!renderer.features.enable_memory_mapping) {
+        // handle it like a simple notification
+        cmd_handle_notification(renderer, mem, config, helper, features, render_context);
+        return;
+    }
+
+    const SceGxmNotification notification = helper.pop<SceGxmNotification>();
+    if (renderer.current_backend == Backend::Vulkan) {
+        vulkan::mid_scene_flush(*reinterpret_cast<vulkan::VKContext *>(render_context), notification);
+        if (notification.address)
+            renderer.completions.push(NotificationSignal{ notification, {} });
+    }
+}
+
+COMMAND(handle_draw) {
+    TRACY_FUNC_COMMANDS(handle_draw);
+    SceGxmPrimitiveType type = helper.pop<SceGxmPrimitiveType>();
+    SceGxmIndexFormat format = helper.pop<SceGxmIndexFormat>();
+    Ptr<const void> indices = helper.pop<Ptr<const void>>();
+    const std::uint32_t count = helper.pop<const std::uint32_t>();
+    const std::uint32_t instance_count = helper.pop<const std::uint32_t>();
+    const std::int32_t base_vertex = helper.pop<const std::int32_t>();
+
+    const uint32_t index_bytes = count * (format == SCE_GXM_INDEX_FORMAT_U16 ? 2 : 4);
+    finish_writes_to(renderer, mem, indices.address(), indices.address() + index_bytes);
+    for (const GXMStreamInfo &stream : render_context->record.vertex_streams) {
+        // With memory mapping the size is not known, only the first vertex is looked at
+        if (stream.data)
+            finish_writes_to(renderer, mem, stream.data.address(), stream.data.address() + std::max<uint32_t>(static_cast<uint32_t>(stream.size), 1));
+    }
+
+    // Without a color surface the fragment color is never written to memory. It can only matter if
+    // a later draw of the scene reads it back and uses it to discard, to replace the depth or to
+    // store to guest memory. Until a render target shows such a draw, skip the color output of its
+    // color-less scenes: this lets the host GPU drop the fragment shader of depth only passes altogether.
+    // The commands of a scene can be submitted in several parts, so the first reader is only seen
+    // when it is drawn: the draws before it in that one scene keep their color skipped.
+    GxmRecordState &record = render_context->record;
+    RenderTarget *target = render_context->current_render_target;
+    const bool has_color_surface = static_cast<bool>(record.color_surface.data);
+    if (!has_color_surface && target && !target->color_observed_without_surface) {
+        const SceGxmProgram &fragment_program = *record.fragment_program.get(mem)->program.get(mem);
+        const bool stores_to_memory = (fragment_program.program_flags & SCE_GXM_PROGRAM_FLAG_BUFFER_STORE) != 0;
+        if (fragment_program.is_frag_color_used() && (fragment_program.is_discard_used() || fragment_program.is_depth_replace_used() || stores_to_memory)) {
+            LOG_INFO_ONCE("A scene without color surface reads back the fragment color, keeping its color output");
+            target->color_observed_without_surface = true;
+        }
+    }
+    const bool skip_color_output = !has_color_surface && !record.is_maskupdate && !(target && target->color_observed_without_surface);
+    if (record.skip_color_output != skip_color_output) {
+        record.skip_color_output = skip_color_output;
+        if (renderer.current_backend == Backend::Vulkan)
+            vulkan::refresh_pipeline(*reinterpret_cast<vulkan::VKContext *>(render_context));
+    }
+
+    switch (renderer.current_backend) {
+    case Backend::OpenGL:
+        gl::draw(dynamic_cast<gl::GLState &>(renderer), *reinterpret_cast<gl::GLContext *>(render_context),
+            features, type, format, indices.cast<void>().get(mem), count, instance_count, mem, config, base_vertex);
+        break;
+
+    case Backend::Vulkan:
+        vulkan::draw(*reinterpret_cast<vulkan::VKContext *>(render_context), type, format, indices.cast<void>(),
+            count, instance_count, mem, config, base_vertex);
+        break;
+
+    default:
+        REPORT_MISSING(renderer.current_backend);
+        break;
+    }
+}
+} // namespace renderer

@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- The PSP's own play over a network (off until it is turned on in a game's settings). -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- PS Vita games that look through the console's cameras. Android asks for it only when a game does and its camera is set to the phone's. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+
+    <application>
+        <!-- A process of its own: a console's core keeps its state in globals, so each game needs a fresh one. -->
+        <activity
+            android:name="com.allulator.retro.RetroActivity"
+            android:exported="false"
+            android:process=":retro_game"
+            android:launchMode="singleTop"
+            android:screenOrientation="sensorLandscape"
+            android:theme="@style/Theme.Retro.Game"
+            android:configChanges="orientation|screenSize|screenLayout|keyboard|keyboardHidden|navigation|touchscreen|smallestScreenSize|uiMode|density|fontScale|locale|layoutDirection|colorMode" />
+
+        <!-- The PS Vita's core has a window of its own. The keyboard lies over the game: it does not move or shrink it. -->
+        <activity
+            android:name="com.allulator.retro.VitaActivity"
+            android:exported="false"
+            android:process=":retro_game"
+            android:launchMode="singleTop"
+            android:screenOrientation="sensorLandscape"
+            android:windowSoftInputMode="adjustNothing"
+            android:theme="@style/Theme.Retro.Game"
+            android:configChanges="orientation|screenSize|screenLayout|keyboard|keyboardHidden|navigation|touchscreen|smallestScreenSize|uiMode|density|fontScale|locale|layoutDirection|colorMode" />
+
+        <!-- The same core without a window: it installs games. -->
+        <provider
+            android:name="com.allulator.retro.VitaTool"
+            android:authorities="${applicationId}.retro.vita"
+            android:exported="false"
+            android:process=":vita_tool" />
+
+        <provider
+            android:name="com.allulator.retro.RetroLogs"
+            android:authorities="${applicationId}.retro.logs"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/retro_logs" />
+        </provider>
+    </application>
+</manifest>

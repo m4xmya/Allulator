@@ -17,6 +17,10 @@ class PlatformPattern(private val platform: PlatformLook) {
         PlatformLook.SWITCH2 -> pads(c, x0, y0, x1, y1, u, ground)
         PlatformLook.MAC -> screens(c, x0, y0, x1, y1, u)
         PlatformLook.ANDROID -> phones(c, x0, y0, x1, y1, u)
+        PlatformLook.PS1 -> discs(c, x0, y0, x1, y1, u)
+        PlatformLook.PS2 -> towers(c, x0, y0, x1, y1, u)
+        PlatformLook.PSP -> pockets(c, x0, y0, x1, y1, u)
+        PlatformLook.VITA -> bubbles(c, x0, y0, x1, y1, u)
     }
 
     private fun fill(strength: Float) {
@@ -84,6 +88,59 @@ class PlatformPattern(private val platform: PlatformLook) {
         }
     }
 
+    /** PlayStation: discs, each with its hole. */
+    private fun discs(c: Canvas, x0: Float, y0: Float, x1: Float, y1: Float, u: Float) {
+        val r = 13f * u
+        grid(x0, y0, x1, y1, 42f * u) { x, y, n ->
+            val lit = if (n % 5 == 0) LIT else QUIET
+            line(1.4f * u, lit + 0.03f)
+            c.drawCircle(x + r, y + r, r, pen)
+            c.drawCircle(x + r, y + r, r * 0.28f, pen)
+            line(r * 0.34f, lit * 0.6f)
+            c.drawCircle(x + r, y + r, r * 0.64f, pen)
+        }
+    }
+
+    /** PlayStation 2: towers of different heights, side by side. */
+    private fun towers(c: Canvas, x0: Float, y0: Float, x1: Float, y1: Float, u: Float) {
+        val wide = 13f * u
+        val step = 19f * u
+        var n = 0
+        var x = x0 - step * 0.3f
+        while (x < x1) {
+            val top = y1 - (y1 - y0) * TOWERS[n % TOWERS.size]
+            fill(if (n % 4 == 1) LIT * 0.7f else QUIET)
+            c.drawRoundRect(x, top, x + wide, y1 + wide, 2.5f * u, 2.5f * u, pen)
+            x += step
+            n++
+        }
+    }
+
+    /** PS Vita: bubbles, large and small. */
+    private fun bubbles(c: Canvas, x0: Float, y0: Float, x1: Float, y1: Float, u: Float) {
+        grid(x0, y0, x1, y1, 36f * u) { x, y, n ->
+            val r = BUBBLES[n % BUBBLES.size] * u
+            val lit = if (n % 5 == 0) LIT else QUIET
+            fill(lit * 0.45f)
+            c.drawCircle(x + 14f * u, y + 14f * u, r, pen)
+            line(1.4f * u, lit + 0.03f)
+            c.drawCircle(x + 14f * u, y + 14f * u, r, pen)
+        }
+    }
+
+    /** PSP: the console lying down, its screen and a row of buttons. */
+    private fun pockets(c: Canvas, x0: Float, y0: Float, x1: Float, y1: Float, u: Float) {
+        val wide = 32f * u
+        val tall = 15f * u
+        grid(x0, y0, x1, y1, 46f * u) { x, y, n ->
+            val lit = if (n % 5 == 0) LIT else QUIET
+            line(1.4f * u, lit + 0.03f)
+            c.drawRoundRect(x, y, x + wide, y + tall, tall / 2f, tall / 2f, pen)
+            fill(lit)
+            c.drawRoundRect(x + 8f * u, y + 3f * u, x + wide - 8f * u, y + tall - 3f * u, 1.5f * u, 1.5f * u, pen)
+        }
+    }
+
     private inline fun grid(x0: Float, y0: Float, x1: Float, y1: Float, step: Float, each: (Float, Float, Int) -> Unit) {
         var row = 0
         var y = y0 - step * 0.4f
@@ -103,6 +160,8 @@ class PlatformPattern(private val platform: PlatformLook) {
     private companion object {
         const val LIT = 0.17f
         const val QUIET = 0.06f
+        val BUBBLES = floatArrayOf(13f, 6.5f, 10f, 4.5f, 8f, 12f, 5.5f)
+        val TOWERS = floatArrayOf(0.34f, 0.62f, 0.45f, 0.8f, 0.28f, 0.55f, 0.7f)
 
         fun faded(color: Int, by: Float) = (color and 0xFFFFFF) or ((255 * by).toInt().coerceIn(0, 255) shl 24)
     }

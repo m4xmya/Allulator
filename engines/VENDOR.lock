@@ -51,5 +51,250 @@
       "files": 1067,
       "digest": "2ffdc42dc7176ba487bc9d6ebe7239046d0d477da87527561c781352315111b8"
     }
+  },
+  "cores": {
+    "swanstation": {
+      "name": "SwanStation",
+      "url": "https://github.com/libretro/swanstation.git",
+      "commit": "c79458aa0b1ec2b19705e4d1f2a9971db9b2590e",
+      "license": "GPL-3.0",
+      "files": 490,
+      "digest": "d6d0ca6d9cd1ddc521796b4718e2b3f8ef56154cd38a62a44cbbb1cafda02cc5",
+      "changed": {
+        "src/common/cd_image.cpp": "9c86ce7c47d2976f2d2ca5a068a67b54da61ffed",
+        "src/common/cd_image_bin.cpp": "238aa98edf5b8a883edf8b59f0d766f5e843b3f1"
+      }
+    },
+    "armsx2": {
+      "name": "ARMSX2 3.0.6",
+      "url": "https://github.com/ARMSX2/ARMSX2.git",
+      "commit": "70413bf911e59142b5f8c7eeac3f0373c078f3fd",
+      "license": "GPL-3.0",
+      "submodules": {
+        "platforms/android/app/src/main/cpp/3rdparty/shaderc/third_party/glslang": {
+          "url": "https://github.com/KhronosGroup/glslang.git",
+          "commit": "09c541ee5b22bbac307987b50d86ec2b4f683d75"
+        },
+        "platforms/android/app/src/main/cpp/3rdparty/shaderc/third_party/spirv-headers": {
+          "url": "https://github.com/KhronosGroup/SPIRV-Headers.git",
+          "commit": "465055f6c9128772e20082e893d974146acf7a02"
+        },
+        "platforms/android/app/src/main/cpp/3rdparty/shaderc/third_party/spirv-tools": {
+          "url": "https://github.com/KhronosGroup/SPIRV-Tools.git",
+          "commit": "e4bceacf59fdfe742047e94e41ef65a48999a0dd"
+        }
+      },
+      "files": 4400,
+      "digest": "c6f678577fb5c3240d1d3a852a11f35e3adf8939665440d6e5ba4ca17f37a554",
+      "changed": {
+        "pcsx2-libretro/Main.cpp": "325e5aff21615da83e42d454af7901cf9fec6d90",
+        "pcsx2/GS/Renderers/Vulkan/VKLibretro.cpp": "27df10daa943ee5e724d382369696e89d8b664fd",
+        "pcsx2/GS/Renderers/Vulkan/VKLibretro.h": "6262efdff58ffe6c0e626faf19690ce3ec76cba0",
+        "platforms/android/app/src/main/cpp/CMakeLists.txt": "c867cca12a86879d7f2e110e18c23460b651ce1a"
+      }
+    },
+    "ppsspp": {
+      "name": "PPSSPP 2.0.2",
+      "url": "https://github.com/hrydgard/ppsspp.git",
+      "commit": "facf1f401c5fe1cf56c66463352c80ec1f2f7419",
+      "license": "GPL-2.0-or-later",
+      "submodules": {
+        "ext/OpenXR-SDK": {
+          "url": "https://github.com/KhronosGroup/OpenXR-SDK.git",
+          "commit": "be392bf6949adeeabad5082aa79d12aacbda781f"
+        },
+        "ext/SPIRV-Cross": {
+          "url": "https://github.com/KhronosGroup/SPIRV-Cross.git",
+          "commit": "f11ba9f0b21ba8fc15153d50a2a1ae31ab1cf8f7"
+        },
+        "ext/aemu_postoffice": {
+          "url": "https://github.com/Kethen/aemu_postoffice.git",
+          "commit": "530b83579ca555b8ed8a01b787207aadb4933dba"
+        },
+        "ext/armips": {
+          "url": "https://github.com/Kingcom/armips.git",
+          "commit": "62adab4ef30da765f5cf22a451eb08a59c54dc8b"
+        },
+        "ext/armips/ext/filesystem": {
+          "url": "https://github.com/Kingcom/filesystem.git",
+          "commit": "3f1c185ab414e764c694b8171d1c4d8c5c437517"
+        },
+        "ext/cpu_features": {
+          "url": "https://github.com/google/cpu_features.git",
+          "commit": "fd4ffc1632db7b4e763bd28ffa6fc9d761cf3587"
+        },
+        "ext/glslang": {
+          "url": "https://github.com/hrydgard/glslang.git",
+          "commit": "50e0708ec3a5c16020c4f845c654b80b8edb80bd"
+        },
+        "ext/libadrenotools": {
+          "url": "https://github.com/hrydgard/libadrenotools.git",
+          "commit": "8e71ddf1370719d814fb795666ac747ac9f77149"
+        },
+        "ext/libadrenotools/lib/linkernsbypass": {
+          "url": "https://github.com/hrydgard/liblinkernsbypass.git",
+          "commit": "6b3451824a4cc7a2859f3b2306661987d522c5e6"
+        },
+        "ext/libchdr": {
+          "url": "https://github.com/rtissera/libchdr.git",
+          "commit": "47d794151b2b64f6aba60304e6480f4f5a2bc24b"
+        },
+        "ext/lua": {
+          "url": "https://github.com/hrydgard/ppsspp-lua.git",
+          "commit": "7648485f14e8e5ee45e8e39b1eb4d3206dbd405a"
+        },
+        "ext/miniupnp": {
+          "url": "https://github.com/miniupnp/miniupnp.git",
+          "commit": "27d13ca9beeb5541f5fbf11959dced03dac39972"
+        },
+        "ext/rapidjson": {
+          "url": "https://github.com/Tencent/rapidjson.git",
+          "commit": "73063f5002612c6bf64fe24f851cd5cc0d83eef9"
+        },
+        "ext/rcheevos": {
+          "url": "https://github.com/RetroAchievements/rcheevos.git",
+          "commit": "eea6461f172d37d36b0d56568f13a505e0a9fd86"
+        },
+        "ext/zstd": {
+          "url": "https://github.com/facebook/zstd.git",
+          "commit": "916e8e70b33317d469a41ee837e47317807815c8"
+        },
+        "libretro/libretro-common": {
+          "url": "https://github.com/libretro/libretro-common.git",
+          "commit": "4ed412f88fedd38750c898f75178b4f7d15274fb"
+        }
+      },
+      "files": 2693,
+      "digest": "a8202e8856b4a909fb6409560f20ee3f710e4dd958d8058896bf54d61e448645"
+    },
+    "vita3k": {
+      "name": "Vita3K",
+      "url": "https://github.com/Vita3K/Vita3K.git",
+      "commit": "97b44e28ae42419b902ecaa067fdb1a81d9e50b2",
+      "license": "GPL-2.0-or-later",
+      "submodules": {
+        "external/7zip": {
+          "url": "https://github.com/ip7z/7zip.git",
+          "commit": "d3296e39e1f1f92c7b41c0c3848e65640428d42d"
+        },
+        "external/LibAtrac9": {
+          "url": "https://github.com/Vita3K/LibAtrac9.git",
+          "commit": "45cd71243a167ec5795f783cfac50df1357382b8"
+        },
+        "external/SPIRV-Cross": {
+          "url": "https://github.com/KhronosGroup/SPIRV-Cross.git",
+          "commit": "d8e3e2b141b8c8a167b2e3984736a6baacff316c"
+        },
+        "external/VulkanMemoryAllocator-Hpp": {
+          "url": "https://github.com/YaaZ/VulkanMemoryAllocator-Hpp.git",
+          "commit": "3843082eaa6a6f67e6780715fcd602fc81942c9c"
+        },
+        "external/VulkanMemoryAllocator-Hpp/Vulkan-Headers": {
+          "url": "https://github.com/KhronosGroup/Vulkan-Headers.git",
+          "commit": "19725e4d48082fe78e26622b15d3080ccd54112b"
+        },
+        "external/VulkanMemoryAllocator-Hpp/VulkanMemoryAllocator": {
+          "url": "https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator.git",
+          "commit": "c788c52156f3ef7bc7ab769cb03c110a53ac8fcb"
+        },
+        "external/boost": {
+          "url": "https://github.com/Vita3K/ext-boost.git",
+          "commit": "ff5f55bd97a93b23d6e5cb6d192290fb49b3f002"
+        },
+        "external/capstone": {
+          "url": "https://github.com/aquynh/capstone.git",
+          "commit": "022575848782a4801fd150fdbc927effcbca0864"
+        },
+        "external/concurrentqueue": {
+          "url": "https://github.com/cameron314/concurrentqueue.git",
+          "commit": "9afb99746f0f5fc94ac8aef737053ae0481ba8d1"
+        },
+        "external/cubeb": {
+          "url": "https://github.com/mozilla/cubeb.git",
+          "commit": "4274d032355abe24cf6da0b35fad9b8122ea1f61"
+        },
+        "external/dlmalloc": {
+          "url": "https://github.com/Vita3K/dlmalloc.git",
+          "commit": "e98f4ee160380d7c39dc1f04e7488bcf0770d391"
+        },
+        "external/dynarmic": {
+          "url": "https://github.com/Vita3K/dynarmic.git",
+          "commit": "dfa9202165da24c4ec93f5623f6d87e6f22bcd50"
+        },
+        "external/ffmpeg": {
+          "url": "https://github.com/Vita3K/ffmpeg-core.git",
+          "commit": "eaf918c97e76d3fa7ec5bfea63a307fced559e76"
+        },
+        "external/fmt": {
+          "url": "https://github.com/fmtlib/fmt.git",
+          "commit": "1be298e1bd68957e4cd352e1f676f00e07dcfb57"
+        },
+        "external/glslang": {
+          "url": "https://github.com/KhronosGroup/glslang.git",
+          "commit": "fc9889c889561c5882e83819dcaffef5ed45529b"
+        },
+        "external/libadrenotools": {
+          "url": "https://github.com/bylaws/libadrenotools.git",
+          "commit": "8fae8ce254dfc1344527e05301e43f37dea2df80"
+        },
+        "external/libadrenotools/lib/linkernsbypass": {
+          "url": "https://github.com/bylaws/liblinkernsbypass.git",
+          "commit": "aa3975893d83ef1bc84c321ec60c65fbf1287887"
+        },
+        "external/libfat16": {
+          "url": "https://github.com/Vita3K/libfat16.git",
+          "commit": "d9a890b712dcdb46d3d33230997efc59f5ad8d62"
+        },
+        "external/printf": {
+          "url": "https://github.com/Vita3K/printf.git",
+          "commit": "f08e577d31a8270a14e64603ff6bfdca614ff4d3"
+        },
+        "external/pugixml": {
+          "url": "https://github.com/zeux/pugixml.git",
+          "commit": "c8033ce9d039e7f9d134877c363397b3cfe20816"
+        },
+        "external/sdl": {
+          "url": "https://github.com/libsdl-org/SDL.git",
+          "commit": "fa2c02bb6e21974a89ea9824bc53c9932abe5f9c"
+        },
+        "external/spdlog": {
+          "url": "https://github.com/gabime/spdlog.git",
+          "commit": "d6c93f38a08b4ea0f8ffcfd7f7857307d5d5c3fa"
+        },
+        "external/stb": {
+          "url": "https://github.com/nothings/stb.git",
+          "commit": "31c1ad37456438565541f4919958214b6e762fb4"
+        },
+        "external/substitute": {
+          "url": "https://github.com/Vita3K/substitute.git",
+          "commit": "319da6b563d8da689f3b9df2fbb839edd41a1943"
+        },
+        "external/vita-toolchain": {
+          "url": "https://github.com/vitasdk/vita-toolchain.git",
+          "commit": "43fc1e3c686a1fc035eca583fdfeaa5e6419a61a"
+        },
+        "external/xxHash": {
+          "url": "https://github.com/Cyan4973/xxHash.git",
+          "commit": "e626a72bc2321cd320e953a0ccf1584cad60f363"
+        },
+        "external/yaml-cpp": {
+          "url": "https://github.com/jbeder/yaml-cpp.git",
+          "commit": "56e3bb550c91fd7005566f19c079cb7a503223cf"
+        }
+      },
+      "files": 3506,
+      "digest": "d9f90856ca0bf59f8803d3c592a7a40021d366b7e4436797fab53f6ca733d9eb",
+      "changed": {
+        "CMakeLists.txt": "5a3611f5844e25c586a0af14c661f7ddd6f58853",
+        "external/CMakeLists.txt": "fc2886111e6f8b016a8a744a313dc04ae8f27db4",
+        "external/ffmpeg/CMakeLists.txt": "5737d0be83dd9ba22d6ee6a559b8766281da4769",
+        "vita3k/CMakeLists.txt": "a364b3c120a61ba4c76fdaa2779a1fe8afcceaf4",
+        "vita3k/android/jni/native_bootstrap.cpp": "e110834caa0dbeb59bd43d9e8d507c8472905abc",
+        "vita3k/android/jni/native_drivers.cpp": "15fc6003ada34add19609fbbeedf4b58560b989a",
+        "vita3k/app/src/app_init.cpp": "07850a72ac9af0333d6293f8ec65446c4c3634d7",
+        "vita3k/renderer/src/renderer.cpp": "d53c921eb84530f8c5e355845b219a41e2aceceb",
+        "vita3k/util/src/android_driver.cpp": "1f95111b27ee4601d723fa7f9c881f5afee0ed53"
+      }
+    }
   }
 }

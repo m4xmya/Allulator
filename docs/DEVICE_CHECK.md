@@ -92,10 +92,29 @@ Copy the saves out first.
 | 55 | The other game, the same page: "Groups", then drag A B X Y. | The four move together. A button that was moved by itself stays. |
 | 56 | Elden Ring with "Keep the phone cooler" on, ten minutes in the open world from a cool phone. | It holds 30 without small jumps. The log has no "die thermal release" below 88 degrees. |
 
+## PlayStation, PlayStation 2, PSP and PS Vita (P62)
+
+| # | Do | Passes when |
+|---|---|---|
+| 57 | Add a game of each console: the .cue or .chd of a PlayStation game, a PlayStation 2 .iso, a PSP .iso. | Each is under its own console's name, with the game's title. |
+| 58 | Start the PlayStation 2 game before any BIOS was added. | It asks for the BIOS. With a wrong file it says so; with your own it starts. |
+| 59 | Each game for five minutes, with a controller, then without one. | Picture, sound without gaps, every button, and the touch buttons go when a controller comes. |
+| 60 | The menu over each game: Save this moment, play on, Load. Then leave and start the game again. | The moment comes back. The next start offers "Go on from where you left". |
+| 61 | Save in the game itself, leave, start it from the beginning. | The save is there. "Save a copy" in its settings makes a file, "Bring saves in" takes it. |
+| 62 | Sharpness 1x and the highest, the three filters, the whole screen, "Fast". | Each changes at once, or the row says that it counts at the next start. |
+| 63 | A driver from Settings, GPU drivers, for one game of each console. | It starts, and the panel names the driver. |
+| 64 | Switch to another app and back, lock the phone and unlock it, during each game. | The game waits and goes on. |
+| 65 | Add a PS Vita homebrew .vpk and start it. | It is installed under its own name and picture, runs, and the file can be deleted afterwards. |
+| 66 | Add a game from the shop that is not encrypted, before the system files. Then an encrypted one. | The first asks for the two .PUP files and starts with them. The second says that encrypted games can't be used. |
+| 67 | A PS Vita game: touch the picture, then "Back" and touch it again, tilt the phone, type a name where the game asks for one. | The game feels each of them. What is typed is seen above the keyboard. |
+| 68 | A PS Vita game: the menu, volume, Resolution, Trophies, Restart, Leave. | The game waits meanwhile, and each does what it says. |
+| 69 | A driver from Settings, GPU drivers, for a PS Vita game. | It starts, and the panel names the driver. |
+
 ## If something fails
 
 Send the number, what you saw, and right after it:
 1. `adb logcat -d > logcat.txt`
 2. The logs, if there are any:
    - Switch 2 game: `Android/data/com.allulator.app/files/nx/logs/`
+   - PlayStation, PlayStation 2, PSP or PS Vita game: the message after the game ended, "Share the log"
    - Mac game: the `logs` folder beside the game's `.app`, or `Android/data/com.allulator.app/files/mac/logs/`

@@ -13,6 +13,11 @@
 /engines/*/**/build/
 /engines/*/**/.cxx/
 /engines/*/**/.gradle/
+# ... but the console cores are built somewhere else, and some of their libraries have a folder of that name
+!/engines/retro/*/**/build/
+/engines/retro/allulator/**/build/
+# SwanStation's CMake writes it beside its sources
+/engines/retro/swanstation/src/libretro/version.h
 
 # Downloads the engine builds cache (Zink release archive)
 /.deps/

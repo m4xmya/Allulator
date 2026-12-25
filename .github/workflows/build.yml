@@ -93,6 +93,7 @@ jobs:
           :engine-wine:testDebugUnitTest --tests 'com.winlator.cmod.Wine*' --tests 'com.winlator.cmod.GameWatch*'
           :engine-nx:testDebugUnitTest --tests 'dev.nxnative.android.Nx*'
           :engine-mac:testDebugUnitTest --tests 'com.K1rAQu.Machlator.Mac*'
+          :engine-retro:testDebugUnitTest
           -x :engine-wine:downloadImageFS -x :engine-wine:downloadProton -x :engine-wine:downloadComponentTools -x :engine-wine:downloadBundledFreedreno
           -x :engine-wine:preparePulseAudioCpp
       - uses: actions/upload-artifact@v4
@@ -105,7 +106,7 @@ jobs:
     name: APK
     needs: checks
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -118,7 +119,7 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
             "platforms;android-36" "build-tools;36.0.0" "cmake;3.22.1" \
-            "ndk;26.3.11579264" "ndk;28.2.13676358" "ndk;29.0.14206865" > /dev/null
+            "ndk;26.3.11579264" "ndk;28.2.13676358" "ndk;29.0.14206865" "ndk;30.0.16248370" > /dev/null
       - name: Python tools of the engines
         # engines/nx makes its button-icon font with fontTools (dm/tools/make_ext_font.py)
         run: pip install fonttools
@@ -135,6 +136,24 @@ jobs:
         with:
           path: .deps
           key: deps-${{ hashFiles('engines/nx/build-standalone.py', 'engines/nx/allulator/make_stage.py', 'engines/mac/tools/zink_libs.py') }}
+      # The console cores (P62) are large and seldom change: what an earlier build compiled is used again as long as no file of theirs is another.
+      # Ninja goes by the files' times, and a checkout gives them new ones.
+      - name: Console cores from an earlier build
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/cxx
+            engines/retro/allulator/cores/*/build/intermediates/cxx
+          key: cores-${{ hashFiles('engines/VENDOR.lock', 'engines/retro/armsx2/**', 'engines/retro/ppsspp/**', 'engines/retro/swanstation/**', 'engines/retro/vita3k/**', 'engines/retro/allulator/cores/**') }}
+      - name: The PS Vita core's OpenSSL, curl and zlib from an earlier build
+        uses: actions/cache@v4
+        with:
+          path: build/vita-libs/arm64-android
+          key: vita-libs-${{ hashFiles('engines/retro/allulator/cores/vita/libs.py', 'engines/retro/allulator/cores/vita/triplets/**') }}
+      - name: The PS Vita core's OpenSSL, curl and zlib
+        run: python3 engines/retro/allulator/cores/vita/libs.py build/vita-libs --ndk "$ANDROID_HOME/ndk/30.0.16248370"
+      - name: The console cores' files get one time
+        run: find engines/retro/armsx2 engines/retro/ppsspp engines/retro/swanstation engines/retro/vita3k engines/retro/allulator/cores -type f -not -path '*/build/intermediates/*' -exec touch -d '2026-01-01 00:00:00 UTC' {} +
       - name: nx online sources (P59)
         # mbedTLS and nghttp2, each checked against its pinned SHA-256: the host links them
         run: python3 engines/nx/runtime/scripts/fetch_online_deps.py
@@ -164,15 +183,17 @@ jobs:
           missing=0
           has() { grep -qxF "$1" files.txt || { echo "missing: $1"; missing=1; }; }
           # P03: Machlator's libraries and Zink. P04-P06, P59: the Switch 2 host (one for all games), the GPU driver loader and its hooks, the real packer.
-          # P07: Winlator's libraries.
+          # P07: Winlator's libraries. P62: the consoles' host and cores, and the files that two of the cores read.
           for so in libmachlator libmlr_vkhook libmlr_lsfg libmlr_fsr4lite libEGL_mesa \
               libnxhost libnxlaunch libnxpack_decoder \
               libnxadreno libnxhook_impl libnxmain_hook libnxpack libpython3.14 libdmsh_xlate liber_dcx libVkLayer_malibridge_compat \
-              libwinlator libvulkan_renderer libludashix11 libhook_impl libmain_hook; do
+              libwinlator libvulkan_renderer libludashix11 libhook_impl libmain_hook \
+              libalretro libps1core libps2core libpspcore libvitacore; do
             has "lib/arm64-v8a/$so.so"
           done
           for f in pack/python.zip pack/tools.zip drivers/Turnip_Gen8_V39.zip \
-              imagefs.tar.zst proton-11.0-7-arm64ec.tar.zst graphics_driver/opengl_freedreno.zip; do
+              imagefs.tar.zst proton-11.0-7-arm64ec.tar.zst graphics_driver/opengl_freedreno.zip \
+              retro/system_ps2.zip retro/system_psp.zip retro/options_ps1.json retro/options_ps2.json retro/options_psp.json retro/options_vita.json vita/icons/info.png; do
             has "assets/$f"
           done
           ! grep '^lib/arm64-v8a/libnxhost_' files.txt || { echo "a Switch 2 host for one game only"; missing=1; }

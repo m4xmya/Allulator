@@ -19,7 +19,9 @@ Every fact in sections 1 and 2 was read from the cloned repos at these commits:
 | Raphix91/BananaNative | `1d1f9fb` | 2026-11-05 |
 | 0xm3trix/elden-native | `e615918` | 2026-12-20 |
 | Wick3dPhant0m/BananaNative r0.4.0-preview (merged in P59) | `3b3805f` | 2026-12-19 |
+| Wick3dPhant0m/BananaNative, branch `android` (merged in P69) | `ae54055` | 2026-12-25 |
 | K1rAQu/Machlator | `9bcc0bd` | 2026-12-21 |
+| K1rAQu/Machlator 0.6.16 (merged in P67) | `9f7dcd1` | 2026-12-25 |
 
 Anything not confirmed from code is marked **VERIFY**. It gets checked inside the patch that needs it, before code is written against it.
 
@@ -39,7 +41,7 @@ Anything not confirmed from code is marked **VERIFY**. It gets checked inside th
 | Game process | main + `:vr_process`, `:labs_gpu_test` | `:game`, `:pack`, `:readiness`, `:selftest` | same + `:ps4`, `:ps4restart` | `:game`, `:steam` |
 
 ### BananaNative vs Elden Native
-Elden Native is built on Banana Native v0.3.54 (`elden-native/BUILDING.md`). Its `runtime/` folder is that whole tree plus Elden's changes. P59 merged Banana Native r0.4.0-preview into it.
+Elden Native is built on Banana Native v0.3.54 (`elden-native/BUILDING.md`). Its `runtime/` folder is that whole tree plus Elden's changes. P59 merged Banana Native r0.4.0-preview into it, P69 what came after that.
 - 55 of Banana's Java files exist in Elden under the same package and class names.
 - Elden's `dm/games` has **every** profile BananaNative has (Donkey Kong Bananza `040074A01BF12000`, Mario Kart World `0400C3F00006E000`, Pokopia `0400A3A01EE4C000`) plus 18 more Switch 2 profiles, Elden Ring `0400F5802371E000` among them.
 - The only Banana-only Java file is `Fsr.java` (FSR 1). Elden covers the same switch (`DM_VK_FSR`) in `GameUpscaler.java:106`.
@@ -144,11 +146,11 @@ changes with each Prepare), `GameEntry.id` (Mac).
 4. **+** opens the phone's files. Pick a file (`.exe`, `.msi`, `.bat`, `.nup`, `.nsp`, `.dmg`) or open the game's folder and add that (a Mac
    `.app` is a folder too). Every engine looks at it, and the one that knows it takes it. Nobody is asked what type of game it is. If a
    folder holds several programs, Allulator asks which one is the game.
-5. **A game's page** (hold its cover): Play, Game settings, Choose a cover, Remove (with its files or without). Only here a small line says
+5. **A game's page** (hold its cover): Play, Game settings, Rename, Find a cover, Choose a picture as cover, Put on the home screen, Remove (with its files or without). Only here a small line says
    what kind of game it is.
 6. **⚙** is sorted by what things do. Graphics drivers are one list: a driver is installed into every engine that takes it.
    Lossless.dll, from the person's own copy of Lossless Scaling, is picked once for all of them too.
-7. **Artwork** from SteamGridDB with the person's own key, off until there is one. Only the game's name is sent. The method is Winlator's
+7. **Artwork** from SteamGridDB with the person's own key, off until there is one. Only the game's name is sent, or what the person writes in "Find a cover" (P66). The method is Winlator's
    (search, first result, a 600x900 cover, a 920x430 banner), with a memory of names that were not found. A picture of your own always
    wins. Without art, a cover is the game's icon and name on a colour of its own.
 
@@ -440,7 +442,7 @@ Rules for every patch:
   - *Which ones.* Game Boy, Color and Advance: mGBA. DS: melonDS, in its libretro form melonDS DS. Nintendo 64: Mupen64Plus-Next. GameCube: Dolphin, the only one there is, in the libretro team's form.
     3DS: Azahar, which the people of Citra and Lime3DS carry on together. All are maintained, and each is the one most people use on a phone, or what that one is built on.
   - *The host* learned what they need: OpenGL ES beside Vulkan (for the Nintendo 64's fast way), a finger on the picture, the phone's tilt, the microphone, and a file of the game inside a .zip.
-  - *Two screens.* DS and 3DS games start with both side by side, as a phone is held. The SCR button and "Change the screens" go through the other ways. The DS's lid is in the menu.
+  - *Two screens.* DS and 3DS games start with both side by side, as a phone is held. The SCR button and "Next way to show the two screens" go through the other ways. The DS's lid is in the menu.
   - *Finding games.* Each file is looked into: what it is, its title, and the picture DS and 3DS games carry. .z64 .n64 .v64, .nds .dsi, .3ds .cci .cxi .3dsx and the packed .zcci kind, .iso .gcm .rvz .wia .ciso .gcz .tgc .dol, .gb .gbc .gba,
     and one game in a .zip. An encrypted 3DS game, a Wii game and a game for the DSi alone are refused with the reason.
   - *BIOS.* None is needed. Own ones of the DS, DSi, Game Boy, Color and Advance can be added. A DS copy that is still encrypted needs the DS's two.
@@ -451,6 +453,46 @@ Rules for every patch:
   - Seen on a virtual phone (Android 16, its processor translated) with small test programs of our own: every console runs, with picture, buttons, sticks, touch, the change of screens,
     saving, saved moments, leaving and coming back, the DS's lid and microphone, and a cheat on the Game Boy.
     Its graphics driver gives less memory than it says, so the GameCube core needs a trick there that is not in the app, and it lacks what the Nintendo 64's exact way needs: that way says so, and has not been seen drawing. No real game and no real phone yet. Version 0.5.0 (code 8).
+- **P64 Fewer words.** Every page and menu says only what one needs to act. No setting is gone.
+  - *Notes* that repeated a title are gone. A row with a list shows what is chosen, and its note is in the list. `Setting.Choice.warning` is what is wrong now, and stays on the row.
+  - *Settings for all games* have one card for each platform on a page (`oneForEachTopic`), so "For Switch 2 games" does not stand on every row.
+  - *One word for one thing*: GPU, GPU driver, frames per second, Added frames, Touch controls, Older saves, Ready-made shaders, Controller in every game / in this game.
+  - *Looks*: colour marks what is chosen, in focus or switched on, and the one main button. No dots between words. A long value, such as a folder, stands under its title.
+  - Nintendo 64: a row that belongs to the other way of drawing is not shown.
+
+- **P65 Home by platform.** Settings, Look and sound: Home is a grid or one row, and "Group by platform" (off) sorts either of them. The two are independent.
+  - *Grid*: a heading for each platform with its games under it, one page to scroll.
+  - *One row*: one platform at a time. Up and down, or a swipe, goes to the next, which slides in from that side while the last one leaves. Each platform remembers its place in the row.
+  - The platforms keep their places, whichever game was played last. One without games has no shelf, with a single platform there is nothing to group, and its name does not stand under each cover again.
+  - A controller reaches everything as before (Q17): down from the last platform, or right from the last game, goes to + and ⚙.
+
+- **P66 Find a cover.** A game's page, Find a cover: the game's name is there to be changed, and the search shows the covers of the games that SteamGridDB finds by it, each game under its name.
+  - What was picked stays, and an automatic search never replaces it. "Choose a picture as cover" takes one from the phone, as before.
+  - It needs the person's own SteamGridDB key, as the automatic covers do. Without one the page leads to where it is set.
+
+- **P67 Machlator 0.6.16.** Merged into `engines/mac` with the import as the common base; `engines/PATCHES.md` says what stayed ours.
+  - *New for a player*: Baldur's Gate 3, Path of Exile 2, Cronos, Frostpunk 2, NBA 2K26 and Control are on its list of games that run. Mesh shaders on every driver, real multisampling,
+    fewer stops for new shaders, less memory, a black screen with AMD's driver, a `.dmg` over an older version.
+  - *In the app's own pages*: the numbers over a game one by one, with their place, size and background; "Steadier fine details" for FSR; aiming by moving the controller; "Move unused memory to storage"; Path of
+    Exile 2's shadows, plants and weather; the new test switches.
+  - *Left out*: what needs a store login (Steam Cloud, updates and branches from Steam, store pages), its launcher with its themes, and its own updater.
+  - Its authors tried 0.6.14 to 0.6.16 on a computer only, and nobody has seen the merge on a phone. Look first at a game that ran before: speed, flicker, and how long its first start takes.
+
+- **P68 Controller engaged.** When a controller connects, a full-screen animation says so with its name, and then shows the page as it was. Made after the owner's design, at 0.8 of its speed by their choice.
+  - It shows in the app's own pages, for a controller that comes while the app is open. A game is never covered.
+  - A touch or any button ends it at once. The sound is one of the look's family (Wood, Glass, Pixel) and follows the app's sound setting, the vibration comes from the controller itself, or from the phone if it has none.
+  - With Android's animations switched off, a still picture takes its place.
+
+- **P69 Banana Native of 25 December 2026.** Its branch `android` at `ae54055`, about 500 changes after r0.4.0-preview, is merged into `engines/nx/runtime`; `engines/PATCHES.md` says what stayed ours.
+  - *New for a player*: 307 games to try, were 117. Those that nobody has tested yet say so on their page, and the app asks once before the first start. `nxExperimentalGames` in `gradle.properties` turns them off.
+    A new screen at a game's start with its progress and Skip, less stutter and less memory, corrections for single games and for Qualcomm's and Mesa's drivers.
+  - *In the app's own pages*: Console mode (docked or in the hand), limits of 90 and 120, "Never drop to 30 fps" where a game can, a finger on the picture as a mouse or as plain touch, when the second screen opens by itself,
+    a report on the GPU, the list of pipelines. Cheats and mods for every game, not only for the supported ones.
+  - A Switch 2 Edition's settings are now written for the edition. They went to the original game before and had no effect.
+  - A game without a resolution of its own starts at the largest 16:9 size that fits the phone's screen, was 1080p.
+  - *Left out*: their "Report compatibility", which writes to their own list of problems, their Home, and their second look for the numbers over a game.
+  - *Waits for their next release*: three corrections of the shader translator, because the app takes it from a release.
+  - Its tests in C pass on the owner's phone (one looks for a folder that is not there, in their own version too). Nobody has seen a game run with it. Look first at Elden Ring, then at a game that ran before.
 
 *Done* means: written, and its unit tests pass on a computer. What P57 does not name has not been seen on a phone.
 

@@ -39,6 +39,16 @@
           "base": "41b24b42ee94b833e90d25be37cd73d75e5926d5",
           "files": 5186,
           "digest": "55b0f66575d3e2753b2b2196a598599172b3561729dc2acd3de69c2b595a5cba"
+        },
+        {
+          "name": "Banana Native, branch android of 25 December 2026",
+          "url": "https://git.eden-emu.dev/Wick3dPhant0m/BananaNative.git",
+          "commit": "ae54055ab0e00faf9df69fc11f8548a0e49dca57",
+          "license": "MIT (GPL-3.0 parts: LSFG, dmsh_xlate)",
+          "into": "runtime",
+          "base": "3b3805f29b14a73b9a6439ebe146bc70f9886d0b",
+          "files": 6223,
+          "digest": "9f3e451539a8bac6db6c37d696331f32f8ae99c5617ce4fed997d4e3771a7615"
         }
       ]
     },
@@ -49,7 +59,19 @@
       "license": "MIT",
       "clone_dir": "Machlator",
       "files": 1067,
-      "digest": "2ffdc42dc7176ba487bc9d6ebe7239046d0d477da87527561c781352315111b8"
+      "digest": "2ffdc42dc7176ba487bc9d6ebe7239046d0d477da87527561c781352315111b8",
+      "merged": [
+        {
+          "name": "Machlator 0.6.16",
+          "url": "https://github.com/K1rAQu/Machlator.git",
+          "commit": "9f7dcd161c02a3b0a3b872488460b0c3c268a810",
+          "license": "MIT",
+          "into": ".",
+          "base": "9bcc0bdd8352c08da1ed72db61d84aaa396318fb",
+          "files": 1444,
+          "digest": "9517ec7392edf3bc79e62315f44e4e162b6cc219ad1b89d2bde4cc7f02cce1e7"
+        }
+      ]
     }
   },
   "cores": {

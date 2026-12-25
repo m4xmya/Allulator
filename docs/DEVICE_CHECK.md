@@ -124,6 +124,32 @@ Copy the saves out first.
 | 77 | A GameCube game at 1×, 2× and 3×, ten minutes each. | Full speed at 1× at least. Say from which one it slows down. |
 | 78 | An encrypted 3DS game, a Wii game, a game only for the DSi. | Each is refused with the reason, before it starts. |
 
+## Home, covers and Mac games (P65 to P67)
+
+| # | Do | Passes when |
+|---|---|---|
+| 79 | Settings › Look and sound: Home as a grid, then as one row, each with "Group by platform" on and off. | The four ways to see the games change at once. |
+| 80 | One row by platform: swipe up and down, then the same with a controller, quickly. | The next platform slides in from that side. Coming back, the row is where it was. |
+| 81 | Hold a cover › Find a cover: write another name, search, pick a cover. | The cover changes, and is still there after the app is closed and opened. |
+| 82 | A Mac game that ran before this version: start it, play for ten minutes, start it again. | The first start takes longer, the second does not. The picture and the speed are as before or better. |
+| 83 | In a Mac game: Numbers over the game, choose three of them, move them with a finger. | Only those three are shown, there, also in the next Mac game. |
+| 84 | A Mac game with a camera and a controller that has a gyroscope: Aim by moving the phone or controller. | Turning the controller moves the camera, the right way round. |
+
+## Controller engaged and Switch 2 games (P68 and P69)
+
+| # | Do | Passes when |
+|---|---|---|
+| 85 | On Home, connect a controller by Bluetooth, then one by cable. | The animation shows once for each, with the controller's name, sound and vibration together. |
+| 86 | The same, and press a button or touch the screen in the middle of it. | It ends at once with its sound, and the button does nothing else on Home. |
+| 87 | Afterwards move with the controller. | What was in focus before is in focus again. |
+| 88 | Connect a controller while a game runs, and one while the phone is silent. | The game is not covered. No sound from a silent phone. |
+| 89 | Elden Ring: load the save, ten minutes at the limit of 30. | As in the version before, with the new screen at the start. |
+| 90 | A Switch 2 game that ran before: start it, Skip at the start screen once, then without. | Its shaders are still ready. Skip starts it at once. |
+| 91 | A game that says it is not tested yet. | The app asks once, not at the next start. |
+| 92 | In a Switch game's settings: Console mode, Touching the picture as mouse, Cheats, Mods. | Each does what it says in the game. |
+| 93 | A Switch 2 Edition: change its resolution, start it. | The edition uses it. |
+| 94 | Xenoblade Chronicles 3: each Resolution in its settings, then start it. | The 3D resolution offers only what goes with it, and the game starts at that size. |
+
 ## If something fails
 
 Send the number, what you saw, and right after it:

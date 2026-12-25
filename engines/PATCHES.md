@@ -39,6 +39,7 @@ and are not listed.
 | P14 | `wine/.../BigPictureActivity.java` | Line ends are CRLF again. | P07's edit had written the file with LF, so its diff showed every line. |
 | P15 | `nx/.../res/drawable/ic_settings.xml`, `ic_launcher_monochrome.xml` (moved), `values/colors.xml`, `mipmap-anydpi-v26/*`, `drawable/ic_launcher_legacy_bg.xml`, `src/variant-test/res/drawable/ic_launcher_badge.xml`, `MainActivity.java`, `EldenHome.java`, `Ui.java` | `nx_ic_settings`, `nx_ic_launcher_monochrome`, `nx_ic_launcher_background`, were `ic_settings`, `ic_launcher_monochrome`, `ic_launcher_background`. | The same names in Winlator and Machlator replaced nx's: Home's crest (EldenHome) showed Machlator's icon, and nx's settings icon and a UI colour came from Winlator. |
 | P15 | `mac/.../res/values/themes.xml`, `drawable/dialog_bg.xml` | `mac_ui_accent`, `mac_ui_surface`, were `ui_accent`, `ui_surface`. | Winlator's `ui_accent` / `ui_surface` (other colours) replaced Machlator's. |
+| P15 | `mac/.../res/values*/strings.xml` and the Kotlin files that use them (since P67) | 37 texts are called `mac_*`. | Machlator keeps its texts as resources now, and these had the names of Winlator's or nx's. `tools/audit.py` finds the next ones. |
 | P16 | `wine/.../ui/library/BitmapComposeCompat.kt`, `LibraryComposeHost.kt`, `ui/settings/SettingsComposeHost.kt`, `wine/app/build.gradle` | The Stores entries (Add games › Stores, the library menu's Manage stores, Settings › Stores) and the Steam service's start depend on `AllulatorFlags.STORES` (`allulator/java/.../AllulatorFlags.kt`), which is false. `java.srcDir("../allulator/java")`. | Q3: no stores in v1. The app's manifest removes those screens, so their buttons would crash. |
 | P16b | `wine/.../XServerDisplayActivity.java`, `ui/ModernSidebarHost.kt` | The frame view over the X server view, its place and mode (`aspectFrameMode` of the shortcut or container, pref `aspect_frame_mode`), and its four chips in the sidebar's screen page. Stretched full screen and a frame exclude each other. | What fills the bars beside a fitted picture: black, a pattern, or the picture at the right edge with a left dock (guide and buttons, or live readings). The dock is `AspectFrameView` in `allulator/`. |
 | P16b | `wine/.../widget/TouchpadView.java`, `XServerRendererView.java`, `VulkanXServerView.java`, `XServerView.java`, `NativeX11View.java` | The touchpad follows the moved picture (`setDockShiftX`) and hands taps on the dock's buttons on. The renderers report their frames (`setFrameListener`); NativeX11View counts them with its HUD off too. | The dock's buttons and its fps. |
@@ -72,7 +73,7 @@ and are not listed.
 | P40 | `mac/.../GameActivity.kt`, `RunningGameNotice.kt`, `GameRecorder.kt`, `OverlayPages.kt`, `OverlayTuningPages.kt`, `ControlsEditor.kt`, `mac/tests/test_library/LauncherLogicTest.kt` | Texts name Allulator and its settings, films go to `Movies/Allulator`. The screen rate is left alone unless it is asked for. | They sent people to Machlator's launcher. |
 | P40 | `mac/.../MainActivity.kt` (`Relaunch`), `AndroidManifest.xml` | A game that starts another program goes through `RelaunchActivity` (new, invisible, in `mac/allulator`). | Machlator's game page did it; the app no longer has that page. |
 | P40 | `mac/.../L10n.kt`, `DmgInstallUi.kt`, `GameLibrary.kt` | `english()`; an installation never writes over something else; the library's file is replaced with `Files.move`. | The app speaks English; the last one also works where the tests run. |
-| P45 | `mac/runtime/graphics/metal/spirv_fences.hpp` (new), `metal_shaders.cpp`, `mac/runtime/game/game_runner.cpp` | On Turnip, fences that another one already covers are dropped from the shaders. `MACHLATOR_SG_FENCE_DROP=0` and `MACHLATOR_FENCE_MERGE=0` turn it off. | The owner's change (Machlator): speed on Adreno. |
+| P45 | `mac/runtime/game/game_runner.cpp` | On Turnip, fences that another one already covers are dropped from the shaders. `MACHLATOR_SG_FENCE_DROP=0` turns it off. | The owner's change (Machlator): speed on Adreno. Since P67 it is Machlator's own code that drops them, off there unless it is asked for. |
 | P45 | `mac/runtime/graphics/metal/air_lower_builtins.cpp` | Loops whose guard is one block earlier are recognised too. | Owner's change. |
 | P45 | `mac/runtime/graphics/metal/metal_runtime_rec_cmd_buffer.inl`, `metal_runtime_rec_draw_dispatch.inl`, `metal_runtime_setup_register.inl`, `metal_runtime_submit_commit.inl` | The CPU is named once, at a command buffer's start, not before every dispatch (`MACHLATOR_HOST_PROLOGUE=1`: as before). Compute encoders in a row share one flush. One barrier fewer at an ordinary commit. | Owner's change. If a Mac game flickers, look here first. |
 | P45 | `mac/runtime/graphics/metal/metal_runtime_diag_ui_audit.inl` | The interface check runs on the Adreno 840 only with its marker file. | It costs frames. |
@@ -143,7 +144,7 @@ For a new version of a core: check out its commit with the submodules, carry the
 
 `engines/VENDOR.lock` names it under nx's `merged`. It is a three-way merge of `nx/runtime`: base Banana Native v0.3.54 (`41b24b4`), ours (Elden Native 0.30 on
 that base, with the rows above), theirs r0.4.0-preview (`3b3805f`). To see what is ours after it: `git diff --no-index <a checkout of r0.4.0-preview> engines/nx/runtime`.
-For the next release, merge again with r0.4.0-preview as the base.
+P69 has merged what came after it.
 
 | File | Ours stays | Theirs replaces ours |
 |---|---|---|
@@ -173,3 +174,44 @@ For the next release, merge again with r0.4.0-preview as the base.
 | `GameActivity.java` (`cheatsEnv`) | The list comes from the app or the prepared data (`NxCheats.shipped`) | Own files are joined to it |
 | `Updater.java`, `UpdateCheck.java` | Off (P13b) | They read the new names of releases |
 | `Nup.java`, `AlbumFiles.java` | Both sides' checks. Pictures go to a folder called Allulator. | |
+
+## Banana Native of 25 December 2026 in `nx/runtime` (P69)
+
+A three-way merge on top of the one above: base r0.4.0-preview (`3b3805f`), ours, theirs the branch `android` at `ae54055`. There is no release of it yet. To see what is
+ours after it: `git diff --no-index <a checkout of ae54055> engines/nx/runtime`. For the next one, merge again with `ae54055` as the base. What the table above says still holds. New:
+
+| File | Ours stays | Theirs replaces ours |
+|---|---|---|
+| `dm/gfx/tools/dmsh_xlate/Program.cs`, three files in `dm/third_party/ryujinx` | They are as in r0.4.0-preview: the translator in the app comes from that release's APK (`make_stage.py`), and the build refuses one made from other sources. Three corrections wait for their next release: the size of a compute shader's own memory, attributes stored from the zero register, the address of a closest hit in ray tracing. | |
+| `dm/gfx/nvn/dmsh_chain_vk.h` | Made again with `vk_android_build.py --header`, so its version differs from theirs. The ABI is the same, and shaders made before go on playing. | |
+| `dm/gfx/vk_android/vka_psogate.h`, `vka_pso.c` | How a draw takes its pipeline out of the queue | The pipelines prepared before play, and how their cache is saved |
+| `dm/gfx/vk_android/CMakeLists.txt` and the host's | `-Wl,--lto-O3` | `-O3 -moutline-atomics -flto=thin` for everything. Our flags for single files are gone. |
+| `android/app/build.gradle` | `APPLICATION_ID` is the app's, `com.allulator.app` (a library has none). A job of preparing names the app that made it. `NxMoreTest` compares it with the app's. The tests run under the same name (`testApplicationId`), because a pack in another app's folder is refused. | |
+| `GameActivity.java` | The menu over a game (P50), the shared controller settings | The screen at the start of a game (`StartScreen`), with the progress of the pipelines and Skip |
+| `Overlay.java`, `HudLayout.java` | Everything | Their second, simple look is not here: "Minimal" is ours |
+| `MainActivity.java`, `GameSettings.java`, `HomeLayout.java` | Nobody sees these pages. Only what the rest needs of them is ours. | Taken whole. `NxGameSettings`, `NxMenu`, `NxCheats`, `NxLibrary` and `NxLaunch` show what is new in them. Xenoblade Chronicles 3 has a table of its own sizes (`Profile.wtQuality`): our rows offer only what goes together, as theirs do. |
+| `AndroidManifest.xml` | `SecondScreenActivity$Hold` runs in `:nx_secondary`, which has its row in the app's `Processes.table` | |
+| `StorageScan.java` | Each game's folders are looked up once, not once for each pack: with 307 games "Clean up" took minutes in a test | |
+
+"Report compatibility" of theirs is not in the app: it writes to Banana Native's own list of problems.
+
+## Machlator 0.6.16 in `mac` (P67)
+
+`engines/VENDOR.lock` names it under mac's `merged`. It is a three-way merge of the whole folder: base Machlator `9bcc0bd` (the import), ours (the rows above), theirs
+`9f7dcd1`, 278 commits later. To see what is ours after it: `git diff --no-index <a checkout of 9f7dcd1> engines/mac`. Where both sides had changed the same place:
+
+| File | Ours stayed | Theirs was taken |
+|---|---|---|
+| `runtime/graphics/metal/metal_shaders.cpp` | | Their code that drops and joins fences. Our `spirv_fences.hpp` (P45) did the same and is gone. |
+| `runtime/game/game_runner.cpp` | Fences are dropped on Turnip by themselves (P45). Theirs has it off. | Everything else |
+| `runtime/graphics/metal/metal_runtime_rec_draw_dispatch.inl` | The CPU is named before a dispatch only with `MACHLATOR_HOST_PROLOGUE=1` (P45). Theirs always does it. | What a command buffer still owes at the end of a compute encoder, and the stages of mesh shaders |
+| `runtime/graphics/metal/metal_runtime_submit_commit.inl` | One barrier fewer at an ordinary commit (P45) | The check for a device that is gone |
+| `android-app/src/main/cpp/jni_bridge.cpp`, `MachlatorJni.kt` | The phone's own sensors (P45) | The watts of the battery |
+| `android-app/.../GameActivity.kt`, `OverlayPages.kt`, `OverlayTuningPages.kt` | The menu over a game is the app's own (P50) | Numbers over the game that are chosen one by one and moved with a finger. `MacMenu` and `MacRows` show the choices. |
+| `android-app/.../DownloadsButton.kt`, `LauncherLogUi.kt` | | Taken away there, so here too |
+| `android-app/.../LaunchGameActivity.kt` and the store's pages | Not in the app's manifest: the app has no store logins, and Android starts a game through its own entry on the home screen | They stay in the library, not used |
+| `res/values*/strings.xml` | Our words where a text named Machlator or its launcher (P40), and the `mac_*` names (P15) | Everything else. The numbers over a game name the menu where they are changed. |
+
+Seven test switches are gone with the code they switched: `MACHLATOR_TURNIP_NO_OVERLAP`, `_TURNIP_ONE_WAVE`, `_TURNIP_NO_SCALAR_ALU`, `_KEEP_PIPELINES`, `_INDIRECT_PLAIN`, `_INDIRECT_COUNT` and `_SCHEDULED_LATE`.
+`MacSwitches` has all of the new ones, and `MacSettingsTest.theSwitchesAreTheOnesOfTheEngine` compares the two lists.
+Shaders are translated anew at each game's first start after this merge. The files that "Save this game's shaders to a file" writes stay valid: they hold the game's own functions, and `ShaderFiles` knows the mark for multisampled passes (`MS2` to `MS8`).

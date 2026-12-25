@@ -22,8 +22,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import host_load  # noqa: E402
+import launcher_strings  # noqa: E402
 import steam_libs  # noqa: E402
 import toolchain  # noqa: E402
+from translator_id import mesh_translator_id, msl_translator_id, translator_id  # noqa: E402
 import zink_libs  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -51,7 +53,9 @@ TARGET = "--target=aarch64-linux-android34"
 # helper (__aarch64_ldadd8_acq_rel, __aarch64_cas8_acq ...) that checks for LSE at run time. The game binary itself needs
 # ARMv8.5, so every phone that can run it has LSE (v8.1) and RCpc (LDAPR): with them the compiler puts ldadd / cas /
 # swp / ldapr inline. Covers C, C++ and the inline / top-level asm (same integrated assembler; it only accepts more).
-ARCH_FLAGS = ["-march=armv8.2-a+lse+rcpc"]
+# -fno-emulated-tls: real ELF thread-locals (Android 10+; minSdk is 31). The NDK's default is a call of
+# __emutls_get_address for each access, and that one allocates with malloc.
+ARCH_FLAGS = ["-march=armv8.2-a+lse+rcpc", "-fno-emulated-tls"]
 CMAKE_LISTS = APP_DIR / "CMakeLists.txt"
 RES_DIR = APP_DIR / "src" / "main" / "res"
 # Licence texts shipped inside the APK (assets/licenses/): the APK carries GPL-3.0 code (libmlr_lsfg.so, libmlr_fsr4lite.so) and
@@ -158,19 +162,6 @@ def store_version(code: int, name: str) -> None:
         path.write_text(new_text, encoding="utf-8")
 
 
-def translator_id() -> str:
-    """16 hex digits: SHA-256 of the AIR -> SPIR-V translator sources (runtime/graphics/metal, everything but the
-    metal_runtime* files), line endings normalised. The shader cache keeps it and empties itself when it changes."""
-    import hashlib
-    h = hashlib.sha256()
-    metal = ROOT / "runtime" / "graphics" / "metal"
-    for p in sorted(metal.iterdir()):
-        if p.is_file() and p.suffix in (".cpp", ".hpp", ".inl", ".h") and not p.name.startswith("metal_runtime"):
-            h.update(p.name.encode())
-            h.update(p.read_bytes().replace(b"\r\n", b"\n"))
-    return h.hexdigest()[:16]
-
-
 def cmake_sources(target: str, command: str = "add_library", keyword: str = "SHARED") -> list[Path]:
     """Sources of add_library(<target> SHARED ...) in android-app/CMakeLists.txt: the one list of what is built.
 
@@ -239,8 +230,10 @@ def compile_units(sources: list[Path], flags: list[str], per_file: dict[str, lis
         if obj.exists():
             obj.unlink()
         host_load.wait_for_ram(f"compiling {src.name}", 1536)
+        started = time.time()
         res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
         if res.returncode == 0:
+            os.utime(obj, (started, started))  # a header saved while this ran is newer than the object
             cmd_file.write_text("\n".join(cmd), encoding="utf-8")
         return src, res, time.monotonic() - t0
 
@@ -304,6 +297,18 @@ def build_fsr4lite(out: Path, version_name: str) -> None:
     ], {}, "mlr_fsr4lite")
     link_and_strip(objs, ["-nostdlib++", "-landroid", "-ldl", "-llog", "-lm", "-Wl,--no-undefined"], "libmlr_fsr4lite.so",
                    version_name, out)
+
+
+def build_sqlite(out: Path, version_name: str) -> None:
+    """Compiles and links libmlr_sqlite3.so from the add_library(mlr_sqlite3 ...) list of android-app/CMakeLists.txt."""
+    folder = ROOT / "runtime" / "third_party" / "sqlite3"
+    # Default visibility: the runtime finds the sqlite3_* functions with dlsym.
+    objs = compile_units(cmake_sources("mlr_sqlite3"), [
+        "-x", "c", "-std=gnu11", "-O2", *ARCH_FLAGS, "-fPIC", "-w", "-DNDEBUG", "-gline-tables-only",
+        "-include", str(folder / "mlr_sqlite_config.h"),
+    ], {}, "mlr_sqlite3")
+    link_and_strip(objs, ["-nostdlib++", "-ldl", "-llog", "-lm", "-Wl,--no-undefined"], "libmlr_sqlite3.so", version_name,
+                   out)
 
 
 def manifest_package() -> str:
@@ -372,6 +377,8 @@ def package_apk(tag: str, package: str, label: str | None, out_apk: Path, base_p
         "-R",
         str(WORK / "res.zip"),
         "--auto-add-overlay",
+        "--stable-ids",
+        str(WORK / "R.ids"),  # the ids R.kt was made with
         "-A",
         str(WORK / "assets"),
         *extra,
@@ -539,7 +546,9 @@ def main() -> int:
         # The translator id (hash of the AIR -> SPIR-V sources) goes to metal_shaders.cpp only: a changed translator
         # empties the shader / pipeline cache by itself (0.1.78), no kShaderCacheVersion bump or "clear cache" needed.
         {"game_runner.cpp": [f"-DMLR_BUILD_VERSION_RAW={version_name}"],
-         "metal_shaders.cpp": [f"-DMLR_TRANSLATOR_ID=0x{translator_id()}ULL"]},
+         "metal_shaders.cpp": [f"-DMLR_TRANSLATOR_ID=0x{translator_id()}ULL",
+                               f"-DMLR_MSL_TRANSLATOR_ID=0x{msl_translator_id()}ULL",
+                               f"-DMLR_MESH_TRANSLATOR_ID=0x{mesh_translator_id()}ULL"]},
         "machlator",
     )
     link_and_strip(
@@ -554,6 +563,9 @@ def main() -> int:
             "-llog",
             # A source missing from the list must fail the link, not dlopen on the phone (0.1.26).
             "-Wl,--no-undefined",
+            # The library's calls of its own exported functions go straight to them, not through a symbol search by name at
+            # load and the PLT: no other library defines or replaces them.
+            "-Wl,-Bsymbolic-functions",
             *[f"-Wl,--wrap={f}" for f in HEAP_GUARD_WRAP],
         ],
         "libmachlator.so",
@@ -565,6 +577,7 @@ def main() -> int:
               f"and no game profile ({len(cmake_sources('machlator', 'target_sources', 'PRIVATE'))} profile sources left out).")
         return 0
     build_fsr4lite(WORK / "lib" / "arm64-v8a" / "libmlr_fsr4lite.so", version_name)
+    build_sqlite(WORK / "lib" / "arm64-v8a" / "libmlr_sqlite3.so", version_name)
     if args.native_only:
         print(f"\nNative-only build passed: {len(core_sources)} core + {len(profile_sources)} profile sources.")
         return 0
@@ -607,6 +620,20 @@ def main() -> int:
     # 2. Compile Kotlin sources into one jar (a jar, not loose .class files: their paths would overflow the Windows
     # command line of the d8 wrapper).
     kt_sources = sorted((APP_DIR / "src" / "main" / "kotlin").rglob("*.kt"))
+    # The launcher's texts are Android string resources (res/values*/strings.xml): the resources are compiled first and
+    # an aapt2 link pass gives their ids (R.txt), which tools/launcher_strings.py writes as R.kt for kotlinc. The links
+    # of the APK variants take the same ids (--stable-ids R.ids).
+    run([AAPT2, "compile", "--dir", str(RES_DIR), "-o", str(WORK / "res.zip")])
+    run([AAPT2, "link", "-I", str(PLATFORM_JAR), "--manifest", str(MANIFEST), "--min-sdk-version", "31",
+         "--target-sdk-version", "35", "-R", str(WORK / "res.zip"), "--auto-add-overlay",
+         "--output-text-symbols", str(WORK / "R.txt"), "--emit-ids", str(WORK / "R.ids"), "-o", str(WORK / "r_ids.apk")])
+    (WORK / "r_ids.apk").unlink(missing_ok=True)
+    string_problems = launcher_strings.check(RES_DIR)
+    if string_problems:
+        raise SystemExit("launcher strings:\n  " + "\n  ".join(string_problems))
+    r_count = launcher_strings.r_kotlin(WORK / "R.txt", WORK / "gen" / "R.kt")
+    print(f"R.kt: {r_count} resource ids")
+    kt_sources.append(WORK / "gen" / "R.kt")
     classes_jar = WORK / "classes.jar"
     # EXPERIMENTAL (branch experimental/steam): the Steam client's Java libraries (tools/steam_libs.py: pinned
     # versions, each file checked against its SHA-256). The class path goes through an argument file, because the
@@ -632,6 +659,7 @@ def main() -> int:
     # 3. Dex classes + kotlin-stdlib
     run([
         D8,
+        "--release",  # d8's default is a debug build; line numbers stay in both
         "--lib",
         str(PLATFORM_JAR),
         "--min-api",
@@ -657,8 +685,7 @@ def main() -> int:
     JAVA_RESOURCES.clear()
     JAVA_RESOURCES.update(java_resources)
 
-    # 4. Resources (launcher icon) and the licence texts that travel inside the APK.
-    run([AAPT2, "compile", "--dir", str(RES_DIR), "-o", str(WORK / "res.zip")])
+    # 4. The licence texts that travel inside the APK (the resources were compiled before the Kotlin step).
     # The Kotlin standard library is dexed into the APK (Apache-2.0, sections 4(a) and 4(d)): its licence and NOTICE
     # come from the compiler distribution this build uses (kotlinc/license/), so they always match the stdlib.
     kotlin_licenses = [

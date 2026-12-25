@@ -22,7 +22,7 @@ internal class MacMenu(private val activity: Activity, private val live: LiveSet
         var paused: Boolean
         fun shown(open: Boolean)
         fun leave()
-        fun status(): String
+        fun status(): List<String>
         val layouts: ControlProfiles
         /** Closes the menu and opens the editor of the touch buttons. */
         fun editLayout()
@@ -74,7 +74,7 @@ internal class MacMenu(private val activity: Activity, private val live: LiveSet
     // ---- the menu ----
 
     override val title: String get() = facts.gameName.ifEmpty { "Mac game" }
-    override fun status(): String = window.status()
+    override fun status(): List<String> = window.status()
     override val paused: Boolean get() = window.paused
     override fun pause(on: Boolean) { window.paused = on }
     override fun shown(open: Boolean) = window.shown(open)
@@ -97,8 +97,8 @@ internal class MacMenu(private val activity: Activity, private val live: LiveSet
             SettingsSection(Topic.PERFORMANCE, "Heat and battery", r.heat()),
             SettingsSection(Topic.PERFORMANCE, "Processor", listOf(r.cores())),
             SettingsSection(Topic.CONTROLS, "Touch controls", r.touch()),
-            SettingsSection(Topic.CONTROLS, "Controller", Pads.settings(activity), "The same in every game."),
-            SettingsSection(Topic.CONTROLS, "In this game", r.controller()),
+            SettingsSection(Topic.CONTROLS, "Controller in every game", Pads.settings(activity)),
+            SettingsSection(Topic.CONTROLS, "Controller in this game", r.controller()),
             SettingsSection(Topic.CONTROLS, "Mouse and camera", r.mouse()),
             SettingsSection(Topic.CONTROLS, "Gyroscope", r.gyro()),
             SettingsSection(Topic.SYSTEM, "", listOf(r.pauseWithMenu())),
@@ -108,13 +108,13 @@ internal class MacMenu(private val activity: Activity, private val live: LiveSet
                 if (!facts.debugMode) null else Setting.Action("frame_probe", "Write one picture to the log",
                     "For a black or broken picture. The menu closes, and the game stutters for a few seconds.") { window.probe() },
                 Setting.Page("log_tail", "Log: the last lines", "", "", Sections { log() }),
-                Setting.Page("run_info", "This run", "What the game was started with, and what works now.", "", Sections { thisRun() }),
+                Setting.Page("run_info", "This run", "", "", Sections { thisRun() }),
             )),
         )
     }
 
     private fun record(): Setting = Setting.Toggle("record", "Record video", if (window.recording) "It is being recorded."
-        else "Every picture as it is shown, without the touch buttons and this menu.", window.recording) { window.record(it) }
+        else "Without the touch buttons and this menu.", window.recording) { window.record(it) }
 
     // ---- what a change sets off ----
 
@@ -129,7 +129,7 @@ internal class MacMenu(private val activity: Activity, private val live: LiveSet
             "stretch" -> MachlatorJni.nativeSetScreenFill(ScreenShape.fill(s.aspectMode, s.fullScreenStretch))
             LiveSettings.K_SIDE_BARS -> window.sideBars(s.sideBarMode)
             "mtlfx_upscaler", "fsr4_npu" -> MachlatorJni.nativeSetMtlfxUpscaler(s.mtlfxUpscaler)
-            "fsr_sharpness", "fsr_device_filter", "fsr_half_flow" -> MachlatorJni.nativeSetFsr3Options(s.fsrSharpness, s.fsrDeviceFilter, s.fsrHalfFlow)
+            "fsr_quality", "fsr_sharpness", "fsr_device_filter", "fsr_half_flow" -> MachlatorJni.nativeSetFsr3Options(s.fsrSharpness, s.fsrDeviceFilter, s.fsrHalfFlow, s.fsrQuality)
             "spatial", "spatial_sharpness" -> window.upscaler()
             "frame_gen", "fg_engine", "fg_flow", "fg_performance", "fsr_hudless", "fsr_hud_mask" -> {
                 MachlatorJni.nativeSetFrameGenEngine(LiveSettings.effectiveFgEngine(s.fgEngine, facts.mfxUpscaler))
@@ -138,7 +138,6 @@ internal class MacMenu(private val activity: Activity, private val live: LiveSet
             }
             "game_fg_engine" -> MachlatorJni.nativeSetGameFg(s.gameFgEngine)
             "hdr_output" -> MachlatorJni.nativeSetHdrOutput(s.hdrOutput && !facts.warmupRun)
-            LiveSettings.K_HUD_MODE, "hud_pos", "hud_scale", "hud_opacity", "hud_pipelines" -> window.numbers()
             "record_mic" -> if (s.recordMic) window.askForMicrophone()
             "fps_limit" -> MachlatorJni.nativeSetFpsLimit(s.fpsLimit)
             "low_latency" -> MachlatorJni.nativeSetLowLatency(s.lowLatency)
@@ -167,6 +166,7 @@ internal class MacMenu(private val activity: Activity, private val live: LiveSet
             else -> when {
                 key.startsWith("core") -> if (MachlatorJni.nativeSetCpuAffinity(s.effectiveCpuMask()) > 0) window.say("The phone did not allow this for a part of the game.")
                 key.startsWith("gfx_") -> graphics(GameGraphics.groupsFor(facts.profileId).filter { key == "gfx_preset" || key == "gfx_${it.id}" })
+                key.startsWith("hud_") -> window.numbers()
                 key.startsWith("record_") || key == LiveSettings.K_SCREEN_RATE -> Unit   // read when they are needed
                 else -> window.controls()
             }

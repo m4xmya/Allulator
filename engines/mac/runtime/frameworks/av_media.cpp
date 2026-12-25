@@ -18,9 +18,11 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <unordered_map>
 
+#include "../darwin/freed_memory.hpp"
 #include "../core/logger.hpp"
 #include "../media/game_recorder.hpp"
 #include "../objc/objc_runtime.hpp"
@@ -453,10 +455,25 @@ bool byte_layout_known(int color) {
 
 // BT.601 / 709 / 2020 YCbCr to BGRA, 16 pixels at a time. Fixed point: 1/32 of an 8-bit step (vqrdmulh with a quarter
 // of each coefficient on values shifted left by 7).
+std::shared_ptr<VideoFrame> make_frame(int w, int h, int64_t pts_us) { return new_frame(w & ~1, h & ~1, pts_us); }
+
+void ByteLayout::read(void* media_format) {
+    auto* f = static_cast<AMediaFormat*>(media_format);
+    AMediaFormat_getInt32(f, AMEDIAFORMAT_KEY_COLOR_FORMAT, &color);
+    AMediaFormat_getInt32(f, AMEDIAFORMAT_KEY_STRIDE, &stride);
+    AMediaFormat_getInt32(f, AMEDIAFORMAT_KEY_SLICE_HEIGHT, &slice);
+}
+
+std::shared_ptr<VideoFrame> picture_from_bytes(const uint8_t* src, size_t size, const ByteLayout& layout, int w, int h,
+                                               int64_t pts_us) {
+    if (!src || !byte_layout_known(layout.color)) return nullptr;
+    return frame_from_bytes(src, size, layout.color, layout.stride, layout.slice, w, h, pts_us);
+}
+
 void make_bgra(VideoFrame& f) {
     if (!f.bgra.empty() || f.width <= 0 || f.height <= 0) return;
     const int w = f.width, h = f.height;
-    std::vector<uint8_t> out(static_cast<size_t>(w) * h * 4);
+    PictureBytes out(static_cast<size_t>(w) * h * 4);
     struct K { float ky, rv, gu, gv, bu; };
     K k = f.matrix == 601    ? K{1.16438f, 1.59603f, 0.39176f, 0.81297f, 2.01723f}
           : f.matrix == 2020 ? K{1.16438f, 1.67867f, 0.18733f, 0.65042f, 2.14177f}
@@ -1275,7 +1292,7 @@ void Playback::audio_thread() {
 void make_i420(VideoFrame& f) {
     if (!f.i420.empty() || f.width <= 0 || f.height <= 0 || f.data.empty()) return;
     const int w = f.width, h = f.height, cw = w / 2, ch = h / 2;
-    std::vector<uint8_t> out(static_cast<size_t>(w) * h + 2 * static_cast<size_t>(cw) * ch);
+    PictureBytes out(static_cast<size_t>(w) * h + 2 * static_cast<size_t>(cw) * ch);
     for (int y = 0; y < h; ++y) std::memcpy(out.data() + static_cast<size_t>(w) * y, f.plane(0) + f.y_stride * y, w);
     uint8_t* cb = out.data() + static_cast<size_t>(w) * h;
     uint8_t* cr = cb + static_cast<size_t>(cw) * ch;
@@ -1666,10 +1683,17 @@ struct FormatDescObj : objc::ObjcObject {
 objc::ObjcClass* g_sb_cls = nullptr;
 objc::ObjcClass* g_bb_cls = nullptr;
 struct BlockBufferObj : objc::ObjcObject {
-    std::vector<float> samples;
+    std::vector<float> samples;   // sound of an asset reader
+    std::vector<uint8_t> bytes;   // coded bytes a program put in
+    uint8_t* memory = nullptr;    // or its own memory
+    uint8_t* memory_free = nullptr;
+    size_t memory_size = 0;
+    bool coded = false;
 };
 struct SampleBufferObj : objc::ObjcObject {
     SampleView v;  // image_buffer / block_buffer: one reference each, released with the sample
+    bool coded = false;
+    CodedSample c;  // coded: c.block is v.block_buffer, c.format has a reference of its own
 };
 }  // namespace
 
@@ -1729,10 +1753,68 @@ bool sample_view(const void* sb, SampleView* out) {
     return true;
 }
 
+void* make_block_buffer(uint8_t* memory, size_t offset, size_t data_length, bool free_memory) {
+    if (!g_bb_cls) return nullptr;
+    auto* b = objc::make_object<BlockBufferObj>(g_bb_cls);
+    objc::set_object_dtor(b, +[](objc::ObjcObject* x) {
+        auto* o = static_cast<BlockBufferObj*>(x);
+        darwin::free_keeping_readable(o->memory_free);
+        o->~BlockBufferObj();
+    });
+    b->coded = true;
+    b->memory_size = data_length;
+    if (memory) {
+        b->memory = memory + offset;
+        if (free_memory) b->memory_free = memory;
+    } else {
+        b->bytes.resize(data_length);
+        b->memory = b->bytes.data();
+    }
+    return b;
+}
+
+void* make_coded_sample(void* block, void* format, MediaTime pts, MediaTime duration, int64_t samples, size_t size) {
+    if (!g_sb_cls) return nullptr;
+    auto* o = objc::make_object<SampleBufferObj>(g_sb_cls);
+    objc::set_object_dtor(o, +[](objc::ObjcObject* x) {
+        auto* s = static_cast<SampleBufferObj*>(x);
+        if (s->c.block) objc::release_object(static_cast<objc::ObjcObject*>(s->c.block));
+        if (s->c.format) objc::release_object(static_cast<objc::ObjcObject*>(s->c.format));
+        s->~SampleBufferObj();
+    });
+    if (block) objc::retain_object(static_cast<objc::ObjcObject*>(block));
+    if (format) objc::retain_object(static_cast<objc::ObjcObject*>(format));
+    o->coded = true;
+    o->c = {block, format, pts, duration, size};
+    o->v.video = true;
+    o->v.num_samples = samples;
+    o->v.block_buffer = block;
+    const auto us = [](const MediaTime& t) {
+        return (t.flags & 1) && t.timescale > 0 ? static_cast<int64_t>(static_cast<double>(t.value) * 1e6 / t.timescale) : 0;
+    };
+    o->v.pts_us = us(pts);
+    o->v.duration_us = us(duration);
+    return o;
+}
+
+bool coded_sample(const void* sb, CodedSample* out) {
+    const auto* o = static_cast<const objc::ObjcObject*>(sb);
+    if (!o || !g_sb_cls || o->isa != g_sb_cls) return false;
+    const auto* s = static_cast<const SampleBufferObj*>(o);
+    if (!s->coded) return false;
+    *out = s->c;
+    return true;
+}
+
 bool block_view(const void* bb, uint8_t** data, size_t* size) {
     const auto* o = static_cast<const objc::ObjcObject*>(bb);
     if (!o || !g_bb_cls || o->isa != g_bb_cls) return false;
     auto* b = const_cast<BlockBufferObj*>(static_cast<const BlockBufferObj*>(o));
+    if (b->coded) {
+        *data = b->memory;
+        *size = b->memory_size;
+        return true;
+    }
     *data = reinterpret_cast<uint8_t*>(b->samples.data());
     *size = b->samples.size() * sizeof(float);
     return true;
@@ -1740,12 +1822,35 @@ bool block_view(const void* bb, uint8_t** data, size_t* size) {
 
 void* make_pixel_buffer(std::shared_ptr<VideoFrame> frame, uint32_t pixel_format) {
     if (!g_pb_cls || !frame) return nullptr;
-    if (pixel_format == kPixelFormatBgra) make_bgra(*frame);
-    if (pixel_format == kPixelFormatI420) make_i420(*frame);
+    if (!frame->source) {
+        if (pixel_format == kPixelFormatBgra) make_bgra(*frame);
+        if (pixel_format == kPixelFormatI420) make_i420(*frame);
+    }
     auto* o = objc::make_object<PixelBufferObj>(g_pb_cls);
     o->frame = std::move(frame);
     o->format = pixel_format;
     return o;
+}
+
+void pixel_buffer_ready(const void* pb) {
+    const auto* o = static_cast<const objc::ObjcObject*>(pb);
+    if (!o || !g_pb_cls || o->isa != g_pb_cls) return;
+    const auto* p = static_cast<const PixelBufferObj*>(o);
+    VideoFrame* f = p->frame.get();
+    if (!f || !f->source) return;
+    if (f->waiting.load(std::memory_order_acquire)) f->source->finish(*f);
+    if (p->format == kPixelFormatNv12 || p->format == kPixelFormatNv12Full) return;
+    static std::mutex s_convert;  // two readers of one picture
+    std::lock_guard<std::mutex> lock(s_convert);
+    if (p->format == kPixelFormatBgra) make_bgra(*f);
+    if (p->format == kPixelFormatI420) make_i420(*f);
+}
+
+int pixel_buffer_named_matrix(const void* pb) {
+    const auto* o = static_cast<const objc::ObjcObject*>(pb);
+    if (!o || !g_pb_cls || o->isa != g_pb_cls) return 0;
+    const VideoFrame* f = static_cast<const PixelBufferObj*>(o)->frame.get();
+    return f ? f->named_matrix : 0;
 }
 
 bool pixel_buffer_view(const void* pb, PixelBufferView* out) {
@@ -1810,6 +1915,13 @@ void* make_format_description(const MediaInfo& info, bool video) {
         // kAudioChannelLayoutTag_Mono / _Stereo / _DiscreteInOrder | channels
         o->d.audio.layout_tag = a.channels == 1 ? (100u << 16) | 1 : a.channels == 2 ? (101u << 16) | 2 : (147u << 16) | a.channels;
     }
+    return o;
+}
+
+void* make_format_description(FormatDescription d) {
+    if (!g_fd_cls) return nullptr;
+    auto* o = objc::make_object<FormatDescObj>(g_fd_cls);
+    o->d = std::move(d);
     return o;
 }
 

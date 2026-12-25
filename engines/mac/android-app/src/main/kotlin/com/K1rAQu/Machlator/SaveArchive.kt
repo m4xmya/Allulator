@@ -41,6 +41,9 @@ object SaveArchive {
     )
     // Folder name prefixes: shader / pipeline / web caches.
     private val EXCLUDED_DIR_PREFIXES = listOf("shadercache", "pipelinecache", "webcache", "gpucache", "metalcache")
+    // Of the first list, what a game that is deleted has no use for any more ([cacheFolders]). The others hold sign-ins or
+    // what a game may need to go on from where it was.
+    private val CACHE_DIRS = setOf("caches", "logs", "crashes", "crashreportclient", "tmp", "temp", "deriveddatacache")
     // File names that hold credentials (never exported) or are lock / temporary files.
     private val CREDENTIAL_WORDS = listOf("token", "credential", "password", "keychain", "cookie")
 
@@ -56,6 +59,29 @@ object SaveArchive {
         if (CREDENTIAL_WORDS.any { name.contains(it) }) return true
         if (name == ".ds_store" || name.endsWith(".lock") || name.endsWith(".tmp")) return true
         return false
+    }
+
+    /**
+     * The folders under [home] with nothing but shader, pipeline and web caches, logs and temporary files: they go when a
+     * game is deleted and its saves are kept (owner, 2026-12-22). Links are not followed and not named.
+     */
+    fun cacheFolders(home: File): List<File> {
+        val out = ArrayList<File>()
+        fun look(dir: File, depth: Int) {
+            for (f in dir.listFiles().orEmpty()) {
+                if (java.nio.file.Files.isSymbolicLink(f.toPath()) || !f.isDirectory) continue
+                val name = f.name.lowercase(Locale.ROOT)
+                if (name in CACHE_DIRS || EXCLUDED_DIR_PREFIXES.any { name.startsWith(it) }) out += f
+                else if (depth < 32) look(f, depth + 1)
+            }
+        }
+        look(home, 0)
+        return out
+    }
+
+    /** Is there any file, or a link, under [dir]? Only folders are no saves. */
+    fun holdsFiles(dir: File, depth: Int = 0): Boolean = dir.listFiles().orEmpty().any {
+        java.nio.file.Files.isSymbolicLink(it.toPath()) || !it.isDirectory || depth >= 32 || holdsFiles(it, depth + 1)
     }
 
     /**
@@ -216,6 +242,18 @@ object SaveArchive {
 
     class BadArchive(message: String) : Exception(message)
 
+    /** What is left of [input], null when it is more than [most] bytes: a small file packed to unpack without end. */
+    fun readUpTo(input: InputStream, most: Int): ByteArray? {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(1 shl 16)
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) return out.toByteArray()
+            if (out.size() + n > most) return null
+            out.write(buf, 0, n)
+        }
+    }
+
     /**
      * Unpacks [input] into [staging] (emptied first) and checks it against its manifest. Throws [BadArchive] with a
      * reason a person can read: not a saves archive, an unsafe name, a missing file, a wrong size or checksum.
@@ -234,9 +272,7 @@ object SaveArchive {
                 val e = zip.nextEntry ?: break
                 if (++count > MAX_ENTRIES) throw BadArchive("too many entries")
                 if (e.name == MANIFEST) {
-                    manifestText = zip.readBytes().toString(Charsets.UTF_8).also {
-                        if (it.length > (64 shl 20)) throw BadArchive("manifest too large")
-                    }
+                    manifestText = (readUpTo(zip, 64 shl 20) ?: throw BadArchive("manifest too large")).toString(Charsets.UTF_8)
                     continue
                 }
                 if (e.isDirectory) {
@@ -271,7 +307,8 @@ object SaveArchive {
             val got = seen[f.rel] ?: throw BadArchive("missing file ${f.rel}")
             if (got.size != f.size || got.sha256 != f.sha256) throw BadArchive("damaged file ${f.rel}")
         }
-        for (rel in seen.keys) if (m.files.none { it.rel == rel }) throw BadArchive("file ${rel} is not in the manifest")
+        val named = m.files.mapTo(HashSet()) { it.rel }
+        for (rel in seen.keys) if (rel !in named) throw BadArchive("file ${rel} is not in the manifest")
         return m
     }
 

@@ -45,7 +45,7 @@ class ShadowGame {
         @JvmStatic @Implementation fun nativeProfileForBundle(id: String): String = ""
         @JvmStatic @Implementation fun nativeSetScreenFill(fill: Int) = tell("fill $fill")
         @JvmStatic @Implementation fun nativeSetMtlfxUpscaler(v: Int) = tell("upscaler $v")
-        @JvmStatic @Implementation fun nativeSetFsr3Options(sharpness: Int, filter: Boolean, half: Boolean) = tell("fsr $sharpness $filter $half")
+        @JvmStatic @Implementation fun nativeSetFsr3Options(sharpness: Int, filter: Boolean, half: Boolean, nine: Boolean) = tell("fsr $sharpness $filter $half $nine")
         @JvmStatic @Implementation fun nativeSetFrameGenEngine(v: Int) = tell("frames by $v")
         @JvmStatic @Implementation fun nativeSetFrameGen(n: Int, flow: Int, fast: Boolean) = tell("frames $n $flow $fast")
         @JvmStatic @Implementation fun nativeSetFsrUiFix(hudless: Boolean, mask: Boolean) = tell("texts $hudless $mask")
@@ -83,7 +83,7 @@ class MacMenuTest : MacTest() {
         override var paused = false
         override fun shown(open: Boolean) { told += "shown $open" }
         override fun leave() { told += "leave" }
-        override fun status() = "58 FPS"
+        override fun status() = listOf("58 FPS")
         override val layouts get() = all
         override fun editLayout() { told += "edit" }
         override fun aspect(mode: Int) { told += "aspect $mode" }
@@ -150,7 +150,7 @@ class MacMenuTest : MacTest() {
     private val runs: List<Pair<OverlayFacts, (LiveSettings) -> Unit>> = listOf(
         facts() to { },
         facts(debug = true) to {
-            it.spatialUpscaler = LiveSettings.SPATIAL_FSR1; it.frameGen = 2; it.hudMode = 1; it.pointerMouse = true; it.gyroMode = 1
+            it.spatialUpscaler = LiveSettings.SPATIAL_FSR1; it.frameGen = 2; it.hudOn = true; it.hud.items = HudItem.DETAILED; it.pointerMouse = true; it.gyroMode = 1
             it.padMode = PadMode.MOUSE; it.padMap.set(0, null); it.cpuMask = 1L
         },
         facts(metalFx = true, ownFrames = true, debug = true) to {
@@ -159,16 +159,17 @@ class MacMenuTest : MacTest() {
         facts(GameProfiles.CP2077, metalFx = true) to { },
         facts(GameProfiles.PALWORLD) to { },
         facts(GameProfiles.POE, lossless = false) to { },
+        facts(GameProfiles.POE2) to { },
         facts(warmup = true) to { },
     )
 
     /** What the old menu had in each of its items ([OverlayModel.ITEMS]): the first row is there whenever the item was, the others in one of the [runs]. */
     private val needs = mapOf(
         "hud_mode" to "hud_mode",
-        "hud_place" to "hud_mode hud_pos hud_scale hud_opacity",
+        "hud_place" to "hud_mode hud_look hud_line hud_place hud_move hud_scale hud_opacity hud_background hud_batteries",
         "record" to "record record_size record_quality record_hevc record_hud record_mic",
         "panel" to "overlay_pause",
-        "upscaler" to "mtlfx_upscaler|spatial spatial_sharpness fsr_sharpness fsr_device_filter fsr_half_flow",
+        "upscaler" to "mtlfx_upscaler|spatial spatial_sharpness fsr_quality fsr_sharpness fsr_device_filter fsr_half_flow",
         "frame_gen" to "frame_gen fg_engine fg_flow fg_performance fsr_hudless fsr_hud_mask",
         "game_fg" to "game_fg_engine",
         "fps_limit" to "fps_limit",
@@ -214,6 +215,7 @@ class MacMenuTest : MacTest() {
         for (item in OverlayModel.ITEMS) for (key in needs.getValue(item.id).split(' ', '|')) assertTrue("${item.id}: $key", key in seen)
         assertTrue(PadButtons.ALL.all { "pad_key${it.first}" in seen })
         assertTrue((0 until LiveSettings.CPU_COUNT).all { "core$it" in seen })
+        assertTrue((HudItem.values().toList() - HudItem.NET - HudItem.FSR4).all { "hud_item_${it.key}" in seen })
         assertTrue(seen.containsAll(shared))
     }
 
@@ -228,8 +230,8 @@ class MacMenuTest : MacTest() {
                     ShadowGame.told.clear()
                     window.told.clear()
                     when (r) { is Setting.Toggle -> r.set.set(v == "true"); is Setting.Choice -> r.set.set(v); is Setting.Range -> r.set.set(v.toInt()); else -> Unit }
-                    // These are read when they are needed; "Your own" keeps what is chosen.
-                    if (key != LiveSettings.K_SCREEN_RATE && !key.startsWith("record") && v != MacPresets.OWN)
+                    // These are read when they are needed, or at the next start; "Your own" keeps what is chosen.
+                    if (key != LiveSettings.K_SCREEN_RATE && key != "gfx_poe2_weather" && !key.startsWith("record") && v != MacPresets.OWN)
                         assertTrue("$key = $v tells nobody", ShadowGame.told.isNotEmpty() || window.told.isNotEmpty())
                 }
                 val before = now() ?: continue
@@ -280,7 +282,7 @@ class MacMenuTest : MacTest() {
         for ((key, title) in here) there[key]?.let { assertEquals(key, it, title) }
         assertEquals(setOf("record", "gpu_turbo", "frame_probe", "log_tail", "log_again", "log_file", "run_info", "run_again", "fg_flow", "fg_performance"),
             (here.keys - there.keys - shared).filterNot { it.startsWith("run ") }.toSet())
-        assertEquals(listOf("Picture on the screen", "Side bars", "Numbers over the game", "Frames per second, at most", "Frames added between the game's", "Accuracy of the added frames",
+        assertEquals(listOf("Picture on the screen", "Side bars", "Numbers over the game", "Frames per second, at most", "Added frames", "Accuracy of the added frames",
             "Enlarge the picture with", "Buttons on the screen", "Vibrate when a button is touched", "How visible the buttons are"),
             listOf("aspect_mode", "side_bars", "hud_mode", "fps_limit", "frame_gen", "fg_flow", "spatial", "pad_enabled", "pad_haptics", "pad_opacity").map { here[it] })
         start(facts(metalFx = true))
@@ -311,6 +313,31 @@ class MacMenuTest : MacTest() {
         start(facts(debug = true))
         (row("frame_probe") as Setting.Action).run.run(activity)
         assertEquals("probe", window.told.last())
+    }
+
+    @Test fun theNumbersAreChosenOneByOneForAllGames() {
+        fun shown() = HudItem.values().filter { (row("hud_item_${it.key}") as? Setting.Toggle)?.value == true }.toSet()
+        assertEquals(setOf(HudItem.FPS, HudItem.GENERATED, HudItem.FRAME_TIME), shown())
+        assertNull(row("hud_batteries"))   // only asked for with the watts
+        switch("hud_item_power", true)
+        assertNotNull(row("hud_batteries"))
+        for (i in shown() - HudItem.FPS) switch("hud_item_${i.key}", false)
+        assertThrows(IllegalArgumentException::class.java) { switch("hud_item_fps", false) }
+        assertEquals(setOf(HudItem.FPS), shown())
+        choose("hud_place", "5")
+        assertEquals(HudPlace.FULL to HudPlace.FULL, live.hud.x to live.hud.y)
+        live.hud.x = 123   // a finger moved them
+        assertEquals("Where you moved them", (row("hud_place") as Setting.Choice).label)
+        choose("hud_place", "moved")
+        assertEquals(123, live.hud.x)
+        // Another game has the same ones, but a switch of its own for all of them.
+        choose("hud_mode", "0")
+        assertNull(row("hud_look"))
+        val sun = MacBridge.add(ctx, MacBridge.find(ctx, app(File(tmp.root, "Sun"), "Sun")).single(), Progress.None).game!!
+        MacBridge.withGame(ctx, sun.key) { LiveSettings.load(ctx) }!!.let {
+            assertTrue(it.hudOn)
+            assertEquals(setOf(HudItem.FPS), HudItem.here(it.hud.items, it.hudOffered()))
+        }
     }
 
     @Test fun whatCanNotBeIsSaid() {
@@ -345,7 +372,7 @@ class MacMenuTest : MacTest() {
         assertFalse(menu.changed())
         ShadowGame.upscaler = intArrayOf(1, MtlfxUpscaler.FSR3, 640, 360, 1280, 720, 0, 0, 0)
         assertTrue(menu.changed())
-        assertEquals("Snapdragon GSR 2 does not work here: AMD FSR 3.1 does it instead.", row("mtlfx_upscaler")!!.note)
+        assertEquals("Snapdragon GSR 2 does not work here: AMD FSR 3.1 does it instead.", (row("mtlfx_upscaler") as Setting.Choice).warning)
         assertNotNull(row("run MetalFX is done by"))
         // Not right after a new choice: the game has drawn nothing with it yet.
         choose("mtlfx_upscaler", "${MtlfxUpscaler.SGSR2}")

@@ -5,6 +5,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #ifdef __ANDROID__
@@ -17,7 +18,9 @@
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan.h>
 
+#include "gpu_profile.hpp"
 #include "vk_dispatch.hpp"
+#include "alloc_guard.hpp"
 
 struct ANativeWindow;
 
@@ -37,6 +40,10 @@ struct VkDriverConfig {
 
 class GpuAllocator;
 
+// What is wrong with the driver, for the launcher to tell the player (gpu_profile.hpp problem_code; 0 = nothing). Set by
+// VkContext::init, also when it fails; readable at any time.
+uint32_t gpu_problem();
+
 struct VkAllocatedBuffer {
     VkBuffer buffer = VK_NULL_HANDLE;
     VkDeviceMemory memory = VK_NULL_HANDLE;  // a dedicated allocation of its own (null: placed or sub-allocated)
@@ -47,6 +54,9 @@ struct VkAllocatedBuffer {
     uint64_t suballoc = 0;         // its range in a GpuAllocator block (0: not sub-allocated)
     bool host_mappable = false;    // its memory type is host-visible: map_lazily() can give a host address
     bool lazily_mapped = false;    // `mapped` came from map_lazily()
+    // Its memory came straight from the kernel, which hands out zeroed pages only. Turnip alone: its source shows that it
+    // keeps no released memory for the next allocation; of other drivers that is not known.
+    bool zeroed = false;
     // Where the buffer is bound, whoever owns that memory (its own, a placer's or the allocator's block), and the memory
     // type: create_linear_alias_image binds images over the buffer's bytes there. Null memory: not known.
     VkDeviceMemory bound_memory = VK_NULL_HANDLE;
@@ -55,8 +65,9 @@ struct VkAllocatedBuffer {
     uint32_t mem_type = UINT32_MAX;
     // A sparse placement heap's buffer (MemoryPlacement::sparse): every such buffer has device addresses of its own over
     // the memory it shares with the heap's others. alias_addr names its first byte by heap and offset instead, so
-    // overlaps between them can be told (0: device_address does). sparse_span: it covers half the heap or more and
-    // backs nothing itself, so what the GPU is to write through it needs memory first (heapmem::back_range).
+    // overlaps between them can be told (0: device_address does); buffers over the program's own memory have one too, by
+    // allocation and offset. sparse_span: it is the heap's own buffer over the
+    // whole of it (metal_runtime_heap_rules.hpp) and backs nothing itself, so what the GPU is to write through it needs memory first (heapmem::back_range).
     uint64_t alias_addr = 0;
     bool sparse_span = false;
 };
@@ -72,8 +83,15 @@ struct VkAllocatedImage {
     uint32_t depth = 1;
     uint32_t mip_levels = 1;
     uint32_t array_layers = 1;
+    uint32_t samples = 1;  // a pixel (multisampling)
     VkImageLayout current_layout = VK_IMAGE_LAYOUT_UNDEFINED;
     VkDeviceSize alloc_bytes = 0;  // device memory behind it (VkContext's memory statistics)
+    // create_image with `reuse_memory`: the memory type and whole size of `memory`, which destroy_image may keep for the
+    // next such image (type UINT32_MAX: it is freed). to_zero: `memory` held another image. The caller fills its first
+    // alloc_bytes with zeros through this buffer before the image's first use, and destroys it when the GPU is past that.
+    uint32_t mem_type = UINT32_MAX;
+    VkDeviceSize memory_bytes = 0;
+    VkBuffer to_zero = VK_NULL_HANDLE;
 };
 
 // Placement of a new buffer / image inside a larger allocation the caller owns (Metal heaps: heapmem in
@@ -90,6 +108,8 @@ struct MemoryPlacement {
     uint64_t alias_addr = 0;   // ... VkAllocatedBuffer::alias_addr
     bool sparse_span = false;  // ... VkAllocatedBuffer::sparse_span
 };
+// alias_addr of a buffer put together from several memory objects: it may share bytes with any other buffer.
+inline constexpr uint64_t kAliasUnknown = ~uint64_t{0};
 struct MemoryPlaceRequest {
     uint64_t handle = 0;  // the new VkBuffer / VkImage
     VkMemoryRequirements req{};
@@ -98,7 +118,7 @@ struct MemoryPlaceRequest {
     bool need_map = false;            // host-visible memory was asked for: `mapped` must be set
     bool prefers_dedicated = false;   // VkMemoryDedicatedRequirements of an image (a hint)
     bool requires_dedicated = false;  // ... (placing it is not allowed)
-    bool sparse = false;              // made as a sparse buffer (MemoryPlacer::sparse said so): only the placer binds it
+    bool sparse = false;              // MemoryPlacer::sparse said so: for a heap that is backed in chunks
 };
 // Set by the caller around create_image (this thread only): the image is made with VK_IMAGE_COMPRESSION_DISABLED_EXT
 // where the device has VK_EXT_image_compression_control (VkContext::can_disable_image_compression). For an image bound
@@ -118,7 +138,8 @@ struct MemoryPlacer {
     void* ctx = nullptr;
     // Asked by create_buffer before the buffer exists: true = make it a sparse buffer (sparse binding, residency,
     // aliased), which `place` binds itself (VkContext::sparse_heaps). If `place` then refuses it, create_buffer makes
-    // the buffer again without the flags. Null: never.
+    // the buffer again without the flags. Null: never. With VkContext::heap_ranges it is an ordinary one all the same, bound
+    // where `place` says.
     bool (*sparse)(void* ctx) = nullptr;
 };
 
@@ -165,6 +186,8 @@ public:
     bool has_filter_cubic() const { return has_filter_cubic_; }
     // Vulkan 1.2 drawIndirectCount is on and vkCmdDraw(Indexed)IndirectCount resolved (Metal indirect command buffers).
     bool has_draw_indirect_count() const { return has_draw_indirect_count_ && vkCmdDrawIndirectCount && vkCmdDrawIndexedIndirectCount; }
+    // An indirect draw may hold more than one command.
+    bool has_multi_draw_indirect() const { return has_multi_draw_indirect_; }
     // VK_GOOGLE_display_timing is on: presents carry ids and a "Display timing" line reports their times on screen.
     bool has_display_timing() const { return has_display_timing_; }
     // The swapchain's refresh cycle (vkGetRefreshCycleDurationGOOGLE), ns; 0 = unknown.
@@ -213,8 +236,12 @@ public:
         // VK_IMAGE_TYPE_3D even at depth 1 (Metal MTLTextureType3D 1x1x1: UE4's black / white volume textures).
         bool force_3d = false,
         // One more format for the views of a MUTABLE_FORMAT image, added to its format list (R64_UINT for the
-        // atomic views of RG32Uint textures); VK_FORMAT_UNDEFINED for none.
-        VkFormat extra_view_format = VK_FORMAT_UNDEFINED);
+        // atomic views of RG32Uint textures, the sRGB formats of R8 / R8G8); VK_FORMAT_UNDEFINED for none.
+        VkFormat extra_view_format = VK_FORMAT_UNDEFINED,
+        uint32_t samples = 1,  // a pixel; a count the device has for the format and usage
+        // Memory of its own may be a released image's, and is kept for the next one (MACHLATOR_KEEP_MEMORY=1;
+        // VkAllocatedImage::to_zero).
+        bool reuse_memory = false);
     void destroy_image(VkAllocatedImage& img);
     // A 2D image of one mip and one layer in LINEAR tiling, for another API on this GPU to draw into (graphics/gl: the
     // host's GL). `fd` is the caller's to close; `pitch` the bytes between rows. Created in VK_IMAGE_LAYOUT_UNDEFINED.
@@ -258,9 +285,49 @@ public:
     // MACHLATOR_SPARSE_HEAPS=1, read in init()): on when the driver offers sparse buffers with aliased residency on the
     // graphics queue and placed memory maps (VK_EXT_map_memory_placed); its features are enabled only then.
     bool sparse_heaps() const { return sparse_heaps_; }
+    // ... and how: each such heap lies at one range of GPU addresses, its resources are ordinary ones bound to that, and the
+    // kernel puts memory under it piece by piece (kgsl_range.hpp: Turnip through our loader). Without it every resource is a
+    // sparse one, bound by the GPU's queue. Off with MACHLATOR_HEAP_RANGES=0.
+    bool heap_ranges() const { return heap_ranges_; }
+    struct HeapRange {
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+        VkDeviceSize size = 0;
+        int fd = -1;
+        uint32_t id = 0;  // the kernel's
+        explicit operator bool() const { return memory != VK_NULL_HANDLE; }
+    };
+    bool allocate_range(VkDeviceSize size, uint32_t mem_type, HeapRange& out);
+    void free_range(HeapRange& r);  // what is still bound there is let go
+    // A piece of memory (allocate_block) with the kernel's number of it, for bind_piece.
+    bool allocate_piece(VkDeviceSize size, uint32_t mem_type, VkDeviceMemory& out, uint32_t& id);
+    bool bind_piece(const HeapRange& r, VkDeviceSize at, uint32_t id, VkDeviceSize size);
+    // A piece of a heap to be freed once the GPU is past what used it; `range`: taken out of it first (0: not in one).
+    struct HeapPiece {
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+        VkDeviceSize size = 0;
+        int fd = -1;
+        uint32_t range = 0, id = 0;
+        VkDeviceSize at = 0;
+    };
+    void free_piece(const HeapPiece& p);
+    // Pieces bound / taken out over the run, and the kernel's time for both. late: the kernel had nothing to take out (the
+    // heap went first and let go of them).
+    struct RangeStats {
+        uint64_t ranges, binds, unbinds, late, failed, ns;
+    };
+    RangeStats range_stats() const {
+        return {range_made_.load(std::memory_order_relaxed), range_binds_.load(std::memory_order_relaxed),
+                range_unbinds_.load(std::memory_order_relaxed), range_late_.load(std::memory_order_relaxed),
+                range_failed_.load(std::memory_order_relaxed),
+                range_ns_.load(std::memory_order_relaxed)};
+    }
+    // With placed maps for a program that shares its memory (set_placed_maps_requested): a buffer may be put together from
+    // pieces of several allocations (bind_sparse_buffers). Off with MACHLATOR_MEMORY_TWICE=0.
+    bool sparse_pieces() const { return sparse_pieces_; }
     // Alignment of an address map_block_at() may map at (minPlacedMemoryMapAlignment).
     VkDeviceSize placed_map_alignment() const { return placed_map_align_; }
-    // Maps the whole of `mem` at `addr` (MAP_FIXED over what is there, e.g. an anonymous reservation of the caller).
+    // Maps the whole of `mem` at `addr` (MAP_FIXED over what is there, e.g. an anonymous reservation of the caller). By the
+    // driver, or where it offers that and does not do it, by moving its mapping (placed_move.hpp; tried out in init()).
     bool map_block_at(VkDeviceMemory mem, VkDeviceSize size, void* addr);
     // Undoes map_block_at: the range becomes inaccessible anonymous memory, still reserved (the caller unmaps it).
     void unmap_block_at(VkDeviceMemory mem, VkDeviceSize size);
@@ -293,6 +360,9 @@ public:
     // Constant buffers through push-descriptor UBOs (Qualcomm's driver only; on by default since 0.1.279, +2-3 fps measured
     // by the user; the launcher A/B switch of 0.1.272-0.1.278 is gone); read in init().
     void set_ubo_cbuffers_requested(bool on) { ubo_cbuffers_requested_ = on; }
+    // Debug switch MACHLATOR_TURNIP_LOOP_UBO (PR #118): push-descriptor UBOs on Turnip too, for the constant buffers a loop
+    // indexes as 16-byte vectors only (ubo_cbuffers_dyn_only); read in init().
+    void set_turnip_loop_ubo_requested(bool on) { turnip_loop_ubo_requested_ = on; }
     // Launcher A/B experiment (EXP 0x100000): robustImageAccess left off. It makes out-of-bounds image access defined (the
     // 1x1 fallback descriptors), and may cost texture instructions on Qualcomm's driver; read in init().
     void set_robust_image_off(bool on) { robust_image_off_ = on; }
@@ -303,6 +373,15 @@ public:
     // lies for the GPU, so a fault report names images and freed memory too (gpu_addresses.hpp); read in init().
     void set_address_report_requested(bool on) { address_report_requested_ = on; }
     bool address_report_requested() const { return address_report_requested_; }
+    // Launcher Debug switches MACHLATOR_VRS / MACHLATOR_VRS_4X4 (test, 2026-12-21): one fragment shader invocation per
+    // `size` x `size` pixels in the game's 3D passes (VK_KHR_fragment_shading_rate, pipeline rate as dynamic state).
+    // 0 = off. Set before init(); vrs_size() is what the device allows (0 when it does not offer it).
+    void set_vrs_requested(uint32_t size) { vrs_requested_ = size; }
+    // Before init(): GPU memory mapped at addresses the caller names (map_block_at), without sparse heaps. placed_maps():
+    // whether this device can.
+    void set_placed_maps_requested(bool on) { placed_maps_requested_ = on; }
+    bool placed_maps() const { return placed_maps_; }
+    uint32_t vrs_size() const { return vrs_size_; }
     // The game itself calls Vulkan (it carries MoltenVK) and shares this device: mvk_direct.hpp. The device is then
     // created with everything MoltenVK offers on a Mac and this driver has. Set before init(); off changes nothing.
     void set_game_vulkan(bool on) { game_vulkan_ = on; }
@@ -335,6 +414,8 @@ public:
     // For GpuAllocator: its blocks (counted as memory_stats().pool_blocks) and dedicated memory it frees.
     bool allocate_pool_block(VkDeviceSize size, uint32_t mem_type, VkDeviceMemory& out);
     void free_pool_block(VkDeviceMemory mem, VkDeviceSize size, bool mapped);
+    // A block made of memory that was kept (`made`), or one whose memory is kept: the statistics alone.
+    void note_pool_block(VkDeviceSize size, bool made);
     void free_device_memory(VkDeviceMemory mem, VkDeviceSize bytes, uint8_t kind);
     // The calling thread allocates in the background: its vkAllocateMemory / vkFreeMemory time is not game-thread time
     // (AllocWindow::bg_*, alloc_busy_ns()).
@@ -435,6 +516,13 @@ public:
     bool hdr_refused() const { return hdr_refused_.load(std::memory_order_acquire); }
     bool hdr_output_wanted() const { return want_hdr_.load(std::memory_order_acquire); }
     bool hdr_output_active() const { return hdr_active_.load(std::memory_order_acquire); }
+    // sRGB SDR swapchain (BGRA8_SRGB / RGBA8_SRGB): set when the game's CAMetalLayer uses an sRGB pixelFormat
+    // (MTLPixelFormatBGRA8Unorm_sRGB / RGBA8Unorm_sRGB) so direct draws into swapchain images perform hardware
+    // linear->sRGB encoding instead of writing raw linear values into a UNORM swapchain.
+    bool srgb_surface() const { return srgb_surface_.load(std::memory_order_acquire); }
+    void set_srgb_swapchain(bool on) { want_srgb_.store(on, std::memory_order_release); }
+    bool srgb_swapchain_wanted() const { return want_srgb_.load(std::memory_order_acquire); }
+    bool srgb_swapchain_active() const { return srgb_active_.load(std::memory_order_acquire); }
     void set_hdr_luminance(float max_nits, float max_avg_nits, float min_nits) {
         hdr_max_nits_ = max_nits;
         hdr_max_avg_nits_ = max_avg_nits;
@@ -472,11 +560,24 @@ public:
     bool depth_bias_clamp_enabled() const { return has_depth_bias_clamp_; }
     // dualSrcBlend: Metal [[color(0), index(1)]] outputs and MTLBlendFactorSource1* blend factors.
     bool dual_src_blend_enabled() const { return has_dual_src_blend_; }
+    // Images may be made in VK_FORMAT_A8_UNORM_KHR (VK_KHR_maintenance5); what the format can do is asked for apart.
+    bool a8_format_enabled() const { return has_a8_format_; }
     bool depth_clamp_dynamic_enabled() const { return has_dyn_depth_clamp_; }
     // depthClamp feature (enabled whenever offered): depthClampEnable in a pipeline's rasterization state.
     bool depth_clamp_enabled() const { return has_depth_clamp_; }
+    // depthBounds: a draw may pass only where the depth already stored lies between two values.
+    bool depth_bounds_enabled() const { return has_depth_bounds_; }
     // tessellationShader feature (enabled whenever offered): Metal drawPatches pipelines (metal_tess.hpp).
     bool tessellation_enabled() const { return has_tessellation_; }
+    // VK_EXT_mesh_shader with taskShader and meshShader (metal_runtime_mesh_desc.inl), its limits, its two draw calls, and
+    // why it is not there (null when it is).
+    bool mesh_shaders_enabled() const { return has_mesh_shaders_; }
+    const VkPhysicalDeviceMeshShaderPropertiesEXT& mesh_shader_props() const { return mesh_props_; }
+    PFN_vkCmdDrawMeshTasksEXT draw_mesh_tasks() const { return draw_mesh_tasks_; }
+    PFN_vkCmdDrawMeshTasksIndirectEXT draw_mesh_tasks_indirect() const { return draw_mesh_tasks_indirect_; }
+    const char* mesh_shaders_off_reason() const { return mesh_off_reason_; }
+    // shaderOutputLayer and shaderOutputViewportIndex: a vertex shader may say which layer and viewport a triangle goes to.
+    bool vertex_layer_enabled() const { return has_vertex_layer_; }
     // VK_EXT_rasterization_order_attachment_access (or the ARM one) with rasterizationOrderColorAttachmentAccess:
     // framebuffer fetch reads attachments in primitive order (metal runtime kFetchSet).
     bool raster_order_color_enabled() const { return has_raster_order_color_; }
@@ -488,6 +589,8 @@ public:
     bool sampler_anisotropy_enabled() const { return has_sampler_aniso_; }
     float max_sampler_anisotropy() const { return max_sampler_aniso_; }
     bool sampler_mirror_clamp_enabled() const { return has_mirror_clamp_; }
+    // One allocation of this size cannot be had, whatever is freed first (alloc_guard.hpp).
+    bool never_fits(uint64_t bytes) const { return alloc_never_fits(alloc_limits_, bytes); }
     // descriptorBindingUpdateUnusedWhilePending: free table slots may be written while the GPU uses the set.
     bool update_unused_while_pending() const { return update_unused_while_pending_; }
 
@@ -506,6 +609,10 @@ public:
     // VK_EXT_shader_image_atomic_int64 enabled with shaderImageInt64Atomics, and R64_UINT storage images take atomics
     // (Metal ulong texture atomics through R64_UINT views, metal_shaders.hpp kR64Binding).
     bool image_atomic_int64() const { return has_image_atomic64_; }
+    // VK_KHR_fragment_shader_barycentric enabled ([[barycentric_coord]]).
+    bool fragment_barycentric() const { return has_barycentric_; }
+    // shaderBufferInt64Atomics enabled (with shaderInt64): 64-bit atomics on buffers.
+    bool buffer_atomic_int64() const { return has_buffer_atomic64_; }
     // pipelineCreationCacheControl (Vulkan 1.3): VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT asks the
     // pipeline cache only and returns VK_PIPELINE_COMPILE_REQUIRED instead of compiling.
     bool supports_cache_control() const { return has_cache_control_; }
@@ -534,13 +641,16 @@ public:
                                          VkImageCreateFlags flags, VkMemoryRequirements& out);
     // VK_AMD_buffer_marker enabled: vkCmdWriteBufferMarkerAMD, allowed inside a render pass (null when not enabled).
     PFN_vkCmdWriteBufferMarkerAMD write_buffer_marker() const { return write_buffer_marker_; }
+    // The GPU's generation, the driver and its version, and the choices that follow from them; known from init on.
+    const GpuProfile& gpu() const { return profile_; }
     // The driver the runtime was developed against (Mesa Turnip). Used only to leave its shaders exactly as they
     // are where another driver needs something requested explicitly.
-    bool is_mesa_turnip() const { return driver_is_turnip_; }
-    bool is_qualcomm_driver() const { return driver_is_qualcomm_; }
+    bool is_mesa_turnip() const { return profile_.turnip(); }
+    bool is_qualcomm_driver() const { return profile_.qualcomm_driver(); }
     // Constant buffers as UBOs is on (requested, Qualcomm's driver, every feature present); buffers with uniform usage
     // are then 256-byte aligned.
     bool ubo_cbuffers() const { return ubo_cbuffers_; }
+    bool ubo_cbuffers_exact() const { return ubo_cbuffers_exact_; }  // Mali (metal_shaders.hpp set_ubo_cbuffers_exact)
     // No shaderClipDistance (Mali): the translator emulates [[clip_distance]] (metal_shaders.hpp).
     bool clip_distance_emulated() const { return clip_distance_emulated_; }
     // Uniform texel buffers in an update-after-bind, dynamically / non-uniformly indexed bindless array (native
@@ -601,6 +711,7 @@ private:
     std::atomic<uint64_t> swapchain_out_of_date_{0}, swapchain_surface_lost_{0};
     // vkAllocateMemory / vkFreeMemory through these: they feed take_alloc_window().
     VkResult alloc_memory(const VkMemoryAllocateInfo& mai, VkDeviceMemory& out, AllocKind kind);
+    bool refuse_alloc(uint64_t bytes, AllocKind kind) const;
     void free_memory(VkDeviceMemory mem, VkDeviceSize bytes, AllocKind kind);
     void note_alloc_call(AllocKind kind, uint64_t bytes, uint32_t mem_type, int64_t t0, int64_t t1, bool is_free);
     std::mutex alloc_stats_mtx_;
@@ -609,6 +720,7 @@ private:
     void collect_display_timing_locked(int64_t now);
     // Loads the loader (custom first when configured), creates instance_. Logs every fallback.
     bool create_instance(const std::vector<const char*>& inst_exts, const VkDriverConfig* driver);
+    void log_gpu_summary(const VkPhysicalDeviceProperties& props, const std::string& missing) const;
     // Validation layer (MACHLATOR_VK_VALIDATION, diagnostic): its messages go to the log as MLR_VKVAL.
     void install_validation_messenger();
     bool validation_ = false;
@@ -616,6 +728,7 @@ private:
     // Address report (set_address_report_requested).
     void note_memory(VkDeviceMemory mem, VkDeviceSize size, uint32_t mem_type);
     bool address_report_requested_ = false, address_report_ = false;
+    uint32_t vrs_requested_ = 0, vrs_size_ = 0;  // set_vrs_requested
 
     std::string driver_label_;
 
@@ -670,16 +783,26 @@ private:
     bool has_depth_bias_clamp_ = false;
     bool has_depth_clamp_ = false;
     bool has_tessellation_ = false;
+    bool has_mesh_shaders_ = false;
+    bool has_vertex_layer_ = false;
+    const char* mesh_off_reason_ = nullptr;
+    VkPhysicalDeviceMeshShaderPropertiesEXT mesh_props_{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_PROPERTIES_EXT};
+    PFN_vkCmdDrawMeshTasksEXT draw_mesh_tasks_ = nullptr;
+    PFN_vkCmdDrawMeshTasksIndirectEXT draw_mesh_tasks_indirect_ = nullptr;
     bool has_raster_order_color_ = false;
     bool swapchain_input_attachment_ = false;
     bool has_occlusion_precise_ = false;
     bool has_dual_src_blend_ = false;
+    bool has_a8_format_ = false;
     bool has_dyn_depth_clamp_ = false;
     bool has_sampler_aniso_ = false;
     float max_sampler_aniso_ = 1.0f;
+    AllocLimits alloc_limits_;  // alloc_guard.hpp
     bool update_unused_while_pending_ = false;
     bool has_mirror_clamp_ = false;
+    bool has_depth_bounds_ = false;
     bool has_draw_indirect_count_ = false;
+    bool has_multi_draw_indirect_ = false;
     bool has_headless_ = false;
     bool has_swapchain_colorspace_ = false;  // VK_EXT_swapchain_colorspace (instance): HDR / wide-gamut color spaces
     bool surface_formats_logged_ = false;    // every format / color space of the surface, logged at the first swapchain
@@ -689,6 +812,10 @@ private:
     std::atomic<bool> want_hdr_{false};
     std::atomic<bool> hdr_refused_{false};
     std::atomic<bool> hdr_active_{false};
+    // sRGB SDR swapchain (set_srgb_swapchain): surface offers BGRA8/RGBA8_SRGB + SRGB_NONLINEAR.
+    std::atomic<bool> srgb_surface_{false};
+    std::atomic<bool> want_srgb_{false};
+    std::atomic<bool> srgb_active_{false};
     ANativeWindow* window_ = nullptr;  // the surface's window (init / replace_surface): HDR10 dataspace check
     bool has_hdr_metadata_ = false;
     PFN_vkSetHdrMetadataEXT set_hdr_metadata_ = nullptr;
@@ -697,13 +824,36 @@ private:
     bool has_exec_props_ = false;
     bool has_gpl_ = false;
     bool has_image_atomic64_ = false;
+    bool has_barycentric_ = false;
+    bool has_buffer_atomic64_ = false;
     bool has_dmabuf_export_ = false;
     bool has_memory_fd_ = false;  // VK_KHR_external_memory_fd is enabled
     bool sparse_heaps_ = false;              // see sparse_heaps()
+    bool heap_ranges_ = false;               // see heap_ranges()
+    bool heap_ranges_hold(bool bda);         // tried out on the GPU in init(), before the device is made
+    const char* try_heap_range(uint32_t mem_type, bool& stuck);  // null: right
+    std::atomic<uint64_t> range_made_{0}, range_binds_{0}, range_unbinds_{0}, range_late_{0}, range_failed_{0}, range_ns_{0};
+    bool sparse_pieces_ = false;             // see sparse_pieces()
+    bool placed_maps_requested_ = false;
+    bool placed_maps_ = false;               // see placed_maps(); always on with sparse_heaps_
     VkDeviceSize placed_map_align_ = 4096;   // see placed_map_alignment()
     PFN_vkVoidFunction map_memory2_ = nullptr;    // vkMapMemory2KHR (own structures in vk_context.cpp: older headers)
     PFN_vkVoidFunction unmap_memory2_ = nullptr;  // vkUnmapMemory2KHR
     bool unmap_reserve_ = false;             // VK_MEMORY_UNMAP_RESERVE_BIT_EXT is offered
+    bool placed_quiet_ = false;              // init() tries placed maps out: a refusal is no error yet
+    // The driver's mappings are moved to their place (placed_move.hpp): where each of them is now. `stuck`: the driver may
+    // neither unmap nor free it any more (MoveResult::kHole).
+    struct MovedMap {
+        void* at = nullptr;
+        VkDeviceSize size = 0;
+        bool stuck = false;
+    };
+    bool placed_by_move_ = false;
+    std::mutex moved_mtx_;
+    std::unordered_map<VkDeviceMemory, MovedMap> moved_;
+    std::atomic<uint32_t> moved_stuck_{0};
+    bool move_block_to(VkDeviceMemory mem, VkDeviceSize size, void* addr);
+    bool placed_maps_hold();
     bool gpl_fast_linking_ = false;
     bool has_cache_control_ = false;
     bool has_int_dot_ = false;
@@ -714,6 +864,7 @@ private:
     bool module_ids_requested_ = true;
     bool has_module_ids_ = false;
     bool ubo_cbuffers_requested_ = true;
+    bool turnip_loop_ubo_requested_ = false;
     bool clip_distance_emulated_ = false;
     bool texel_buffer_views_ = false;
     bool storage_texel_buffers_ = false;
@@ -725,7 +876,7 @@ private:
     bool game_vulkan_ = false;
     GameVulkanInfo game_vulkan_info_;
     bool ubo_cbuffers_ = false;
-    bool driver_is_qualcomm_ = false;
+    bool ubo_cbuffers_exact_ = false;
     PFN_vkCmdPushDescriptorSetKHR push_descriptor_set_ = nullptr;
     PFN_vkGetShaderModuleIdentifierEXT get_module_identifier_ = nullptr;
     bool has_img_compression_query_ = false;
@@ -736,7 +887,7 @@ private:
     bool mali_ray_query_ = false;
     bool has_ray_query_ = false;
     uint32_t accel_scratch_align_ = 1;
-    bool driver_is_turnip_ = false;
+    GpuProfile profile_;
     VkShaderStageFlags wave64_pinned_stages_ = 0;
     uint32_t wave64_max_invocations_ = 0;
     uint32_t translated_subgroup_size_ = kTranslatorWave;

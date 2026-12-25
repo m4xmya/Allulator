@@ -48,7 +48,7 @@ object MacBridge : GameEngine {
     override fun started(ctx: Context) {
         fun step(name: String, work: () -> Unit) = runCatching(work).onFailure { StoreLog.i("MLR_STORE", "start: $name failed: $it") }
         step("log") { StoreLog.init(ctx) }
-        step("language") { L10n.english() }
+        step("language") { L10n.english(ctx) }
         step("old library") { GameLibrary.migrateLegacy(ctx) }
         step("settings") { GameLibrary.load(ctx).forEach { MacPrefs.migrate(ctx, it) } }
         step("installation") { MacInstall.afterRestart(ctx) }

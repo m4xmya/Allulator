@@ -23,7 +23,8 @@ METAL = ROOT / "runtime" / "graphics" / "metal"
 # The translator: AIR module (decode, layout, constant hoisting, ray tracing link) and the lowering (air_lower*.cpp).
 TRANSLATOR = [METAL / f"{n}.cpp" for n in (
     "air_decode", "air_layout", "air_const_hoist", "air_rt_link", "air_lower", "air_lower_interface",
-    "air_lower_memory", "air_lower_cfg", "air_lower_ops", "air_lower_textures", "air_lower_builtins",
+    "air_lower_memory", "air_lower_cfg", "air_lower_ops", "air_lower_textures", "air_lower_matrix", "air_lower_mesh",
+    "air_lower_builtins",
     "air_cfg_struct", "constexpr_sampler")]
 HEADERS = list(METAL.glob("*.hpp"))
 SOURCES = [ROOT / "tests" / "test_shaders" / "air_corpus_main.cpp"] + TRANSLATOR + [
@@ -47,12 +48,17 @@ def find_spirv_val():
 
 def build():
     WORK.mkdir(parents=True, exist_ok=True)
-    exe = WORK / "air_corpus.exe"
+    exe = WORK / ("air_corpus_host" if sys.platform == "darwin" else "air_corpus.exe")
     newest = max(p.stat().st_mtime for p in SOURCES + HEADERS)
     if exe.exists() and exe.stat().st_mtime >= newest:
         return exe
-    cmd = ["zig", "c++", "-target", "x86_64-windows-gnu", "-std=c++20", "-O1", "-g0",
-           "-w", "-I", str(ROOT / "runtime")] + [str(s) for s in SOURCES] + ["-o", str(exe)]
+    if sys.platform == "darwin":
+        # Native arm64 host build: the translator is self-contained C++20, Apple clang compiles it in ~20 s.
+        cmd = ["xcrun", "clang++", "-std=c++20", "-O1", "-g0",
+               "-w", "-I", str(ROOT / "runtime")] + [str(s) for s in SOURCES] + ["-o", str(exe)]
+    else:
+        cmd = ["zig", "c++", "-target", "x86_64-windows-gnu", "-std=c++20", "-O1", "-g0",
+               "-w", "-I", str(ROOT / "runtime")] + [str(s) for s in SOURCES] + ["-o", str(exe)]
     print(">>", " ".join(cmd), flush=True)
     subprocess.run(cmd, check=True)
     return exe

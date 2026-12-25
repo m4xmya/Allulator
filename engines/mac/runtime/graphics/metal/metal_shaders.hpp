@@ -14,12 +14,15 @@
 
 namespace machlator::gfx::metal {
 
+// The byte a .metallib keeps with each function (its TYPE field).
 enum class ShaderStage : uint8_t {
     Vertex = 0,
     Fragment = 1,
     Compute = 2,
-    Mesh = 4,
-    Visible = 6,
+    Visible = 4,
+    Intersection = 6,
+    Mesh = 7,
+    Object = 8,
     Unknown = 255,
 };
 
@@ -107,7 +110,7 @@ struct ShaderTranslateInfo {
     // read / stored (maybe_relax_precision). Such a module cannot be rebuilt from the entry alone.
     bool post_processed = false;
     bool cache_hit = false;  // translate_linked_vertex_to_spirv: read from the disk cache, not translated
-    uint64_t spirv_hash = 0; // FNV-1a of the words in the cache entry; 0 = there is none
+    uint64_t spirv_hash = 0; // hash of the words in the cache entry (words_hash); 0 = there is none
     uint64_t words_key = 0;  // whose entry that is (cache_path): this function's key, or that of one with the same words
 };
 
@@ -143,6 +146,19 @@ bool subgroup_clustered_supported();
 // the translator splits with OpUConvert and a 32-bit shift. Like the flag above it selects a cache variant.
 void set_u64_split_by_bitcast_ok(bool ok);
 bool u64_split_by_bitcast_ok();
+// MLR_ADDR_BEGIN
+// Whether the driver's buffers lie in the upper half of the address space, at 0xffff8000'00000000 and above. AMD's do with
+// RADV: desktop cards on Linux and Samsung's Xclipse. The address guard took every such address for a wild pointer, all
+// reads gave zero, and the picture stayed black (issues 37 and 76). The runtime sets it at its first buffer, before any
+// shader is translated. A cache variant of its own, "_h<kHighAddressForm>".
+//
+// The lines between the MLR_ADDR marks count in none of the translator's numbers (tools/translator_id.py), as they change
+// nothing for other drivers. So: raise kHighAddressForm whenever a change between the marks changes a shader.
+constexpr uint32_t kHighAddressForm = 1;
+constexpr uint32_t kHighAddressWord = 0xFFFF8000u;  // the upper word of the lowest such address
+void set_high_buffer_addresses(bool high);
+bool high_buffer_addresses();
+// MLR_ADDR_END
 
 // Whether a subgroup broadcast may name a lane that is not running. Reading the first lane of each 32-lane half of
 // the wave (air.simd_broadcast_first / simd_shuffle of ctz(ballot) in the light-list "waterfall" loops) does that
@@ -170,6 +186,18 @@ constexpr uint32_t kFetchSet = 3;
 uint32_t spirv_fetch_attachment_mask(const std::vector<uint32_t>& words);
 void set_ubo_cbuffers(bool on);
 bool ubo_cbuffers();
+void set_ubo_cbuffers_dyn_only(bool on);
+bool ubo_cbuffers_dyn_only();
+// ARM Mali: the block is bound at the buffer's address itself, a multiple of kUboExactAlign (its descriptors allow 16), and is
+// an array of uvec4. So the shader adds nothing to its offsets: a float4 is one load, a constant offset is one the compiler
+// knows, and an index into an array of known length may be used. Only for a parameter whose type needs that alignment
+// (air.arg_type_align_size): Metal then promises it for the address; the others are read by address as before.
+// Mesa's compiler for a Mali-G720 on 72 shaders of Lies of P (2026-12-22, load/store cycles against reading by address): pixel
+// shaders -49 %, compute -53 %, vertex -42 %; with the address rounded down to kUboAlign and the rest added in the shader
+// (every word a load of its own) -7 / -7 / -4 %. Not measured on a phone. A cache variant of its own (_q32768).
+constexpr uint32_t kUboExactAlign = 16;
+void set_ubo_cbuffers_exact(bool on);
+bool ubo_cbuffers_exact();
 // Driver without shaderClipDistance (Mali): [[clip_distance]] is emulated with a varying at kClipEmulLocation and a
 // fragment demote (air_lower.hpp). Every vertex and fragment shader changes, so a cache variant of its own (_q32).
 // Must be set before the first shader is translated.
@@ -182,6 +210,26 @@ bool clip_distance_emulated();
 // other drivers keep the old SPIR-V. A cache variant of its own (_q256). Set before the first shader is translated.
 void set_aligned_word_loads(bool on);
 bool aligned_word_loads();
+// Uniform constant loads gathered at the top of the entry block (air_const_hoist.cpp hoist_uniform_constant_loads). On by
+// default: Turnip's preamble takes them only from there. Off for PanVK, which has no preamble: its compiler sinks UBO, SSBO
+// and input loads to their uses but no load by address (Mesa 26.2.4 bifrost_nir.c, nir_opt_sink without
+// nir_move_load_global), so everything gathered stayed in registers from the top of the shader and was spilled. 456
+// shaders of six games, off against on, load/store cycles / spills: Mali-G720 vertex -19 % / -67 %, pixel -19 % / -43 %,
+// compute -9 % / -19 %; Mali-G610 -20 % / -69 %, -17 % / -42 %, -10 % / -19 %. A cache variant of its own (_q262144). Set
+// before the first shader is translated.
+void set_const_hoist(bool on);
+bool const_hoist();
+// The same shader written another way, for a driver whose compiler refused the usual one: constants are loaded where they are
+// used, and helper pixels are kept behind each texture read by itself, so far fewer values live from one end of the shader to
+// the other. For the translations this thread makes while the object lives; a cache variant of its own (_f1).
+class OtherShaderForm {
+public:
+    OtherShaderForm();
+    ~OtherShaderForm();
+    OtherShaderForm(const OtherShaderForm&) = delete;
+    OtherShaderForm& operator=(const OtherShaderForm&) = delete;
+};
+bool other_shader_form();
 // Diagnostics only (no effect on the SPIR-V or the cache): the subgroup size translated fragment / compute shaders run
 // at (VkContext::translated_subgroup_size; 64 on every Adreno). Below 64 (ARM Mali: 16) every translated shader
 // with subgroup operations is checked against the translator's 64-lane wave / 32-lane SIMD-group model and logged
@@ -221,11 +269,88 @@ constexpr uint32_t kTranslatorAbLegacyTexBufEntry = 32u;
 //     3e38 in every channel: a reverse-depth / max-depth occlusion test then lets every instance through. For telling
 //     whether a game's GPU culling hides objects it should draw (Death Stranding's blinking rocks and cliffs).
 constexpr uint32_t kTranslatorAbOcclusionFar = 64u;
+//   kTranslatorAbRowLoads (2026-12-23, launcher Debug, Runtime switches, MACHLATOR_ROW_LOADS=1; off by default): not a fix
+//     taken back but a trial. A float2 / 3 / 4 at a computed address (a bone matrix's row, an instance's data) is read as
+//     one vector instead of word by word, where the address is surely a whole element of 8 / 16 bytes: Turnip stopped
+//     joining such words, and what Qualcomm's compiler makes of them is not known. NBA 2K26's skinning shader on the PC's
+//     Turnip: 48 reads become 12. Which is faster on a phone has not been measured.
+constexpr uint32_t kTranslatorAbRowLoads = 128u;
+//   kTranslatorAbSingleSample (2026-12-24, MACHLATOR_MSAA=0, or a device without multisampled depth and colour): multisampled
+//     textures are made with one sample a pixel, as up to 0.5.95, so a read of any sample is a read of the texel,
+//     get_num_samples() is 1 and [[sample_id]] 0. Without the bit they are Vulkan's multisampled images.
+constexpr uint32_t kTranslatorAbSingleSample = 256u;
+//   kTranslatorAbOwnChecks (2026-12-24, MACHLATOR_FIELD_CHECKS=0): every field of a structured buffer's element is read behind
+//     its own bounds check, as the shader has it, and not behind one check for the element (air_field_checks.hpp).
+constexpr uint32_t kTranslatorAbOwnChecks = 512u;
+//   kTranslatorAbHonestNan (2026-12-24, MACHLATOR_HONEST_NAN): the shader says that not-a-number, the infinities and the sign
+//     of zero count (SignedZeroInfNanPreserve). That is Metal's MTLMathModeRelaxed / Safe; without it a driver may fold x - x
+//     to 0, x * 0 to 0 and a < min(a, b) to false, whatever x is (Mesa's rules for nnan / ninf / nsz). On by itself for apps
+//     packed by nxnative, whose shaders are a console's and are compiled as Relaxed; MACHLATOR_HONEST_NAN=0 turns it off, =1
+//     turns it on for any game. Left out where the device does not vouch for it (float_controls_preserve).
+constexpr uint32_t kTranslatorAbHonestNan = 1024u;
+//   kTranslatorAbJoinedRuns (2026-12-24, launcher Debug, Runtime switches, MACHLATOR_JOINED_READS=1; off by default): a trial,
+//     not a fix. In a vertex function, words of a buffer that Metal's shader converter reads one behind the other, each
+//     behind a bounds check of its own, share one check for a run of up to kJoinedRunWords (air_field_checks.hpp); the
+//     driver then reads a run at once. Assassin's Creed Shadows decodes its vertices so: its vertex functions on the PC's
+//     Turnip, 10.8 % fewer instructions and 37.6 % fewer memory reads. A run that the buffer's end cuts reads as 0 whole.
+//     Which is faster on a phone has not been measured. Nothing changes without the shader converter's checks.
+constexpr uint32_t kTranslatorAbJoinedRuns = 2048u;
+constexpr uint32_t kJoinedRunWords = 4;  // what one read takes; longer runs gave no more (offline, 2026-12-24)
+// The five below came out of a search of 2026-12-24 over Assassin's Creed Shadows' 776 functions on the PC's Turnip (as an
+// Adreno 830). The first three are on; MACHLATOR_CHECKED_ACCESS=0 (launcher Debug, Runtime switches) sets all three bits.
+// The three together, that game's functions: kernels 7.5 % fewer instructions, 23.6 % fewer memory reads a thread and 29 %
+// fewer estimated cycles of waiting for them (the preamble, run once a dispatch, is a third longer); fragment functions
+// 1.1 % and 9.6 %; vertex functions 4.4 % and 4.3 %. A game without the shader converter's checks is translated as before:
+// not one module of Dead Island 2's and Lies of P's global libraries or of Path of Exile 2's dumps differs. No phone has
+// measured any of it.
+//   kTranslatorAbCastEndsReads: a pointer cast between a checked word's address and its load (`bitcast i32* to float*`, every
+//     float field of Metal's shader converter) keeps the word out of the form "the address stays, the value is made 0"
+//     (air_field_checks.hpp words_read), as before: it gets a selected 64-bit address.
+//   kTranslatorAbFullStoreTest: the converter's checked write, `select %in_range, ptr %address, ptr inttoptr (i64 1024)`,
+//     gets no guard and each store through it runs the whole test of store_addr (AirLowering::select_guard), as before.
+//   kTranslatorAbNoCheckedHoist: a constant-buffer read behind the converter's check of the buffer's length,
+//     `select (icmp ugt i32 %bytes, K), ptr %cbuffer, ptr null`, is no uniform read for hoist_uniform_constant_loads, and
+//     data loads over the budget are all left where they are, as before. Without the bit such a read goes to the top of the
+//     entry block with its check: in a kernel that is ahead of the thread-in-grid branch, where the driver's preamble takes it.
+constexpr uint32_t kTranslatorAbCastEndsReads = 4096u;
+constexpr uint32_t kTranslatorAbFullStoreTest = 8192u;
+constexpr uint32_t kTranslatorAbNoCheckedHoist = 16384u;
+constexpr uint32_t kTranslatorAbCheckedAccess = kTranslatorAbCastEndsReads | kTranslatorAbFullStoreTest |
+                                                kTranslatorAbNoCheckedHoist;
+//   kTranslatorAbGridConstant (MACHLATOR_GRID_CONSTANT=1; a trial, off by default): every thread of every kernel asks whether
+//     it lies outside the dispatch's grid (AirLowering::setup_grid_clip), although a dispatch of whole groups
+//     (dispatchThreadgroups, and the one with an indirect buffer) has no grid and the runtime says so in the kernel's
+//     arguments. With the bit the question stands behind a specialization constant (kGridSpecId), and such a dispatch takes a
+//     pipeline with the constant 0, in which the driver drops the question and what hangs on it (compute_variant). Offline,
+//     Assassin's Creed Shadows' 634 kernels with the constant 0: 4.4 % fewer instructions. A trial because that pipeline
+//     is one more variant of the kernel: nothing builds it ahead of the kernel's first dispatch yet (the PSO library and the
+//     kernels built before a game starts know the variant with the question), so the first dispatch of each kernel waits
+//     for the driver, and a kernel dispatched both ways is compiled twice.
+constexpr uint32_t kTranslatorAbGridConstant = 32768u;
+// SpecId of "threads of this dispatch may lie outside its grid" in a kernel (0..2 are the threadgroup's size). Its default
+// is 1, so a pipeline made without it is the kernel as it always was.
+constexpr uint32_t kGridSpecId = 3;
+//   kTranslatorAbEndSwapWrites (MACHLATOR_HELPER_END_SWAP=1; a trial, off by default): where helper pixels are kept through
+//     texture reads (Turnip on Adreno 8xx, keep_helpers_through_reads), a fragment function that writes an image gets the one
+//     swap at its end and one in the write, not a swap behind each of its reads, when it has three reads or more. Offline, 12
+//     of Assassin's Creed Shadows' 106 fragment functions change (terrain), and all 106 together have 4.4 % fewer
+//     instructions and a quarter fewer texture instructions. It changes the guard that stops a GPU fault on Adreno 8xx, so a
+//     phone has to say that the fault stays away.
+constexpr uint32_t kTranslatorAbEndSwapWrites = 65536u;
 constexpr uint32_t kTranslatorAbCacheBits = kTranslatorAbLegacyVaryings | kTranslatorAbLegacySampleMaskIn |
                                             kTranslatorAbLegacyAddr64 | kTranslatorAbLegacyRootLoad |
-                                            kTranslatorAbLegacyTexBufEntry | kTranslatorAbOcclusionFar;
+                                            kTranslatorAbLegacyTexBufEntry | kTranslatorAbOcclusionFar |
+                                            kTranslatorAbRowLoads | kTranslatorAbSingleSample |
+                                            kTranslatorAbOwnChecks |
+                                            kTranslatorAbHonestNan | kTranslatorAbJoinedRuns |
+                                            kTranslatorAbCheckedAccess | kTranslatorAbGridConstant |
+                                            kTranslatorAbEndSwapWrites;
 void set_translator_ab(uint32_t mask);
 uint32_t translator_ab();
+// The float widths (bits 16 and 32) for which the device keeps NaN, the infinities and the sign of zero when a shader asks
+// (VkPhysicalDeviceVulkan12Properties shaderSignedZeroInfNanPreserveFloat16 / 32). 0 = none. Set before the first shader.
+void set_float_controls_preserve(uint32_t widths);
+uint32_t float_controls_preserve();
 // Native texel-buffer views (default on): a texture buffer whose format the device can read as a uniform texel buffer
 // gets a VkBufferView in bindless binding kTexelBufferBinding at its slot, and its table entry carries kTexBufViewFlag;
 // reads of such buffers are OpImageFetch (air_lower_textures.cpp tb_fetch_fn). Off when the device lacks update-after-
@@ -257,10 +382,10 @@ bool texel_read_check();
 // fetch does not: stock Turnip then runs the last bindless (s2en) reads of Resident Evil Village's PS_Forward with the
 // helpers gone, and the GPU faults on addresses that are pixel data. BioSensor MK-V's tex_s2en_helpers_quirk keeps them
 // until after the last s2en read (its dump: (eq) right after it; with the quirk off the game crashes there too).
-// SpirvBuilder::keep_helpers_through_texel_reads does the same from the shader: every read passes one component through
-// two horizontal quad swaps, an identity that ir3 counts as a use of helpers. (0.5.43 used OpGroupNonUniformQuadBroadcast
-// from SubgroupLocalInvocationId & 3: no crash, but pixels took their quad neighbours' texels, so that index is not the
-// hardware quad position on Adreno 8xx; a swap done twice returns the own value whatever the lane layout.)
+// spirv_helpers.hpp does the same from the shader: every read feeds one quad swap in the last block, an identity that ir3
+// counts as a use of helpers. (0.5.43 used OpGroupNonUniformQuadBroadcast from SubgroupLocalInvocationId & 3: no crash, but
+// pixels took their quad neighbours' texels, so that index is not the hardware quad position on Adreno 8xx; a swap needs no
+// index. Up to 0.5.93 two swaps behind every read: dearer, and undefined where the neighbour is not in the same branch.)
 // MACHLATOR_TURNIP_HELPER_TEX=0 (launcher Debug, Runtime switches, on by default) leaves it out. Cache variant _q65536.
 void set_helper_texel_reads(bool on);
 bool helper_texel_reads();
@@ -304,7 +429,16 @@ bool rbuf_views();
 // (_q2048). Set before the first shader.
 constexpr uint32_t kR64Binding = 11;
 void set_image_atomic64(bool on);
+// Fragment [[barycentric_coord]] needs VK_KHR_fragment_shader_barycentric; off: it reads as the triangle's middle, a cache
+// variant of its own (_q262144). Set before the first shader.
+void set_fragment_barycentric(bool on);
+bool fragment_barycentric();
 bool image_atomic64();
+// 64-bit atomics on buffers (2026-12-23): Metal's atomic_max / atomic_min of a device atomic_ulong. On when the device has
+// shaderBufferInt64Atomics; off: shaders with them fail the translation, a cache variant of its own (_q131072). Set
+// before the first shader.
+void set_buffer_atomic64(bool on);
+bool buffer_atomic64();
 // Translations since start that read buffers through views: shaders eligible (vertex / fragment without device
 // writes), shaders with at least one such load, and the loads.
 void note_rbuf_translation(uint32_t loads);
@@ -537,7 +671,15 @@ bool translate_linked_vertex_to_spirv(
 //      BlockBegin wrappers on all stages (not only compute shaders with a grid clip), and promote read-only local
 //      allocas copied from constant-buffer parameters directly to those parameters (promote_const_buffer_allocas),
 //      their dynamic array indices still clamped to the array.
-constexpr uint32_t kShaderCacheVersion = 70;
+// v71 (2026-12-19, PR #127, SDL 2's built-in Metal shaders): a metallib without MDSZ takes each module's size from its
+//      bitcode wrapper, and LLVM 3.x's records are decoded: INBOUNDS_GEP_OLD, LOAD and ALLOCA without their type, and
+//      METADATA_OLD_NODE (the air.* argument descriptions). Those shaders failed or lost their stage inputs (cached).
+//      An alloca of type id 0 keeps that type (it took its size operand's), which changes a few modern shaders.
+// v72 (2026-12-20, PR #118, Len's Island / general): prove non-negative <=32-bit scalar allocas in is_nonneg() so MSL
+//      loop counters keep 32-bit unsigned dynamic constant-buffer offsets (ldg.a.u32, no 64-bit carry ops), and fold
+//      (x * C) / C -> x for Unity HLSLcc instanced shaders.
+//      Selective loop-UBO mode on Turnip uses its own cache variant bit (16384 in _q<mask>).
+constexpr uint32_t kShaderCacheVersion = 73;
 
 // Compute [[stage_in]] (a kernel fetching through the MTLStageInputOutputDescriptor of its pipeline: UE4's and
 // Unity's hull kernels). The descriptor is pipeline state: specialization constants SpecId kStageInSpecBase +
@@ -547,9 +689,30 @@ constexpr uint32_t kShaderCacheVersion = 70;
 //   k = 1: byte offset, k = 2: buffer index | step function << 8 | step rate << 16, k = 3: stride;
 // SpecId kStageInIndexSpec: index buffer index | (MTLIndexType + 1) << 8 (0 = none). Locations 0..15.
 constexpr uint32_t kStageInSpecBase = 64;
+// A kernel's `threadgroup T* p [[threadgroup(n)]]`: SpecId kThreadgroupSpecBase + n is the length of its memory in 32-bit
+// words, as the encoder gives it (-setThreadgroupMemoryLength:atIndex:); kThreadgroupArgWords without one.
+constexpr uint32_t kThreadgroupSpecBase = 40;
+constexpr uint32_t kThreadgroupArgs = 16;
+constexpr uint32_t kThreadgroupArgWords = 4;
+constexpr uint32_t kMaxThreadgroupBytes = 32768;
 constexpr uint32_t kStageInLocations = 16;
 constexpr uint32_t kStageInIndexSpec = kStageInSpecBase + kStageInLocations * 4;
 constexpr uint32_t kStageInSpecWords = kStageInLocations * 4 + 1;
+// MLR_MESH_BEGIN
+
+// Mesh and object functions (air_lower_mesh.cpp). [[threadgroup(n)]] parameters: n below kMeshThreadgroupSlots, the length
+// (-setObjectThreadgroupMemoryLength:atIndex:) in 32-bit words is the specialization constant kMeshThreadgroupSpecBase + n.
+constexpr uint32_t kMeshThreadgroupSpecBase = 40;
+constexpr uint32_t kMeshThreadgroupSlots = 16;
+// A function constant the runtime adds (make_specialized_function) for draws whose grid of threads is no multiple of the
+// threadgroup: threads outside the grid (StageArgs, as for dispatchThreads) then write nothing.
+inline constexpr char kMeshThreadsConstant[] = "mlr.mesh.threads";
+// Called by lower_air_bitcode_to_spirv for the two stages. linked: the visible functions of the stage's MTLLinkedFunctions.
+bool lower_mesh_function_to_spirv(const MetallibFunction& fn, std::vector<uint32_t>& out_spirv, std::string& out_error,
+                                  const std::vector<const MetallibFunction*>* linked, std::vector<uint32_t>* linked_uses);
+// Number of the translator's parts for these stages (tools/translator_id.py): part of their functions' cache keys.
+uint64_t mesh_translator_id();
+// MLR_MESH_END
 
 // Push-constant layout shared by the translator and metal_runtime's PushConstantsData: 5 u64 members (StageArgs
 // table addresses of VS / FS / CS, null buffer, texture-buffer table), then kPcInlineBufs u64 buffer addresses of
@@ -612,6 +775,9 @@ constexpr uint32_t kGpuFaultStrikes = 2;
 // this run: "system" or the custom driver's library name) are translated as stubs; entries recorded on another driver
 // stay in the file and do not apply.
 std::string init_shader_disk_cache(const std::string& root_dir, const std::string& driver_tag = "system");
+// The number of the compiler for Metal source (tools/translator_id.py msl): with another one, nothing made from source is
+// taken from the cache any more.
+uint64_t msl_translator_id();
 void get_shader_disk_cache_stats(uint64_t& hits, uint64_t& stores);
 // Of the stores: functions that translated to the words of another one (note_cached_words).
 uint64_t shader_stores_of_known_words();
@@ -683,6 +849,7 @@ struct BitcodeRecord {
     uint32_t rec_code = 0;
     const std::vector<uint64_t>* ops = nullptr;
     const std::vector<uint8_t>* blob = nullptr;
+    bool* skip_block = nullptr;  // EnterSubblock: set it to go on after the block; it gives no EndBlock then
 };
 
 // Shared LLVM Bitcode bitstream walker used by both summary inspection and AIR->SPIR-V lowering.
@@ -740,11 +907,8 @@ public:
     void add_entry_point(uint32_t exec_model, uint32_t fn_id, const char* name, const std::vector<uint32_t>& iface);
     void add_execution_mode(uint32_t fn_id, uint32_t mode, std::initializer_list<uint32_t> params = {});
     void add_decorate(uint32_t target, uint32_t decoration, std::initializer_list<uint32_t> params = {});
+    void add_name(uint32_t target, const char* name);  // OpName
     void add_member_decorate(uint32_t struct_type, uint32_t member, uint32_t decoration, std::initializer_list<uint32_t> params = {});
-    // From here on every OpImageSample* / OpImageFetch / OpImageGather / OpImageDrefGather / OpImageRead with a 32-bit
-    // result passes one component through two horizontal OpGroupNonUniformQuadSwap (an identity), so the driver keeps
-    // helper invocations until after the read (set_helper_texel_reads). Fragment shaders only.
-    void keep_helpers_through_texel_reads();
 
     uint32_t type_void();
     uint32_t type_bool();
@@ -784,6 +948,7 @@ public:
     // OpSpecConstant (32-bit scalar) decorated with SpecId; never deduplicated.
     uint32_t spec_const_u32(uint32_t type_id, uint32_t default_value, uint32_t spec_id);
     uint32_t spec_const_composite(uint32_t type_id, const std::vector<uint32_t>& constituents);
+    uint32_t spec_const_op(uint32_t type_id, uint32_t opcode, const std::vector<uint32_t>& operands);  // OpSpecConstantOp
     uint32_t add_variable(uint32_t ptr_type_id, uint32_t storage_class, uint32_t initializer = 0);
 
     void begin_function(uint32_t ret_type_id, uint32_t fn_id, uint32_t fn_type_id);
@@ -815,8 +980,6 @@ private:
     static void push_joined(std::vector<uint32_t>& out, uint16_t opcode, std::initializer_list<uint32_t> head, std::span<const uint32_t> tail);
     static void push_str(std::vector<uint32_t>& out, const char* s);
     void note_result_type(uint16_t opcode, const uint32_t* operands, size_t count);
-    bool emit_texel_read_kept(uint16_t opcode, const uint32_t* operands, size_t count);
-    bool keep_helpers_ = false;  // keep_helpers_through_texel_reads
 
     uint32_t next_id_ = 1;
     uint32_t blocks_begun_ = 0;
@@ -828,6 +991,7 @@ private:
     std::vector<uint32_t> ext_imports_;
     std::vector<uint32_t> entry_points_;
     std::vector<uint32_t> exec_modes_;
+    std::vector<uint32_t> names_;
     std::vector<uint32_t> annotations_;
     std::vector<uint32_t> types_consts_;
     std::vector<uint32_t> functions_;

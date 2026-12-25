@@ -23,7 +23,7 @@ bool AirLowering::is_compute_builtin(const std::string& s) {
         "air.thread_position_in_grid", "air.thread_position_in_threadgroup", "air.threadgroup_position_in_grid",
         "air.thread_index_in_threadgroup", "air.threads_per_threadgroup", "air.threadgroups_per_grid",
         "air.threads_per_grid", "air.thread_index_in_simdgroup", "air.simdgroup_index_in_threadgroup",
-        "air.thread_index_in_quadgroup", "air.threads_per_simdgroup"};
+        "air.thread_index_in_quadgroup", "air.threads_per_simdgroup", "air.simdgroups_per_threadgroup"};
     for (const char* n : kNames) {
         if (s == n) return true;
     }
@@ -91,6 +91,18 @@ uint32_t AirLowering::load_compute_builtin_u3(const std::string& s) {
         id = splat_x(r);
     } else if (s == "air.threads_per_simdgroup" && in_sg_lane) {
         id = splat_x(spv.const_u32(32));
+    } else if (s == "air.simdgroups_per_threadgroup") {
+        // Threads of the threadgroup / 32, rounded up. Until 2026-12-23 the parameter was not known and read as 0.
+        uint32_t c[3], xy = spv.alloc_id(), all = spv.alloc_id(), up = spv.alloc_id(), n = spv.alloc_id();
+        for (uint32_t k = 0; k < 3; ++k) {
+            c[k] = spv.alloc_id();
+            spv.emit_op(81 /* OpCompositeExtract */, {t_u32, c[k], wg_size_const, k});
+        }
+        spv.emit_op(132 /* OpIMul */, {t_u32, xy, c[0], c[1]});
+        spv.emit_op(132 /* OpIMul */, {t_u32, all, xy, c[2]});
+        spv.emit_op(128 /* OpIAdd */, {t_u32, up, all, spv.const_u32(31)});
+        spv.emit_op(194 /* OpShiftRightLogical */, {t_u32, n, up, spv.const_u32(5)});
+        id = splat_x(n);
     } else if (s == "air.thread_index_in_quadgroup" && in_sg_lane) {
         uint32_t q = spv.alloc_id();
         spv.emit_op(199 /* OpBitwiseAnd */, {t_u32, q, load_u32_builtin(in_sg_lane), spv.const_u32(3)});
@@ -168,6 +180,9 @@ void AirLowering::emit_grid_clip() {
 }
 
 void AirLowering::lower_ret(const AirInst& inst) {
+    // MLR_MESH_BEGIN
+    if (mesh_kind != MeshKind::None) return mesh_ret(inst);
+    // MLR_MESH_END
     auto coerce_to_v4f32 = [&](uint32_t val_id, uint32_t air_tid, uint32_t spv_ty = 0) -> uint32_t {
         if (spv_ty == t_v4f32) return val_id;
         uint32_t st = spv_ty ? spv_ty : map_type(air_tid);
@@ -308,6 +323,23 @@ void AirLowering::lower_ret(const AirInst& inst) {
                 return;
         }
     };
+    // The value the shader put into member `fi` of the struct it returns (`return { depth };`); 0 = not known (the struct
+    // comes from a phi, a call...): the member is read out of the struct. What was put in dominates the insertion and so
+    // the return; where values cross blocks through variables (struct_spill) only the returning block is looked at, for
+    // nobody has announced this use to them.
+    auto member_put_in = [&](uint32_t fi) -> uint32_t {
+        uint32_t agg = inst.args[0];
+        for (size_t k = static_cast<size_t>(&inst - mod.insts.data()); k-- > 0;) {
+            const AirInst& put = mod.insts[k];
+            if (struct_spill && put.bb_idx != inst.bb_idx) return 0;
+            if (put.val_idx != agg) continue;
+            if (put.rec_code != 27 /* INSERTVAL */ || put.args.size() < 2 || put.indices.size() != 1) return 0;
+            if (mod.values[put.args[0]].type_id != mod.values[agg].type_id) return 0;
+            if (put.indices[0] == fi) return get_val(put.args[1]);
+            agg = put.args[0];
+        }
+        return 0;
+    };
     if (fn.stage == ShaderStage::Vertex && clip_emul && out_clip != 0) {
         // Emulated clip distances: 1.0 (keep) first, the shader's own [[clip_distance]] values overwrite below.
         const uint32_t one = spv.const_f32(1.0f);
@@ -381,6 +413,16 @@ void AirLowering::lower_ret(const AirInst& inst) {
             if (rt_air < mod.types.size() && mod.types[rt_air].kind == AirType::Struct) {
                 for (uint32_t fi = 0; fi < mod.types[rt_air].elems.size() && fi < out_targets.size(); ++fi) {
                     uint32_t fair_t = mod.types[rt_air].elems[fi];
+                    // The depth is stored as it was computed, not by way of the struct: Qualcomm's compiler cannot take
+                    // a depth that was inserted into a struct in a shader that also discards. On an Adreno 825 it
+                    // refuses the pipeline (VK_ERROR_UNKNOWN), on an 850 it crashed (Baldur's Gate 3's hair,
+                    // fs:349c84357740, 2026-12-22). Colours that go the same way are fine there and stay as they are.
+                    if (fi < frag_out_kind.size() && frag_out_kind[fi] == FragOut::Depth) {
+                        if (const uint32_t depth = member_put_in(fi); depth != 0) {
+                            store_frag_output(fi, depth, fair_t);
+                            continue;
+                        }
+                    }
                     uint32_t ft = map_type(fair_t);
                     uint32_t fv = spv.alloc_id();
                     spv.emit_op(81, {ft, fv, rv, fi});
@@ -491,8 +533,7 @@ void AirLowering::declare_stage_interface() {
         for (const auto& om : mod.output_meta) {
             if (om.semantic == "air.vertex_output") out_names.push_back(om.user_name);
         }
-        std::vector<bool> out_clashed;
-        const std::vector<uint32_t> out_locs = assign_varying_locations(out_names, &out_clashed);
+        const std::vector<uint32_t> out_locs = assign_varying_locations(out_names);
         size_t out_name_idx = 0;
         clip_emul = clip_distance_emulated();
         if (clip_emul) {
@@ -554,27 +595,24 @@ void AirLowering::declare_stage_interface() {
                 vs_out_kind[om.field_idx] = VsOut::PointSize;
                 continue;
             }
+            if (om.semantic == "air.no_output") continue;  // switched off by a function constant
             if (om.semantic != "air.vertex_output") {
                 MLR_LOGW("AIR2SPV", "%s: vertex output field %u semantic '%s' not supported: dropped", fn.name.c_str(),
                          om.field_idx, om.semantic.empty() ? "?" : om.semantic.c_str());
                 continue;
             }
             const uint32_t loc = out_locs[out_name_idx];
-            const bool out_clash = out_clashed[out_name_idx];
             ++out_name_idx;
             if (loc == UINT32_MAX) {
                 MLR_LOGW("AIR2SPV", "%s: vertex output user(%s): no Location left, dropped", fn.name.c_str(),
                          om.user_name.c_str());
                 continue;
             }
-            if (out_clash) {
-                MLR_LOGW("AIR2SPV", "%s: vertex output user(%s): its Location is taken, using %u (fragment side may differ)",
-                         fn.name.c_str(), om.user_name.c_str(), loc);
-            }
             const bool is_int = varying_is_int(om.type_name);
             uint32_t loc_var = spv.add_variable(spv.type_pointer(kSpvStorageOutput, is_int ? t_v4u32 : t_v4f32),
                                                 kSpvStorageOutput);
             spv.add_decorate(loc_var, kSpvDecLocation, {loc});
+            name_varying(loc_var, om.user_name, loc);
             iface_vars.push_back(loc_var);
             out_targets[om.field_idx] = loc_var;
             vs_out_kind[om.field_idx] = is_int ? VsOut::UInt : VsOut::Float;
@@ -673,6 +711,7 @@ void AirLowering::declare_stage_interface() {
                 frag_out_kind[om.field_idx] = FragOut::SampleMask;
                 continue;
             }
+            if (om.semantic == "air.no_output") continue;  // switched off by a function constant
             if (om.semantic != "air.render_target") {
                 // [[stencil]] needs SPV_EXT_shader_stencil_export (not wired up): the value is dropped, loudly.
                 MLR_LOGW("AIR2SPV", "Fragment output field %u semantic '%s' not supported: dropped",
@@ -692,10 +731,12 @@ void AirLowering::declare_stage_interface() {
             bool dual_src = false;
             if (loc >= 8 || rt_index > 1 || (rt_index == 1 && loc != 0) || (used_rt_locs & used_bit)) {
                 MLR_LOGW("AIR2SPV",
-                         "Fragment output field %u: render_target %u index %u invalid or duplicate, using field index",
+                         "Fragment output field %u: render_target %u index %u invalid or duplicate, using a free one",
                          om.field_idx, loc, rt_index);
                 loc = om.field_idx;
-                used_rt_locs |= 1u << (loc & 7);
+                for (uint32_t free = 0; free < 8 && (loc >= 8 || (used_rt_locs & (1u << loc))); ++free) loc = free;
+                if (loc >= 8 || (used_rt_locs & (1u << loc))) continue;  // eight targets already have their output
+                used_rt_locs |= 1u << loc;
             } else {
                 used_rt_locs |= used_bit;
                 dual_src = rt_index == 1;
@@ -716,23 +757,17 @@ void AirLowering::declare_stage_interface() {
         for (const auto& pm : mod.param_meta) {
             if (pm.semantic == "air.fragment_input") in_names.push_back(pm.user_name);
         }
-        std::vector<bool> in_clashed;
-        const std::vector<uint32_t> in_locs = assign_varying_locations(in_names, &in_clashed);
+        const std::vector<uint32_t> in_locs = assign_varying_locations(in_names);
         size_t in_name_idx = 0;
         collect_pull_interpolants();
         for (const auto& pm : mod.param_meta) {
             if (pm.semantic == "air.fragment_input") {
                 const uint32_t loc = in_locs[in_name_idx];
-                const bool in_clash = in_clashed[in_name_idx];
                 ++in_name_idx;
                 if (loc == UINT32_MAX) {
                     MLR_LOGW("AIR2SPV", "%s: fragment input user(%s): no Location left, reads 0", fn.name.c_str(),
                              pm.user_name.c_str());
                     continue;  // param falls back to 0 below
-                }
-                if (in_clash) {
-                    MLR_LOGW("AIR2SPV", "%s: fragment input user(%s): its Location is taken, using %u (vertex side may differ)",
-                             fn.name.c_str(), pm.user_name.c_str(), loc);
                 }
                 // An interpolant<T, P> parameter is read only through air.interpolate_* calls (call_interpolate):
                 // a float input, no-perspective when every call reading it is.
@@ -742,6 +777,7 @@ void AirLowering::declare_stage_interface() {
                 uint32_t iv = spv.add_variable(spv.type_pointer(kSpvStorageInput, is_int ? t_v4u32 : t_v4f32),
                                                kSpvStorageInput);
                 spv.add_decorate(iv, kSpvDecLocation, {loc});
+                name_varying(iv, pm.user_name, loc);
                 if (is_pull) {
                     if (pull->second == 2) spv.add_decorate(iv, 13 /* NoPerspective */);
                 } else if (is_int || pm.interp_flat) {
@@ -796,6 +832,25 @@ void AirLowering::declare_stage_interface() {
                     spv.type_pointer(kSpvStorageInput, spv.type_array(t_u32, spv.const_u32(1))), kSpvStorageInput);
                 spv.add_decorate(in_sample_mask, kSpvDecBuiltIn, {20 /* SampleMask */});
                 iface_vars.push_back(in_sample_mask);
+            } else if (pm.is_sample_id() && !pm.unused && in_sample_id == 0 &&
+                       !(translator_ab() & kTranslatorAbSingleSample)) {
+                // [[sample_id]] -> BuiltIn SampleId: the shader runs once a sample then, as in Metal. SamplePosition is
+                // what get_sample_position() of that sample is (call_get_sample_position).
+                spv.add_capability(35 /* SampleRateShading */);
+                in_sample_id = spv.add_variable(spv.type_pointer(kSpvStorageInput, t_u32), kSpvStorageInput);
+                spv.add_decorate(in_sample_id, kSpvDecBuiltIn, {18 /* SampleId */});
+                spv.add_decorate(in_sample_id, 14 /* Flat */);
+                iface_vars.push_back(in_sample_id);
+                const bool asks_position = std::any_of(mod.insts.begin(), mod.insts.end(), [&](const AirInst& in) {
+                    return in.rec_code == 34 /* CALL */ && in.callee_val_idx < mod.values.size() &&
+                           mod.values[in.callee_val_idx].name.rfind("air.get_sample_position.", 0) == 0;
+                });
+                if (asks_position) {
+                    in_sample_pos = spv.add_variable(
+                        spv.type_pointer(kSpvStorageInput, spv.type_vector(t_f32, 2)), kSpvStorageInput);
+                    spv.add_decorate(in_sample_pos, kSpvDecBuiltIn, {19 /* SamplePosition */});
+                    iface_vars.push_back(in_sample_pos);
+                }
             } else if (is_fragment_lane_builtin(pm.semantic) && !pm.unused && in_sg_lane == 0) {
                 // Fragment [[thread_index_in_simdgroup]]: the lane of the 32-lane SIMD-group model (var_sg_lane). Read as 0
                 // until 0.4.89, so DXIL's IsHelperLane() as the shader converter writes it -- (1 << lane) & ballot(!helper)
@@ -806,6 +861,16 @@ void AirLowering::declare_stage_interface() {
                 spv.add_decorate(in_sg_lane, kSpvDecBuiltIn, {41 /* SubgroupLocalInvocationId */});
                 spv.add_decorate(in_sg_lane, 14 /* Flat */);
                 iface_vars.push_back(in_sg_lane);
+            } else if (pm.semantic == "air.barycentric_coord" && !pm.unused && fragment_barycentric()) {
+                // [[barycentric_coord]]: the weights of the triangle's three vertices, float3 or (the first two) float2.
+                uint32_t& var = in_barycentric[pm.interp_no_perspective ? 1 : 0];
+                if (var == 0) {
+                    spv.add_capability(5284 /* FragmentBarycentricKHR */);
+                    spv.add_extension("SPV_KHR_fragment_shader_barycentric");
+                    var = spv.add_variable(spv.type_pointer(kSpvStorageInput, t_v3f32), kSpvStorageInput);
+                    spv.add_decorate(var, kSpvDecBuiltIn, {pm.interp_no_perspective ? 5287u /* BaryCoordNoPerspKHR */ : 5286u /* BaryCoordKHR */});
+                    iface_vars.push_back(var);
+                }
             } else if (pm.semantic == "air.primitive_id" && !pm.unused) {
                 // Fragment [[primitive_id]] -> BuiltIn PrimitiveId. A fragment input needs one of the capabilities Geometry,
                 // Tessellation, ...: Tessellation, which the device enables whenever the driver offers it (vk_context.cpp).
@@ -878,6 +943,9 @@ void AirLowering::declare_stage_interface() {
         uint32_t sz = spv.spec_const_u32(t_u32, 1, 2);
         wg_size_const = spv.spec_const_composite(t_v3u32, {sx, sy, sz});
         spv.add_decorate(wg_size_const, kSpvDecBuiltIn, {25 /* WorkgroupSize */});
+        // MLR_MESH_BEGIN
+        if (mesh_kind != MeshKind::None) mesh_declare();
+        // MLR_MESH_END
     }
 }
 
@@ -885,6 +953,9 @@ void AirLowering::declare_stage_interface() {
 // parameter, declared before the entry point so it is in its interface list. Not for ray tracing kernels (their
 // pipeline layout has another set 1) and not for stages other than vertex / fragment / compute.
 void AirLowering::declare_ubo_blocks() {
+    // MLR_MESH_BEGIN
+    if (mesh_kind != MeshKind::None) return;  // not in a mesh pipeline's layout
+    // MLR_MESH_END
     if (!ubo_cbuffers() || linked != nullptr) return;
     if (fn.stage != ShaderStage::Vertex && fn.stage != ShaderStage::Fragment && fn.stage != ShaderStage::Compute) return;
     for (const auto& ins : mod.insts) {
@@ -892,6 +963,114 @@ void AirLowering::declare_ubo_blocks() {
             mod.values[ins.callee_val_idx].name == "mlr.rq.init") {
             return;  // ray queries: the ray tracing pipeline layout
         }
+    }
+    // Selective UBO mode (Turnip): only declare uniform blocks for `constant` [[buffer(0..7)]] slots that are
+    // dynamically indexed inside a loop, so simple draws pay zero push-descriptor overhead while looped uniform arrays
+    // (e.g. Unity grass _BendData[200]) read from the constant cache (ldc.u32) instead of global ldg.u32.
+    uint32_t ubo_dyn_slot_mask = 0xFFu;
+    if (ubo_cbuffers_dyn_only()) {
+        ubo_dyn_slot_mask = 0;
+        // Detect back-edges (blocks inside any loop: bb in [v..u] for a branch u -> v with v <= u).
+        const uint32_t nb = std::max<uint32_t>(1, mod.num_bbs);
+        std::vector<uint8_t> in_loop(nb, 0);
+        for (const AirInst& in : mod.insts) {
+            if (in.rec_code != 11 /* BR */ && in.rec_code != 12 /* SWITCH */) continue;
+            const uint32_t u = in.bb_idx;
+            auto mark_target = [&](uint32_t v) {
+                if (v <= u && u < nb) {
+                    for (uint32_t b = v; b <= u; ++b) in_loop[b] = 1;
+                }
+            };
+            if (in.rec_code == 11) {
+                if (in.args.size() >= 1) mark_target(in.args[0]);
+                if (in.args.size() >= 2) mark_target(in.args[1]);
+            } else {
+                if (!in.args.empty()) mark_target(in.args[0]);
+                for (const auto& sc : in.switch_cases) mark_target(sc.second);
+            }
+        }
+        bool any_loop = false;
+        for (uint8_t f : in_loop) any_loop |= (f != 0);
+        if (!any_loop) return;
+        // Map each constant [[buffer(0..7)]] param val_idx -> slot bit; propagate through GEPs/casts to find
+        // 16-byte-strided dynamically indexed vec4 loads inside a loop (matching emit_root_load's uvec4 UBO path).
+        const size_t nv = mod.values.size();
+        std::vector<uint8_t> ptr_slot(nv, 0xFF);
+        std::vector<uint8_t> ptr_dyn16_loop(nv, 0);
+        for (size_t vi = 0; vi < nv; ++vi) {
+            const AirValue& av = mod.values[vi];
+            if (av.kind != AirValue::Param) continue;
+            for (const auto& m : mod.param_meta) {
+                if (m.arg_idx != av.param_idx) continue;
+                if (!m.unused && m.semantic == "air.buffer" && m.location_idx < kPcInlineBufs &&
+                    av.type_id < mod.types.size() && mod.types[av.type_id].kind == AirType::Pointer &&
+                    mod.types[av.type_id].addrspace == 2 /* constant */) {
+                    ptr_slot[vi] = static_cast<uint8_t>(m.location_idx);
+                }
+                break;
+            }
+        }
+        for (const AirInst& in : mod.insts) {
+            if (in.args.empty()) continue;
+            if (in.rec_code == 43 /* GEP */ && in.val_idx < nv) {
+                const uint8_t s = in.args[0] < nv ? ptr_slot[in.args[0]] : 0xFF;
+                if (s < kPcInlineBufs) {
+                    ptr_slot[in.val_idx] = s;
+                    uint8_t d16 = ptr_dyn16_loop[in.args[0]];
+                    if (in.bb_idx < nb && in_loop[in.bb_idx]) {
+                        uint32_t cur_t = in.explicit_type;
+                        bool any_dyn = false;
+                        bool all_align16 = true;
+                        for (size_t k = 1; k < in.args.size(); ++k) {
+                            const uint32_t idx = in.args[k];
+                            const bool is_c = idx < nv && mod.values[idx].kind == AirValue::Const &&
+                                              mod.values[idx].ce_rec_code == 0 && !mod.values[idx].is_undef;
+                            if (k == 1) {
+                                // ptr[i]: no bound, so emit_root_load keeps it on PSB (guarded_dyn_vec4_reach).
+                                if (!is_c) {
+                                    any_dyn = true;
+                                    all_align16 = false;
+                                }
+                            } else if (cur_t < mod.types.size()) {
+                                const AirType& ct = mod.types[cur_t];
+                                if (ct.kind == AirType::Struct) {
+                                    const uint32_t fi = is_c ? static_cast<uint32_t>(mod.values[idx].u_val) : 0;
+                                    cur_t = fi < ct.elems.size() ? ct.elems[fi] : 0;
+                                } else if (ct.kind == AirType::Array || ct.kind == AirType::Vector) {
+                                    const uint32_t et = ct.elems.empty() ? 0 : ct.elems[0];
+                                    const uint64_t st = air_type_byte_size(mod, et);
+                                    if (!is_c) {
+                                        any_dyn = true;
+                                        if (st == 0 || (st % 16) != 0 || ct.count == 0) all_align16 = false;
+                                    }
+                                    cur_t = et;
+                                }
+                            }
+                        }
+                        if (any_dyn && all_align16) d16 = 1;
+                    }
+                    ptr_dyn16_loop[in.val_idx] = d16;
+                }
+            } else if (in.rec_code == 3 /* CAST */ && in.val_idx < nv && in.args[0] < nv &&
+                       ptr_slot[in.args[0]] < kPcInlineBufs) {
+                const uint32_t t = mod.values[in.val_idx].type_id;
+                if (t < mod.types.size() && mod.types[t].kind == AirType::Pointer) {
+                    ptr_slot[in.val_idx] = ptr_slot[in.args[0]];
+                    ptr_dyn16_loop[in.val_idx] = ptr_dyn16_loop[in.args[0]];
+                }
+            } else if (in.rec_code == 20 /* LOAD */ && in.args[0] < nv && ptr_slot[in.args[0]] < kPcInlineBufs &&
+                       ptr_dyn16_loop[in.args[0]] && in.explicit_type < mod.types.size() &&
+                       (in.align == 0 || in.align >= 16) /* emit_root_load's vec4 path needs it */) {
+                const AirType& lt = mod.types[in.explicit_type];
+                if (lt.kind == AirType::Vector && lt.count == 4 && !lt.elems.empty() &&
+                    lt.elems[0] < mod.types.size() &&
+                    (mod.types[lt.elems[0]].kind == AirType::Float ||
+                     (mod.types[lt.elems[0]].kind == AirType::Int && mod.types[lt.elems[0]].bits == 32))) {
+                    ubo_dyn_slot_mask |= (1u << ptr_slot[in.args[0]]);
+                }
+            }
+        }
+        if (ubo_dyn_slot_mask == 0) return;
     }
     for (const auto& v : mod.values) {
         if (v.kind != AirValue::Param) continue;
@@ -908,16 +1087,34 @@ void AirLowering::declare_ubo_blocks() {
             continue;
         }
         const uint32_t slot = static_cast<uint32_t>(pm->location_idx);
+        if ((ubo_dyn_slot_mask & (1u << slot)) == 0) continue;
+        if (ubo_cbuffers_exact() && pm->arg_align < kUboExactAlign) continue;  // its address may be any multiple of 4
         if (ubo_slot_var[slot] != 0) continue;
         if (ubo_block_ptr_t == 0) {
-            const uint32_t arr = spv.type_array(t_u32, spv.const_u32(kUboWords));
-            spv.add_decorate(arr, 6 /* ArrayStride */, {4});
-            const uint32_t blk = spv.type_struct_unique({arr});
-            spv.add_decorate(blk, kSpvDecBlock);
-            spv.add_member_decorate(blk, 0, kSpvDecOffset, {0});
-            spv.add_member_decorate(blk, 0, 24 /* NonWritable */);
-            ubo_block_ptr_t = spv.type_pointer(2 /* Uniform */, blk);
-            t_ptr_ubo_u32 = spv.type_pointer(2 /* Uniform */, t_u32);
+            ubo_exact = ubo_cbuffers_exact();
+            if (ubo_cbuffers_dyn_only() || ubo_exact) {
+                // uvec4[kUboWords / 4] with ArrayStride 16: a single OpLoad<uvec4> lowers to one 128-bit ldc.u.4 on
+                // Adreno/Turnip (whereas scalar uint[] + 4 scalar loads generated 4 ldc.u.4 + 12 sel.b32 per vec4!).
+                const uint32_t arr = spv.type_array(t_v4u32, spv.const_u32(kUboWords / 4));
+                spv.add_decorate(arr, 6 /* ArrayStride */, {16});
+                const uint32_t blk = spv.type_struct_unique({arr});
+                spv.add_decorate(blk, kSpvDecBlock);
+                spv.add_member_decorate(blk, 0, kSpvDecOffset, {0});
+                spv.add_member_decorate(blk, 0, 24 /* NonWritable */);
+                ubo_block_ptr_t = spv.type_pointer(2 /* Uniform */, blk);
+                t_ptr_ubo_v4u32 = spv.type_pointer(2 /* Uniform */, t_v4u32);
+                t_ptr_ubo_u32 = spv.type_pointer(2 /* Uniform */, t_u32);
+                ubo_vec4_layout = !ubo_exact;
+            } else {
+                const uint32_t arr = spv.type_array(t_u32, spv.const_u32(kUboWords));
+                spv.add_decorate(arr, 6 /* ArrayStride */, {4});
+                const uint32_t blk = spv.type_struct_unique({arr});
+                spv.add_decorate(blk, kSpvDecBlock);
+                spv.add_member_decorate(blk, 0, kSpvDecOffset, {0});
+                spv.add_member_decorate(blk, 0, 24 /* NonWritable */);
+                ubo_block_ptr_t = spv.type_pointer(2 /* Uniform */, blk);
+                t_ptr_ubo_u32 = spv.type_pointer(2 /* Uniform */, t_u32);
+            }
         }
         const uint32_t var = spv.add_variable(ubo_block_ptr_t, 2 /* Uniform */);
         spv.add_decorate(var, kSpvDecDescriptorSet, {kUboSet});
@@ -930,6 +1127,7 @@ void AirLowering::declare_ubo_blocks() {
 
 AirLowering::UboRoot AirLowering::make_ubo_root(uint32_t slot, uint32_t bda_u64) {
     if (slot >= kPcInlineBufs || ubo_slot_var[slot] == 0) return {};
+    if (ubo_exact) return {ubo_slot_var[slot], 0};
     // delta = (u32(address) & (kUboAlign - 1)) >> 2: the runtime binds the block at the address rounded down.
     const uint32_t lo = spv.alloc_id();
     spv.emit_op(113 /* OpUConvert */, {t_u32, lo, bda_u64});
@@ -1134,9 +1332,18 @@ bool AirLowering::call_interpolate(const AirInst& inst, const std::string& cname
         spv.add_capability(52 /* InterpolationFunction */);
         raw = spv.alloc_id();
         spv.emit_op(12 /* OpExtInst */, {t_v4f32, raw, glsl_ext, 78 /* InterpolateAtOffset */, var, off});
+    } else if (const bool centroid = cname.rfind("air.interpolate_centroid_", 0) == 0;
+               !(translator_ab() & kTranslatorAbSingleSample) &&
+               (centroid || (cname.rfind("air.interpolate_sample_", 0) == 0 && inst.args.size() >= 2))) {
+        spv.add_capability(52 /* InterpolationFunction */);
+        raw = spv.alloc_id();
+        if (centroid) {
+            spv.emit_op(12 /* OpExtInst */, {t_v4f32, raw, glsl_ext, 76 /* InterpolateAtCentroid */, var});
+        } else {
+            spv.emit_op(12 /* OpExtInst */, {t_v4f32, raw, glsl_ext, 77 /* InterpolateAtSample */, var, get_val(inst.args[1])});
+        }
     } else {
-        // Center, centroid and sample: the runtime renders single-sampled (MSAA textures are created with one
-        // sample), where all three are the pixel center.
+        // The center; with one sample a pixel the centroid and the sample are there too.
         raw = spv.alloc_id();
         spv.emit_op(61 /* OpLoad */, {t_v4f32, raw, var});
     }
@@ -1407,6 +1614,9 @@ void AirLowering::bind_parameters() {
         }
         uint32_t spv_t = map_type(v.type_id);
         v.spv_type = spv_t;
+        // MLR_MESH_BEGIN
+        if (mesh_kind != MeshKind::None && mesh_bind_parameter(v, pm)) continue;
+        // MLR_MESH_END
         // A uint built-in in a `ushort` parameter ([[vertex_id]], [[instance_id]], ... may be 16-bit in Metal).
         auto load_id = [&](uint32_t var) {
             uint32_t id = spv.alloc_id();
@@ -1560,6 +1770,23 @@ void AirLowering::bind_parameters() {
                     v.spv_id = spv.const_null(spv_t);
                 }
             }
+        } else if (pm.semantic == "air.barycentric_coord" && fn.stage == ShaderStage::Fragment && !pm.unused) {
+            const uint32_t var = in_barycentric[pm.interp_no_perspective ? 1 : 0];
+            uint32_t bc = spv.alloc_id();
+            if (var != 0) {
+                spv.emit_op(61 /* OpLoad */, {t_v3f32, bc, var});
+            } else {
+                const uint32_t third = spv.const_f32(1.0f / 3.0f);
+                spv.emit_op(80 /* OpCompositeConstruct */, {t_v3f32, bc, third, third, third});
+            }
+            v.spv_id = bc;
+            if (spv_t == spv.type_vector(t_f32, 2)) {
+                v.spv_id = spv.alloc_id();
+                spv.emit_op(79 /* OpVectorShuffle */, {spv_t, v.spv_id, bc, bc, 0, 1});
+            } else if (spv_t != t_v3f32) {
+                MLR_LOGW("AIR2SPV", "%s: barycentric_coord of unexpected type: reads as 0", fn.name.c_str());
+                v.spv_id = spv.const_null(spv_t);
+            }
         } else if (pm.semantic == "air.sample_mask_in" && in_sample_mask != 0) {
             uint32_t p = spv.alloc_id();
             spv.emit_op(65 /* OpAccessChain */, {spv.type_pointer(kSpvStorageInput, t_u32), p, in_sample_mask,
@@ -1572,6 +1799,8 @@ void AirLowering::bind_parameters() {
                 MLR_LOGW("AIR2SPV", "%s: sample_mask input of unexpected type: reads as 0", fn.name.c_str());
                 v.spv_id = spv.const_null(spv_t);
             }
+        } else if (pm.is_sample_id() && in_sample_id != 0) {
+            v.spv_id = load_id(in_sample_id);
         } else if ((pm.semantic == "air.patch_id" || pm.semantic == "air.primitive_id") && in_patch_id != 0) {
             v.spv_id = load_id(in_patch_id);
         } else if (pm.semantic == "air.patch_control_point_input" && tess_eval) {
@@ -1654,8 +1883,8 @@ void AirLowering::bind_parameters() {
             spv.emit_op(128 /* OpIAdd */, {t_u64, handle, idx64, spv.const_u64(kSmpGpuIdBase)});
             v.spv_id = handle;
         } else {
-            // [[sample_id]]: every texture is single-sampled here (multisampling is not implemented), so 0 is its value.
-            if (!pm.unused && (!pm.unknown.empty() || !pm.semantic.empty()) && pm.unknown != "air.sample_id") {
+            // [[sample_id]]: 0 is its value where multisampled textures are made single-sampled (kTranslatorAbSingleSample).
+            if (!pm.unused && (!pm.unknown.empty() || !pm.semantic.empty()) && !pm.is_sample_id()) {
                 MLR_LOGW("AIR2SPV", "%s: parameter %u semantic '%s' is not materialized for this stage: reads as 0",
                          fn.name.c_str(), v.param_idx, (pm.unknown.empty() ? pm.semantic : pm.unknown).c_str());
             }
@@ -1679,6 +1908,9 @@ void AirLowering::setup_grid_clip() {
     // instructions). Those chain members only read constant memory at uniform addresses, so threads outside the
     // grid may run them.
     bb0_lbl = entry_lbl;
+    // MLR_MESH_BEGIN
+    if (mesh_kind != MeshKind::None) return mesh_grid_clip();
+    // MLR_MESH_END
     if (fn.stage == ShaderStage::Compute) {
         uint32_t gaddr = spv.alloc_id();
         spv.emit_op(128 /* OpIAdd */, {t_u64, gaddr, stage_args_bda, spv.const_u64(kStageArgsGridOffset)});
@@ -1696,6 +1928,18 @@ void AirLowering::setup_grid_clip() {
         spv.emit_op(154 /* OpAny */, {t_bool, any_ge, ge});
         uint32_t outside_grid = spv.alloc_id();
         spv.emit_op(167 /* OpLogicalAnd */, {t_bool, outside_grid, has_grid, any_ge});
+        // A dispatch of whole groups has no grid, and the runtime knows it when it picks the pipeline: there the constant is
+        // 0 (compute_variant) and the driver drops the question, and with it the "inactive thread" test of every write of a
+        // kernel with a barrier. The runtime writes "no grid" into the arguments of such a dispatch as before, so both
+        // pipelines of a kernel do the same there. kTranslatorAbGridConstant, a trial.
+        if (translator_ab() & kTranslatorAbGridConstant) {
+            const uint32_t may = spv.spec_const_u32(t_u32, 1, kGridSpecId);
+            const uint32_t may_b = spv.alloc_id();
+            spv.emit_op(171 /* OpINotEqual */, {t_bool, may_b, may, spv.const_u32(0)});
+            const uint32_t both = spv.alloc_id();
+            spv.emit_op(167 /* OpLogicalAnd */, {t_bool, both, outside_grid, may_b});
+            outside_grid = both;
+        }
         // Dispatch-range guard: Adreno 8xx was observed to launch an extra row of workgroups for
         // some odd group counts (reported on Adreno 825/830 by the d2r-mobile port, issues #256/#261:
         // flickering light lists). Those workgroups would write past the game's tile buffers, so any

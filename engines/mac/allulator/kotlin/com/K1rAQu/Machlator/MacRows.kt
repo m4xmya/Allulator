@@ -61,7 +61,7 @@ internal class MacRows(private val ctx: Context, private val rows: SettingRows, 
             (run?.let { listOf(ScreenShape.SCREEN, ScreenShape.forFullScreen(false, it.aspect)) } ?: ScreenShape.ORDER)
                 .map { Option("$it", if (it == LiveSettings.ASPECT_SCREEN) "The whole screen" else LiveSettings.aspectLabel(it)) }, s.aspectMode) { aspectMode = it },
         if (s.aspectMode == LiveSettings.ASPECT_SCREEN) rows.toggle("stretch", "Stretch to fill the screen",
-            "For a game that keeps its own shape. Off: its edges are cut off instead.", s.fullScreenStretch) { fullScreenStretch = it } else null,
+            "Off: its edges are cut off instead.", s.fullScreenStretch) { fullScreenStretch = it } else null,
         rows.shared(LiveSettings.K_SIDE_BARS, "Side bars", "What fills the empty space beside the picture.", SIDE_BARS, s, s.sideBarMode,
             SharedDefaults.sideBars(ctx)) { sideBarMode = it },
     )
@@ -73,17 +73,18 @@ internal class MacRows(private val ctx: Context, private val rows: SettingRows, 
         val lite = MtlfxUpscaler.isLite(now)
         return listOfNotNull(
             rows.choice("mtlfx_upscaler", "MetalFX is done by",
-                run?.upscalerTrouble?.ifEmpty { null } ?: "Counts while MetalFX is on in the game's own picture settings.", listOf(
+                "Counts while MetalFX is on in the game's own picture settings.", listOf(
                 Option("${MtlfxUpscaler.FSR3}", "AMD FSR 3.1", "Good picture"), Option("${MtlfxUpscaler.SGSR2}", "Snapdragon GSR 2", "Lighter"),
                 Option("${MtlfxUpscaler.FSR4_LITE}", "AMD FSR 4 Lite", "Steadiest picture, most work. For recent Snapdragon phones"),
-                Option("${MtlfxUpscaler.OFF}", "Nothing", "Only enlarged: soft, and the least work")), if (lite) MtlfxUpscaler.FSR4_LITE else now) {
+                Option("${MtlfxUpscaler.OFF}", "Nothing", "Only enlarged: soft, and the least work")), if (lite) MtlfxUpscaler.FSR4_LITE else now, run?.upscalerTrouble.orEmpty()) {
                 if (it != MtlfxUpscaler.FSR4_LITE || !MtlfxUpscaler.isLite(mtlfxUpscaler)) mtlfxUpscaler = it
             },
             if (lite && Components.npuPack(ctx) != null) rows.toggle("fsr4_npu", "Use the phone's AI processor",
                 "More frames per second, but the picture comes one frame later.", now == MtlfxUpscaler.FSR4_LITE_NPU) {
                 mtlfxUpscaler = if (it) MtlfxUpscaler.FSR4_LITE_NPU else MtlfxUpscaler.FSR4_LITE
             } else null,
-            if (now == MtlfxUpscaler.FSR3) rows.range("fsr_sharpness", "Sharpness", "", 0, 100, 5, s.fsrSharpness, " %") { fsrSharpness = it } else null,
+            if (now == MtlfxUpscaler.FSR3) rows.toggle("fsr_quality", "Steadier fine details", "A little more work for the GPU.", s.fsrQuality) { fsrQuality = it } else null,
+            if (now == MtlfxUpscaler.FSR3) rows.range("fsr_sharpness", "Sharpness", "", 0, 100, 5, s.fsrSharpness, "%") { fsrSharpness = it } else null,
         )
     }
 
@@ -98,17 +99,17 @@ internal class MacRows(private val ctx: Context, private val rows: SettingRows, 
                 listOf(Option("${LiveSettings.SPATIAL_OFF}", "Nothing"), Option("${LiveSettings.SPATIAL_FSR1}", "AMD FSR 1"),
                     Option("${LiveSettings.SPATIAL_SGSR1}", "Snapdragon GSR 1", "Lighter")), s.spatialUpscaler) { spatialUpscaler = it },
             if (s.spatialUpscaler == LiveSettings.SPATIAL_OFF) null
-            else rows.range("spatial_sharpness", "Sharpness", "", 0, 100, 5, s.spatialSharpness, " %") { spatialSharpness = it },
+            else rows.range("spatial_sharpness", "Sharpness", "", 0, 100, 5, s.spatialSharpness, "%") { spatialSharpness = it },
         )
     }
 
     fun frameGeneration(): List<Setting> {
-        val title = "Frames added between the game's"
+        val title = "Added frames"
         val lsfg = LiveSettings.effectiveFgEngine(s.fgEngine, has.metalFx) == LiveSettings.FG_ENGINE_LSFG
         return (if (run?.warmup == true) listOf(Setting.Info("frame_gen", title, PREPARING)) else listOfNotNull(
-            rows.choice("frame_gen", title, if (lsfg && !has.lossless) NEEDS_LOSSLESS else run?.framesTrouble?.ifEmpty { null } ?: "Smoother, with a little more delay.",
+            rows.choice("frame_gen", title, "Smoother, with a little more delay.",
                 if (lsfg) listOf(Option("0", "Off"), Option("2", "×2"), Option("3", "×3")) else listOf(Option("0", "Off"), Option("2", "On")),
-                if (!lsfg && s.frameGen != 0) 2 else s.frameGen) {
+                if (!lsfg && s.frameGen != 0) 2 else s.frameGen, if (lsfg && !has.lossless) NEEDS_LOSSLESS else run?.framesTrouble.orEmpty()) {
                 if (it != 0 && lsfg) needsLossless()
                 frameGen = it
                 if (it != 0 && lsfg) lsfgMultiplier = it
@@ -120,7 +121,7 @@ internal class MacRows(private val ctx: Context, private val rows: SettingRows, 
                 if (frameGen != 0) frameGen = if (it == LiveSettings.FG_ENGINE_FSR) 2 else lsfgMultiplier
             } else null,
             if (lsfg && s.frameGen != 0) rows.choice("fg_flow", "Accuracy of the added frames", "Lower is faster.",
-                LiveSettings.FG_FLOW_VALUES.map { Option("$it", "$it %") }, s.fgFlow) { fgFlow = it } else null,
+                LiveSettings.FG_FLOW_VALUES.map { Option("$it", "$it%") }, s.fgFlow) { fgFlow = it } else null,
             if (lsfg && s.frameGen != 0) rows.toggle("fg_performance", "Fast mode", "Less work, a little less exact.", s.fgPerformance) { fgPerformance = it }
             else null,
         )) + if (!has.ownFrames()) emptyList() else listOf(rows.choice("game_fg_engine", "The game's own frame generation is done by",
@@ -132,18 +133,42 @@ internal class MacRows(private val ctx: Context, private val rows: SettingRows, 
         })
     }
 
-    fun hdr(): Setting = rows.toggle("hdr_output", "HDR", "When the game and the phone's screen can do it. Turn it off if the colours look grey." +
+    fun hdr(): Setting = rows.toggle("hdr_output", "HDR", "Turn it off if the colours look grey." +
         if (run != null) " After turning it on, choose HDR in the game's own settings again." else "", s.hdrOutput) { hdrOutput = it }
 
-    fun numbers(): List<Setting> {
-        val shared = if (SharedDefaults.overlay(ctx)) LiveSettings.HUD_FPS else LiveSettings.HUD_OFF
-        return listOf(rows.shared(LiveSettings.K_HUD_MODE, "Numbers over the game", "Frames per second, heat and more.",
-            listOf(Option("0", "Nothing"), Option("1", "One line"), Option("2", "Everything")), s, s.hudMode, shared) { hudMode = it }) +
-            if (s.hudMode == LiveSettings.HUD_OFF) emptyList() else listOf(
-                rows.choice("hud_pos", "Place", "", HUD_PLACES.mapIndexed { i, l -> Option("$i", l) }, s.hudPos) { hudPos = it },
-                rows.choice("hud_scale", "Size", "", LiveSettings.HUD_SCALES.zip(HUD_SIZES) { v, l -> Option("$v", l) }, s.hudScale) { hudScale = it },
-                rows.range("hud_opacity", "Background", "How dark it is behind the numbers.", 20, 100, 5, s.hudOpacity, " %") { hudOpacity = it },
-            )
+    fun numbers(): List<Setting> = listOfNotNull(
+        rows.shared(LiveSettings.K_HUD_MODE, "Numbers over the game", "Frames per second, heat and more.", listOf(Option("0", "Off"), Option("1", "On")),
+            s, if (s.hudOn) 1 else 0, if (SharedDefaults.overlay(ctx)) 1 else 0) { hudOn = it != 0 },
+        if (s.hudOn) Setting.Page("hud_look", "Which numbers, and how they look", "", "", rows.livePage { hudPage() }) else null,
+    )
+
+    /** One look for all Mac games ([HudSettings]). */
+    private fun hudPage(): List<SettingsSection> {
+        val offered = s.hudOffered()
+        val shown = HudItem.here(s.hud.items, offered)
+        val place = HUD_PLACES.indices.firstOrNull { HudPlace.ofCorner(it) == s.hud.x to s.hud.y }
+        return listOf(
+            SettingsSection(Topic.PICTURE, "Numbers", HudGroup.values().flatMap { g -> g.runs.flatMap { it.items.toList() } }.filter { it in offered }.map { item ->
+                rows.toggle("hud_item_${item.key}", NUMBERS.getValue(item), "", item in shown) { on ->
+                    val next = HudItem.switched(hud.items, item, on, offered)
+                    require(on || next != hud.items) { "One number always stays. To hide them all, turn off the numbers over the game." }
+                    hud.items = next
+                }
+            } + if (HudItem.POWER !in shown) emptyList() else listOf(Setting.Choice("hud_batteries", "Batteries in the phone", "If the watts are half of what they should be, choose two.",
+                listOf(Option("0", "Automatic"), Option("1", "One"), Option("2", "Two")), "${PhonePower.batteries(ctx)}") { v ->
+                PhonePower.setBatteries(ctx, v.toInt())
+                rows.live("hud_batteries") { }
+            }), "The same in all your Mac games."),
+            SettingsSection(Topic.PICTURE, "Look", listOf(
+                rows.choice("hud_line", "Arranged", "", listOf(Option("true", "In one line"), Option("false", "In rows")), "${s.hud.line}") { hud.line = it == "true" },
+                rows.choice("hud_place", "Place", "", HUD_PLACES.mapIndexed { i, l -> Option("$i", l) } + if (place == null) listOf(Option(MOVED, "Where you moved them")) else emptyList(),
+                    place?.toString() ?: MOVED) { v -> v.toIntOrNull()?.let { HudPlace.ofCorner(it) }?.let { (x, y) -> hud.x = x; hud.y = y } },
+                rows.toggle("hud_move", "Move them with a finger", "A tap on them opens their settings.", !s.hud.locked) { hud.locked = !it },
+                rows.range("hud_scale", "Size of the numbers", "", HudPlace.SCALE_MIN, HudPlace.SCALE_MAX, 5, s.hud.scale, "%") { hud.scale = it },
+                rows.range("hud_opacity", "How visible the numbers are", "", HudSettings.OPACITY_MIN, 100, 5, s.hud.opacity, "%") { hud.opacity = it },
+                rows.toggle("hud_background", "Dark card behind the numbers", "", s.hud.background) { hud.background = it },
+            )),
+        )
     }
 
     fun video(): List<Setting> = listOf(
@@ -152,8 +177,8 @@ internal class MacRows(private val ctx: Context, private val rows: SettingRows, 
         rows.choice("record_quality", "Quality of the video", "", listOf(Option("0", "Small file"), Option("1", "Good"), Option("2", "Best")),
             s.recordQuality) { recordQuality = it },
         rows.toggle("record_hevc", "Smaller files with H.265", "Older programs can't open them.", s.recordHevc) { recordHevc = it },
-        rows.toggle("record_hud", "Numbers in the video", "The frames per second, as they stand on the screen.", s.recordHud) { recordHud = it },
-        rows.toggle("record_mic", "Your voice in the video", "The game's sound is always in it. Use headphones, or the phone's speaker is heard twice.",
+        rows.toggle("record_hud", "Numbers in the video", "", s.recordHud) { recordHud = it },
+        rows.toggle("record_mic", "Your voice in the video", "Use headphones, or the game's sound is heard twice.",
             s.recordMic) { recordMic = it },
     )
 
@@ -179,7 +204,7 @@ internal class MacRows(private val ctx: Context, private val rows: SettingRows, 
             s.adpf) { adpf = it },
     )
 
-    fun cores(): Setting = Setting.Page("cores", "Processor cores", "Which cores the game may use. All is best for almost every game.",
+    fun cores(): Setting = Setting.Page("cores", "Processor cores", "All is best for almost every game.",
         if (s.cpuMask == 0L) "All" else "${java.lang.Long.bitCount(s.cpuMask)} of ${LiveSettings.CPU_COUNT}", rows.livePage { corePage() })
 
     private fun corePage(): List<SettingsSection> = listOf(SettingsSection(Topic.PERFORMANCE, "Processor cores", (0 until LiveSettings.CPU_COUNT).map { i ->
@@ -195,29 +220,29 @@ internal class MacRows(private val ctx: Context, private val rows: SettingRows, 
     // ---- controls ----
 
     fun touch(): List<Setting> = listOf(rows.toggle("pad_enabled", "Buttons on the screen", "", s.padEnabled) { padEnabled = it }) + layouts.rows() + listOf(
-        rows.range("pad_scale", "Size of the buttons", "", LiveSettings.PAD_SCALE_MIN, LiveSettings.PAD_SCALE_MAX, 5, s.padScale, " %") { padScale = it },
-        rows.range("pad_opacity", "How visible the buttons are", "", 20, 100, 5, s.padOpacity, " %") { padOpacity = it },
+        rows.range("pad_scale", "Size of the buttons", "", LiveSettings.PAD_SCALE_MIN, LiveSettings.PAD_SCALE_MAX, 5, s.padScale, "%") { padScale = it },
+        rows.range("pad_opacity", "How visible the buttons are", "", 20, 100, 5, s.padOpacity, "%") { padOpacity = it },
         rows.choice("pad_autohide", "Fade out when not used", "", LiveSettings.AUTO_HIDE_SECONDS.map { Option("$it", if (it == 0) "Never" else "After $it seconds") },
             s.padAutoHideSec) { padAutoHideSec = it },
         rows.choice("pad_haptics", "Vibrate when a button is touched", "", listOf(Option("0", "Off"), Option("1", "Light"), Option("2", "Strong")), s.padHaptics) { padHaptics = it },
     )
 
     fun mouse(): List<Setting> = listOfNotNull(
-        rows.range("look_sens", "Camera speed", "Swiping with the mouse and keyboard layout.",
-            LiveSettings.LOOK_SENS_MIN, LiveSettings.LOOK_SENS_MAX, 10, s.lookSens, " %") { lookSens = it },
+        rows.range("look_sens", "Camera speed", "For the mouse and keyboard layout",
+            LiveSettings.LOOK_SENS_MIN, LiveSettings.LOOK_SENS_MAX, 10, s.lookSens, "%") { lookSens = it },
         rows.choice("pointer_mouse", "The game's pointer", "", listOf(Option("false", "Goes where you touch"), Option("true", "Moved like on a touchpad")),
             "${s.pointerMouse}") { pointerMouse = it == "true" },
         if (!s.pointerMouse) null
-        else rows.range("pointer_speed", "Pointer speed", "", LiveSettings.LOOK_SENS_MIN, LiveSettings.LOOK_SENS_MAX, 10, s.pointerSpeed, " %") { pointerSpeed = it },
+        else rows.range("pointer_speed", "Pointer speed", "", LiveSettings.LOOK_SENS_MIN, LiveSettings.LOOK_SENS_MAX, 10, s.pointerSpeed, "%") { pointerSpeed = it },
         if (run?.mouse == false) null else rows.range("mouse_speed", "Speed of a connected mouse",
             if (run == null) "" else "On its keyboard, Ctrl + Alt + M opens and closes this menu.",
-            LiveSettings.LOOK_SENS_MIN, LiveSettings.LOOK_SENS_MAX, 10, s.mouseSpeed, " %") { mouseSpeed = it },
+            LiveSettings.LOOK_SENS_MIN, LiveSettings.LOOK_SENS_MAX, 10, s.mouseSpeed, "%") { mouseSpeed = it },
     )
 
-    fun gyro(): List<Setting> = listOf(rows.choice("gyro_mode", "Aim by moving the phone", "", listOf(Option("0", "Off"),
-        Option("1", "While a button marked for it is held"), Option("2", "Always")), s.gyroMode) { gyroMode = it }) +
+    fun gyro(): List<Setting> = listOf(rows.choice("gyro_mode", "Aim by moving the phone or controller", "", listOf(Option("0", "Off"),
+        Option("1", "While a button is held", "A touch button marked for it, or the left trigger of a controller"), Option("2", "Always")), s.gyroMode) { gyroMode = it }) +
         if (s.gyroMode == 0) emptyList() else listOf(
-            rows.range("gyro_sens", "Speed", "", LiveSettings.LOOK_SENS_MIN, LiveSettings.LOOK_SENS_MAX, 10, s.gyroSens, " %") { gyroSens = it },
+            rows.range("gyro_sens", "Speed", "", LiveSettings.LOOK_SENS_MIN, LiveSettings.LOOK_SENS_MAX, 10, s.gyroSens, "%") { gyroSens = it },
             rows.toggle("gyro_invert_x", "Turn left and right around", "", s.gyroInvertX) { gyroInvertX = it },
             rows.toggle("gyro_invert_y", "Turn up and down around", "", s.gyroInvertY) { gyroInvertY = it },
         )
@@ -225,19 +250,18 @@ internal class MacRows(private val ctx: Context, private val rows: SettingRows, 
     fun controller(): List<Setting> {
         val asMouse = PadRouter.asMouse(s.padMode, run?.knowsControllers == true)
         return listOfNotNull(
-            rows.choice("pad_mode", "A controller works as", when {
-                run == null || s.padMode == PadMode.MOUSE -> ""
-                run.knowsControllers -> "This game knows controllers."
+            rows.choice("pad_mode", "A controller works as", "", listOf(Option(PadMode.AUTO.name, "Automatic", "A mouse and keyboard when the game knows no controllers"),
+                Option(PadMode.GAMEPAD.name, "A controller"), Option(PadMode.MOUSE.name, "A mouse and keyboard")), s.padMode.name, when {
+                run == null || run.knowsControllers || s.padMode == PadMode.MOUSE -> ""
                 s.padMode == PadMode.GAMEPAD -> "This game knows no controllers: it will not answer."
                 else -> "This game knows no controllers: yours is a mouse and keyboard for it."
-            }, listOf(Option(PadMode.AUTO.name, "Automatic", "A mouse and keyboard when the game knows no controllers"),
-                Option(PadMode.GAMEPAD.name, "A controller"), Option(PadMode.MOUSE.name, "A mouse and keyboard")), s.padMode.name) { padMode = PadMode.named(it) },
+            }) { padMode = PadMode.named(it) },
             if (!asMouse) null else rows.choice("pad_scheme", "As a keyboard, the left stick", "", listOf(Option(PadScheme.WASD.name, "Presses W, A, S and D"),
                 Option(PadScheme.WALK.name, "Walks where it points"), Option(PadScheme.MAP.name, "Moves the map with the arrow keys")), s.padMap.scheme.name) {
                 padMap.scheme = PadScheme.named(it, padMap.scheme)
             },
             if (!asMouse) null else rows.range("pad_mouse_speed", "As a mouse, speed of the right stick", "", LiveSettings.LOOK_SENS_MIN, LiveSettings.LOOK_SENS_MAX, 10,
-                s.padMouseSpeed, " %") { padMouseSpeed = it },
+                s.padMouseSpeed, "%") { padMouseSpeed = it },
             if (!asMouse) null else Setting.Page("pad_keys", "As a keyboard, what the buttons press", "",
                 if (s.padMap.isChanged) "Changed" else "", rows.livePage { buttonPage() }),
             if (GameProfiles.hasOwnGamepadSwitch(has.profileId)) rows.toggle("own_gamepad", "The game's own controller support",
@@ -249,7 +273,7 @@ internal class MacRows(private val ctx: Context, private val rows: SettingRows, 
 
     private fun buttonPage(): List<SettingsSection> = listOf(SettingsSection(Topic.CONTROLS, "", PadButtons.ALL.map { (button, name) ->
         rows.choice("pad_key$button", BUTTONS[button] ?: name, "", PRESSES, press(s.padMap.action(button))) { v -> padMap.set(button, pressed(v)) }
-    } + if (!s.padMap.isChanged) emptyList() else listOf(Setting.Task("pad_keys_reset", "Reset", "Back to how they were at first.",
+    } + if (!s.padMap.isChanged) emptyList() else listOf(Setting.Task("pad_keys_reset", "Reset the buttons", "",
         confirm = "Undo every change to the buttons?") { _, _, _ ->
         rows.live("pad_keys_reset") { padMap.reset() }
         TaskResult.done("Reset")
@@ -272,7 +296,7 @@ internal class MacRows(private val ctx: Context, private val rows: SettingRows, 
                     s.fsrDeviceFilter) { fsrDeviceFilter = it })) else null,
             if (adds) SettingsSection(Topic.ADVANCED, "Added frames", listOf(
                 rows.toggle("fsr_half_flow", "Look for movement in half size", "Faster, a little less exact.", s.fsrHalfFlow) { fsrHalfFlow = it },
-                rows.toggle("fsr_hudless", "Leave texts and menus out", "Added frames are made from the picture without them, so they don't wobble.",
+                rows.toggle("fsr_hudless", "Leave texts and menus out", "They don't wobble then.",
                     s.fsrUiHudless) { fsrUiHudless = it },
                 rows.toggle("fsr_hud_mask", "Keep texts and menus still", "For games where they can't be left out.", s.fsrHudMask) { fsrHudMask = it },
             )) else null,
@@ -280,10 +304,10 @@ internal class MacRows(private val ctx: Context, private val rows: SettingRows, 
     }
 
     fun pauseWithMenu(): Setting =
-        rows.toggle("overlay_pause", "Pause while the menu is open", "The game is told that you left it. Many games then pause.", s.overlay.pauseOnOpen) { overlay.pauseOnOpen = it }
+        rows.toggle("overlay_pause", "Pause while the menu is open", "Works in many games.", s.overlay.pauseOnOpen) { overlay.pauseOnOpen = it }
 
     fun hudPipelines(): Setting =
-        rows.toggle("hud_pipelines", "Shaders in the numbers over the game", "When everything is shown there.", s.hudPipelines) { hudPipelines = it }
+        rows.toggle("hud_pipelines", "Shaders in the numbers over the game", "", s.hud.pipelines) { hud.pipelines = it }
 
     fun waitForShaders(): Setting =
         rows.toggle("wait_for_shaders", "Wait for every shader", "The picture stands still until a shader is ready.", s.waitForShaders) { waitForShaders = it }
@@ -293,9 +317,16 @@ internal class MacRows(private val ctx: Context, private val rows: SettingRows, 
         const val OWN_PAD_REFUSED = "This version of the game does not allow it. A controller works as a mouse and keyboard."
         private const val PREPARING = "Not while the shaders are being prepared."
         val SIDE_BARS = listOf(Option("0", "Black"), Option("1", "Pattern"), Option("2", "Button guide"), Option("3", "Live numbers", "Speed, heat and battery"))
-        /** As [GameHud.POSITION_LABELS] and [LiveSettings.HUD_SCALE_LABELS], which follow the language of the game's process. */
+        /** As [HudPlace.ofCorner] numbers them. */
         val HUD_PLACES = listOf("Top left", "Top centre", "Top right", "Bottom left", "Bottom centre", "Bottom right")
-        val HUD_SIZES = listOf("Small", "Normal", "Large", "Huge")
+        private const val MOVED = "moved"
+
+        /** [HudItem.title] in our words, whatever the language of the game's process. */
+        val NUMBERS = mapOf(HudItem.FPS to "Frames per second", HudItem.GENERATED to "Frames per second with the added ones", HudItem.FRAME_TIME to "Time for one frame",
+            HudItem.CPU_LOAD to "Processor", HudItem.CPU_TEMP to "Processor temperature", HudItem.THREAD to "Busiest thread of the game",
+            HudItem.GPU_LOAD to "GPU", HudItem.GPU_TEMP to "GPU temperature", HudItem.RAM to "Memory of the phone", HudItem.RAM_TEMP to "Memory temperature",
+            HudItem.GAME_RAM to "Memory of the game", HudItem.BATTERY to "Battery", HudItem.BATTERY_TEMP to "Battery temperature", HudItem.POWER to "Watts",
+            HudItem.PHONE_TEMP to "Phone temperature", HudItem.CLOCK to "Clock", HudItem.FSR4 to "AMD FSR 4 Lite", HudItem.NET to "Speed from the PC")
 
         private val BUTTONS = mapOf(PadButtons.L3 to "Left stick, pressed in", PadButtons.R3 to "Right stick, pressed in", PadButtons.UP to "Up", PadButtons.DOWN to "Down",
             PadButtons.LEFT to "Left", PadButtons.RIGHT to "Right", PadButtons.MENU to "Menu, right of the middle", PadButtons.OPTIONS to "View, left of the middle")

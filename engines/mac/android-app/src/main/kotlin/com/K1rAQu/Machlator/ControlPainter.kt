@@ -30,6 +30,12 @@ class ControlPainter {
     var unit = 1f
     /** The editor: areas (touchpads, floating-stick zones) are outlined and named, nothing is hidden. */
     var editing = false
+    /**
+     * A layout as a small picture: what tells one from another has to be seen at a glance, so controls and areas are filled,
+     * and a label smaller than [leastText] pixels is left out.
+     */
+    var preview = false
+    var leastText = 0f
     /** The shift layer is on: buttons with an alternative show its name. */
     var layerOn = false
 
@@ -44,11 +50,17 @@ class ControlPainter {
     private val rect = RectF()
     private val inner = RectF()
     private val path = Path()
+    private var dash: DashPathEffect? = null  // for a unit of dashUnit
+    private var dashUnit = 0f
+    private var round: CornerPathEffect? = null  // for corners of roundBy
+    private var roundBy = 0f
     private var am = 1f  // the opacity of the control being drawn
 
     companion object {
         private const val GLASS = 0xFF0C0E13.toInt()
         private const val WHITE = 0xFFFFFFFF.toInt()
+        private val ARM_X = floatArrayOf(0f, 0f, -1f, 1f)
+        private val ARM_Y = floatArrayOf(-1f, 1f, 0f, 0f)
 
         /** The arrow of a mouse pointer: its tip at ([x], [y]), [h] tall. */
         fun pointerPath(p: Path, x: Float, y: Float, h: Float) {
@@ -70,7 +82,7 @@ class ControlPainter {
     private fun rimOf(el: ControlElement, alpha: Int): Int =
         if (el.color == ControlColors.NEUTRAL) c(WHITE, alpha * 2 / 3) else c(el.color, alpha)
 
-    private fun hairline(): Float = max(0.34f * unit, 1.5f)
+    private fun hairline(): Float = max((if (preview) 0.6f else 0.34f) * unit, 1.5f)
 
     /** Draws one control. [active]: ControlsEngine.active; [radius]: ControlsEngine.stickRadius for a stick. */
     fun draw(canvas: Canvas, it: ControlsEngine.Item, active: Boolean, radius: Float) {
@@ -123,11 +135,12 @@ class ControlPainter {
         fill.color = when {
             touched -> c(accent, 0xEB)
             active -> c(accent, 0x4D)
+            preview -> if (el.color == ControlColors.NEUTRAL) c(WHITE, 0x2B) else c(el.color, 0x66)
             else -> c(GLASS, 0x73)
         }
         canvas.drawRoundRect(rect, r, r, fill)
         stroke.strokeWidth = if (active && !touched) 0.55f * unit else hairline()
-        stroke.color = if (active) c(accent, 0xFF) else rimOf(el, 0x7A)
+        stroke.color = if (active) c(accent, 0xFF) else rimOf(el, if (preview) 0xD0 else 0x7A)
         canvas.drawRoundRect(rect, r, r, stroke)
         return when {
             touched -> Ui.alpha(Ui.onColor(accent), (255 * am).toInt())
@@ -138,7 +151,7 @@ class ControlPainter {
 
     private fun drawLabel(canvas: Canvas, it: ControlsEngine.Item, label: String, sub: String, fg: Int, lift: Float) {
         val m = min(it.hw, it.hh)
-        var size = (m * 0.6f).coerceIn(2.1f * unit, 5f * unit)
+        var size = if (preview) m * 0.95f else (m * 0.6f).coerceIn(2.1f * unit, 5f * unit)
         text.textSize = size
         val maxW = (if (it.el.shape == ControlElement.Shape.CIRCLE) m else it.hw) * 1.66f
         val tw = text.measureText(label)
@@ -146,9 +159,10 @@ class ControlPainter {
             size *= maxW / tw
             text.textSize = size
         }
+        if (size < leastText) return
         text.color = fg
         val cy = it.cy - lift
-        val showSub = sub.isNotEmpty() && sub != label && m >= 4.2f * unit
+        val showSub = !preview && sub.isNotEmpty() && sub != label && m >= 4.2f * unit
         if (!showSub) {
             canvas.drawText(label, it.cx, cy - (text.ascent() + text.descent()) / 2f, text)
         } else {
@@ -168,16 +182,17 @@ class ControlPainter {
         val m = min(it.hw, it.hh)
         val alt = el.alt
         val showAlt = layerOn && alt != null && el.bind != ControlElement.Bind.MACRO
-        val label = if (showAlt) alt.name else el.label
-        val marked = el.press != ControlElement.Press.HOLD || el.bind == ControlElement.Bind.MACRO || it.isWheel
+        val label = if (showAlt) alt.name else el.shownLabel
+        val marked = !preview && (el.press != ControlElement.Press.HOLD || el.bind == ControlElement.Bind.MACRO || it.isWheel)
         // The mark sits under the label, so the label moves up a little to keep the pair centred.
-        drawLabel(canvas, it, label, if (showAlt) "" else el.sub, fg, if (marked && m >= 3.4f * unit) m * 0.08f else 0f)
+        drawLabel(canvas, it, label, if (showAlt) "" else el.shownSub, fg, if (marked && m >= 3.4f * unit) m * 0.08f else 0f)
         val my = it.cy + m * 0.66f
         val ms = (m * 0.1f).coerceIn(0.35f * unit, 0.7f * unit)
         stroke.strokeWidth = max(0.3f * unit, 1.3f)
         stroke.color = fg
         fill.color = fg
         when {
+            !marked -> {}
             it.isWheel -> {
                 // A radial menu: a ring of dots, one per choice.
                 val n = el.steps.size.coerceIn(1, 12)
@@ -303,11 +318,11 @@ class ControlPainter {
         val step = (2.0 * PI / teeth).toFloat()
         path.reset()
         for (i in 0 until teeth) {
-            val a = i * step
-            val pts = arrayOf(a - step * 0.30f to ri, a - step * 0.17f to ro, a + step * 0.17f to ro, a + step * 0.30f to ri)
-            for ((j, p) in pts.withIndex()) {
-                val x = c.cx + cos(p.first) * p.second
-                val y = c.cy + sin(p.first) * p.second
+            for (j in 0..3) {
+                val a = i * step + step * (if (j == 0) -0.30f else if (j == 1) -0.17f else if (j == 2) 0.17f else 0.30f)
+                val r = if (j == 0 || j == 3) ri else ro
+                val x = c.cx + cos(a) * r
+                val y = c.cy + sin(a) * r
                 if (i == 0 && j == 0) path.moveTo(x, y) else path.lineTo(x, y)
             }
         }
@@ -376,7 +391,11 @@ class ControlPainter {
         rect.set(it.cx - it.hw, it.cy - it.hh, it.cx + it.hw, it.cy + it.hh)
         stroke.strokeWidth = hairline()
         stroke.color = rimOf(it.el, 0x8C)
-        stroke.pathEffect = DashPathEffect(floatArrayOf(1.6f * unit, 1.2f * unit), 0f)
+        if (dash == null || dashUnit != unit) {
+            dash = DashPathEffect(floatArrayOf(1.6f * unit, 1.2f * unit), 0f)
+            dashUnit = unit
+        }
+        stroke.pathEffect = dash
         canvas.drawRoundRect(rect, 2.4f * unit, 2.4f * unit, stroke)
         stroke.pathEffect = null
         fill.color = c(accentOf(it.el), 0x12)
@@ -388,9 +407,30 @@ class ControlPainter {
         }
     }
 
+    /** An area in a small picture: a tinted field, named when there is room for the word. */
+    private fun drawField(canvas: Canvas, it: ControlsEngine.Item, color: Int, name: String) {
+        val r = 4f * unit
+        val e = 1.2f * unit
+        rect.set(it.cx - it.hw + e, it.cy - it.hh + e, it.cx + it.hw - e, it.cy + it.hh - e)
+        val quiet = color == WHITE
+        fill.color = c(color, if (quiet) 0x10 else 0x24)
+        canvas.drawRoundRect(rect, r, r, fill)
+        stroke.strokeWidth = hairline()
+        stroke.color = c(color, if (quiet) 0x30 else 0x59)
+        canvas.drawRoundRect(rect, r, r, stroke)
+        text.textSize = max(leastText, 5.4f * unit)
+        if (name.isEmpty() || text.measureText(name) > rect.width() * 0.5f) return
+        text.color = c(WHITE, 0xB8)
+        canvas.drawText(name, it.cx, it.cy - it.hh * 0.4f, text)
+    }
+
     private fun drawTouchpad(canvas: Canvas, it: ControlsEngine.Item) {
+        if (preview) {
+            drawField(canvas, it, accentOf(it.el), it.el.shownLabel)
+            return
+        }
         if (editing) {
-            drawZone(canvas, it, it.el.label)
+            drawZone(canvas, it, it.el.shownLabel)
             return
         }
         // In the game the camera area is four faint corners: it tells where it is and stays out of the picture.
@@ -402,8 +442,12 @@ class ControlPainter {
         val x1 = it.cx + it.hw
         val y0 = it.cy - it.hh
         val y1 = it.cy + it.hh
-        for ((x, sx) in listOf(x0 to 1f, x1 to -1f)) {
-            for ((y, sy) in listOf(y0 to 1f, y1 to -1f)) {
+        for (i in 0..1) {
+            val x = if (i == 0) x0 else x1
+            val sx = if (i == 0) 1f else -1f
+            for (j in 0..1) {
+                val y = if (j == 0) y0 else y1
+                val sy = if (j == 0) 1f else -1f
                 path.reset()
                 path.moveTo(x, y + sy * l)
                 path.lineTo(x, y + sy * r)
@@ -418,14 +462,15 @@ class ControlPainter {
         val el = s.el
         val held = s.pointer >= 0
         val accent = accentOf(el)
-        if (s.isFloating && editing) drawZone(canvas, s, tr("Stick area", "Зона стика", "Зона стіка"))
+        if (s.isFloating && editing) drawZone(canvas, s, str(R.string.stick_area))
         // A floating stick rests faint in the middle of its area and comes up under the thumb.
-        val quiet = if (s.isFloating && !held && !editing) 0.45f else 1f
+        val quiet = if (s.isFloating && !held && !editing && !preview) 0.45f else 1f
+        if (preview && s.isFloating) drawField(canvas, s, WHITE, "")
         val keep = am
         am *= quiet
         val ox = if (held) s.ox else s.cx
         val oy = if (held) s.oy else s.cy
-        fill.color = c(GLASS, 0x52)
+        fill.color = if (preview) c(WHITE, 0x1A) else c(GLASS, 0x52)
         canvas.drawCircle(ox, oy, radius, fill)
         val atEdge = s.edgeHeld != null
         stroke.strokeWidth = if (atEdge) 0.7f * unit else hairline()
@@ -439,7 +484,7 @@ class ControlPainter {
             stroke.color = c(accent, 0x40)
             canvas.drawCircle(kx, ky, knob + 0.7f * unit, stroke)
         }
-        fill.color = if (held) c(accent, 0xEB) else c(GLASS, 0x99)
+        fill.color = if (held) c(accent, 0xEB) else if (preview) c(WHITE, 0x2B) else c(GLASS, 0x99)
         canvas.drawCircle(kx, ky, knob, fill)
         stroke.strokeWidth = hairline()
         stroke.color = if (held) c(accent, 0xFF) else rimOf(el, 0xB4)
@@ -450,9 +495,16 @@ class ControlPainter {
             val maxW = knob * 1.7f
             val tw = text.measureText(el.label)
             if (tw > maxW && tw > 0f) text.textSize *= maxW / tw
-            canvas.drawText(el.label, kx, ky - (text.ascent() + text.descent()) / 2f, text)
+            if (text.textSize >= leastText) canvas.drawText(el.label, kx, ky - (text.ascent() + text.descent()) / 2f, text)
         }
         am = keep
+    }
+
+    private fun armOn(d: ControlsEngine.Item, arm: Int): Boolean = when (arm) {
+        0 -> d.ny > 0.5f
+        1 -> d.ny < -0.5f
+        2 -> d.nx < -0.5f
+        else -> d.nx > 0.5f
     }
 
     /** A d-pad: one cross; the arm (or two, on a diagonal) under the finger fills with the accent. */
@@ -467,17 +519,20 @@ class ControlPainter {
         path.lineTo(d.cx + a, d.cy + r); path.lineTo(d.cx - a, d.cy + r); path.lineTo(d.cx - a, d.cy + a)
         path.lineTo(d.cx - r, d.cy + a); path.lineTo(d.cx - r, d.cy - a); path.lineTo(d.cx - a, d.cy - a)
         path.close()
-        val round = CornerPathEffect(a * 0.5f)
+        if (round == null || roundBy != a * 0.5f) {
+            roundBy = a * 0.5f
+            round = CornerPathEffect(roundBy)
+        }
         fill.pathEffect = round
         stroke.pathEffect = round
-        fill.color = c(GLASS, 0x73)
+        fill.color = if (preview) c(WHITE, 0x2B) else c(GLASS, 0x73)
         canvas.drawPath(path, fill)
         fill.pathEffect = null
-        // Arms: up, down, left, right as (direction x, direction y on screen, pressed).
-        val arms = arrayOf(
-            Triple(0f, -1f, d.ny > 0.5f), Triple(0f, 1f, d.ny < -0.5f), Triple(-1f, 0f, d.nx < -0.5f), Triple(1f, 0f, d.nx > 0.5f))
-        for ((ux, uy, on) in arms) {
-            if (!on) continue
+        // Arms: up, down, left, right, each by its direction on screen.
+        for (arm in 0..3) {
+            if (!armOn(d, arm)) continue
+            val ux = ARM_X[arm]
+            val uy = ARM_Y[arm]
             fill.color = c(accent, 0xEB)
             val x0 = d.cx + ux * a
             val y0 = d.cy + uy * a
@@ -492,7 +547,10 @@ class ControlPainter {
         stroke.pathEffect = null
         // The arrow of each arm.
         val t = a * 0.46f
-        for ((ux, uy, on) in arms) {
+        for (arm in 0..3) {
+            val ux = ARM_X[arm]
+            val uy = ARM_Y[arm]
+            val on = armOn(d, arm)
             val mx = d.cx + ux * (r + a) / 2f
             val my = d.cy + uy * (r + a) / 2f
             path.reset()

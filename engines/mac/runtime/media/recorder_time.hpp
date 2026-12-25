@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <utility>
 #include <vector>
 
 namespace machlator::media {
@@ -42,6 +43,87 @@ private:
     };
     std::deque<Sent> sent_;
     int64_t last_ = INT64_MIN / 2;
+};
+
+// The moment a picture has in the file. The game hands its pictures over whenever they are done, the screen changes only at its
+// own beat: Resident Evil Village (log 160810) gave them 12 to 65 ms apart, and on the screen of 60 Hz nearly all stood for one
+// refresh. A file with the moments of the hand-over stutters where the player saw none, because the screen it is played on has a
+// beat too. So the pictures go to the refreshes of the screen: one at a time, the same number of refreshes after each other as
+// long as the game's speed allows it. What a game shows beyond the screen's rate (106 a second in a menu) is left out, as the
+// screen left it out.
+class ScreenBeat {
+public:
+    // A picture handed to the screen at `at` (ns). `period`: a refresh; 0 = not known, the moment stays as it is. `every`: the
+    // screen's queue shows each picture (FIFO), none takes the place of another. Returns its moment, later than the one before, or
+    // -1: the screen has no refresh for it.
+    int64_t place(int64_t at, int64_t period, bool every) {
+        const int64_t since = at - std::exchange(before_, at);
+        if (period <= 0 || !begun_) {
+            begun_ = true;
+            last_ = std::max(at, last_ + 1000);
+            return last_;
+        }
+        const double p = static_cast<double>(period);
+        const double apart = std::clamp(static_cast<double>(since) / p, 0.0, 8.0);
+        step_ = step_ < 0.0 ? apart : step_ + (apart - step_) / 8.0;
+        const double off = static_cast<double>(at - last_) / p;
+        // As many refreshes as the pictures are apart on average, until the file is a whole one away from the game.
+        double n = std::max(1.0, std::round(step_));
+        if (std::abs(off - n) > 1.0) n = std::max(1.0, std::round(off));
+        // The one before has this refresh already. A queue goes on to the next, unless it is so far ahead that the refresh cannot
+        // be what it was said to be.
+        if (off < (every ? -3.0 : 0.0)) n = 0.0;
+        if (n < 1.0) {
+            ++beyond;
+            return -1;
+        }
+        last_ += std::llround(n * p);
+        ++steps[n < 4.0 ? static_cast<size_t>(n) - 1 : 3];
+        return last_;
+    }
+
+    uint64_t steps[4]{};  // for the log: pictures 1, 2, 3 and more refreshes after the one before
+    uint64_t beyond = 0;  // left out
+
+private:
+    int64_t last_ = INT64_MIN / 2, before_ = 0;
+    double step_ = -1.0;  // refreshes from picture to picture, smoothed; -1: not known yet
+    bool begun_ = false;
+};
+
+// Which of two encoders a recording goes on with: the phone's encoder block (0) or the one on the processor (1). For the first
+// two seconds both get every picture. Path of Exile 2 (log 212135) keeps the GPU 100 % busy; the block then finished 19 pictures
+// a second of 37, idle it does over 200, and the phone's report had each picture in it for 0.9 s. Why is not known.
+class EncoderContest {
+public:
+    static constexpr int64_t kWarmNs = 1'000'000'000;     // the first pictures only fill the encoders
+    static constexpr int64_t kLookNs = 1'200'000'000;     // then they are counted for so long,
+    static constexpr int64_t kLongestNs = 6'000'000'000;  // longer when the game shows few
+    static constexpr uint64_t kFewest = 15;
+
+    // `since`: since the first picture. `pictures`: given out so far; `block`, `cpu`: finished so far. -1: not decided yet.
+    int look(int64_t since, uint64_t pictures, uint64_t block, uint64_t cpu, bool ends) {
+        if (!warm_ && since >= kWarmNs) {
+            warm_ = true;
+            from_ = {pictures, block, cpu};
+        }
+        if (!warm_) return ends ? 0 : -1;
+        counted = {pictures - from_.pictures, block - from_.block, cpu - from_.cpu};
+        const bool enough = since >= kWarmNs + kLookNs && counted.pictures >= kFewest;
+        if (!enough && !ends && since < kLongestNs) return -1;
+        // The block costs the game less: it stays while it keeps up, or while the other is not clearly better.
+        if (counted.pictures < kFewest || counted.block * 10 >= counted.pictures * 9) return 0;
+        return counted.cpu * 100 > counted.block * 115 ? 1 : 0;
+    }
+
+    struct Counts {
+        uint64_t pictures = 0, block = 0, cpu = 0;
+    };
+    Counts counted;  // for the log
+
+private:
+    Counts from_;
+    bool warm_ = false;
 };
 
 // Every stream the game plays (each with its own rate) on one 48 kHz stereo track. A stream is laid where the clock says it

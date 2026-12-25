@@ -24,7 +24,7 @@ class LayoutActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        L10n.english()
+        L10n.english(this)
         val live = MacBridge.withGame(this, id) {
             layouts = ControlStore.load(this)
             LiveSettings.load(this)

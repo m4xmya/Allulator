@@ -1,7 +1,9 @@
 #include "darwin_crt.hpp"
+#include "cold_memory.hpp"
 #include "darwin_abi.hpp"
 #include "darwin_libsystem_ext.hpp"
 #include "darwin_tsd.hpp"
+#include "darwin_va.hpp"
 #include "freed_memory.hpp"
 #include "guest_pthread.hpp"
 #include "sd_reads.hpp"
@@ -11,7 +13,9 @@
 #include <fcntl.h>
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <string>
+#include <thread>
 #include <string_view>
 #include <mutex>
 #include <unordered_set>
@@ -129,7 +133,40 @@ void run_process_end_hook() {
     if (auto* hook = g_process_end_hook.load()) hook();
 }
 
+// Bytes this process has given to write calls so far; 0 where the kernel does not count them.
+static uint64_t bytes_written() {
+    uint64_t n = 0;
+    if (FILE* f = std::fopen("/proc/self/io", "r")) {
+        char line[96];
+        while (std::fgets(line, sizeof(line), f)) {
+            if (std::strncmp(line, "wchar:", 6) == 0) n = std::strtoull(line + 6, nullptr, 10);
+        }
+        std::fclose(f);
+    }
+    return n;
+}
+
 void guest_exit(int code) {
+    // A handler may wait for a thread that never answers: the picture stands still, and the launcher takes the process for
+    // a running game for ever. A Mac's player would force it to quit; here the process ends by itself. Not while it still
+    // writes (a large save on slow storage; more than the log does), for two minutes at most.
+    static std::atomic<bool> watched{false}, handled{false};
+    if (!watched.exchange(true)) {
+        std::thread([code] {
+            std::this_thread::sleep_for(std::chrono::seconds(20));
+            int waited = 20;
+            for (uint64_t had = bytes_written(), has = 0; waited < 120 && !handled.load(); had = has) {
+                std::this_thread::sleep_for(std::chrono::seconds(5));
+                waited += 5;
+                has = bytes_written();
+                if (has - had < 64 * 1024) break;
+            }
+            if (handled.load()) return;  // what follows them (the saves on their way to Steam Cloud) takes its own time
+            MLR_LOGW("MLR_CRT", "exit(%d): its handlers did not come back within %d s, the process ends without them", code, waited);
+            machlator::flush_log();
+            ::_exit(code);
+        }).detach();
+    }
     // One handler at a time, without the lock: a handler may register another or call exit() itself (the rest then run).
     for (;;) {
         ExitHandler h{};
@@ -141,6 +178,7 @@ void guest_exit(int code) {
         }
         h.func(h.arg);
     }
+    handled.store(true);
     std::fflush(nullptr);
     run_process_end_hook();
     machlator::flush_log();
@@ -173,14 +211,25 @@ int darwin_mkdir(const char*, mode_t);
 int darwin_unlink(const char*);
 int darwin_rmdir(const char*);
 int darwin_rename(const char*, const char*);
+int darwin_renamex_np(const char*, const char*, unsigned);
+int darwin_unlinkat(int, const char*, int);
 int darwin_chmod(const char*, mode_t);
 int darwin_fchmodat(int, const char*, mode_t, int);
+int darwin_utimensat(int, const char*, const DarwinTimespec*, int);
+int darwin_mkdirat(int, const char*, mode_t);
+int darwin_renameat(int, const char*, int, const char*);
+int darwin_faccessat(int, const char*, int, int);
+ssize_t darwin_readlinkat(int, const char*, char*, size_t);
+int darwin_symlinkat(const char*, int, const char*);
+int darwin_linkat(int, const char*, int, const char*, int);
+int darwin_fchownat(int, const char*, uid_t, gid_t, int);
 int darwin_fsync(int);
 int darwin_ftruncate(int, off_t);
 int darwin_truncate(const char*, off_t);
 char* darwin_realpath(const char*, char*);
 int darwin_fcntl(int, int, ...);
 void* darwin_opendir(const char*);
+void* darwin_fdopendir(int);
 DarwinDirent* darwin_readdir(void*);
 int darwin_readdir_r(void*, DarwinDirent*, DarwinDirent**);
 int darwin_closedir(void*);
@@ -248,6 +297,11 @@ void darwin_os_unfair_lock_lock_with_flags(uint32_t*, uint32_t);
 bool darwin_os_unfair_lock_trylock(uint32_t*);
 void darwin_os_unfair_lock_unlock(uint32_t*);
 int darwin_os_sync_wait_on_address(void*, uint64_t, size_t, uint32_t);
+int darwin_os_sync_wait_on_address_with_timeout(void*, uint64_t, size_t, uint32_t, uint32_t, uint64_t);
+int darwin_os_sync_wait_on_address_with_deadline(void*, uint64_t, size_t, uint32_t, uint32_t, uint64_t);
+int darwin_ulock_wait(uint32_t, void*, uint64_t, uint32_t);
+int darwin_ulock_wait2(uint32_t, void*, uint64_t, uint64_t, uint64_t);
+int darwin_ulock_wake(uint32_t, void*, uint64_t);
 int darwin_os_sync_wake_by_address_any(void*, size_t, uint32_t);
 int darwin_os_sync_wake_by_address_all(void*, size_t, uint32_t);
 uint64_t darwin_game_mach_absolute_time();
@@ -305,6 +359,18 @@ long darwin_dispatch_semaphore_wait(void*, uint64_t);
 void* darwin_dispatch_data_create(const void*, size_t, void*, void*);
 size_t darwin_dispatch_data_get_size(void*);
 bool darwin_dispatch_data_apply(void*, void*);
+void* darwin_dispatch_data_create_subrange(void*, size_t, size_t);
+void* darwin_dispatch_data_create_map(void*, const void**, size_t*);
+void* darwin_dispatch_data_create_concat(void*, void*);
+void darwin_dispatch_queue_set_specific(void*, const void*, void*, void (*)(void*));
+void* darwin_dispatch_queue_get_specific(void*, const void*);
+void* darwin_dispatch_get_specific(const void*);
+void* darwin_dispatch_block_create(unsigned long, void*);
+void* darwin_dispatch_block_create_with_qos_class(unsigned long, unsigned, int, void*);
+long darwin_dispatch_block_wait(void*, uint64_t);
+void darwin_dispatch_block_notify(void*, void*, void*);
+void darwin_dispatch_block_cancel(void*);
+long darwin_dispatch_block_testcancel(void*);
 void darwin_dispatch_sync(void*, void*);
 void darwin_dispatch_sync_f(void*, void*, void (*)(void*));
 void darwin_dispatch_barrier_sync(void*, void*);
@@ -520,21 +586,6 @@ void game_log_closed(FILE* f) {
 }
 
 #if defined(__aarch64__)
-struct Aarch64VaList {
-    void* stack;
-    void* gr_top;
-    void* vr_top;
-    int gr_offs;
-    int vr_offs;
-};
-
-static va_list make_stack_va(void* darwin_sp) {
-    Aarch64VaList v{darwin_sp, nullptr, nullptr, 0, 0};
-    va_list ap;
-    std::memcpy(&ap, &v, sizeof(ap));
-    return ap;
-}
-
 // `long double` is 8 bytes on macOS arm64 and 16 here: %Lf and its kin read (printf) or wrote (scanf) twice the argument
 // and shifted every one after it. The format with L turned into l for those conversions (%lf: a double in both families);
 // a format without them is used as it is.
@@ -748,6 +799,8 @@ int mlr_darwin_swprintf(wchar_t*, size_t, const wchar_t*, ...);
 int mlr_darwin_wprintf(const wchar_t*, ...);
 int mlr_darwin_asprintf(char**, const char*, ...);
 int mlr_darwin_open(const char*, int, ...);
+int mlr_darwin_openat(int, const char*, int, ...);
+int mlr_darwin_open_dprotected(const char*, int, int, int, ...);
 int mlr_darwin_fcntl(int, int, ...);
 }
 
@@ -811,6 +864,14 @@ __asm__(
     "mlr_darwin_open:\n"
     "  ldr w2, [sp]\n"
     "  b darwin_open_mode\n"
+    ".global mlr_darwin_openat\n"
+    "mlr_darwin_openat:\n"
+    "  ldr w3, [sp]\n"
+    "  b darwin_openat_mode\n"
+    ".global mlr_darwin_open_dprotected\n"
+    "mlr_darwin_open_dprotected:\n"
+    "  ldr w4, [sp]\n"
+    "  b darwin_open_dprotected_mode\n"
     ".global mlr_darwin_fcntl\n"
     "mlr_darwin_fcntl:\n"
     "  ldr x2, [sp]\n"
@@ -935,6 +996,7 @@ constexpr auto errno_synced = &ErrnoSync<Fn, M>::call;
 size_t darwin_fread(void* ptr, size_t size, size_t n, FILE* f) {
     size_t bytes = 0;
     if (f && !__builtin_mul_overflow(size, n, &bytes)) sd_reads_before_fread(f, bytes);
+    const machlator::darwin::cold::KernelWrite kernel_write(ptr, bytes);  // a large read goes past the stream's buffer
     errno = 0;
     size_t r = std::fread(ptr, size, n, f);
     if (r < n && errno != 0) sync_darwin_errno_from_host();
@@ -965,6 +1027,17 @@ int darwin_fseeko(FILE* f, off_t off, int whence) {
     return errno_synced<&fseeko, Fails::kMinusOne>(f, off, whence);
 }
 
+// Darwin's fpos_t is the file offset (an off_t), not glibc's struct with a shift state, so these go through
+// ftello / fseeko.
+int darwin_fgetpos(FILE* f, int64_t* pos) {
+    const off_t r = errno_synced<&ftello, Fails::kMinusOne>(f);
+    if (r < 0) return -1;
+    *pos = r;
+    return 0;
+}
+
+int darwin_fsetpos(FILE* f, const int64_t* pos) { return darwin_fseeko(f, *pos, SEEK_SET); }
+
 int darwin_fclose(FILE* f) {
     sd_reads_closed(f);
     game_log_closed(f);
@@ -978,13 +1051,12 @@ int darwin_fclose(FILE* f) {
 int darwin_dup2(int from, int to) {
     if (from != to && !guest_fd_check_replace(to, __builtin_return_address(0))) return -1;
     errno = 0;
-    const int r = ::dup2(from, to);
+    const int r = kqueue_dup2(from, to);
     if (r >= 0 && r != from) guest_fd_adopt(r);
     if (r < 0) {
         sync_darwin_errno_from_host();
         return r;
     }
-    kqueue_note_dup(from, r);
     if (r != from) vfs::dup_fd(from, r);
     return r;
 }
@@ -1178,6 +1250,13 @@ extern "C" const char* darwin_locale_charset() { return "UTF-8"; }
 // flockfile and funlockfile (Doki Doki Literature Club Plus: "Non-UTF-8 code starting with '\xc0'" on the stubs).
 extern "C" int darwin___srget(FILE* fp) { return getc_unlocked(fp); }
 extern "C" int darwin___swbuf(int c, FILE* fp) { return putc_unlocked(c, fp); }
+// inet_pton / inet_ntop take the address family: Darwin's AF_INET6 is 30, bionic's is 10. Passed through, bionic
+// fails with EAFNOSUPPORT (Darwin errno 47) for every IPv6 address: Unity's curl logs "sa_addr inet_ntop() failed
+// with errno 47" and Mono's resolver ends in NameResolutionFailure (Magic The Gathering Arena, log of 2026-12-20).
+extern "C" int darwin_inet_pton(int af, const char* src, void* dst) { return inet_pton(af == 30 ? AF_INET6 : af, src, dst); }
+extern "C" const char* darwin_inet_ntop(int af, const void* src, char* dst, socklen_t size) {
+    return inet_ntop(af == 30 ? AF_INET6 : af, src, dst, size);
+}
 
 // nl_langinfo(item): Darwin's nl_item numbers (langinfo.h) differ from Bionic's, so the answer is Darwin's C locale
 // with a UTF-8 code set (what a Mac answers under LANG=*.UTF-8), item by item.
@@ -1708,6 +1787,8 @@ void register_darwin_symbols(
     // Filesystem / POSIX IO
 #if defined(__aarch64__)
     reg("_open", &mlr_darwin_open);
+    reg("_openat", &mlr_darwin_openat);
+    reg("_open_dprotected_np", &mlr_darwin_open_dprotected);
 #else
     reg("_open", &darwin_open);
 #endif
@@ -1730,8 +1811,18 @@ void register_darwin_symbols(
     reg("_unlink", &darwin_unlink);
     reg("_rmdir", &darwin_rmdir);
     reg("_rename", &darwin_rename);
+    reg("_renamex_np", &darwin_renamex_np);
+    reg("_unlinkat", &darwin_unlinkat);
     reg("_chmod", &darwin_chmod);
     reg("_fchmodat", &darwin_fchmodat);
+    reg("_utimensat", &darwin_utimensat);
+    reg("_mkdirat", &darwin_mkdirat);
+    reg("_renameat", &darwin_renameat);
+    reg("_faccessat", &darwin_faccessat);
+    reg("_readlinkat", &darwin_readlinkat);
+    reg("_symlinkat", &darwin_symlinkat);
+    reg("_linkat", &darwin_linkat);
+    reg("_fchownat", &darwin_fchownat);
     reg("_fsync", &darwin_fsync);
     reg("_ftruncate", &darwin_ftruncate);
     reg("_truncate", &darwin_truncate);
@@ -1742,6 +1833,7 @@ void register_darwin_symbols(
     reg("_fcntl", &darwin_fcntl);
 #endif
     reg("_opendir", &darwin_opendir);
+    reg("_fdopendir", &darwin_fdopendir);
     reg("_readdir", &darwin_readdir);
     reg("_readdir_r", &darwin_readdir_r);
     reg("_closedir", &darwin_closedir);
@@ -1831,6 +1923,8 @@ void register_darwin_symbols(
     reg("_fseeko", &darwin_fseeko);
     reg("_ftell", errno_synced<&std::ftell, Fails::kMinusOne>);
     reg("_ftello", errno_synced<&ftello, Fails::kMinusOne>);
+    reg("_fgetpos", &darwin_fgetpos);
+    reg("_fsetpos", &darwin_fsetpos);
     reg("_fflush", errno_synced<&std::fflush, Fails::kMinusOne>);
     reg("_feof", &std::feof);
     reg("_ferror", &std::ferror);
@@ -1919,7 +2013,9 @@ void register_darwin_symbols(
         for (size_t i = 0; i < n; ++i) d = static_cast<uint8_t>(d | (x[i] ^ y[i]));
         return d != 0;
     });
-    reg("_pthread_yield_np", +[]() { ::sched_yield(); });
+    // sched_yield under another name, as on a Mac: a wait filled with it sleeps between its calls as well once it is long
+    // (up to 0.5.89 it went past that and kept a core busy to its end). The answer in x0 is not looked at.
+    reg("_pthread_yield_np", &darwin_sched_yield);
     reg("_sigemptyset", +[](uint32_t* set) -> int { *set = 0; return 0; });  // macOS sigset_t: 32 bits, signal n = bit n-1
     reg("_sigaddset", +[](uint32_t* set, int sig) -> int { *set |= 1u << (static_cast<unsigned>(sig - 1) & 31); return 0; });
     // compiler-rt's calls for atomics whose size the compiler does not handle inline: one lock for all of them.
@@ -1997,6 +2093,7 @@ void register_darwin_symbols(
     reg("_setlocale", errno_synced<&setlocale, Fails::kNull>);
     reg("_newlocale", errno_synced<&newlocale, Fails::kNull>);
     reg("_freelocale", &freelocale);
+    reg("_uselocale", &uselocale);  // LC_GLOBAL_LOCALE is -1 in both systems
     reg("_localeconv", &localeconv);
     reg("_abort", &std::abort);
     reg("_exit", +[](int code) {
@@ -2045,6 +2142,7 @@ void register_darwin_symbols(
             MLR_LOGI("MLR_CRT", "_exit(173): Mac App Store receipt check bypassed (DRM-free). The game continues");
             return;
         }
+        report_fault_being_handled("  (the program's own handler wrote its report too and ended the process)\n");
         write_file_io_report(&log_io_report_line, false);
         machlator::flush_log();
         ::_exit(code);
@@ -2128,6 +2226,9 @@ void register_darwin_symbols(
     reg("_erfc", static_cast<double (*)(double)>(&::erfc));
     reg("_erff", &::erff);
     reg("_erfcf", &::erfcf);
+    // The logarithm of |gamma(x)|, its sign (1 or -1) through the pointer: the same calls on both systems.
+    reg("_lgamma_r", static_cast<double (*)(double, int*)>(&::lgamma_r));
+    reg("_lgammaf_r", static_cast<float (*)(float, int*)>(&::lgammaf_r));
     reg("_hypotf", +[](float a, float b) -> float { return std::hypot(a, b); });
     reg("_tanhf", +[](float a) -> float { return std::tanh(a); });
     reg("_logbf", +[](float a) -> float { return std::logb(a); });
@@ -2159,6 +2260,33 @@ void register_darwin_symbols(
     reg("_floor", static_cast<double (*)(double)>(&std::floor));
     reg("_floorf", &std::floorf);
     reg("_sqrt", static_cast<double (*)(double)>(&std::sqrt));
+    // Functions the compiler usually turns into one instruction; code built without optimisation calls them.
+    reg("_fabsf", static_cast<float (*)(float)>(&::fabsf));
+    reg("_rintf", static_cast<float (*)(float)>(&::rintf));
+    reg("_truncf", static_cast<float (*)(float)>(&::truncf));
+    reg("_rint", static_cast<double (*)(double)>(&::rint));
+    reg("_copysign", static_cast<double (*)(double, double)>(&::copysign));
+    reg("_copysignf", static_cast<float (*)(float, float)>(&::copysignf));
+    reg("_fmax", static_cast<double (*)(double, double)>(&::fmax));
+    reg("_fmaxf", static_cast<float (*)(float, float)>(&::fmaxf));
+    reg("_fmin", static_cast<double (*)(double, double)>(&::fmin));
+    reg("_fminf", static_cast<float (*)(float, float)>(&::fminf));
+    reg("_fdim", static_cast<double (*)(double, double)>(&::fdim));
+    reg("_fdimf", static_cast<float (*)(float, float)>(&::fdimf));
+    reg("_fma", static_cast<double (*)(double, double, double)>(&::fma));
+    reg("_fmaf", static_cast<float (*)(float, float, float)>(&::fmaf));
+    reg("_lrint", static_cast<long (*)(double)>(&::lrint));
+    reg("_lrintf", static_cast<long (*)(float)>(&::lrintf));
+    reg("_llrint", static_cast<long long (*)(double)>(&::llrint));
+    reg("_llrintf", static_cast<long long (*)(float)>(&::llrintf));
+    reg("_lround", static_cast<long (*)(double)>(&::lround));
+    reg("_lroundf", static_cast<long (*)(float)>(&::lroundf));
+    reg("_llround", static_cast<long long (*)(double)>(&::llround));
+    reg("_llroundf", static_cast<long long (*)(float)>(&::llroundf));
+    reg("_scalbn", static_cast<double (*)(double, int)>(&::scalbn));
+    reg("_abs", static_cast<int (*)(int)>(&::abs));
+    reg("_labs", static_cast<long (*)(long)>(&::labs));
+    reg("_llabs", static_cast<long long (*)(long long)>(&::llabs));
     reg("_sqrtf", &std::sqrtf);
     reg("_fabs", static_cast<double (*)(double)>(&std::fabs));
     reg("_trunc", static_cast<double (*)(double)>(&std::trunc));
@@ -2181,6 +2309,28 @@ void register_darwin_symbols(
     reg("_nextafter", static_cast<double (*)(double, double)>(&std::nextafter));
     reg("_frexpf", &std::frexpf);
     reg("___isfinited", +[](double x) -> int { return std::isfinite(x) ? 1 : 0; });
+    reg("___isfinitel", +[](double x) -> int { return std::isfinite(x) ? 1 : 0; });
+    // The FP_* numbers of Darwin's <math.h> are not those of Bionic and glibc. Factorio writes numbers as text with
+    // ___fpclassifyd: without it 0 became "0e-2147483648", also in names of files.
+    static constexpr auto darwin_fpclassify = [](int c) -> int {
+        switch (c) {
+            case FP_NAN: return 1;
+            case FP_INFINITE: return 2;
+            case FP_ZERO: return 3;
+            case FP_NORMAL: return 4;
+            case FP_SUBNORMAL: return 5;
+            default: return 0;
+        }
+    };
+    reg("___fpclassifyd", +[](double x) -> int { return darwin_fpclassify(std::fpclassify(x)); });
+    reg("___fpclassifyf", +[](float x) -> int { return darwin_fpclassify(std::fpclassify(x)); });
+    reg("___fpclassifyl", +[](double x) -> int { return darwin_fpclassify(std::fpclassify(x)); });  // a Mac's long double is a double
+    reg("___isnand", +[](double x) -> int { return std::isnan(x) ? 1 : 0; });
+    reg("___isnanf", +[](float x) -> int { return std::isnan(x) ? 1 : 0; });
+    reg("___isinfd", +[](double x) -> int { return std::isinf(x) ? 1 : 0; });
+    reg("___isinff", +[](float x) -> int { return std::isinf(x) ? 1 : 0; });
+    reg("___isnormald", +[](double x) -> int { return std::isnormal(x) ? 1 : 0; });
+    reg("___isnormalf", +[](float x) -> int { return std::isnormal(x) ? 1 : 0; });
     reg("_feclearexcept", &feclearexcept);
     reg("_feholdexcept", &feholdexcept);
     reg("_fetestexcept", &fetestexcept);
@@ -2220,6 +2370,7 @@ void register_darwin_symbols(
     reg("_wcschr", +[](const wchar_t* s, wchar_t c) -> const wchar_t* { return std::wcschr(s, c); });
     reg("_wcsrchr", +[](const wchar_t* s, wchar_t c) -> const wchar_t* { return std::wcsrchr(s, c); });
     reg("_wcsstr", +[](const wchar_t* s, const wchar_t* f) -> const wchar_t* { return std::wcsstr(s, f); });
+    reg("_wcstok", +[](wchar_t* s, const wchar_t* sep, wchar_t** last) -> wchar_t* { return std::wcstok(s, sep, last); });
     reg("_wcspbrk", +[](const wchar_t* s, const wchar_t* a) -> const wchar_t* { return std::wcspbrk(s, a); });
     reg("_wcslcpy", +[](wchar_t* d, const wchar_t* s, size_t n) -> size_t { return wcslcpy(d, s, n); });
     reg("_wcsnlen", +[](const wchar_t* s, size_t n) -> size_t {
@@ -2243,9 +2394,7 @@ void register_darwin_symbols(
     reg("_lldiv", +[](long long a, long long b) -> std::lldiv_t { return std::lldiv(a, b); });
     // memset_pattern4: fills len bytes with the 4-byte pattern, the last copy cut short.
     reg("_memset_pattern4", +[](void* dst, const void* pattern, size_t len) {
-        auto* d = static_cast<uint8_t*>(dst);
-        const auto* p = static_cast<const uint8_t*>(pattern);
-        for (size_t i = 0; i < len; ++i) d[i] = p[i & 3];
+        fill_pattern(dst, pattern, 4, len);
     });
     reg("_wmemcmp", &std::wmemcmp);
     reg("_wcstod", +[](const wchar_t* s, wchar_t** e) -> double { return std::wcstod(s, e); });
@@ -2254,6 +2403,7 @@ void register_darwin_symbols(
     // mbstate_t is 128 bytes on Darwin and 8 on Bionic: the guest's larger object holds Bionic's at its start.
     reg("_wctomb", &std::wctomb);
     reg("_mbtowc", &std::mbtowc);
+    reg("_mblen", &std::mblen);
     reg("_mbstowcs", &std::mbstowcs);
     reg("_wcrtomb", errno_synced<&std::wcrtomb, Fails::kMinusOne>);
     reg("_mbrtowc", errno_synced<&std::mbrtowc, Fails::kErrnoSet>);
@@ -2392,6 +2542,11 @@ void register_darwin_symbols(
     reg("_os_unfair_lock_trylock", &darwin_os_unfair_lock_trylock);
     reg("_os_unfair_lock_unlock", &darwin_os_unfair_lock_unlock);
     reg("_os_sync_wait_on_address", &darwin_os_sync_wait_on_address);
+    reg("_os_sync_wait_on_address_with_timeout", &darwin_os_sync_wait_on_address_with_timeout);
+    reg("_os_sync_wait_on_address_with_deadline", &darwin_os_sync_wait_on_address_with_deadline);
+    reg("___ulock_wait", &darwin_ulock_wait);
+    reg("___ulock_wait2", &darwin_ulock_wait2);
+    reg("___ulock_wake", &darwin_ulock_wake);
     reg("_os_sync_wake_by_address_any", &darwin_os_sync_wake_by_address_any);
     reg("_os_sync_wake_by_address_all", &darwin_os_sync_wake_by_address_all);
     reg("_mach_absolute_time", &darwin_game_mach_absolute_time);
@@ -2491,6 +2646,18 @@ void register_darwin_symbols(
     reg("_dispatch_data_create", &darwin_dispatch_data_create);
     reg("_dispatch_data_get_size", &darwin_dispatch_data_get_size);
     reg("_dispatch_data_apply", &darwin_dispatch_data_apply);
+    reg("_dispatch_data_create_subrange", &darwin_dispatch_data_create_subrange);
+    reg("_dispatch_data_create_map", &darwin_dispatch_data_create_map);
+    reg("_dispatch_data_create_concat", &darwin_dispatch_data_create_concat);
+    reg("_dispatch_queue_set_specific", &darwin_dispatch_queue_set_specific);
+    reg("_dispatch_queue_get_specific", &darwin_dispatch_queue_get_specific);
+    reg("_dispatch_get_specific", &darwin_dispatch_get_specific);
+    reg("_dispatch_block_create", &darwin_dispatch_block_create);
+    reg("_dispatch_block_create_with_qos_class", &darwin_dispatch_block_create_with_qos_class);
+    reg("_dispatch_block_wait", &darwin_dispatch_block_wait);
+    reg("_dispatch_block_notify", &darwin_dispatch_block_notify);
+    reg("_dispatch_block_cancel", &darwin_dispatch_block_cancel);
+    reg("_dispatch_block_testcancel", &darwin_dispatch_block_testcancel);
     reg("_dispatch_sync", &darwin_dispatch_sync);
     reg("_dispatch_apply", &darwin_dispatch_apply);
     reg("_dispatch_apply_f", &darwin_dispatch_apply_f);
@@ -2605,8 +2772,8 @@ void register_darwin_symbols(
     reg("_getaddrinfo", &getaddrinfo);  // EAI_* codes are returned (bionic uses the BSD numbers Darwin has)
     reg("_freeaddrinfo", &freeaddrinfo);
     reg("_gethostname", errno_synced<&gethostname, Fails::kMinusOne>);
-    reg("_inet_pton", errno_synced<&inet_pton, Fails::kMinusOne>);
-    reg("_inet_ntop", errno_synced<&inet_ntop, Fails::kNull>);
+    reg("_inet_pton", errno_synced<&darwin_inet_pton, Fails::kMinusOne>);
+    reg("_inet_ntop", errno_synced<&darwin_inet_ntop, Fails::kNull>);
     // Imports left unresolved in the Hollow Knight: Silksong log of 2026-12-13 (GOG Galaxy's libGalaxy.dylib, Mono's
     // libmono-native.dylib, UnityPlayer) that bionic has with the same arguments and meaning: an in_addr is four bytes
     // in a register on both sides, an interface index and a name buffer of IF_NAMESIZE (16) are the same, sync takes
@@ -2626,6 +2793,8 @@ void register_darwin_symbols(
     reg("_pthread_sigmask", &darwin_pthread_sigmask);
     reg("_sigaction", &darwin_sigaction);
     reg("_signal", &darwin_signal);
+    // macOS saves the signal mask in setjmp (not in _setjmp). Left out: two system calls for each pair, and a game that
+    // leaves a signal handler with longjmp has not been seen.
     reg("_setjmp", &darwin_setjmp);
     reg("__setjmp", &darwin_setjmp);
     reg("_longjmp", &darwin_longjmp);
@@ -2678,6 +2847,19 @@ void register_darwin_symbols(
     } else {
         MLR_LOGE(kTag, "zlib: %s is not loadable (%s): the game's compression calls stay unresolved", kZlib, ::dlerror());
     }
+#ifdef __ANDROID__  // the Linux tool does not build the library
+    if (void* sq = ::dlopen("libmlr_sqlite3.so", RTLD_NOW | RTLD_LOCAL)) {
+        const int n = register_sqlite(
+            sq, &::dlsym,
+            +[](void* r, const char* name, void* fn) {
+                static_cast<loader::SymbolResolver*>(r)->register_host_library_symbol("libSystem.B.dylib", name, fn);
+            },
+            &resolver);
+        MLR_LOGI(kTag, "sqlite: libmlr_sqlite3.so, %d functions as /usr/lib/libsqlite3.dylib", n);
+    } else {
+        MLR_LOGW(kTag, "sqlite: libmlr_sqlite3.so is not loadable (%s): a game's SQLite calls stay unresolved", ::dlerror());
+    }
+#endif
     // Math: the same IEEE functions and ABI.
     reg("_acoshf", static_cast<float (*)(float)>(&::acoshf));
     reg("_asinhf", static_cast<float (*)(float)>(&::asinhf));
@@ -2692,6 +2874,14 @@ void register_darwin_symbols(
     // _Unwind_Context and _Unwind_Exception only pass between these, all the host's (LLVM libunwind, as on a Mac).
     reg("__Unwind_Backtrace", &_Unwind_Backtrace);
     reg("__Unwind_GetIP", &_Unwind_GetIP);
+    // What a program's own C++ library asks for while it looks for who catches an exception, and its crash handler for a
+    // list of calls. Factorio has both: without these no catch was found.
+    reg("__Unwind_GetIPInfo", &_Unwind_GetIPInfo);
+    reg("__Unwind_GetLanguageSpecificData", &_Unwind_GetLanguageSpecificData);
+    reg("__Unwind_GetRegionStart", &_Unwind_GetRegionStart);
+    reg("__Unwind_GetGR", &_Unwind_GetGR);
+    reg("__Unwind_GetDataRelBase", &_Unwind_GetDataRelBase);
+    reg("__Unwind_GetTextRelBase", &_Unwind_GetTextRelBase);
     // What a JIT raising its errors through the unwinder imports (LuaJIT: Balatro's Lua.framework).
     reg("__Unwind_RaiseException", &_Unwind_RaiseException);
     reg("__Unwind_DeleteException", &_Unwind_DeleteException);

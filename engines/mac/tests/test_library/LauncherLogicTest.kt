@@ -6,16 +6,25 @@
 // bootstraps take (a .NET / FNA one like ScourgeBringer's, a Unity-style one, a Godot-style one); no game file is used.
 
 import com.K1rAQu.Machlator.AppRelease
+import com.K1rAQu.Machlator.CarouselMath
+import com.K1rAQu.Machlator.Control
+import com.K1rAQu.Machlator.DriverCaches
+import com.K1rAQu.Machlator.GameOption
+import com.K1rAQu.Machlator.GameOptions
 import com.K1rAQu.Machlator.GameProfiles
 import com.K1rAQu.Machlator.RecordNames
 import com.K1rAQu.Machlator.RecordedHudPlace
 import com.K1rAQu.Machlator.LaunchScript
 import com.K1rAQu.Machlator.LibraryIds
+import com.K1rAQu.Machlator.LibraryOrder
 import com.K1rAQu.Machlator.NpuFiles
 import com.K1rAQu.Machlator.NpuPacks
+import com.K1rAQu.Machlator.PadGeometry
+import com.K1rAQu.Machlator.ProcessEnd
 import com.K1rAQu.Machlator.StoreInstalls
 import com.K1rAQu.Machlator.RunningGameNotice
 import com.K1rAQu.Machlator.RuntimeVars
+import com.K1rAQu.Machlator.stringsLanguage
 
 private var failures = 0
 private var checks = 0
@@ -49,6 +58,10 @@ fun runtimeVarsTests() {
     eq("vars: a line added", RuntimeVars.with("A=1", "B", "2"), "A=1\nB=2")
     eq("vars: a line replaced", RuntimeVars.with("export B = 5\n\nA=1\nBB=3", "B", "2"), "A=1\nBB=3\nB=2")
     eq("vars: a line removed", RuntimeVars.with("A=1\nB=2\n# B=3\nword", "B", null), "A=1\n# B=3\nword")
+    eq("vars: switches that are gone leave, the others and an own line stay",
+        RuntimeVars.withoutGone("A=1\nexport MACHLATOR_KEEP_PIPELINES=1\nMACHLATOR_CLOUD_SAVES=off\nMACHLATOR_ICB_UNPACK=1"),
+        "A=1\nMACHLATOR_CLOUD_SAVES=off")
+    eq("vars: nothing gone, the text as it was", RuntimeVars.withoutGone("A=1\n\nMACHLATOR_ROW_LOADS=1\n"), "A=1\n\nMACHLATOR_ROW_LOADS=1\n")
     eq("switch: off by default, not set / set", listOf(null, "1").map { RuntimeVars.ticked(it, "1", false) }, listOf(false, true))
     eq("switch: on by default, not set / turned off / set to on by hand",
         listOf(null, "0", "1").map { RuntimeVars.ticked(it, "0", true) }, listOf(true, false, true))
@@ -59,6 +72,12 @@ fun runtimeVarsTests() {
     eq("switch: an emptied field (no line) is every default",
         listOf("1" to false, "0" to true, "off" to true).map { (v, on) ->
             RuntimeVars.ticked(null, v, on) }, listOf(false, true, true))
+    eq("pad order of Windows: a converted game, two builds for the Mac, one with both parts, no Rewired, no folder", listOf(
+        listOf("Assembly-CSharp.dll", "Rewired_CSharp.dll", "Rewired_Core.dll", "Rewired_Windows.dll", "Rewired_Windows_Functions.dll"),
+        listOf("Rewired_Core.dll", "Rewired_OSX.dll"), listOf("Rewired_Core.dll", "Rewired_OSX_Lib.dll"),
+        listOf("Rewired_Core.dll", "Rewired_Linux.dll", "Rewired_OSX.dll", "Rewired_Windows.dll"),
+        listOf("Assembly-CSharp.dll", "Rewired_Windows.xml"), emptyList()).map { RuntimeVars.windowsRewired(it) },
+        listOf(true, false, false, false, false, false))
     fun moved(text: String, profile: Boolean = false) = RuntimeVars.moveOut(text, profile).let { it.text to it.textureSide }
     eq("vars: the old switches leave the field",
         moved("MACHLATOR_TEXTURE_MAX=256\nMACHLATOR_SPARSE_HEAPS=1\nMACHLATOR_DRIVER_HEAP=1"), "MACHLATOR_SPARSE_HEAPS=1" to 256)
@@ -71,7 +90,19 @@ fun runtimeVarsTests() {
     val robocop = "com.nacon.robocoproguecitysteam"
     eq("memory profile: phones of 8, 12, 16 GB, unknown",
         listOf(7400, 11170, 15100, 0).map { GameProfiles.savesMemoryByItself(robocop, it) }, listOf(true, true, false, false))
-    eq("memory profile: Assassin's Creed Shadows", GameProfiles.savesMemoryByItself("com.ubisoft.assassinscreed.Red.mobile", 11170), true)
+    val shadows = "com.ubisoft.assassinscreed.Red.mobile"
+    eq("memory profile: Assassin's Creed Shadows on phones of 8, 12, 16, 24 GB, unknown",
+        listOf(7400, 11170, 15234, 23100, 0).map { GameProfiles.savesMemoryByItself(shadows, it) }, listOf(true, true, true, false, false))
+    eq("memory profile: Assassin's Creed Shadows with 16 GB, what it saves",
+        Triple(GameProfiles.textureSideByItself(shadows, 15234), GameProfiles.sparseHeapsByItself(shadows, 15234),
+            GameProfiles.coldMemoryByItself(shadows, 15234)), Triple(256, false, false))
+    eq("memory profile: Assassin's Creed Shadows, heaps backed where used on 8 and 12 GB only",
+        listOf(7400, 11170, 15234, 23100, 0).map { GameProfiles.sparseHeapsByItself(shadows, it) }, listOf(true, true, false, false, false))
+    eq("memory profile: Assassin's Creed Shadows, textures in the heaps",
+        listOf(11170, 15234, 23100, 0).map { GameProfiles.heapTexturesByItself(shadows, it) }, listOf(true, true, false, false))
+    eq("memory profile: no other game's textures in its heaps by themselves",
+        listOf(robocop, "uk.co.hellogames.nms", "com.aspyr.civ6.steam").map { GameProfiles.heapTexturesByItself(it, 7400) },
+        listOf(false, false, false))
     val nms = "uk.co.hellogames.nms"
     eq("memory profile: No Man's Sky, textures of 512, heaps as they are",
         GameProfiles.textureSideByItself(nms, 11170) to GameProfiles.sparseHeapsByItself(nms, 11170), 512 to false)
@@ -79,6 +110,11 @@ fun runtimeVarsTests() {
         GameProfiles.textureSideByItself(robocop, 11170) to GameProfiles.sparseHeapsByItself(robocop, 11170), 256 to true)
     eq("memory profile: nothing by itself with 16 GB",
         GameProfiles.textureSideByItself(nms, 15100) to GameProfiles.sparseHeapsByItself(robocop, 15100), 0 to false)
+    val rust = "com.Facepunch-Studios-LTD.Rust"
+    eq("memory profile: Rust, textures of 512, unused memory on storage", listOf(7400, 11170, 15100).map {
+        GameProfiles.textureSideByItself(rust, it) to GameProfiles.coldMemoryByItself(rust, it) }, listOf(512 to true, 512 to true, 0 to false))
+    eq("memory profile: unused memory stays for the others",
+        listOf(robocop, nms, "com.aspyr.civ6.steam").map { GameProfiles.coldMemoryByItself(it, 7400) }, listOf(false, false, false))
     eq("memory profile: no texture limit for another game", GameProfiles.textureSideByItself("com.aspyr.civ6.steam", 7400), 0)
     val at = java.time.LocalDateTime.of(2026, 12, 19, 23, 5, 9)
     eq("video name: plain", RecordNames.file("No Man's Sky", at), "No Man's Sky 2026-12-19_23-05-09.mp4")
@@ -231,6 +267,13 @@ fun libraryIdsTests() {
     eq("one installation, two bundles of one id: both stay", shown(lib), listOf(tld to root, "$tld~episode5" to ep5, old to wm))
     eq("the bundle id of a tagged key", LibraryIds.bundleIdOf("$tld~episode5"), tld)
     eq("the bundle id of a plain key", LibraryIds.bundleIdOf(tld), tld)
+    // One game's copies from several stores.
+    for ((id, want) in listOf("com.neowiz.game.lop.steam" to "com.neowiz.game.lop", "com.neowiz.game.lop" to "com.neowiz.game.lop",
+        "com.coffeestain.valheim-steam" to "com.coffeestain.valheim", "com.nacon.robocoproguecitysteam" to "com.nacon.robocoproguecity",
+        "com.aspyr.civ6.Steam" to "com.aspyr.civ6", "a.b.macappstore" to "a.b", "a.b.epic" to "a.b", "a.b.christmas" to "a.b.christmas",
+        "org.steam" to "org", "steam" to "steam", tld to tld)) {
+        eq("$id without its store", LibraryIds.withoutStore(id), want)
+    }
     // The same installation read again (files checked, an add-on added): nothing moves.
     var again = lib
     for ((id, path) in listOf(tld to root, tld to ep5, old to wm)) again = added(again, id, path, all)
@@ -283,9 +326,14 @@ fun libraryIdsTests() {
 
 fun runningGameNoticeTests() {
     // 0.2.26: the ongoing notification named Cyberpunk 2077 for every game (Frostpunk 2 was the report).
-    val en = { e: String, _: String, _: String -> e }
-    val ru = { _: String, r: String, _: String -> r }
-    val uk = { _: String, _: String, u: String -> u }
+    // The notice's texts come from strings.xml (R.kt and str() generated by tools/launcher_strings.py).
+    val en = "en"
+    val ru = "ru"
+    val uk = "uk"
+    fun RunningGameNotice.text(name: String?, lang: String): String {
+        stringsLanguage = lang
+        return text(name).also { stringsLanguage = "en" }
+    }
     eq("notice: title is the running game", RunningGameNotice.title("Frostpunk 2"), "Frostpunk 2")
     eq("notice: another game, its own title", RunningGameNotice.title("Lies of P"), "Lies of P")
     eq("notice: text names the app, not a game", RunningGameNotice.text("Frostpunk 2", en), "Running in Allulator")
@@ -366,6 +414,94 @@ fun appReleaseTests() {
     eq("notes: empty", AppRelease.summary(""), "")
     val long = AppRelease.summary("word ".repeat(200))
     check("notes: cut at a word with an ellipsis", long.length <= 281 && long.endsWith("…") && !long.contains("wor…"))
+
+    // What is new, as lines: the points for a player, without what is not about the launcher on a phone.
+    val body = """
+        |What this version is about, in a sentence.
+        |
+        |### Games
+        |- **Lies of P**: starts faster. The shaders are [kept](https://x/y) now.
+        |- **Control**
+        |  - a point of a point
+        |### Launcher
+        |- **Store**: the stores turn
+        |  like a `ring`
+        |
+        |A line of prose.
+        |### Linux tool
+        |- not for a phone
+        |### Known problems
+        |- nor this
+        |### Three APKs
+        |* nor that
+        |### Runtime
+        |* e.g. version 1.5 of it is here.
+        """.trimMargin()
+    eq("news: the points in their order", AppRelease.news(body),
+        listOf("Lies of P: starts faster", "Control", "Store: the stores turn like a ring", "e.g. version 1.5 of it is here"))
+    eq("news: Windows line ends", AppRelease.news(body.replace("\n", "\r\n")), AppRelease.news(body))
+    eq("news: none", listOf("", "Only prose.", "### Thanks\n- all of you").map { AppRelease.news(it).size }, listOf(0, 0, 0))
+    check("news: a long point is cut at a word", AppRelease.news("- " + "word ".repeat(60)).single().let { it.length <= 111 && it.endsWith("word…") })
+}
+
+// --- the ring of stores -------------------------------------------------------------------------------------------------
+
+private fun carouselTests() {
+    val m = CarouselMath
+    eq("ring: a card in the centre, one at each side", (0..2).map { m.offset(it, 0f, 3) }, listOf(0f, 1f, -1f))
+    eq("ring: the same after a whole turn either way", listOf(3f, -3f, 300f).map { p -> (0..2).map { m.offset(it, p, 3) + 0f } }.distinct(), listOf(listOf(0f, 1f, -1f)))
+    eq("ring: who is in the centre", listOf(0f, 1f, 2f, 3f, -1f, 1.4f).map { m.centre(it, 3) }, listOf(0, 1, 2, 0, 2, 1))
+    eq("ring: the shorter way round", listOf(m.nearest(2, 0f, 3), m.nearest(0, 2f, 3), m.nearest(1, 5f, 3)), listOf(-1f, 3f, 4f))
+    // The card that leaves at one side comes up at the other: through the middle, behind the others, without a jump.
+    var jump = 0f
+    for (i in 0..2) for (k in 0 until 600) {
+        val a = m.x(m.offset(i, k / 100f, 3))
+        val b = m.x(m.offset(i, (k + 1) / 100f, 3))
+        jump = maxOf(jump, kotlin.math.abs(a - b))
+    }
+    check("ring: no card jumps ($jump)", jump < 0.03f)
+    check("ring: only the card in the centre shows its full face", m.full(0f) == 1f && m.full(1f) == 0f && m.short(0f) == 0f && m.short(1f) == 1f)
+    eq("ring: a drag let go", listOf(m.settle(1f, 0.3f, 0f), m.settle(1f, -0.3f, 0f), m.settle(1f, 0.1f, 0f), m.settle(1f, 0.1f, 2f), m.settle(1f, -0.1f, 2f)),
+        listOf(0f, 2f, 1f, 0f, 1f))
+}
+
+// --- the gamepad ---------------------------------------------------------------------------------------------------------
+
+private fun padTests() {
+    fun box(l: Int, t: Int, w: Int, h: Int, g: Int = 0) = PadGeometry.Box(l, t, l + w, t + h, g)
+    fun next(at: Int, all: List<PadGeometry.Box>, dx: Int, dy: Int) = PadGeometry.next(at, all, dx, dy)
+
+    // A page of the library: a button at the top right, the large card, then two rows of three covers.
+    val page = listOf(box(900, 0, 80, 80), box(0, 100, 1000, 300)) + (0..5).map { box((it % 3) * 340, 440 + it / 3 * 400, 320, 380) }
+    eq("pad: from the top button down to the card, on to the cover below it", listOf(next(0, page, 0, 1), next(1, page, 0, 1)), listOf(1, 3))
+    eq("pad: along a row and not past its end", listOf(next(2, page, 1, 0), next(3, page, 1, 0), next(4, page, 1, 0)), listOf(3, 4, -1))
+    eq("pad: down and up a column", listOf(next(4, page, 0, 1), next(7, page, 0, -1), next(7, page, 0, 1)), listOf(7, 4, -1))
+    eq("pad: every cover is reached from the first by walking", generateSequence(setOf(0)) { s ->
+        (s + s.flatMap { i -> listOf(next(i, page, 1, 0), next(i, page, -1, 0), next(i, page, 0, 1), next(i, page, 0, -1)) }.filter { it >= 0 }).takeIf { it != s }
+    }.last().size, page.size)
+
+    // Rows with buttons in them: up and down go by rows, the buttons are reached sideways.
+    val rows = (0..2).flatMap { listOf(box(0, it * 100, 1000, 90), box(800, it * 100 + 20, 60, 50), box(900, it * 100 + 20, 60, 50)) }
+    eq("pad: down goes to the next row", next(0, rows, 0, 1), 3)
+    eq("pad: right goes into the row", listOf(next(0, rows, 1, 0), next(1, rows, 1, 0)), listOf(1, 2))
+    eq("pad: down from a button to the same button", next(2, rows, 0, 1), 5)
+    eq("pad: left out of the buttons", listOf(next(2, rows, -1, 0), next(1, rows, -1, 0)), listOf(1, 0))
+
+    // A list at the side (group 1), the page beside it (2), a button under the list (0).
+    val sides = listOf(box(0, 0, 300, 60, 1), box(0, 70, 300, 60, 1), box(320, 40, 600, 60, 2), box(320, 900, 600, 60, 2), box(0, 1000, 300, 80, 0))
+    eq("pad: from the list to the page and back", listOf(next(0, sides, 1, 0), next(2, sides, -1, 0)), listOf(2, 1))
+    eq("pad: a group is walked to its end first", listOf(next(0, sides, 0, 1), next(1, sides, 0, 1), next(2, sides, 0, 1)), listOf(1, 4, 3))
+    eq("pad: down from the page not to the button beside it", next(3, sides, 0, 1), -1)
+    eq("pad: nothing there", listOf(next(0, sides, 0, -1), next(9, sides, 1, 0), next(0, emptyList(), 1, 0)), listOf(-1, -1, -1))
+
+    eq("pad: what stands where something stood", PadGeometry.nearest(box(340, 450, 320, 380), page), 3)
+    eq("pad: nothing left", PadGeometry.nearest(box(0, 0, 1, 1), emptyList()), -1)
+
+    fun scroll(top: Int, bottom: Int, at: Int) = PadGeometry.scrollTo(top, bottom, at, seen = 1000, most = 3000, margin = 30, start = 120)
+    eq("pad: in sight already", scroll(500, 600, 300), 300)
+    eq("pad: below, above, at the start, at the end", listOf(scroll(1500, 1600, 0), scroll(500, 600, 900), scroll(100, 200, 90), scroll(3900, 4000, 0)), listOf(630, 470, 0, 3000))
+    eq("pad: taller than the screen, from its top", scroll(500, 1800, 0), 470)
+    eq("pad: a page that does not scroll", PadGeometry.scrollTo(700, 800, 0, 1000, -200, 30, 120), 0)
 }
 
 // --- the files for the NPU ---------------------------------------------------------------------------------------------
@@ -521,7 +657,159 @@ private fun npuPacksTests() {
     files.deleteRecursively()
 }
 
+fun libraryOrderTests() {
+    val steam = LibraryOrder.Source.STEAM
+    fun item(id: String, name: String, source: LibraryOrder.Source = steam, ok: Boolean = true, size: Long = 0, played: Long = 0) =
+        LibraryOrder.Item(id, name, source, ok, size, played)
+    eq("order: a store's installation counts before the files' marks", LibraryOrder.source("gog", "Steam"), LibraryOrder.Source.GOG)
+    eq("order: own files with Steam's marks", LibraryOrder.source("", "Steam"), steam)
+    eq("order: a disk image of an App Store game", LibraryOrder.source("dmg", "App Store"), LibraryOrder.Source.FILES)
+    eq("order: nothing known", LibraryOrder.source("", ""), LibraryOrder.Source.FILES)
+    val a = item("a", "dredge", LibraryOrder.Source.EPIC, size = 2, played = 5)
+    val b = item("b", "Control", ok = false, size = 40)
+    val c = item("c", "Valheim", size = 1, played = 9)
+    val d = item("d", "Abzu")
+    val all = listOf(a, b, c, d)
+    fun ids(filter: String = LibraryOrder.ALL, query: String = "", sort: LibraryOrder.Sort = LibraryOrder.Sort.RECENT) = LibraryOrder.pick(all, filter, query, sort).joinToString("") { it.id }
+    eq("order: last started first, then by name", ids(), "cadb")
+    eq("order: by name, whatever the case", ids(sort = LibraryOrder.Sort.NAME), "dbac")
+    eq("order: by size, unknown ones last", ids(sort = LibraryOrder.Sort.SIZE), "bacd")
+    eq("order: supported only", ids(LibraryOrder.SUPPORTED), "cad")
+    eq("order: one store", ids("epic"), "a")
+    eq("order: search", ids(query = " RED "), "a")
+    eq("order: search within a filter", ids("epic", "Val"), "")
+    eq("order: filters", LibraryOrder.filters(all), listOf("all", "supported", "steam", "epic"))
+    eq("order: no filter that changes nothing", LibraryOrder.filters(listOf(c, d)), listOf("all"))
+    eq("order: one game needs no filters", LibraryOrder.filters(listOf(c)), emptyList<String>())
+    eq("order: the large card is the last started game", LibraryOrder.hero(all, "d")?.id, "c")
+    eq("order: before any start the last opened one", LibraryOrder.hero(listOf(b, d), "b")?.id, "b")
+    eq("order: else the first by name", LibraryOrder.hero(listOf(b, d), null)?.id, "d")
+    eq("order: no games, no large card", LibraryOrder.hero(emptyList(), "b")?.id, null)
+    eq("order: an unknown order is the usual one", LibraryOrder.sort("?"), LibraryOrder.Sort.RECENT)
+}
+
+fun gameOptionsTests() {
+    // What stands under a title and what is behind "More".
+    eq("option text: a short one stays whole", GameOption.split(" One. Two. "), "One. Two." to "")
+    val long = "X".repeat(200)
+    eq("option text: the first sentence of a long one", GameOption.split("The first sentence. $long"), "The first sentence." to long)
+    eq("option text: a point inside a sentence", GameOption.split("Some games, e.g. so and so, use it. $long"), "Some games, e.g. so and so, use it." to long)
+    eq("option text: a word is not a sentence", GameOption.split("Yes. The rest of it says why. $long"), "Yes. The rest of it says why." to long)
+    eq("option text: no sentence short enough", GameOption.split("$long. End"), "" to "$long. End")
+
+    var height = 720
+    var hdr = false
+    var fps = 61
+    var typed = "-windowed"
+    var visible = true
+    val options = GameOptions(listOf(
+        GameOption("height", "pic", "Size", "Render height", Control.Choice({ listOf("720p", "1080p (usual)") }, { 1 }, { if (height == 720) 0 else 1 },
+            brief = { listOf("720p", "1080p")[it] }) { height = if (it == 0) 720 else 1080 }),
+        GameOption("hdr", "pic", "Screen", "HDR output", Control.Toggle({ false }, { hdr }) { hdr = it }, about = { "Brighter lights" }, shown = { visible }),
+        GameOption("fps", "spd", "Screen", "Frame limit", Control.Slider(0, 120, 5, 60, { "$it fps" }, { fps }) { fps = it }, about = { "Less heat at any height" }),
+        GameOption("args", "lau", "Start", "Launch options", Control.Field("", 1, { typed }) { typed = it }),
+        GameOption("go", "lau", "Start", "Compile now", Control.Action {}),
+    ))
+    val sections = listOf("pic" to "Picture", "spd" to "Speed", "lau" to "Start and store")
+    fun ids(q: String) = options.find(q, sections).map { (name, list) -> name to list.map { it.id } }
+    eq("options: groups in their order", options.groups("pic").map { it.first to it.second.map { o -> o.id } }, listOf("Size" to listOf("height"), "Screen" to listOf("hdr")))
+    eq("options: changed ones; a slider between two steps and typed text are not", options.changed().map { it.id }, listOf("height"))
+    eq("options: the row's short value", options.all[0].control.value(), "720p")
+    hdr = true
+    eq("options: changed in a section", listOf("pic", "spd").map { options.changedIn(it) }, listOf(2, 0))
+    visible = false
+    eq("options: what is not shown is not counted", options.changedIn("pic"), 1)
+    eq("options: nor found", ids("hdr"), emptyList<Pair<String, List<String>>>())
+    visible = true
+    options.changed().forEach { it.control.reset() }
+    eq("options: all back to the usual", listOf(height, hdr, fps, typed, options.changed().size), listOf(1080, false, 61, "-windowed", 0))
+    eq("find: by a word of the title, of the text", ids("HEIGHT"), listOf("Picture" to listOf("height"), "Speed" to listOf("fps")))
+    eq("find: every word has to be there", ids(" frame  heat "), listOf("Speed" to listOf("fps")))
+    eq("find: by the section's name", ids("store"), listOf("Start and store" to listOf("args", "go")))
+    eq("find: the title's match before the text's", GameOptions(listOf(
+        GameOption("b", "pic", "", "Other", Control.Info, about = { "about sound" }), GameOption("a", "pic", "", "Sound", Control.Info)))
+        .find("sound", sections).single().second.map { it.id }, listOf("a", "b"))
+    eq("find: nothing typed", ids("  ").size, 0)
+    // No usual value (-1, null): never counted as changed.
+    eq("options: without a usual value", listOf(Control.Choice({ listOf("a") }, { -1 }, { 0 }) {}.changed, Control.Toggle({ null }, { true }) {}.changed), listOf(false, false))
+}
+
+/** What goes from a game's shader cache with a driver (DriverCaches.kt), on real files. */
+private fun driverCachesTests() {
+    val a = "a".repeat(32); val b = "b".repeat(32); val sys = "0".repeat(32)
+    val key = "0123456789abcdef"
+    val root = java.io.File(System.getProperty("java.io.tmpdir"), "mlr_driver_caches_${System.nanoTime()}")
+    fun make(vararg names: String) { root.deleteRecursively(); for (n in names) java.io.File(root, n).apply { parentFile.mkdirs(); writeText("12345") } }
+    fun left() = root.walkTopDown().filter { it.isFile }.map { it.relativeTo(root).path.replace('\\', '/') }.toSortedSet().toList()
+    fun turnip(id: String, vararg ids: String) = DriverCaches.Owner(id, "libvulkan_freedreno.so", true, ids.toSet())
+    val adreno = DriverCaches.Owner("adreno", "vulkan.adreno.so", false, setOf(b))
+    val common = arrayOf("pso_library/index", "hot_pipelines.txt", "v7/translator.id", "v7/samplers.txt")
+    val phone = arrayOf("v7/vk_pipeline_cache.$sys.bin", "v7/vk_pipeline_cache.$sys.warmed.v2.txt", "v7/fs_$key.spv", "v7/functions.$sys.k3.idx")
+    val mine = arrayOf("driver_cache@T_26/mesa_shader_cache_db/part0/mesa_cache.db", "driver_cache@T_26@ir3-nouboopt/x", "v7/vk_pipeline_cache.${a}_q65536.ondisk.txt",
+        "v7/vk_pipeline_cache.${a}_q65536.begun.txt", "v7/vk_pipeline_cache.${a}_q65536.bin.hot", "v7/vk_pipeline_cache_ir3-nouboopt.${a}_q65536.particles.pack",
+        "v7/cs_${key}_q65536.spv", "v7/functions.${sys}_q65536.k3.idx")
+    make(*common, *phone, *mine)
+    val found = DriverCaches.find(root, turnip("T_26", a), emptyList())
+    eq("driver caches: their size", found.bytes, 5L * mine.size)
+    check("driver caches: all removed", found.remove())
+    eq("driver caches: only its own went", left(), (common + phone).sorted())
+    check("driver caches: a second time there is nothing", DriverCaches.find(root, turnip("T_26", a), emptyList()).nothing)
+
+    // Another driver with the same abilities reads the same translated shaders; its pipelines name them.
+    val other = arrayOf("driver_cache@T_27/y", "v7/vk_pipeline_cache.${b}_q65536.ondisk.txt")
+    make(*common, *phone, *mine, *other)
+    DriverCaches.find(root, turnip("T_26", a), listOf(turnip("T_27", b))).remove()
+    eq("driver caches: what two drivers share stays", left(), (common + phone + other + arrayOf("v7/cs_${key}_q65536.spv", "v7/functions.${sys}_q65536.k3.idx")).sorted())
+    // The phone's own driver builds from the variant without a name.
+    make(*common, *phone, "v7/vk_pipeline_cache.$a.bin")
+    DriverCaches.find(root, turnip("T_26", a), emptyList()).remove()
+    eq("driver caches: the phone's driver keeps its shaders", left(), (common + phone).sorted())
+    // Never run since the ids are noted: nothing is guessed, but the old common folder goes with the last Mesa driver.
+    make(*common, "driver_cache/z", "driver_cache_ir3-x/z", "zink_cache/z", "v7/vk_pipeline_cache.${a}_q1.bin")
+    check("driver caches: another Turnip still uses the old folder", DriverCaches.find(root, turnip("T_26"), listOf(turnip("T_27"))).nothing)
+    DriverCaches.find(root, turnip("T_26"), listOf(adreno)).remove()
+    eq("driver caches: the old common folder with the last of them", left(), (common + arrayOf("zink_cache/z", "v7/vk_pipeline_cache.${a}_q1.bin")).sorted())
+    // The same package twice, a name that begins like another's.
+    make("driver_cache@T/z", "driver_cache@T_2/z", "v7/vk_pipeline_cache.$a.bin")
+    DriverCaches.find(root, turnip("T", a), listOf(turnip("T_2", a))).remove()
+    eq("driver caches: installed twice", left(), listOf("driver_cache@T_2/z", "v7/vk_pipeline_cache.$a.bin"))
+    make("zink_cache@adreno/z", "zink_cache/z")
+    DriverCaches.find(root, adreno, emptyList()).remove()
+    eq("driver caches: OpenGL games", left(), listOf("zink_cache/z"))
+    // Shaders blamed for GPU faults are blamed on one driver.
+    val list = java.io.File(root, "v7/gpu_faults.txt")
+    fun faults() { make("v7/gpu_faults.txt"); list.writeText("fs:0123456789ab e3 d=libvulkan_freedreno.so draw 5\ncs:0123456789ab e3 d=system dispatch\n") }
+    faults()
+    DriverCaches.find(root, turnip("T"), listOf(adreno)).remove()
+    eq("driver caches: its faults", list.readLines(), listOf("cs:0123456789ab e3 d=system dispatch"))
+    faults()
+    check("driver caches: another package with the same library", DriverCaches.find(root, turnip("T"), listOf(turnip("T_2"))).nothing)
+    java.io.File(root, DriverCaches.IDS_FILE).writeText("$a\n\nnot an id\n$b\n")
+    eq("driver caches: the noted ids", DriverCaches.idsIn(root), setOf(a, b))
+    eq("driver caches: none noted", DriverCaches.idsIn(java.io.File(root, "none")), emptySet<String>())
+    check("driver caches: no cache folder", DriverCaches.find(java.io.File(root, "none"), adreno, emptyList()).nothing)
+    root.deleteRecursively()
+}
+
+/** A game's process on its way out, from what /proc says (GameClosing). */
+private fun processEndTests() {
+    fun stat(state: String, flags: Long, name: String = "Machlator:game") = "21473 ($name) $state 1628 1628 0 0 -1 $flags 52 0 0 0 1 2 0 0 20 0 97"
+    fun status(shared: String, own: String = "0000000000000000") = "Name:\tMachlator:game\nState:\tS (sleeping)\nSigPnd:\t$own\nShdPnd:\t$shared\nSigBlk:\t0000000000000100\n"
+    val none = status("0000000000000000")
+    eq("process end: a running game", ProcessEnd.leaving(stat("S", 0x40404140), none), false)
+    eq("process end: PF_EXITING", ProcessEnd.leaving(stat("D", 0x40404144), none), true)
+    eq("process end: a zombie", ProcessEnd.leaving(stat("Z", 0x40404140), none), true)
+    eq("process end: SIGKILL waits", ProcessEnd.leaving(stat("D", 0x40404140), status("0000000000000100")), true)
+    eq("process end: SIGKILL waits for its first thread", ProcessEnd.leaving(stat("D", 0x40404140), status("0000000000000000", "0000000000000100")), true)
+    eq("process end: another signal waits", ProcessEnd.leaving(stat("S", 0x40404140), status("0000000000004000")), false)
+    eq("process end: brackets in the name", ProcessEnd.leaving(stat("S", 0x40404140, "a) Z (b"), none), false)
+    eq("process end: nothing to read", ProcessEnd.leaving("", ""), false)
+}
+
 fun main() {
+    processEndTests()
+    gameOptionsTests()
+    driverCachesTests()
     npuFilesTests()
     npuPacksTests()
     launchOptionsTests()
@@ -531,6 +819,9 @@ fun main() {
     libraryIdsTests()
     runningGameNoticeTests()
     appReleaseTests()
+    carouselTests()
+    padTests()
+    libraryOrderTests()
     println("\n$checks checks, $failures failed")
     if (failures != 0) kotlin.system.exitProcess(1)
 }

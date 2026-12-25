@@ -8,32 +8,32 @@ import com.allulator.core.Setting
 import com.allulator.core.SettingsSection
 import com.allulator.core.TaskResult
 import com.allulator.core.Topic
+import com.allulator.core.oneForEachTopic
 import java.io.File
 import java.io.IOException
 
 /** What all Mac games share: files the person brings, folders, clean-up. */
 internal object MacAppSettings {
-    private const val FOR = "For Mac games."
     private val PACKS = listOf(".aar", ".zip", ".tar", ".tzst", ".zst", ".gz", ".xz")
 
     fun sections(ctx: Context): List<SettingsSection> = listOf(
-        SettingsSection(Topic.PICTURE, "AI processor", npu(ctx)),
-        SettingsSection(Topic.PERFORMANCE, "GPU drivers", listOf(Setting.Task("driver_folder", "Add drivers from a folder",
-            "$FOR Every driver (.zip) in it, and Qualcomm's package (.aar) for the AI processor.", pick = FilePick("Pick the folder", true)) { c, input, progress ->
+        SettingsSection(Topic.PICTURE, "", npu(ctx)),
+        SettingsSection(Topic.PERFORMANCE, "", listOf(Setting.Task("driver_folder", "Add drivers from a folder",
+            "Every driver (.zip) in it, and Qualcomm's package (.aar) for the AI processor", pick = FilePick("Pick the folder", true)) { c, input, progress ->
             input.path?.let { MacInbox.add(c, File(it), progress) } ?: TaskResult.failed("Pick a folder.")
         })),
-        SettingsSection(Topic.STORAGE, "Installing games", installing(ctx)),
-        SettingsSection(Topic.STORAGE, "Games on your PC", listOf(MacPc.row(ctx))),
-        SettingsSection(Topic.STORAGE, "Clean up", cleanUp(ctx)),
-        SettingsSection(Topic.SYSTEM, "Language", listOf(language(ctx))),
-    ).filter { it.items.isNotEmpty() }
+        SettingsSection(Topic.STORAGE, "", installing(ctx)),
+        SettingsSection(Topic.STORAGE, "", listOf(MacPc.row(ctx))),
+        SettingsSection(Topic.STORAGE, "", cleanUp(ctx)),
+        SettingsSection(Topic.SYSTEM, "", listOf(language(ctx))),
+    ).oneForEachTopic("Mac games")
 
     // ---- the NPU's files ----
 
     private fun npu(ctx: Context): List<Setting> {
         val packs = Components.npuPacks(ctx)
         if (packs.isEmpty() && !Components.npuPossible()) return emptyList()
-        return listOf(Setting.Page("npu", "Files for the AI processor", "$FOR AMD FSR 4 Lite can use it instead of the GPU.", Components.npuPack(ctx)?.let { packName(it) } ?: "None") { c -> npuPage(c) })
+        return listOf(Setting.Page("npu", "Files for the AI processor", "AMD FSR 4 Lite can use it instead of the GPU.", Components.npuPack(ctx)?.let { packName(it) } ?: "None") { c -> npuPage(c) })
     }
 
     private fun packName(p: NpuPacks.Pack) = (if (p.version.isEmpty()) "Hexagon V${p.arch}" else "${p.version}, Hexagon V${p.arch}")
@@ -108,7 +108,7 @@ internal object MacAppSettings {
     private fun installing(ctx: Context): List<Setting> {
         val dir = DmgInstallUi.defaultInstallDir(ctx)
         return listOfNotNull(
-            Setting.Task("install_dir", "Folder for installed games", "$FOR Games from disk images go here.", dir.path, pick = FilePick("Pick a folder for games", true)) { c, input, _ ->
+            Setting.Task("install_dir", "Folder for games from disk images", "", dir.path, pick = FilePick("Pick a folder for games", true)) { c, input, _ ->
                 val picked = input.path?.let { File(it) }
                 val wrong = picked?.let { DmgInstallUi.folderProblem(it) }
                 when {
@@ -117,8 +117,7 @@ internal object MacAppSettings {
                     else -> { DmgInstallUi.setDefaultInstallDir(c, picked); TaskResult.done("Games go to ${picked.path}") }
                 }
             },
-            Setting.Toggle("accept_changed", "Install even if files differ from the signature", "$FOR For disk images that were changed after the game was signed. The image itself has to " +
-                "be whole. Files that differ are installed as they are, so the game may lack sound or close; files that are empty in the image are left out.",
+            Setting.Toggle("accept_changed", "Install even if files differ from the signature", "For disk images that were changed after the game was signed. The game may lack sound or close.",
                 DmgInstallUi.acceptSealMismatch(ctx)) { DmgInstallUi.setAcceptSealMismatch(ctx, it) },
             if (dir.absolutePath == DmgInstallUi.builtInInstallDir().absolutePath) null else Setting.Task("install_dir_reset", "Use the usual folder again",
                 DmgInstallUi.builtInInstallDir().path) { c, _, _ -> DmgInstallUi.setDefaultInstallDir(c, null); TaskResult.done() },
@@ -138,10 +137,10 @@ internal object MacAppSettings {
         val left = leftOvers(ctx)
         val size = left.sumOf { leftOverSize(it) }
         return listOfNotNull(
-            if (logs.items.isEmpty()) null else MacFiles.logsTask("Delete logs of Mac games", "What the games wrote down for finding errors.", logs) {
+            if (logs.items.isEmpty()) null else MacFiles.logsTask("Delete logs", "", logs) {
                 LogCleanup.scan(it, null, GameRemoval.gameRunning(it))
             },
-            if (size < 1L shl 20) null else Setting.Task("left_overs", "Delete what removed Mac games left", "Prepared shaders and settings. Saves are kept.", sizeText(size),
+            if (size < 1L shl 20) null else Setting.Task("left_overs", "Delete what removed games left", "Prepared shaders and settings. Saves are kept.", sizeText(size),
                 confirm = "Delete ${sizeText(size)}? The saves stay.") { c, _, _ ->
                 leftOvers(c).forEach { GameLibrary.deleteOwnData(c, it.name, false) }
                 TaskResult.done("Deleted")
@@ -153,7 +152,7 @@ internal object MacAppSettings {
 
     private fun language(ctx: Context): Setting {
         val p = ctx.getSharedPreferences(LogStorage.PREFS_NAME, Context.MODE_PRIVATE)
-        return Setting.Choice("language", "Language of the start screen and messages in games", FOR, listOf(Option("", "Same as the phone")) + L10n.LANGUAGES.map { (code, name) -> Option(code, name) },
+        return Setting.Choice("language", "Language of the start screen and messages in games", "", listOf(Option("", "Same as the phone")) + L10n.LANGUAGES.map { (code, name) -> Option(code, name) },
             p.getString(L10n.KEY_LANGUAGE, "") ?: "") { v ->
             p.edit().apply { if (v.isEmpty()) remove(L10n.KEY_LANGUAGE) else putString(L10n.KEY_LANGUAGE, v) }.apply()
         }

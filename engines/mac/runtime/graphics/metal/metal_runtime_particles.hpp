@@ -15,11 +15,22 @@
 // Its shaders lie inside its .pak archives, which nothing here reads; but the PSO library keeps every function a game has
 // made. So these are built from there, from the second start on.
 //
+// Path of Exile 2 writes such a kernel for each effect from a graph of nodes around a common part, and Apple's shader converter
+// leaves the name of the common part's group memory in the AIR (a node's name only where it was a function of its own: 0.5.69
+// asked for one, and knew none of the 27 effects it stood still for, log 190210). 20 000 - 90 000 words of SPIR-V, 0.1 - 1.4 s
+// in the driver; the game makes them as it loads an area and
+// dispatches them when the effect first plays, up to 22 in one frame, which stood still for 4.1 s (0.5.68, log 175931). Its
+// shaders lie in its own archives: these too are built from the PSO library. And their dispatches can be left out: a kernel
+// first drops particles that are not of its emitter or not alive, and what is drawn is what it has counted in this frame.
+// It has as many large kernels again without that group memory (GraphOther): 35 to 94 of them held up a run for 13 to 22 s
+// (0.5.69, 0.5.71). Those are built ahead in the same way, but not left out.
+//
 // This file: these tests and the file the built pipelines are kept in. No Vulkan here, so tests/test_metal_logic runs
 // it on a PC; metal_runtime_particles.inl uses it.
 #pragma once
 
 #include <algorithm>
+#include <cctype>
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
@@ -41,7 +52,8 @@ struct PipelineWarmupResult;  // metal_api.hpp
 // Builds what is not built yet, before the game starts, in this order:
 //   1. recorded pipelines the game would stand still for: their work cannot be left out until they are there;
 //   2. the kernels of this file in `shader_files` (the game's .metallib files that lie in its bundle) that the game would
-//      stand still for, five minutes of one start at most when the game follows: one thread then goes on while it runs;
+//      stand still for. When the game follows, five minutes of one start at most, and half a minute for those that will most
+//      likely not be needed (use_is_unsure): one thread then goes on while it runs;
 //   3. the other recorded pipelines: the game goes on without them until they are there.
 // How much of it (a setting of the game in the launcher, LiveSettings.START_*):
 enum class StartupBuild : int {
@@ -51,10 +63,15 @@ enum class StartupBuild : int {
     kAll = 3,         // all three, then the game
 };
 PipelineWarmupResult build_before_start(const std::vector<std::string>& shader_files, StartupBuild how, bool game_follows);
-// The start screen's "Skip compiling", for part 3: the shaders and pipelines in work are finished and kept, the game
+
+// Of PipelineHudStats::queue_background, what the start has left for the running game: nothing on the screen waits for it.
+uint32_t pipelines_left_by_start();
+// The start screen's "Skip compiling", for parts 2 and 3: the shaders and pipelines in work are finished and kept, the game
 // starts, and the others are built while it runs. False = it is not the time for it, or it was asked for already: nothing
 // happens.
 bool skip_startup_compiling();
+// Of part 2: the start goes on after so many seconds at the latest, whatever is built by then. 0 = after all of them.
+uint32_t startup_seconds_left();
 // The start-up stages of parts 2 and 1, with a count (the values of StartupStage end at 4; part 3 has 1 and 2).
 constexpr int kStartupStageParticles = 5;
 constexpr int kStartupStageFirst = 6;
@@ -73,7 +90,14 @@ enum class KernelKind : uint8_t {
     Particles,  // the simulation of one effect
     EffectStart,  // RE Engine: makes the particles of an emitter ready; a few, shared by all effects
     EffectStep,   // RE Engine: emits or moves the particles of one effect
+    GraphStep,    // Path of Exile 2: moves the particles of one effect and counts those to draw
+    GraphOther,   // its other large kernels, which have no group memory: what they do is not known, so the game waits for them
+    // Vertex functions (vertex_kind, metal_runtime_scene_detail.hpp):
+    Skinned,  // of something with bones
+    Swaying,  // of a plant in the wind
 };
+// May the dispatches of such a kernel be left out until its pipeline is built (simulation_may_wait)?
+constexpr bool may_be_left_out(KernelKind k) { return k == KernelKind::Particles || k == KernelKind::GraphStep; }
 
 // How many one start builds at most; of a game that brings more, no simulation is built ahead.
 constexpr size_t kMaxKernels = 3000;
@@ -81,11 +105,27 @@ constexpr size_t kMaxKernels = 3000;
 // Engine's and the simulations the game has made a function of before, then the other simulations. `many`: the game
 // brings more than kMaxKernels. Such a game makes them all as it loads and uses a few, so that says nothing.
 inline int build_rank(KernelKind kind, bool made_before, bool many) {
-    if (kind == KernelKind::EffectStep) return 1;
+    if (kind == KernelKind::EffectStep || kind == KernelKind::GraphStep) return 1;
     return kind != KernelKind::Particles ? 0 : made_before && !many ? 1 : 2;
 }
+// RE Engine makes the kernels of every effect it has as it starts, and a run dispatches a few of them: 2 of 816 in the first
+// eight minutes of Resident Evil Village (0.5.94, log 231715), 11 in all the runs before log 153752. That the game has made
+// one says nothing, and each that is missing costs one stop of 0.3 to 1 s; the second start waited more than three and a
+// half minutes for the other 814 (0.5.95, log 000628).
+constexpr bool use_is_unsure(KernelKind k) { return k == KernelKind::EffectStep; }
+constexpr int64_t kMaxWaitNs = 300'000'000'000;      // a start with a game waits for its kernels no longer than that
+constexpr int64_t kMaxWaitUnsureNs = 30'000'000'000;  // and for those of unsure use no longer than that
+// How long the start still waits at most. `waited`: since it began to. `unsure`: of that, since only kernels of unsure use were
+// left; below 0 = there are others.
+constexpr int64_t start_wait_left(int64_t waited, int64_t unsure) {
+    const int64_t all = kMaxWaitNs - waited;
+    return std::max<int64_t>(0, unsure < 0 ? all : std::min(all, kMaxWaitUnsureNs - unsure));
+}
 // A change of what kernel_kind() answers: the function index (FunctionRecord::kind) is started anew.
-constexpr int kKernelKindVersion = 3;
+constexpr int kKernelKindVersion = 6;
+// Path of Exile 2 calls every kernel "main": those of effects are told by their AIR, and small ones are built in no time.
+constexpr uint32_t kGraphStepBytes = 16u << 10;
+inline bool may_be_graph_step(const std::string& name, uint32_t air_bytes) { return name == "main" && air_bytes >= kGraphStepBytes; }
 // RE Engine's kernels by their function's name.
 inline KernelKind effect_kernel_named(const std::string& name) {
     if (name == "InitializeParticleItemCS") return KernelKind::EffectStart;
@@ -99,6 +139,7 @@ inline KernelKind kernel_kind(const uint8_t* bitcode, size_t size) {
     if (has("RadixSortUB")) return KernelKind::Sort;
     if (has("OutParticleIndices")) return has("OutKeys") ? KernelKind::SortKeys : KernelKind::None;
     if (has("GPUSceneInstancePayloadDataRW")) return KernelKind::IntoScene;
+    if (has("gpu_particle_group_data")) return size >= kGraphStepBytes ? KernelKind::GraphStep : KernelKind::None;
     // Others have the constants of an emitter as well (PostUpdateRibbonLengthCS), and group sizes that are not known.
     if (has("type_Emitter") && has("cbSpawnNum")) {
         if (has("InitializeParticleItemCS")) return KernelKind::EffectStart;
@@ -109,7 +150,13 @@ inline KernelKind kernel_kind(const uint8_t* bitcode, size_t size) {
 // With the function's name. Unreal Engine 5 can have its shaders made by Apple's Metal shader converter (RoboCop: Rogue City):
 // then no argument has a name, but the function keeps the one it had in HLSL, with its size and checksum behind it.
 inline KernelKind kernel_kind(const std::string& name, const uint8_t* bitcode, size_t size) {
-    return name.rfind("SimulateMainComputeCS", 0) == 0 ? KernelKind::Particles : kernel_kind(bitcode, size);
+    if (name.rfind("SimulateMainComputeCS", 0) == 0) return KernelKind::Particles;
+    const KernelKind kind = kernel_kind(bitcode, size);
+    if (kind == KernelKind::None && may_be_graph_step(name, static_cast<uint32_t>(size)) &&
+        bytes_contain(bitcode, size, "struct.top_level_global_ab") && bytes_contain(bitcode, size, "air.max_work_group_size")) {
+        return KernelKind::GraphOther;
+    }
+    return kind;
 }
 // The group size of an Unreal Engine simulation that tells none: the engine's constant on desktop GPUs.
 constexpr uint32_t kSimulationThreads = 64;
@@ -121,6 +168,10 @@ inline const char* kernel_kind_name(KernelKind k) {
         case KernelKind::Particles: return "a particle simulation";
         case KernelKind::EffectStart: return "the start of particle effects";
         case KernelKind::EffectStep: return "a step of a particle effect";
+        case KernelKind::GraphStep: return "the particles of an effect";
+        case KernelKind::GraphOther: return "a large kernel without group memory";
+        case KernelKind::Skinned:
+        case KernelKind::Swaying:
         case KernelKind::None: break;
     }
     return "no particle kernel";
@@ -131,13 +182,29 @@ inline uint32_t kernel_kind_threads(KernelKind k) {
     if (k == KernelKind::EffectStart || k == KernelKind::EffectStep) return 32;
     return k == KernelKind::SortKeys || k == KernelKind::IntoScene ? 64 : 0;
 }
-// For the log, what the AIR says of a kernel's arguments: their names and types as they lie there, with nothing between.
+// For the log, what the AIR says of a kernel's arguments: their names and types as they lie there, with nothing between. A
+// kernel of Apple's shader converter has none; the names of its group memory are HLSL's: "?name@@3...".
 inline std::string argument_text(const uint8_t* bitcode, size_t size, size_t most) {
     static constexpr char kMark[] = "air.arg_name";
     std::string text;
+    const uint8_t* const end = bitcode + size;
+    if (bytes_contain(bitcode, size, "struct.top_level_global_ab")) {
+        for (const uint8_t* at = bitcode; text.size() < most;) {
+            at = static_cast<const uint8_t*>(memmem(at, static_cast<size_t>(end - at), "@@3", 3));
+            if (!at) break;
+            const uint8_t* from = at;
+            while (from != bitcode && at - from < 80 && (std::isalnum(from[-1]) || from[-1] == '_')) --from;
+            if (from != at && from != bitcode && from[-1] == '?') {
+                const std::string name(from, at);
+                if ((" " + text + " ").find(" " + name + " ") == std::string::npos) text += (text.empty() ? "" : " ") + name;
+            }
+            at += 3;
+        }
+        return text.empty() ? "no group memory" : "group memory " + text.substr(0, most);
+    }
     const auto* at = size ? static_cast<const uint8_t*>(memmem(bitcode, size, kMark, sizeof(kMark) - 1)) : nullptr;
     if (!at) return text;
-    for (at += sizeof(kMark) - 1; at != bitcode + size && text.size() < most && *at > 0x20 && *at < 0x7f; ++at) {
+    for (at += sizeof(kMark) - 1; at != end && text.size() < most && *at > 0x20 && *at < 0x7f; ++at) {
         text += static_cast<char>(*at);
     }
     return text;

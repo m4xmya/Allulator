@@ -31,7 +31,7 @@ internal object MacSearch {
         if (r.hits.isEmpty()) Setting.Info("${key}_none", nothing, "Looked on the phone and its memory cards.") else null,
         if (r.complete) null else Setting.Info("${key}_part", "Not every folder was seen", "There was too much to look through. Put the file in a folder at the top of " +
             "the storage, then search again."),
-        Setting.Task("${key}_again", "Search again", "Only on this phone, never on the internet.", run = { _, _, _ -> forget(); TaskResult.done() }),
+        Setting.Task("${key}_again", "Search again", "", run = { _, _, _ -> forget(); TaskResult.done() }),
     )
 
     fun day(ms: Long): String = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT).format(Date(ms))

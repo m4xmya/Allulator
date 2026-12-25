@@ -12,8 +12,10 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace machlator::frameworks::av {
@@ -67,20 +69,54 @@ public:
     virtual void process(float* samples, int frames, int channels, int64_t time_us, int64_t duration_us, bool start) = 0;
 };
 
+// Where a picture whose bytes come later gets them from (picture_decoder.hpp).
+struct VideoFrame;
+class PictureSource {
+public:
+    virtual ~PictureSource() = default;
+    virtual void finish(VideoFrame& frame) = 0;  // returns once the bytes are there
+};
+
+// Memory for a picture that is written whole at once: a std::vector would fill it with zeros first, 3 MB for a 1080p
+// picture (8 MB for its BGRA form) that nobody reads.
+template <typename T>
+struct Unfilled : std::allocator<T> {
+    template <typename U>
+    struct rebind {
+        using other = Unfilled<U>;
+    };
+    Unfilled() = default;
+    template <typename U>
+    Unfilled(const Unfilled<U>&) noexcept {}
+    template <typename U, typename... A>
+    void construct(U* p, A&&... a) {
+        if constexpr (sizeof...(A) == 0) {
+            ::new (static_cast<void*>(p)) U;
+        } else {
+            ::new (static_cast<void*>(p)) U(std::forward<A>(a)...);
+        }
+    }
+};
+using PictureBytes = std::vector<uint8_t, Unfilled<uint8_t>>;
+
 // One decoded picture: NV12, plane 0 luma (width x height), plane 1 interleaved CbCr (width x height / 2).
 struct VideoFrame {
+    std::shared_ptr<PictureSource> source;  // null: the bytes were there from the start
+    std::atomic<bool> waiting{false};       // the bytes have not come yet: nobody reads `data` before source->finish
+    int named_matrix = 0;                   // the YCbCr matrix the stream itself names (0: it names none)
     bool full_range = false;    // luma 0..255 (else 16..235)
     int matrix = 709;           // YCbCr matrix: 601, 709 or 2020
-    std::vector<uint8_t> bgra;  // the same picture as 8-bit BGRA, tightly packed rows; empty until make_bgra
-    std::vector<uint8_t> i420;  // three planes (Y, Cb, Cr), tightly packed; empty until make_i420
+    PictureBytes bgra;          // the same picture as 8-bit BGRA, tightly packed rows; empty until make_bgra
+    PictureBytes i420;          // three planes (Y, Cb, Cr), tightly packed; empty until make_i420
     int width = 0;
     int height = 0;
     int64_t pts_us = 0;
     size_t y_stride = 0;
     size_t uv_stride = 0;
-    std::vector<uint8_t> data;  // luma rows, then chroma rows
+    PictureBytes data;          // luma rows, then chroma rows
     uint8_t* plane(int i) { return i == 0 ? data.data() : data.data() + y_stride * static_cast<size_t>(height); }
 };
+std::shared_ptr<VideoFrame> make_frame(int w, int h, int64_t pts_us);  // its bytes are not set: the caller writes them all
 void make_bgra(VideoFrame& f);  // fills f.bgra (once)
 void make_i420(VideoFrame& f);  // fills f.i420 (once)
 
@@ -233,7 +269,18 @@ struct PixelBufferView {
     int plane_width[3] = {}, plane_height[3] = {};
     size_t bytes = 0;
 };
+// The addresses of a buffer whose picture is still being decoded hold nothing yet: pixel_buffer_ready first.
 bool pixel_buffer_view(const void* pb, PixelBufferView* out);  // false: not one of ours
+void pixel_buffer_ready(const void* pb);  // waits for the bytes; anything that is not one of ours: nothing
+int pixel_buffer_named_matrix(const void* pb);  // 601, 709, 2020; 0: the stream names none
+
+// How a decoder lays out a picture in a byte buffer (its output format), and such a picture as NV12.
+struct ByteLayout {
+    int color = 21, stride = 0, slice = 0;
+    void read(void* media_format);  // AMediaFormat*
+};
+std::shared_ptr<VideoFrame> picture_from_bytes(const uint8_t* src, size_t size, const ByteLayout& layout, int w, int h,
+                                               int64_t pts_us);  // nullptr: not a layout this reads
 
 // CMSampleBuffer (a picture, or a block of sound in a CMBlockBuffer) from AVAssetReaderTrackOutput; host objects, so
 // CFRetain / CFRelease work on them. CFGetTypeID tells the three kinds apart (CVPixelBufferGetTypeID and so on).
@@ -251,6 +298,27 @@ struct SampleView {
 bool sample_view(const void* sb, SampleView* out);  // false: not one of ours
 bool block_view(const void* bb, uint8_t** data, size_t* size);
 
+// What a program makes itself for a decompression session (video_toolbox.cpp): a block of coded bytes and a sample
+// around it with its format and times.
+struct MediaTime {  // CMTime
+    int64_t value;
+    int32_t timescale;
+    uint32_t flags;  // 1 valid, 4 / 8 plus / minus infinity, 16 indefinite
+    int64_t epoch;
+};
+static_assert(sizeof(MediaTime) == 24);
+// `memory` null: the buffer has bytes of its own; else data_length bytes from memory + offset, freed with the buffer
+// if free_memory.
+void* make_block_buffer(uint8_t* memory, size_t offset, size_t data_length, bool free_memory);  // +1
+struct CodedSample {
+    void* block = nullptr;
+    void* format = nullptr;
+    MediaTime pts{}, duration{};
+    size_t size = 0;  // bytes of the samples (0: the whole block)
+};
+void* make_coded_sample(void* block, void* format, MediaTime pts, MediaTime duration, int64_t samples, size_t size);  // +1
+bool coded_sample(const void* sb, CodedSample* out);  // false: not one made by make_coded_sample
+
 // CMFormatDescription of a track. The structures below are read by the game through the returned pointers.
 struct AudioStreamDescription {  // AudioStreamBasicDescription
     double sample_rate;
@@ -267,8 +335,14 @@ struct FormatDescription {
     uint32_t fourcc = 0;
     int width = 0, height = 0;
     AudioFormatItem audio{};
+    // H.264 made from its parameter sets (without start codes; a second PPS after a start code).
+    std::vector<uint8_t> sps, pps;
+    int length_bytes = 4;  // of the length in front of each NAL unit
+    int matrix = 0;        // the YCbCr matrix the stream names (0: none)
+    bool full_range = false;
 };
 void* make_format_description(const MediaInfo& info, bool video);  // +1
+void* make_format_description(FormatDescription d);                // +1
 const FormatDescription* format_description(const void* fd);       // nullptr: not one of ours
 
 }  // namespace machlator::frameworks::av

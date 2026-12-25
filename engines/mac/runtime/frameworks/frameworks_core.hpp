@@ -1,10 +1,16 @@
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
+#include <iterator>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
+#include <vector>
 
 #include "../loader/symbol_resolver.hpp"
 
@@ -163,6 +169,33 @@ bool ui_forms_shown();
 // What the player did in the form: kind 1 click, 2 text typed, 3 text entered (Return), 4 an item chosen (number = its
 // index), 5 a slider moved (number = its value), 6 a slider let go. Any thread; acted on in the game's main thread.
 void ui_form_event(int id, int kind, const char* text, double number);
+// NSOpenPanel: the Android side shows the system's own picker and answers with file_panel_answer(id, ...), once.
+struct FilePanelRequest {
+    int id = 0;
+    bool files = true, folders = false, multiple = false;  // -canChooseFiles, -canChooseDirectories, -allowsMultipleSelection
+    std::string text;                                       // what the program asks for (-message, else -title), or ""
+    std::string start;                                      // the folder to open first (-directoryURL), or ""
+};
+// true = the panel is shown and an answer will come. Called on the thread that shows it, the game's main one as a rule.
+// Set before the game starts; nullptr (the default) = there is no picker and every panel answers "cancelled" at once.
+using FilePanelSink = bool (*)(const FilePanelRequest& request);
+void set_file_panel_sink(FilePanelSink sink);
+// What the player chose, as paths the game can open; none = cancelled. `note` goes to the log. Any thread.
+void file_panel_answer(int id, std::vector<std::string> paths, const std::string& note);
+// An NSAlert with a text field in it, a program's "type a name": the Android side shows a dialog with a field and answers
+// with text_prompt_answer(id, ...), once.
+struct TextPromptRequest {
+    int id = 0;
+    std::string title, message;        // -messageText, -informativeText
+    std::string text, hint;            // what the field holds, and shows while it is empty
+    bool secure = false;               // NSSecureTextField
+    std::vector<std::string> buttons;  // in the order added, at least one
+};
+// true = the dialog is shown and an answer will come. Set before the game starts; nullptr (the default) = no alert is shown.
+using TextPromptSink = bool (*)(const TextPromptRequest& request);
+void set_text_prompt_sink(TextPromptSink sink);
+// The button the player chose (its index) and the field's text. Any thread.
+void text_prompt_answer(int id, int button, const std::string& text);
 // The game's .app folder (set_app_paths).
 const std::string& app_bundle_dir();
 // GCDeviceHaptics, CHHapticEngine, CHHapticPattern, CHHapticEvent, the parameters and pattern players, played on the
@@ -175,6 +208,7 @@ HapticsSink haptics_sink();
 // that look for controllers with IOHIDManager (Unity's player, Rewired). Also registers the CFSet functions
 // IOHIDManagerCopyDevices' answer needs. Registered with the compat shims.
 void register_iokit_hid(loader::SymbolResolver& resolver);
+void register_video_toolbox(loader::SymbolResolver& resolver);  // video_toolbox.cpp
 // Every virtual gamepad state (set_virtual_gamepad_state passes it on): element values, queues, callbacks.
 void hid_gamepad_feed(const VirtualGamepadState& st);
 // The player has a controller: a real one is connected, or the layout on the screen is a gamepad. Told by the Android
@@ -185,6 +219,11 @@ bool gamepad_present();
 // at `caller` opens a HID manager that looks for controllers; true = a controller that is present is shown at once, not
 // with the player's first press. `values_taken(cb)`: the game's queue callback `cb` has just run, on this thread.
 void set_hid_game_hooks(bool (*pad_from_start)(const void* caller), void (*values_taken)(const void* cb));
+// The HID pad for a Windows game converted to a Mac build. Its buttons and axes are listed in the order of an XInput pad on
+// Windows, not in that of the 360Controller driver (a game numbers them by their place in the list; hid_pad_layout.hpp has
+// both). And it is shown whether or not GameController has been asked for the pad: such a game does not know GameController,
+// what asks is something the converter added. Before the pad is first shown; later it changes nothing.
+void set_hid_pad_as_on_windows();
 // Whether the game has read the virtual controller through GameController (-extendedGamepad, -physicalInputProfile,
 // -capture): the HID pad is then not shown, or every press would reach the game twice.
 bool gc_gamepad_read_by_game();
@@ -208,10 +247,21 @@ uint64_t registered_cf_type_id(const void* obj);
 // game's __cfstring literals and the runtime's own constants). CFString counts lengths and ranges in UTF-16 units.
 std::u16string utf8_to_utf16(std::string_view utf8);       // invalid bytes become U+FFFD
 std::string utf16_to_utf8(const char16_t* units, size_t n);  // unpaired surrogates become U+FFFD
+// kCFStringEncodingMacRoman (0), the encoding CFStringGetSystemEncoding names. One exception to it, both ways: an absolute
+// path stays UTF-8. Programs hand a path to open() in the system's encoding; on a Mac that works because a game's folder
+// has an ASCII name, here the player's folder may have any, and Android's file names are UTF-8 bytes.
+std::string mac_roman_to_utf8(std::string_view bytes);
+int mac_roman_byte(char16_t unit);  // -1: MacRoman has no such character
+bool mac_roman_keeps_utf8(std::string_view utf8);  // the exception above
 bool cf_is_string(const void* obj);
 // Contents of a string object; "" for nil and for any other object (logged once per class).
 std::string cf_string_utf8(const void* s);
 std::u16string cf_string_utf16(const void* s);
+// cf_string_utf8 without the copy where the object holds the bytes itself; `made` keeps them where it does not (a UTF-16
+// literal). For a call that only looks: the bytes are the string's own.
+std::string_view cf_string_view(const void* s, std::string& made);
+// The unit at `i` of cf_string_utf16, 0 past the end.
+uint16_t cf_string_unit(const void* s, uint64_t i);
 // An NSDate (NSDateObj in the .cpp files: the object header, then one double) holds seconds since 2001-01-01 UTC. Until
 // 0.3.8 it held seconds from the moment it was made, and a date kept for a while meant another moment.
 inline constexpr double kReferenceDateUnix = 978307200.0;
@@ -220,27 +270,52 @@ void* cf_make_string(const std::string& utf8);  // new host NSString, +1
 // What the NSDictionary / CFDictionary shims store `key` under: a string's contents, any other object by identity
 // (Foundation would use -isEqual: / -hash; the game's keys are strings, others are logged once per class).
 std::string cf_dictionary_key(const void* key);  // numbers by value
+// The first character tells the kinds of stored keys apart: '\x01' an object by its address, '\x02' a number, '\x03' a
+// bare key (CfKeys::kPlain), '\x04' the bytes of an NSData, '\x05' an object of a class that says itself what its
+// instances are compared by (set_key_contents); anything else is a string.
+inline bool cf_key_is_string(const std::string& k) { return k.empty() || static_cast<unsigned char>(k[0]) > 5; }
+// Keys that cannot be made again from the text: the dictionary holds the object (DictStore::hold_key).
+inline bool cf_key_needs_object(const std::string& k) { return !k.empty() && (k[0] == '\x01' || k[0] == '\x05'); }
+// What an object that compares by its contents (-isEqual:) is stored under: a string, a number, data, an instance of a
+// class told of with set_key_contents. False: it compares by identity.
+bool cf_value_key(const void* key, std::string* text);
+// Instances of `cls` are equal when contents(obj) is. A dictionary keeps a copy of such a key (-copy), as Foundation does.
+void set_key_contents(const void* cls, std::string (*contents)(const void* obj));
+// The reference a dictionary has on a key object: the object itself, a copy of one that compares by contents. +1.
+void* dict_key_hold(void* key, const std::string& text);
+void dict_key_retain(void* key);
+void dict_key_release(void* key);
+// What a CFDictionary's keys are: objects, or (made without key callbacks) bare numbers and addresses.
+enum class CfKeys : uint8_t { kObjects = 0, kUndecided, kPlain };
+// The same for looking up / putting a key of `dict`. cf_plain_key_value gives a bare key back from its text (false: the
+// text of an object's key).
+std::string cf_key_in(const void* dict, const void* key);
+std::string cf_key_to_put(void* dict, const void* key);
+bool cf_plain_key_value(const std::string& text, void** out);
 // What a dictionary object holds: the map behind one pointer, none while it is empty. An object {isa, this, bool} then
 // fits into a constant @{...} literal of a game's image (40 bytes), which is rewritten in place to it as the image is
 // loaded (NSConstantDictionary). Zero-filled memory is a valid empty one.
+// The key objects the text does not replace are held beside the map (hold_key), as Foundation's dictionaries hold their
+// keys: up to 0.5.63 they were not, and an object made later at the address of a released key found that key's value.
 class DictStore {
 public:
     using Map = std::unordered_map<std::string, void*>;
     using iterator = Map::iterator;
     using const_iterator = Map::const_iterator;
     DictStore() = default;
-    DictStore(const DictStore& o) : map_(o.map_ ? new Map(*o.map_) : nullptr) {}
-    DictStore(DictStore&& o) noexcept : map_(o.map_) { o.map_ = nullptr; }
+    DictStore(const DictStore& o) : body_(copy_of(o.body_)) {}
+    DictStore(DictStore&& o) noexcept : body_(o.body_) { o.body_ = nullptr; }
     ~DictStore() {
-        delete map_;
-        map_ = nullptr;
+        Body* const b = body_;
+        body_ = nullptr;
+        drop(b);
     }
     DictStore& operator=(const DictStore& o) {
-        if (this != &o) assign(o.map_);
+        if (this != &o) replace(copy_of(o.body_));
         return *this;
     }
     DictStore& operator=(const Map& m) {
-        assign(&m);
+        replace(m.empty() ? nullptr : new Body{m, {}, {}, 0});
         return *this;
     }
     iterator begin() { return seen().begin(); }
@@ -250,34 +325,135 @@ public:
     iterator find(const std::string& k) { return seen().find(k); }
     const_iterator find(const std::string& k) const { return seen().find(k); }
     size_t count(const std::string& k) const { return seen().count(k); }
-    size_t size() const { return map_ ? map_->size() : 0; }
+    size_t size() const { return body_ ? body_->map.size() : 0; }
     bool empty() const { return size() == 0; }
-    void*& operator[](const std::string& k) { return own()[k]; }
+    void*& operator[](const std::string& k) {
+        Body& b = own();
+        ++b.edits;
+        return b.map[k];
+    }
     template <typename K>
-    auto emplace(K&& k, void* v) { return own().emplace(std::forward<K>(k), v); }
-    void erase(iterator it) { own().erase(it); }
+    auto emplace(K&& k, void* v) {
+        Body& b = own();
+        ++b.edits;
+        return b.map.emplace(std::forward<K>(k), v);
+    }
+    void erase(iterator it) {
+        void* const key = taken(body_->held, it->first);
+        void* const walked = taken(body_->walked, it->first);
+        ++body_->edits;
+        body_->map.erase(it);
+        if (walked) dict_key_release(walked);
+        if (key) dict_key_release(key);  // last: its -dealloc may look at the dictionary
+    }
     void clear() {
-        if (map_) map_->clear();
+        if (!body_) return;
+        Map held, walked;
+        held.swap(body_->held);
+        walked.swap(body_->walked);
+        ++body_->edits;
+        body_->map.clear();
+        for (const auto& kv : walked) dict_key_release(kv.second);
+        for (const auto& kv : held) dict_key_release(kv.second);
+    }
+    // The next keys of a for-in loop, at most `room`; `at` (three words, zero at first) is where the loop is.
+    // `key_of` gives the object of a stored key, *made: a new one, +1. Such a one stays with its entry, so every loop gets
+    // the same object, as in Foundation. Several threads may walk one dictionary at the same time.
+    size_t walk(uint64_t* at, void** out, size_t room, void* (*key_of)(const DictStore&, const std::string&, bool* made)) const {
+        if (!body_) return 0;
+        static std::mutex* const s_mtx = new std::mutex;
+        std::lock_guard<std::mutex> lock(*s_mtx);
+        static_assert(sizeof(iterator) == sizeof(at[1]) && std::is_trivially_copyable_v<iterator>);
+        Map& map = body_->map;
+        iterator it = map.begin();
+        if (at[0] != 0 && at[2] == body_->edits) std::memcpy(&it, &at[1], sizeof(it));
+        else std::advance(it, static_cast<ptrdiff_t>(std::min<size_t>(at[0], map.size())));
+        size_t n = 0;
+        for (; n < room && it != map.end(); ++it) {
+            const auto w = body_->walked.find(it->first);
+            void* key = w != body_->walked.end() ? w->second : nullptr;
+            if (!key) {
+                bool made = false;
+                key = key_of(*this, it->first, &made);
+                if (made) body_->walked.emplace(it->first, key);
+            }
+            out[n++] = key;
+        }
+        at[0] += n;
+        std::memcpy(&at[1], &it, sizeof(it));
+        at[2] = body_->edits;
+        return n;
+    }
+    // `key`, the object behind the stored key `k`, stays alive while `k` is in here. Nothing to do for strings, numbers
+    // and data. The first one stays when a key is put again, as in Foundation.
+    void hold_key(const std::string& k, void* key) {
+        if (!key || !cf_key_needs_object(k)) return;
+        Map& held = own().held;
+        if (held.find(k) == held.end()) held.emplace(k, dict_key_hold(key, k));
+    }
+    void* held_key(const std::string& k) const {
+        if (!body_ || body_->held.empty()) return nullptr;
+        const auto it = body_->held.find(k);
+        return it != body_->held.end() ? it->second : nullptr;
     }
 
 private:
+    struct Body {
+        Map map;
+        Map held;    // stored key -> its object, +1
+        Map walked;  // stored key -> the object made for a for-in loop (walk), +1
+        unsigned long edits = 0;  // counts the changes of `map`
+    };
+    static void* taken(Map& from, const std::string& k) {
+        const auto it = from.find(k);
+        if (it == from.end()) return nullptr;
+        void* const key = it->second;
+        from.erase(it);
+        return key;
+    }
     // Nothing is ever put into this one: what adds goes through own().
     static Map& none() {
         static Map* const m = new Map;
         return *m;
     }
-    Map& seen() const { return map_ ? *map_ : none(); }
-    Map& own() {
-        if (!map_) map_ = new Map;
-        return *map_;
+    Map& seen() const { return body_ ? body_->map : none(); }
+    Body& own() {
+        if (!body_) body_ = new Body;
+        return *body_;
     }
-    void assign(const Map* m) {
-        Map* made = m && !m->empty() ? new Map(*m) : nullptr;
-        delete map_;
-        map_ = made;
+    static Body* copy_of(const Body* b) {
+        if (!b || b->map.empty()) return nullptr;
+        for (const auto& kv : b->held) dict_key_retain(kv.second);
+        return new Body{b->map, b->held, {}, 0};
     }
-    Map* map_ = nullptr;
+    static void drop(Body* b) {
+        if (!b) return;
+        for (const auto& kv : b->walked) dict_key_release(kv.second);
+        for (const auto& kv : b->held) dict_key_release(kv.second);
+        delete b;
+    }
+    void replace(Body* made) {
+        Body* const old = body_;
+        body_ = made;
+        drop(old);
+    }
+    Body* body_ = nullptr;
 };
+// The key object for the stored key `k` of `kv`; *made: a new one (+1), else the dictionary's own.
+void* cf_key_object(const DictStore& kv, const std::string& k, bool* made);
+// NSSet / NSMutableSet for the CFSet functions (toll-free bridged). cf_ns_set_member: nullptr when it is not in the set.
+bool cf_is_ns_set(const void* obj);
+std::vector<void*> cf_ns_set_objects(const void* set);
+void* cf_ns_set_member(const void* set, const void* value);
+enum class CfSetChange { kAdd, kRemove, kClear };
+void cf_ns_set_change(void* set, void* value, CfSetChange what);
+// A bundle's Info.plist, XML or binary, as the dictionary -infoDictionary answers: every value with its own type (+1,
+// never nullptr). A file that is no property list as a whole gives the top-level strings found in it.
+void* cf_info_dictionary(const std::string& bytes);
+// A string of such a dictionary; "" when the key is not there or its value is of another type.
+std::string cf_info_string(const void* info, const std::string& key);
+// The same straight from the bytes of the file, without making any object: also before the runtime's classes are there.
+std::string info_plist_string(const std::string& bytes, const std::string& key);
 // Kind of a host Foundation / CF object (CFGetTypeID).
 enum class CfKind { kNull, kString, kData, kArray, kDictionary, kNumber, kBoolean, kOther };
 CfKind cf_kind_of(const void* obj);

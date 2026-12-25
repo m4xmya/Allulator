@@ -1,7 +1,11 @@
 #pragma once
 
+#include <algorithm>
+#include <cctype>
 #include <cstdint>
+#include <cstdlib>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "../core/logger.hpp"
@@ -65,12 +69,27 @@ struct RunnerConfig {
     bool hdr_output = false;
     // Game setting "Mac's network address" (games from the Mac App Store, empty by default): the en0 address of the Mac
     // the game was downloaded on, "aa:bb:cc:dd:ee:ff". The game checks its App Store receipt against it
-    // (frameworks::set_mac_address); empty = no en0.
+    // (frameworks::set_mac_address); empty = no en0 in IOKit.
     std::string mac_address;
     // Game setting "The game's own controller support" (off by default): a game whose Mac program contains controller
     // support that its Mac build does not offer gets it connected to the runtime's virtual controller, in memory
     // (GameProfile::set_own_gamepad; Path of Exile). Off = the program stays as it is.
     bool game_gamepad = false;
+    // Settings of a game's own page that its profile applies before the program runs, "name=value name=value"
+    // (GameProfile::patch_image reads them with start_var). Path of Exile 2: "weather=0".
+    std::string start_vars;
+    // The value of `name` in start_vars, `otherwise` when it is not there.
+    int start_var(std::string_view name, int otherwise) const {
+        for (size_t at = 0; at < start_vars.size();) {
+            const size_t end = std::min(start_vars.find(' ', at), start_vars.size());
+            const std::string_view one = std::string_view(start_vars).substr(at, end - at);
+            if (one.size() > name.size() && one.substr(0, name.size()) == name && one[name.size()] == '=') {
+                return std::atoi(std::string(one.substr(name.size() + 1)).c_str());
+            }
+            at = end + 1;
+        }
+        return otherwise;
+    }
 
     // Custom Vulkan driver (launcher "Drivers" section). Empty driver_lib = system driver.
     std::string vk_driver_dir;
@@ -181,6 +200,13 @@ struct RunnerConfig {
 // main() result, or 1 when it could not be started.
 int run_game(const RunnerConfig& cfg);
 
+// A Mesa Turnip driver, recognised by its folder / library name like the launcher does (DriverStore.isMesa).
+inline bool is_turnip_driver(const RunnerConfig& cfg) {
+    std::string drv = cfg.vk_driver_dir + "/" + cfg.vk_driver_lib;
+    for (char& c : drv) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return !cfg.vk_driver_lib.empty() && (drv.find("freedreno") != std::string::npos || drv.find("turnip") != std::string::npos);
+}
+
 // The runtime's crash report for a fatal signal (registers, guest call chain, memory at the registers, file IO,
 // pipelines in flight), written to the log. `follow_up` is the sentence the report ends with - the guest's crash
 // handler still runs after it (MACHLATOR_TRACE_SIGNALS=1) or did not return (the watchdog); nullptr = the runtime's
@@ -196,7 +222,7 @@ void set_hdr_output_setting(bool on);
 
 // Arguments the launcher adds after machlator_game_args.txt for the next run_game: what the game's store gives a game
 // it starts (Epic: -AUTH_PASSWORD=<one-time code> -AUTH_TYPE=exchangecode -epicapp=...). Taken once; logged with the
-// values of -AUTH_PASSWORD hidden.
+// values of -AUTH_PASSWORD, -epicusername and -epicuserid hidden.
 void set_store_args(std::vector<std::string> args);
 
 // The player's own arguments (the launcher's "Launch options"): right after the executable, before the launch script's

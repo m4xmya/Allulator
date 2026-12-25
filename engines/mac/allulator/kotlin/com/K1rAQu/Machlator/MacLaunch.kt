@@ -195,7 +195,7 @@ internal object MacLaunch {
             putExtra(GameActivity.EXTRA_PERF_DIAG, debugOn(LogStorage.KEY_PERF_DIAG))
             putExtra(GameActivity.EXTRA_GPU_BREADCRUMBS, debugOn(LogStorage.KEY_GPU_BREADCRUMBS))
             putExtra(GameActivity.EXTRA_SPLIT_DRAWS, if (dbg) splitDraws(p) else MachlatorJni.SPLIT_DRAWS_AUTO)
-            putExtra(GameActivity.EXTRA_AB_FLAGS, if (dbg) MacPrefs.debugFlags(p) else 0)
+            putExtra(GameActivity.EXTRA_AB_FLAGS, (if (dbg) MacPrefs.debugFlags(p) else 0) or MacPrefs.profileFlags(p, e))
             putExtra(GameActivity.EXTRA_LSFG_DLL, Components.lsfgDll(ctx).takeIf { it.exists() }?.absolutePath ?: "")
             putExtra(GameActivity.EXTRA_GAME_RAM_MB, MacPrefs.gameRamMb(live))
             putExtra(GameActivity.EXTRA_DISCORD_STUB, p.getBoolean(LogStorage.KEY_DISCORD_STUB, true))
@@ -209,12 +209,12 @@ internal object MacLaunch {
     fun environment(e: GameEntry, p: android.content.SharedPreferences, launchOptions: List<String>, dbg: Boolean): List<String> {
         val ram = MacPrefs.deviceRamMb
         val side = MacPrefs.textureSide(p) ?: GameProfiles.textureSideByItself(e.bundleId, ram)
-        val sparse = GameProfiles.hasMemoryProfile(e.bundleId) && (MacPrefs.sparseHeaps(p) ?: GameProfiles.sparseHeapsByItself(e.bundleId, ram))
         val java = (GameProfiles.javaOptionsByItself(e.bundleId, ram) + " " +
             (p.getString(LogStorage.KEY_JAVA_OPTIONS, "") ?: "").lines().joinToString(" ") { it.trim() }).trim()
         return listOfNotNull(
             if (side > 0) "${RuntimeVars.TEXTURE_MAX}=$side" else null,
-            if (sparse) "${RuntimeVars.SPARSE_HEAPS}=1" else null,
+            if (MacPrefs.sparseHeaps(p, e)) "${RuntimeVars.SPARSE_HEAPS}=1" else null,
+            if (MacPrefs.coldMemory(p, e)) "${RuntimeVars.COLD_MEMORY}=1" else null,
             if (GameProfiles.hangsWithLrz(e.bundleId)) "${RuntimeVars.TURNIP_NOLRZ}=1" else null,
         ) + launchOptions + listOfNotNull(if (java.isEmpty()) null else "_JAVA_OPTIONS=$java") +
             (if (dbg) LogStorage.parseEnvVars(p.getString(LogStorage.KEY_ENV_VARS, "") ?: "") else emptyList())

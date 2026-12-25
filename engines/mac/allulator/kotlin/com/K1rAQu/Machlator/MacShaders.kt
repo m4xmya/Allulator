@@ -18,7 +18,7 @@ internal class MacShaders(private val ctx: Context, private val e: GameEntry, da
     private val library = File(cache, "pso_library")
 
     fun row(prepare: (Activity) -> Unit): Setting =
-        Setting.Page("shaders_ready", "Ready-made shaders", "Make them all ready before you play, keep them in a file, or use such a file.") { page(prepare) }
+        Setting.Page("shaders_ready", "Ready-made shaders", "Less stutter in new places") { page(prepare) }
 
     private fun page(prepare: (Activity) -> Unit): List<SettingsSection> {
         val recorded = ShaderFiles.count(library)
@@ -27,13 +27,11 @@ internal class MacShaders(private val ctx: Context, private val e: GameEntry, da
         }
         return listOf(
             SettingsSection(Topic.PERFORMANCE, "What this game has", listOfNotNull(
-                if (recorded == 0) Setting.Info("shaders_now", "None yet", "They are recorded while you play: what was drawn once can be made ready before the next start.")
-                else Setting.Info("shaders_now", "$recorded shader combinations are recorded", "The list grows while you play. Whatever is on it can be made ready " +
-                    "before a start, so it does not stutter."),
-                if (recorded == 0) null else Setting.Action("compile_now", "Prepare all shaders now", "Does that work without starting the game. It ends by itself, " +
-                    "soon when all are ready. The phone may get warm.") { a -> prepare(a) },
+                if (recorded == 0) Setting.Info("shaders_now", "None yet", "They are recorded while you play.")
+                else Setting.Info("shaders_now", "$recorded shader combinations are recorded", "The list grows while you play."),
+                if (recorded == 0) null else Setting.Action("compile_now", "Prepare all shaders now", "It ends by itself. The phone may get warm.") { a -> prepare(a) },
                 if (recorded == 0) null else Setting.Task("shaders_save", "Save this game's shaders to a file",
-                    "To keep them, or for the same game on another phone. Only the recorded list goes in, no part of your saves.",
+                    "",
                     pick = FilePick("Pick a folder for the file", true)) { _, input, p -> input.path?.let { save(File(it), p) } ?: TaskResult.failed("Pick a folder.") },
                 Setting.Task("shaders_use", "Use a file", "One that was saved here for the same game. What is recorded already stays.",
                     pick = FilePick("Pick a file with shaders", false, listOf(".zip"))) { _, input, p ->

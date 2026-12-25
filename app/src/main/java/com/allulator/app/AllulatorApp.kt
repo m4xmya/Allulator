@@ -1,8 +1,10 @@
 package com.allulator.app
 
 import android.app.Application
+import android.content.Context
 import android.content.res.AssetManager
 import android.content.res.Configuration
+import com.K1rAQu.Machlator.L10n
 import com.K1rAQu.Machlator.MacBridge
 import com.allulator.shell.About
 import com.allulator.shell.LegalText
@@ -35,6 +37,11 @@ class AllulatorApp : Application() {
             this, listOf(WineBridge, NxBridge, MacBridge) + ConsoleBridge.all + AndroidGames, About(BuildConfig.VERSION_NAME, SOURCE, Legal.texts(assets)),
             Workers(mainExecutor) { name -> Executors.newSingleThreadExecutor { Thread(it, "allulator-$name") } }, sounds = sounds,
         )
+    }
+
+    override fun attachBaseContext(base: Context) {
+        super.attachBaseContext(base)
+        L10n.attach(base)  // before the providers and services of the Mac engine, which take their texts from there
     }
 
     override fun onCreate() {

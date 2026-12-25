@@ -248,6 +248,8 @@ internal object ShaderFiles {
     private val VERTEX = Regex("V2:(d[0-9a-f]{1,8},|b\\d{1,9}\\.\\d{1,9}\\.[01],|a\\d{1,9}\\.\\d{1,9}\\.\\d{1,10}\\.\\d{1,9},)*")
     private val KEY = Regex("[0-9a-f]{16}")
     private const val NONE = "0000000000000000"
+    /** The samples a pixel of a multisampled pass. */
+    private val SAMPLES = setOf("MS2", "MS4", "MS8")
 
     /** The functions a line needs; null for a line the runtime would not read, or with numbers no driver should be given. */
     fun functionsOf(line: String): List<String>? {
@@ -262,6 +264,7 @@ internal object ShaderFiles {
             var i = from
             if (t.getOrNull(i) == "DC") i++
             if (t.getOrNull(i) == "AC") i++
+            if (t.getOrNull(i) in SAMPLES) i++
             if (t.getOrNull(i)?.startsWith("V2:") == true) { if (!VERTEX.matches(t[i])) return false; i++ }
             return i == t.size
         }

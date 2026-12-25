@@ -101,7 +101,7 @@ class MacSettingsTest : MacTest() {
         SharedDefaults.prefs(ctx).edit().putInt("side_bars", 2).putBoolean("overlay", false).putBoolean("max_refresh", false).apply()
         live().let {
             assertEquals(2, it.sideBarMode)
-            assertEquals(LiveSettings.HUD_OFF, it.hudMode)
+            assertFalse(it.hudOn)
             assertEquals(LiveSettings.SCREEN_RATE_60, it.screenRate)
             assertFalse(it.asksFastScreen)
         }
@@ -110,7 +110,7 @@ class MacSettingsTest : MacTest() {
         SharedDefaults.prefs(ctx).edit().putInt("side_bars", 1).putBoolean("overlay", true).putBoolean("max_refresh", true).apply()
         live().let {
             assertEquals(1, it.sideBarMode)
-            assertEquals(LiveSettings.HUD_FPS, it.hudMode)
+            assertTrue(it.hudOn)
             assertEquals(LiveSettings.SCREEN_RATE_PANEL, it.screenRate)
         }
         choose(LiveSettings.K_SIDE_BARS, "3")
@@ -144,10 +144,37 @@ class MacSettingsTest : MacTest() {
 
     @Test fun theSwitchesAreTheOnesOfTheEngine() {
         // A switch that upstream adds or takes away: MacSwitches needs the same.
-        val source = File("../android-app/src/main/kotlin/com/K1rAQu/Machlator/MainActivity.kt").readText()
-        val known = mapOf("RuntimeVars.TURNIP_NOLRZ" to RuntimeVars.TURNIP_NOLRZ, "RuntimeVars.DRIVER_HEAP" to RuntimeVars.DRIVER_HEAP, "RuntimeVars.SPARSE_HEAPS" to RuntimeVars.SPARSE_HEAPS)
-        val theirs = Regex("RuntimeSwitch\\((\"[A-Z0-9_]+\"|RuntimeVars\\.[A-Z_]+),").findAll(source).map { m -> m.groupValues[1].let { known[it] ?: it.trim('"') } }.toSet()
-        assertEquals(theirs - "MACHLATOR_CLOUD_SAVES", MacSwitches.of("").flatMap { it.second }.map { it.name }.toSet())
+        val source = File("../android-app/src/main/kotlin/com/K1rAQu/Machlator/DebugWindows.kt").readText()
+        val known = mapOf("RuntimeVars.TURNIP_NOLRZ" to RuntimeVars.TURNIP_NOLRZ, "RuntimeVars.DRIVER_HEAP" to RuntimeVars.DRIVER_HEAP,
+            "RuntimeVars.SPARSE_HEAPS" to RuntimeVars.SPARSE_HEAPS, "RuntimeVars.PAD_XINPUT_ORDER" to RuntimeVars.PAD_XINPUT_ORDER)
+        val theirs = Regex("(?:RuntimeSwitch|forCronos)\\((\"[A-Z0-9_]+\"|RuntimeVars\\.[A-Z_0-9]+),").findAll(source)
+            .map { m -> m.groupValues[1].let { known[it] ?: it.trim('"') } }.toSet()
+        assertTrue(theirs.size > 60)
+        val games = listOf("", "com.cdprojektred.cyberpunk2077", "com.ubisoft.assassinscreed.Red", "com.bloober.Cronos")
+        // One that upstream has given up and still works.
+        assertEquals(theirs + "MACHLATOR_AIR_STATIC_INIT_TRACE", games.flatMap { MacSwitches.of(it) }.flatMap { it.second }.map { it.name }.toSet())
+        // What a game or a driver has on by itself is shown as on, under the same names.
+        val all = MacSwitches.Here(turnip = true, console = true, windowsPad = true)
+        for (g in games) {
+            val usual = MacSwitches.of(g).flatMap { it.second }
+            val here = MacSwitches.of(g, all).flatMap { it.second }
+            assertEquals(usual.map { it.name }, here.map { it.name })
+            assertEquals(here.size, here.map { it.name }.toSet().size)
+            assertTrue(here.single { it.name == "MACHLATOR_HONEST_NAN" }.onByDefault && here.single { it.name == RuntimeVars.PAD_XINPUT_ORDER }.onByDefault)
+            assertEquals(g == games.last(), here.single { it.name == "MACHLATOR_VIS_MARK" }.onByDefault)
+        }
+    }
+
+    @Test fun aGameWithAMemoryProfileSavesMemoryByItself() {
+        val p = MacPrefs.game(ctx, moon.key)
+        fun entry(bundle: String) = MacBridge.withGame(ctx, moon.key) { it }!!.let { GameEntry(bundle, it.name, it.version, it.appDir, it.exePath, it.dataRoot, "", "", it.arch, "", "", 0, 0, 0) }
+        fun env(bundle: String) = MacLaunch.environment(entry(bundle), p, emptyList(), false).map { it.substringBefore('=') }
+        assertFalse(RuntimeVars.COLD_MEMORY in env("com.example.moon"))
+        switch("cold_memory", true)
+        assertTrue(RuntimeVars.COLD_MEMORY in env("com.example.moon"))
+        switch("cold_memory", false)
+        assertFalse(RuntimeVars.COLD_MEMORY in env("com.Facepunch-Studios-LTD.Rust"))
+        assertEquals(0, MacPrefs.profileFlags(p, entry("com.example.moon")))
     }
 
     @Test fun aLayoutIsCopiedSharedAndDeleted() {
@@ -167,7 +194,7 @@ class MacSettingsTest : MacTest() {
 
     @Test fun onePresetForAllOrEachByItself() {
         assertNull(row("gfx_preset"))  // most games have none
-        for (profile in listOf(GameProfiles.CP2077, GameProfiles.PALWORLD)) {
+        for (profile in listOf(GameProfiles.CP2077, GameProfiles.PALWORLD, GameProfiles.POE2)) {
             val groups = GameGraphics.groupsFor(profile)
             fun presets() = MacBridge.withGame(ctx, moon.key) { MacPresets(SettingRows(ctx, moon.key), groups, LiveSettings.load(ctx)) }!!
             fun preset() = presets().rows(true).first() as Setting.Choice
@@ -189,7 +216,7 @@ class MacSettingsTest : MacTest() {
             preset().set.set("4")
             assertEquals("As the game sets it", preset().label)
             // Our words fit the engine's levels, and none of its own are left.
-            for (g in groups) assertFalse(g.id, MacPresets.words(g).title == g.title && g.id !in setOf("shadows", "fog", "lighting", "reflections"))
+            for (g in groups) assertFalse(g.id, MacPresets.words(g).title == g.title && g.id !in setOf("shadows", "fog", "lighting", "reflections", "poe2_shadows", "poe2_weather"))
         }
     }
 
@@ -451,7 +478,7 @@ class MacSettingsTest : MacTest() {
     private val fs = "93381a148a0d7340"
     private val linked = "5d9553171ec880a0"
     private val line = "R $vs $fs 1 126 1 97 0 1 0 0 1 0 0 15 DC V2:b0.32.0,a0.0.106.0,"
-    private val linkedLine = "R $linked 0000000000000000 1 126 0"
+    private val linkedLine = "R $linked 0000000000000000 1 126 0 MS4"
 
     private fun record(dir: File) {
         File(dir, "fn_$vs.bin").writeBytes(function(0, "main_vs", code("vertex")))
@@ -561,8 +588,9 @@ class MacSettingsTest : MacTest() {
         val runtime = File("../runtime/graphics")
         fun has(file: String, vararg texts: String) = File(runtime, file).readText().let { t -> texts.forEach { assertTrue("$file: $it", it in t) } }
         has("metal/metal_runtime_pso_library.inl", "kPsoLibFnMagic = 0x464C5350", "kPsoLibFnVersion = 1;", "kPsoLibLinkedVersion = 2;", "\"/states.txt\"", "\"R %016llx %016llx %d %d %u\"", "\"U %016llx %u %u %u\"",
-            "\" %d %u %d %d %d %d %d %d %u\"", "psolib_linked_key(parts) == key")
-        has("metal/metal_shaders.cpp", "function_key(fn, 0xcbf29ce484222325ULL)")
+            "\" %d %u %d %d %d %d %d %d %u\"", "psolib_linked_key(parts) == key",
+            "state += \" DC\"", "state += \" AC\"", "state += \" MS\" + std::to_string(sig.samples)", "state += \" \" + vin->key")
+        has("metal/metal_shaders.cpp", "uint64_t key = 0xcbf29ce484222325ULL;", "a = (a ^ p[i]) * 0x100000001b3ULL;", "return function_keys(fn).key;")
         has("metal/metal_runtime_vk_direct.inl", "\"/vulkan_pipelines.bin\"")
         has("mvk/pipeline_book.cpp", "0x31304B4F4F424C4DULL", "0x43455242", "sizeof(Record) == 48", "kShader = 1, kSampler, kSetLayout, kLayout, kPass, kGraphics, kCompute, kDrawn")
     }
@@ -574,7 +602,7 @@ class MacSettingsTest : MacTest() {
             it.putNextEntry(ZipEntry("meta.json"))
             it.write("""{"schemaVersion":1,"name":"$name","vendor":"Mesa","driverVersion":"Vulkan 1.4","minApi":28,"libraryName":"vulkan.ad.so"}""".toByteArray())
             it.putNextEntry(ZipEntry("vulkan.ad.so"))
-            it.write(ByteArray(4096).also { b -> byteArrayOf(0x7F, 'E'.code.toByte(), 'L'.code.toByte(), 'F'.code.toByte(), 2, 1).copyInto(b); b[18] = 183.toByte() })
+            it.write(ByteArray(4096).also { b -> byteArrayOf(0x7F, 'E'.code.toByte(), 'L'.code.toByte(), 'F'.code.toByte(), 2, 1).copyInto(b); b[18] = 183.toByte(); name.toByteArray().copyInto(b, 64) })
         }
     }
 

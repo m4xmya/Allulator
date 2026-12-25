@@ -46,7 +46,7 @@ class RelaunchActivity : Activity() {
     }
 
     private fun prepare(app: android.content.Context, exe: String, asked: Intent): Launch {
-        L10n.english()
+        L10n.english(this)
         // The game may still be saving: up to 30 s.
         var tries = 0
         while (GameRemoval.gameRunning(app) && tries++ < 100) Thread.sleep(300)

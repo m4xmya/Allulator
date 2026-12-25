@@ -161,6 +161,8 @@
         <activity android:name="com.K1rAQu.Machlator.LibraryActivity" tools:node="remove" tools:ignore="Instantiatable" />
         <activity android:name="com.K1rAQu.Machlator.MainActivity" tools:node="remove" tools:ignore="Instantiatable" />
         <receiver android:name="com.K1rAQu.Machlator.AppUpdateReceiver" tools:node="remove" tools:ignore="Instantiatable" />
+        <activity android:name="com.K1rAQu.Machlator.LaunchGameActivity" tools:node="remove" tools:ignore="Instantiatable" />
+        <activity android:name="com.K1rAQu.Machlator.LayoutEditActivity" tools:node="remove" tools:ignore="Instantiatable" />
 
         <!-- Nothing starts a game from outside: it would go around the agreement. nx opened game files and frontends' requests,
              Winlator took home-screen shortcuts. Allulator's own shortcuts open its window, which asks for the agreement first. -->

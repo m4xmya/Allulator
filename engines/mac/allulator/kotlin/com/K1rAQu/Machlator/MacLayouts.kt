@@ -36,7 +36,7 @@ internal class MacLayouts(private val ctx: Context, private val rows: SettingRow
         SettingsSection(Topic.CONTROLS, now.name, listOfNotNull(
             named("layout_rename", "Rename", "", "Name of the layout", now.name) { selected.name = it },
             named("layout_copy", "Make a copy", "A new layout to change as you like.", "Name of the copy", "${now.name} 2") { select(duplicate(selected, it).id) },
-            Setting.Task("layout_reset", "Reset", "Back to how it was at first.", danger = true, confirm = "Undo every change to ${now.name}?") { _, _, _ ->
+            Setting.Task("layout_reset", "Reset", "", danger = true, confirm = "Undo every change to ${now.name}?") { _, _, _ ->
                 rows.changeLayouts { reset(selected) }
                 TaskResult.done("Reset")
             },
@@ -44,18 +44,18 @@ internal class MacLayouts(private val ctx: Context, private val rows: SettingRow
                 rows.changeLayouts { remove(selected.id) }
                 TaskResult.done("Deleted")
             },
-            Setting.Task("layout_to_text", "Copy as text", "To send it to someone, or to paste it into another game.") { c, _, _ ->
+            Setting.Task("layout_to_text", "Copy as text", "") { c, _, _ ->
                 rows.layouts().let { ControlStore.copyToClipboard(c, it, it.selected) }
                 TaskResult.done("Copied")
             },
-            if (running) null else Setting.Task("layout_export", "Save to a file", "To use it in another game or give it to someone.",
+            if (running) null else Setting.Task("layout_export", "Save to a file", "",
                 pick = FilePick("Pick a folder for the file", true)) { _, input, _ ->
                 save(input.path?.let { File(it) })
             },
         ), "This is the layout the game uses now."),
         SettingsSection(Topic.CONTROLS, "Another one", listOfNotNull(
-            Setting.Page("layout_new", "Start a new one", "From a set of buttons that is ready, or with none.", "", rows.livePage { layouts.fresh() }),
-            Setting.Task("layout_from_text", "Add from copied text", "What \"Copy as text\" gave you, here or on another phone.") { c, _, _ ->
+            Setting.Page("layout_new", "Start a new one", "", "", rows.livePage { layouts.fresh() }),
+            Setting.Task("layout_from_text", "Add from copied text", "") { c, _, _ ->
                 add(ControlStore.clipboardText(c), "The copied text")
             },
             if (running) null else Setting.Task("layout_import", "Add from a file", "", pick = FilePick("Pick a layout file", false, listOf(".json", ".txt"))) { _, input, _ ->

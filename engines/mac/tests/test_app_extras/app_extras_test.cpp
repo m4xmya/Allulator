@@ -3,8 +3,10 @@
 // run_app_extras_test.py on the PC (x86-64 Android in WSL); argv[1] is the app folder that script makes.
 //
 // No message here returns a structure larger than two registers: the x86-64 message stub below has no form for it.
+#include <dirent.h>
 #include <dlfcn.h>
 #include <signal.h>
+#include <sys/stat.h>
 #include <ucontext.h>
 #include <unistd.h>
 
@@ -23,7 +25,10 @@
 
 #include "audio/audio_shim.hpp"
 #include "core/logger.hpp"
+#include "darwin/darwin_abi.hpp"
 #include "frameworks/frameworks_core.hpp"
+#include "frameworks/host_net.hpp"
+#include "frameworks/image_decode.hpp"
 #include "loader/macho_mapper.hpp"
 #include "loader/symbol_resolver.hpp"
 #include "objc/objc_runtime.hpp"
@@ -80,16 +85,41 @@ OpenPlan plan_open(const std::string& p, int, bool) { return {.path = p}; }
 namespace darwin {
 std::string remap_darwin_path(const char* p) { return p ? p : ""; }
 int* darwin_errno_ptr() { return &errno; }
+const char* system_version_plist() {
+    return "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>ProductVersion</key><string>15.5</string></dict></plist>";
+}
 }  // namespace darwin
 namespace audio {
 ChannelLayoutDesc default_channel_layout(uint32_t) { return {}; }
 }  // namespace audio
+namespace frameworks {
+void hid_gamepad_feed(const VirtualGamepadState&) {}
+}  // namespace frameworks
 namespace frameworks::av {
 void register_pixel_buffer_class(void*) {}
 void register_av_object_classes(objc::ObjcClass*) {}
 }  // namespace frameworks::av
 }  // namespace machlator
 extern "C" int dladdr(const void*, Dl_info*) { return 0; }
+extern "C" void* dlopen(const char*, int) { return nullptr; }  // a static program has none
+extern "C" int darwin_stat(const char* path, machlator::darwin::DarwinStat* out) {
+    struct stat st{};
+    if (::stat(path, &st) != 0) return -1;
+    out->st_mode = static_cast<decltype(out->st_mode)>(st.st_mode);
+    return 0;
+}
+
+extern "C" {
+void* darwin_opendir(const char* path) { return ::opendir(path); }
+machlator::darwin::DarwinDirent* darwin_readdir(void* dir) {
+    static machlator::darwin::DarwinDirent out;
+    const dirent* const e = ::readdir(static_cast<DIR*>(dir));
+    if (!e) return nullptr;
+    std::snprintf(out.d_name, sizeof(out.d_name), "%s", e->d_name);
+    return &out;
+}
+int darwin_closedir(void* dir) { return ::closedir(static_cast<DIR*>(dir)); }
+}
 
 // --- What the frameworks take from the darwin layer: a main queue, blocks -------------------------------------------
 static std::mutex g_queue_mtx;
@@ -101,6 +131,7 @@ void darwin_dispatch_async_f(void*, void* ctx, void (*fn)(void*)) {
     std::lock_guard lock(g_queue_mtx);
     g_queue.emplace_back(ctx, fn);
 }
+void darwin_main_run_loop_perform_f(void* ctx, void (*fn)(void*)) { darwin_dispatch_async_f(nullptr, ctx, fn); }
 void darwin_dispatch_drain_main_queue() {
     for (;;) {
         std::pair<void*, void (*)(void*)> job;
@@ -282,6 +313,113 @@ static std::string file_text(const std::string& path) {
     }
     return s;
 }
+// The values of lists.plist (LIST in run_app_extras_test.py), each of its own type.
+static void check_list(int line, void* d) {
+    const int failed = g_failed;
+    const auto at = [&](const char* k) { return msg(d, "objectForKey:", str(k)); };
+    CHECK(msg<uint64_t>(d, "count") == 10);
+    CHECK_TEXT(text(at("text")), "a <b> & \"c\" \xC3\xA9\xF0\x9F\x98\x80");
+    CHECK(msg<int64_t>(at("minus"), "longLongValue") == -5);
+    CHECK(msg<int64_t>(at("big"), "longLongValue") == 9007199254740993LL);
+    CHECK(msg<double>(at("real"), "doubleValue") == 0.1);
+    CHECK(at("yes") == constant("CoreFoundation", "_kCFBooleanTrue") && msg<bool>(at("yes"), "boolValue"));
+    CHECK(at("no") == constant("CoreFoundation", "_kCFBooleanFalse") && !msg<bool>(at("no"), "boolValue"));
+    CHECK(msg<size_t>(at("bytes"), "length") == 256 && msg<const uint8_t*>(at("bytes"), "bytes")[200] == 200);
+    CHECK(msg<double>(at("date"), "timeIntervalSince1970") == 1750000000.0);
+    CHECK(fw::cf_kind_of(at("list")) == fw::CfKind::kArray && msg<uint64_t>(at("list"), "count") == 20);
+    CHECK_TEXT(text(msg(at("list"), "lastObject")), "last");
+    CHECK(fw::cf_kind_of(at("nested")) == fw::CfKind::kDictionary);
+    CHECK(msg<int>(msg(at("nested"), "objectForKey:", str("wide")), "intValue") == 70000);
+    CHECK(msg<uint64_t>(msg(at("nested"), "objectForKey:", str("empty")), "count") == 0);
+    if (g_failed != failed) std::printf("  (the list of line %d)\n", line);
+}
+// Dictionaries and arrays made from a file or a URL, and the Info.plist of a bundle.
+static void test_lists_in_files(const std::string& dir) {
+    const auto url = [](const std::string& path) { return msg(cls("NSURL"), "fileURLWithPath:", str(path)); };
+    void* const none = nullptr;
+    void* error = nullptr;
+    for (const char* ext : {".plist", ".bin"}) {
+        const std::string dict = dir + "/lists" + ext, array = dir + "/array" + ext;
+        objc::AutoreleasePoolScope pool;
+        check_list(__LINE__, msg(cls("NSDictionary"), "dictionaryWithContentsOfFile:", str(dict)));
+        check_list(__LINE__, msg(cls("NSDictionary"), "dictionaryWithContentsOfURL:", url(dict)));
+        check_list(__LINE__, msg(cls("NSDictionary"), "dictionaryWithContentsOfURL:error:", url(dict), &error));
+        CHECK(!error);
+        for (const char* c : {"NSDictionary", "NSMutableDictionary"}) {
+            void* made = msg(msg(cls(c), "alloc"), "initWithContentsOfFile:", str(dict));
+            CHECK_TEXT(objc::object_class(made)->name, c);
+            check_list(__LINE__, made);
+            msg<void>(made, "release");
+            check_list(__LINE__, msg(msg(cls(c), "alloc"), "initWithContentsOfURL:", url(dict)));
+            check_list(__LINE__, msg(msg(cls(c), "alloc"), "initWithContentsOfURL:error:", url(dict), &error));
+        }
+        void* changed = msg(cls("NSMutableDictionary"), "dictionaryWithContentsOfFile:", str(dict));
+        check_list(__LINE__, changed);
+        msg<void>(changed, "setObject:forKey:", str("v"), str("new"));
+        msg<void>(changed, "removeObjectForKey:", str("list"));
+        CHECK(msg<uint64_t>(changed, "count") == 10);
+        for (void* a : {msg(cls("NSArray"), "arrayWithContentsOfFile:", str(array)), msg(cls("NSArray"), "arrayWithContentsOfURL:", url(array)),
+                        msg(cls("NSArray"), "arrayWithContentsOfURL:error:", url(array), &error),
+                        msg(msg(cls("NSArray"), "alloc"), "initWithContentsOfFile:", str(array)),
+                        msg(msg(cls("NSMutableArray"), "alloc"), "initWithContentsOfURL:", url(array)),
+                        msg(msg(cls("NSMutableArray"), "alloc"), "initWithContentsOfURL:error:", url(array), &error)}) {
+            CHECK(a && msg<uint64_t>(a, "count") == 3);
+            CHECK(msg(a, "objectAtIndex:", uint64_t{0}) == constant("CoreFoundation", "_kCFBooleanTrue"));
+            check_list(__LINE__, msg(a, "objectAtIndex:", uint64_t{1}));
+            CHECK_TEXT(text(msg(a, "lastObject")), "end");
+        }
+        // The other kind at the top.
+        CHECK(msg(cls("NSDictionary"), "dictionaryWithContentsOfFile:", str(array)) == nullptr);
+        CHECK(msg(msg(cls("NSArray"), "alloc"), "initWithContentsOfFile:", str(dict)) == nullptr);
+        // A bundle that is not the game's own.
+        void* b = msg(cls("NSBundle"), "bundleWithPath:", str(dir + "/Other" + ext + ".app"));
+        CHECK(b != nullptr);
+        for (const char* sel : {"infoDictionary", "localizedInfoDictionary"}) {
+            void* info = msg(b, sel);
+            CHECK(msg<bool>(msg(info, "objectForKey:", str("NXOnDevice")), "boolValue"));
+            check_list(__LINE__, msg(info, "objectForKey:", str("More")));
+        }
+        CHECK(msg(b, "objectForInfoDictionaryKey:", str("NXOnDevice")) == constant("CoreFoundation", "_kCFBooleanTrue"));
+        CHECK(msg(b, "objectForInfoDictionaryKey:", str("Nothing")) == nullptr);
+        CHECK_TEXT(text(msg(b, "bundleIdentifier")), "test.other");
+        CHECK(text(msg(b, "executablePath")).find("/Contents/MacOS/other") != std::string::npos);
+    }
+    // Nothing to read, and what is no property list.
+    for (const std::string& path : {dir + "/nothing.plist", dir + "/Game.app", dir + "/bad.plist", dir + "/empty.plist"}) {
+        error = nullptr;
+        CHECK(msg(cls("NSDictionary"), "dictionaryWithContentsOfFile:", str(path)) == nullptr);
+        CHECK(msg(cls("NSDictionary"), "dictionaryWithContentsOfURL:error:", url(path), &error) == nullptr && error);
+        CHECK(msg(msg(cls("NSMutableDictionary"), "alloc"), "initWithContentsOfFile:", str(path)) == nullptr);
+        CHECK(msg(cls("NSArray"), "arrayWithContentsOfFile:", str(path)) == nullptr);
+    }
+    CHECK(msg(cls("NSDictionary"), "dictionaryWithContentsOfFile:", none) == nullptr);
+    void* version = msg(cls("NSDictionary"), "dictionaryWithContentsOfFile:", str("/System/Library/CoreServices/SystemVersion.plist"));
+    CHECK_TEXT(text(msg(version, "objectForKey:", str("ProductVersion"))), "15.5");
+    // The game's own bundle, and an Info.plist that is damaged past its strings.
+    void* info = fw::cf_info_dictionary(file_text(dir + "/lists.bin"));
+    check_list(__LINE__, info);
+    CHECK_TEXT(fw::cf_info_string(info, "text"), "a <b> & \"c\" \xC3\xA9\xF0\x9F\x98\x80");
+    CHECK_TEXT(fw::cf_info_string(info, "yes") + fw::cf_info_string(info, "nothing"), "");
+    info = fw::cf_info_dictionary("<plist><dict><key>CFBundleExecutable</key><string>game</string><key>x</key><what/></dict></plist>");
+    CHECK_TEXT(fw::cf_info_string(info, "CFBundleExecutable"), "game");
+    CHECK(msg<uint64_t>(fw::cf_info_dictionary(""), "count") == 0);
+    for (const char* ext : {".plist", ".bin"}) {
+        const std::string bytes = file_text(dir + "/Other" + ext + ".app/Contents/Info.plist");
+        CHECK_TEXT(fw::info_plist_string(bytes, "CFBundleExecutable"), "other");
+        CHECK_TEXT(fw::info_plist_string(bytes, "CFBundleIdentifier"), "test.other");
+        CHECK_TEXT(fw::info_plist_string(bytes, "NXOnDevice") + fw::info_plist_string(bytes, "text") + fw::info_plist_string(bytes, "nothing"), "");
+        CHECK_TEXT(fw::info_plist_string(file_text(dir + "/lists" + ext), "text"), "a <b> & \"c\" \xC3\xA9\xF0\x9F\x98\x80");
+    }
+    CHECK_TEXT(fw::info_plist_string("", "a") + fw::info_plist_string("bplist00", "a") + fw::info_plist_string("not a list", "a"), "");
+    // The values belong to the dictionary: they outlive the pool of the call and go with the last reference.
+    void* kept = nullptr;
+    {
+        objc::AutoreleasePoolScope pool;
+        kept = msg(msg(cls("NSDictionary"), "dictionaryWithContentsOfFile:", str(dir + "/lists.plist")), "retain");
+    }
+    check_list(__LINE__, kept);
+    msg<void>(kept, "release");
+}
 // lists.plist and lists.bin are one list, written by Python's plistlib; what is written here goes to out.* for it to read.
 static void test_property_lists(const std::string& dir) {
     uint64_t format = 0;
@@ -294,17 +432,7 @@ static void test_property_lists(const std::string& dir) {
     CHECK_TEXT(write_list(from_bin, 100), write_list(from_xml, 100));
     for (void* d : {from_xml, from_bin}) {
         if (!d) continue;
-        const auto at = [&](const char* k) { return msg(d, "objectForKey:", str(k)); };
-        CHECK_TEXT(text(at("text")), "a <b> & \"c\" \xC3\xA9\xF0\x9F\x98\x80");
-        CHECK(msg<int64_t>(at("minus"), "longLongValue") == -5);
-        CHECK(msg<int64_t>(at("big"), "longLongValue") == 9007199254740993LL);
-        CHECK(msg<double>(at("real"), "doubleValue") == 0.1);
-        CHECK(at("yes") == constant("CoreFoundation", "_kCFBooleanTrue"));
-        CHECK(at("no") == constant("CoreFoundation", "_kCFBooleanFalse"));
-        CHECK(msg<size_t>(at("bytes"), "length") == 256 && msg<const uint8_t*>(at("bytes"), "bytes")[200] == 200);
-        CHECK(msg<double>(at("date"), "timeIntervalSince1970") == 1750000000.0);
-        CHECK(msg<uint64_t>(at("list"), "count") == 20);
-        CHECK(msg<uint64_t>(msg(at("nested"), "objectForKey:", str("empty")), "count") == 0);
+        check_list(__LINE__, d);
     }
     for (const auto& [fmt, name] : {std::pair{uint64_t{100}, "/out.plist"}, std::pair{uint64_t{200}, "/out.bin"}}) {
         const std::string out = write_list(from_bin, fmt);
@@ -367,6 +495,39 @@ static void test_window_queries() {
     CHECK(msg<uint64_t>(msg(app, "orderedWindows"), "count") == before);
 }
 
+static void test_ordered_set() {
+    void* const pool = msg(cls("NSMutableOrderedSet"), "orderedSet");
+    void* set = msg(pool, "retain");
+    void *a = msg(msg(cls("NSObject"), "alloc"), "init"), *b = str("b"), *c = msg(msg(cls("NSObject"), "alloc"), "init");
+    for (void* o : {a, b, a, c, str("b")}) msg<void>(set, "addObject:", o);
+    CHECK(msg<uint64_t>(set, "count") == 3);
+    CHECK(msg(set, "objectAtIndexedSubscript:", uint64_t{0}) == a && msg(set, "objectAtIndex:", uint64_t{2}) == c);
+    CHECK(msg(set, "objectAtIndex:", uint64_t{3}) == nullptr);
+    CHECK(msg<uint64_t>(set, "indexOfObject:", c) == 2 && msg<bool>(set, "containsObject:", str("b")));
+    void* all = msg(msg(set, "array"), "arrayByAddingObjectsFromArray:", msg(msg(cls("NSMutableOrderedSet"), "orderedSet"), "array"));
+    CHECK(msg<uint64_t>(all, "count") == 3 && msg(all, "objectAtIndex:", uint64_t{2}) == c);
+    void* copy = msg(set, "copy");
+    msg<void>(set, "removeObject:", a);
+    CHECK(msg<uint64_t>(set, "count") == 2 && msg(set, "firstObject") == b);
+    CHECK(msg<uint64_t>(copy, "count") == 3 && !msg<bool>(copy, "isEqual:", set));
+    struct {
+        unsigned long state;
+        void** items;
+        unsigned long* mutations;
+        unsigned long extra[5];
+    } st{};
+    void* room[2];
+    CHECK(msg<uint64_t>(copy, "countByEnumeratingWithState:objects:count:", &st, room, uint64_t{2}) == 2 && st.items[0] == a);
+    CHECK(msg<uint64_t>(copy, "countByEnumeratingWithState:objects:count:", &st, room, uint64_t{2}) == 1 && st.items[0] == c);
+    CHECK(msg<uint64_t>(copy, "countByEnumeratingWithState:objects:count:", &st, room, uint64_t{2}) == 0);
+    msg<void>(set, "removeAllObjects");
+    CHECK(msg<uint64_t>(set, "count") == 0);
+    msg<void>(set, "release");
+    msg<void>(copy, "release");
+    // Every reference it took is given back.
+    CHECK(msg<uint64_t>(a, "retainCount") <= 2);
+}
+
 static void test_sizes() {
     const auto file = [](int64_t n) { return text(msg(cls("NSByteCountFormatter"), "stringFromByteCount:countStyle:", n, int64_t{0})); };
     CHECK_TEXT(file(0), "Zero KB");
@@ -423,11 +584,286 @@ static void test_tasks_and_pasteboard() {
     CHECK(msg<bool>(pb, "canReadObjectForClasses:options:", classes, static_cast<void*>(nullptr)));
     CHECK_TEXT(text(msg(msg(pb, "readObjectsForClasses:options:", classes, static_cast<void*>(nullptr)), "firstObject")), "exalted");
 
-    void* panel = msg(cls("NSOpenPanel"), "openPanel");
-    msg<void>(panel, "setCanChooseFiles:", true);
-    CHECK(msg<int64_t>(panel, "runModal") == 0);
-    CHECK(msg<uint64_t>(msg(panel, "URLs"), "count") == 0);
     CHECK(msg<uint64_t>(msg(msg(cls("NSFontManager"), "sharedFontManager"), "availableFonts"), "count") == 0);
+}
+
+// NSOpenPanel: without a picker on the other side "cancelled" at once, with one what the player chose there.
+static fw::FilePanelRequest g_asked;
+static int g_asks = 0;
+static int64_t g_panel_said = -1;
+static std::string g_panel_urls;
+static void* g_panel = nullptr;
+static std::string panel_urls(void* panel) {
+    void* urls = msg(panel, "URLs");
+    std::string out;
+    for (uint64_t i = 0; i < msg<uint64_t>(urls, "count"); ++i) {
+        void* u = msg(urls, "objectAtIndex:", i);
+        CHECK(msg<bool>(u, "isFileURL"));
+        out += (i ? "|" : "") + text(msg(u, "path"));
+    }
+    return out;
+}
+static void test_open_panel() {
+    static Block done{.invoke = reinterpret_cast<void*>(+[](Block*, int64_t response) {
+        g_panel_said = response;
+        g_panel_urls = panel_urls(g_panel);
+    })};
+    void* const handler = &done;
+    void* panel = g_panel = msg(cls("NSOpenPanel"), "openPanel");
+    CHECK(msg<bool>(panel, "canChooseFiles") && !msg<bool>(panel, "canChooseDirectories") && !msg<bool>(panel, "allowsMultipleSelection"));
+
+    // No picker (the warm-up run, the Linux tool): the handler hears so on the main run loop, never inside the call.
+    msg<void>(panel, "beginWithCompletionHandler:", handler);
+    CHECK(g_panel_said == -1);
+    darwin_dispatch_drain_main_queue();
+    CHECK(g_panel_said == 0);
+    CHECK(msg<int64_t>(panel, "runModal") == 0);
+    CHECK(!msg(panel, "URL"));
+
+    static bool s_shows = true;
+    fw::set_file_panel_sink(+[](const fw::FilePanelRequest& r) {
+        g_asked = r;
+        ++g_asks;
+        return s_shows;
+    });
+    // Two files, one with a name beyond U+FFFF.
+    msg<void>(panel, "setAllowsMultipleSelection:", true);
+    msg<void>(panel, "setTitle:", str("Open"));
+    msg<void>(panel, "setMessage:", str("Choose prod.keys"));
+    msg<void>(panel, "setPrompt:", str("Take"));
+    msg<void>(panel, "setDirectoryURL:", msg(cls("NSURL"), "fileURLWithPath:", str("/storage/emulated/0/Games")));
+    CHECK_TEXT(text(msg(panel, "message")), "Choose prod.keys");
+    CHECK_TEXT(text(msg(panel, "prompt")), "Take");
+    CHECK_TEXT(text(msg(msg(panel, "directoryURL"), "path")), "/storage/emulated/0/Games");
+    g_panel_said = -1;
+    msg<void>(panel, "beginWithCompletionHandler:", handler);
+    CHECK(g_asks == 1 && g_asked.files && !g_asked.folders && g_asked.multiple);
+    CHECK_TEXT(g_asked.text, "Choose prod.keys");
+    CHECK_TEXT(g_asked.start, "/storage/emulated/0/Games");
+    darwin_dispatch_drain_main_queue();
+    CHECK(g_panel_said == -1);  // the picker is still open
+    // Another panel meanwhile, and an answer to a panel that is not shown.
+    static int64_t s_second = -1;
+    static Block second{.invoke = reinterpret_cast<void*>(+[](Block*, int64_t response) { s_second = response; })};
+    msg<void>(msg(cls("NSOpenPanel"), "openPanel"), "beginSheetModalForWindow:completionHandler:", static_cast<void*>(nullptr), static_cast<void*>(&second));
+    fw::file_panel_answer(g_asked.id + 7, {"/wrong"}, "");
+    darwin_dispatch_drain_main_queue();
+    CHECK(g_asks == 1 && s_second == 0 && g_panel_said == -1);
+    fw::file_panel_answer(g_asked.id, {"/storage/1A2B-3C4D/a b.nsp", "/storage/emulated/0/\U0001f3ae/prod.keys"}, "two");
+    CHECK(g_panel_said == -1);  // on the main run loop, not on the thread that answers
+    fw::file_panel_answer(g_asked.id, {"/late"}, "");  // once only
+    darwin_dispatch_drain_main_queue();
+    CHECK(g_panel_said == 1);
+    CHECK_TEXT(g_panel_urls, "/storage/1A2B-3C4D/a b.nsp|/storage/emulated/0/\U0001f3ae/prod.keys");
+    CHECK_TEXT(text(msg(msg(panel, "URL"), "path")), "/storage/1A2B-3C4D/a b.nsp");
+
+    // The same panel for a folder, closed without a choice: nothing of the last choice is left.
+    msg<void>(panel, "setCanChooseFiles:", false);
+    msg<void>(panel, "setCanChooseDirectories:", true);
+    msg<void>(panel, "setAllowsMultipleSelection:", false);
+    msg<void>(panel, "setMessage:", static_cast<void*>(nullptr));
+    msg<void>(panel, "beginSheetModalForWindow:completionHandler:", static_cast<void*>(nullptr), handler);
+    CHECK(g_asks == 2 && !g_asked.files && g_asked.folders && !g_asked.multiple);
+    CHECK_TEXT(g_asked.text, "Open");
+    fw::file_panel_answer(g_asked.id, {}, "cancelled");
+    darwin_dispatch_drain_main_queue();
+    CHECK(g_panel_said == 0);
+    CHECK_TEXT(g_panel_urls, "");
+    CHECK(!msg(panel, "URL"));
+
+    // -runModal, answered from another thread; what waits on the main run loop goes on meanwhile.
+    static bool s_turned = false;
+    objc::register_class_method(static_cast<ObjcClass*>(cls("NSThread")), "isMainThread", reinterpret_cast<IMP>(+[](ObjcClass*, SEL) { return true; }));
+    darwin_main_run_loop_perform_f(nullptr, +[](void*) { s_turned = true; });
+    std::thread player([] {
+        while (g_asks < 3 || !s_turned) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        fw::file_panel_answer(g_asked.id, {"/storage/emulated/0/Switch"}, "");
+    });
+    CHECK(msg<int64_t>(panel, "runModal") == 1);
+    player.join();
+    CHECK(s_turned);
+    CHECK_TEXT(panel_urls(panel), "/storage/emulated/0/Switch");
+
+    // A picker that does not come up, and a panel that takes nothing.
+    s_shows = false;
+    g_panel_said = -1;
+    msg<void>(panel, "beginWithCompletionHandler:", handler);
+    CHECK(g_asks == 4);
+    darwin_dispatch_drain_main_queue();
+    CHECK(g_panel_said == 0);
+    s_shows = true;
+    msg<void>(panel, "setCanChooseDirectories:", false);
+    CHECK(msg<int64_t>(panel, "runModal") == 0 && g_asks == 4);
+
+    // A new panel has the defaults; saving is still "cancelled" and asks nobody.
+    CHECK(msg<bool>(msg(cls("NSOpenPanel"), "openPanel"), "canChooseFiles"));
+    CHECK(msg<int64_t>(msg(cls("NSSavePanel"), "savePanel"), "runModal") == 0 && g_asks == 4);
+    fw::set_file_panel_sink(nullptr);
+}
+
+// NSAlert: one with a text field asks on the other side, any other answers its first button.
+static fw::TextPromptRequest g_prompt;
+static std::atomic<int> g_prompts{0};
+static void test_text_alert() {
+    const auto make = [](const char* initial) {
+        void* a = msg(cls("NSAlert"), "new");
+        msg<void>(a, "setMessageText:", str("Input"));
+        msg<void>(a, "setInformativeText:", str("First name"));
+        msg(a, "addButtonWithTitle:", str("OK"));
+        msg(a, "addButtonWithTitle:", str("Cancel"));
+        if (initial) {
+            void* f = msg(msg(cls("NSTextField"), "alloc"), "init");
+            msg<void>(f, "setStringValue:", str(initial));
+            msg<void>(f, "setPlaceholderString:", str("a name"));
+            msg<void>(a, "setAccessoryView:", f);
+        }
+        return a;
+    };
+    CHECK(msg<int64_t>(make("before"), "runModal") == 1000);  // nobody to ask
+    static bool s_shows = true;
+    fw::set_text_prompt_sink(+[](const fw::TextPromptRequest& r) {
+        g_prompt = r;
+        ++g_prompts;
+        return s_shows;
+    });
+    CHECK(msg<int64_t>(make(nullptr), "runModal") == 1000 && g_prompts == 0);  // no field in it
+    const auto run = [&](void* alert, int button, const char* typed) {
+        const int before = g_prompts;
+        std::thread player([=] {
+            while (g_prompts == before) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            fw::text_prompt_answer(g_prompt.id + 5, 0, "wrong");
+            fw::text_prompt_answer(g_prompt.id, button, typed);
+            fw::text_prompt_answer(g_prompt.id, 0, "late");
+        });
+        const int64_t said = msg<int64_t>(alert, "runModal");
+        player.join();
+        return said;
+    };
+    void* alert = make("before");
+    CHECK(run(alert, 0, "\u041a\u0456\u0440\u0430 \U0001f3ae") == 1000);
+    CHECK_TEXT(g_prompt.title + "|" + g_prompt.message + "|" + g_prompt.text + "|" + g_prompt.hint, "Input|First name|before|a name");
+    CHECK(g_prompt.buttons.size() == 2 && g_prompt.buttons[1] == "Cancel" && !g_prompt.secure);
+    CHECK_TEXT(text(msg(msg(alert, "accessoryView"), "stringValue")), "\u041a\u0456\u0440\u0430 \U0001f3ae");
+    CHECK(run(alert, 1, "") == 1001);  // the same alert again: Cancel
+    s_shows = false;
+    CHECK(msg<int64_t>(alert, "runModal") == 1000 && g_prompts == 3);
+    fw::set_text_prompt_sink(nullptr);
+}
+
+// MacRoman (encoding 0) against Python's table, both ways and through every function that takes an encoding; an absolute
+// path stays UTF-8. A path as a C string.
+static void test_core_strings(const std::string& dir) {
+    const char* cf = "CoreFoundation";
+    const auto with_bytes = sym<void* (*)(void*, const void*, long, uint32_t, bool)>(cf, "_CFStringCreateWithBytes");
+    const auto with_cstring = sym<void* (*)(void*, const char*, uint32_t)>(cf, "_CFStringCreateWithCString");
+    const auto append = sym<void (*)(void*, const char*, uint32_t)>(cf, "_CFStringAppendCString");
+    const auto get_cstring = sym<bool (*)(void*, char*, long, uint32_t)>(cf, "_CFStringGetCString");
+    const auto get_pointer = sym<const char* (*)(void*, uint32_t)>(cf, "_CFStringGetCStringPtr");
+    const auto get_bytes = sym<long (*)(void*, long, long, uint32_t, uint8_t, bool, uint8_t*, long, long*)>(cf, "_CFStringGetBytes");
+    const std::string table = file_text(dir + "/macroman.txt");
+    std::string upper;
+    for (int b = 128; b < 256; ++b) upper.push_back(static_cast<char>(b));
+    CHECK(!table.empty());
+    void* all = with_bytes(nullptr, upper.data(), 128, 0, false);
+    CHECK_TEXT(text(all), table);
+    CHECK_TEXT(text(with_cstring(nullptr, upper.c_str(), 0)), table);
+    void* grown = sym<void* (*)(void*, long)>(cf, "_CFStringCreateMutable")(nullptr, 0);
+    append(grown, "a", 0);
+    append(grown, upper.c_str(), 0);
+    CHECK_TEXT(text(grown), "a" + table);
+    char buf[512];
+    CHECK(get_cstring(all, buf, 129, 0) && upper == buf);
+    CHECK(!get_cstring(all, buf, 128, 0));  // no room for the zero
+    CHECK(!get_pointer(all, 0));
+    long used = 0;
+    CHECK(get_bytes(all, 0, 128, 0, 0, false, reinterpret_cast<uint8_t*>(buf), sizeof(buf), &used) == 128 && used == 128);
+    CHECK(std::string(buf, 128) == upper);
+    // A character MacRoman does not have: refused, replaced, or the end of the conversion.
+    void* russian = str("a\xD0\xBC" "b");
+    CHECK(!get_cstring(russian, buf, sizeof(buf), 0));
+    CHECK(get_bytes(russian, 0, 3, 0, '?', false, reinterpret_cast<uint8_t*>(buf), sizeof(buf), &used) == 3 && std::string(buf, 3) == "a?b");
+    CHECK(get_bytes(russian, 0, 3, 0, 0, false, nullptr, 0, &used) == 1 && used == 1);
+    // ASCII is itself, a path is UTF-8.
+    CHECK(get_cstring(str("plain"), buf, sizeof(buf), 0) && std::string(buf) == "plain" && std::string(get_pointer(str("plain"), 0)) == "plain");
+    const std::string path = "/games/\xD0\xBC\xC3\xA9/data";
+    CHECK(get_cstring(str(path), buf, sizeof(buf), 0) && path == buf);
+    CHECK(get_pointer(str(path), 0) && path == get_pointer(str(path), 0));
+    CHECK(get_bytes(str(path), 0, 14, 0, 0, false, reinterpret_cast<uint8_t*>(buf), sizeof(buf), &used) == 14 && std::string(buf, static_cast<size_t>(used)) == path);
+    CHECK_TEXT(text(with_cstring(nullptr, path.c_str(), 0)), path);
+    CHECK_TEXT(text(with_bytes(nullptr, "/caf\x8E", 5, 0, false)), "/caf\xC3\xA9");  // no UTF-8: MacRoman after all
+    CHECK_TEXT(text(with_cstring(nullptr, "\xD0\xBC", 0x08000100)), "\xD0\xBC");
+
+    const auto file_name = sym<bool (*)(void*, char*, long)>(cf, "_CFStringGetFileSystemRepresentation");
+    const auto room = sym<long (*)(void*)>(cf, "_CFStringGetMaximumSizeOfFileSystemRepresentation");
+    const long n = static_cast<long>(path.size());
+    std::memset(buf, 'x', sizeof(buf));
+    CHECK(file_name(str(path), buf, n + 1) && path == buf && buf[n + 1] == 'x');
+    CHECK(!file_name(str(path), buf, n) && !file_name(str(path), nullptr, 100) && !file_name(str(path), buf, 0) && !file_name(nullptr, buf, 100));
+    CHECK(file_name(str(""), buf, 1) && buf[0] == '\0');
+    CHECK(room(str("/games")) == 19 && room(str(path)) == 14 * 9 + 1 && room(str("")) == 1 && room(nullptr) == 1);
+
+    // CFPropertyListCreateFromXMLData: +1 list or +1 reason, by its mutability option.
+    const auto from_xml = sym<void* (*)(void*, void*, uint64_t, void**)>(cf, "_CFPropertyListCreateFromXMLData");
+    const auto references = sym<long (*)(const void*)>(cf, "_CFGetRetainCount");
+    void* error = reinterpret_cast<void*>(1);
+    void* data = data_of(file_text(dir + "/lists.plist"));
+    void* list = from_xml(nullptr, data, 0, &error);
+    CHECK(list && !error && references(list) == 1);
+    if (list) check_list(__LINE__, list);
+    CHECK_TEXT(write_list(from_xml(nullptr, data_of(file_text(dir + "/lists.bin")), 0, nullptr), 100), write_list(list, 100));
+    void* changeable = from_xml(nullptr, data_of("<plist><dict><key>a</key><string>b</string></dict></plist>"), 1, nullptr);
+    sym<void (*)(void*, const void*, const void*)>(cf, "_CFDictionarySetValue")(changeable, str("c"), str("d"));
+    CHECK_TEXT(text(msg(changeable, "objectForKey:", str("c"))), "d");
+    for (void* bad : {data_of("not a list"), data_of(""), static_cast<void*>(nullptr), str("no data")}) {
+        error = nullptr;
+        CHECK(!from_xml(nullptr, bad, 0, &error) && error && references(error) == 1 && !text(error).empty());
+        CHECK(!from_xml(nullptr, bad, 0, nullptr));
+    }
+}
+
+static int64_t live_objects();
+// No proxy, said the way CFNetwork says it, and the two-step message box.
+static void test_no_proxies() {
+    const char* net = "CFNetwork";
+    const auto references = sym<long (*)(const void*)>("CoreFoundation", "_CFGetRetainCount");
+    const auto release = sym<void (*)(void*)>("CoreFoundation", "_CFRelease");
+    void* settings = sym<void* (*)()>(net, "_CFNetworkCopySystemProxySettings")();
+    CHECK(fw::cf_kind_of(settings) == fw::CfKind::kDictionary && msg<uint64_t>(settings, "count") == 0 && references(settings) == 1);
+    const auto for_url = sym<void* (*)(void*, void*)>(net, "_CFNetworkCopyProxiesForURL");
+    void* url = msg(cls("NSURL"), "URLWithString:", str("https://example.com/"));
+    const int64_t before = live_objects();
+    void* list = for_url(url, settings);
+    CHECK(fw::cf_kind_of(list) == fw::CfKind::kArray && references(list) == 1);
+    CHECK(sym<long (*)(void*)>("CoreFoundation", "_CFArrayGetCount")(list) == 1);
+    void* first = const_cast<void*>(sym<const void* (*)(void*, long)>("CoreFoundation", "_CFArrayGetValueAtIndex")(list, 0));
+    const auto value = sym<const void* (*)(void*, const void*)>("CoreFoundation", "_CFDictionaryGetValue");
+    CHECK(references(first) == 1);
+    CHECK(value(first, constant(net, "_kCFProxyTypeKey")) == constant(net, "_kCFProxyTypeNone"));  // the constant itself
+    CHECK(value(first, constant(net, "_kCFProxyHostNameKey")) == nullptr);
+    CHECK(constant(net, "_kCFProxyTypeNone") != constant(net, "_kCFProxyTypeHTTP"));
+    release(list);
+    CHECK(live_objects() == before);
+    void* error = nullptr;
+    const auto by_script = sym<void* (*)(void*, void*, void**)>(net, "_CFNetworkCopyProxiesForAutoConfigurationScript");
+    CHECK(!by_script(str("function FindProxyForURL() {}"), url, &error) && msg<int64_t>(error, "code") == 308);
+    CHECK_TEXT(text(msg(error, "domain")), "kCFErrorDomainCFNetwork");
+    CHECK(!by_script(nullptr, nullptr, nullptr));
+    release(settings);
+
+    const auto box = sym<void* (*)(void*, double, uint64_t, int32_t*, void*)>("CoreFoundation", "_CFUserNotificationCreate");
+    void* texts = msg(cls("NSMutableDictionary"), "dictionary");
+    msg<void>(texts, "setObject:forKey:", str("Fatal error"), constant("CoreFoundation", "_kCFUserNotificationAlertHeaderKey"));
+    msg<void>(texts, "setObject:forKey:", str("No plugin"), constant("CoreFoundation", "_kCFUserNotificationAlertMessageKey"));
+    msg<void>(texts, "setObject:forKey:", str("Quit"), constant("CoreFoundation", "_kCFUserNotificationDefaultButtonTitleKey"));
+    int32_t failed = 7;
+    g_log.clear();
+    void* shown = box(nullptr, 0.0, 0, &failed, texts);
+    CHECK(shown && failed == 0 && references(shown) == 1);
+    CHECK(g_log.find("'Fatal error' | 'No plugin' | buttons: 'Quit' '' ''") != std::string::npos);
+    uint64_t response = 9;
+    CHECK(sym<int32_t (*)(void*, double, uint64_t*)>("CoreFoundation", "_CFUserNotificationReceiveResponse")(shown, 0.0, &response) == 0 && response == 0);
+    release(shown);
+    CHECK(box(nullptr, 0.0, 0, nullptr, nullptr) != nullptr);
 }
 
 static void test_core_functions() {
@@ -699,6 +1135,50 @@ static void test_wait_for_events() {
     msg<void>(kept, "release");
     CHECK(g_dates_freed == 11);
 }
+// Clicks and events the game looks at later than they came: a press and its release between two turns of the run loop are
+// both shown, in order, and an event of a kind the game does not ask for now waits for the call that does.
+static std::string g_clicks;
+static void test_quick_clicks() {
+    void* left = msg(msg(msg(msg(cls("GCMouse"), "mice"), "firstObject"), "mouseInput"), "leftButton");
+    CHECK(left != nullptr);
+    static Block changed{.invoke = reinterpret_cast<void*>(+[](void*, void*, float, bool down) { g_clicks += down ? "L+" : "L-"; })};
+    msg<void>(left, "setPressedChangedHandler:", &changed);
+    const auto turns = [](int ms) {
+        const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+        while (std::chrono::steady_clock::now() < end) {
+            fw::main_run_loop_tick();
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        return std::exchange(g_clicks, std::string());
+    };
+    const auto click = [] {
+        fw::push_mouse_button(fw::kMouseLeft, true);
+        fw::push_mouse_button(fw::kMouseLeft, false);
+    };
+    turns(400);  // what the tests before this one left
+    click();
+    CHECK_TEXT(turns(150), "L+L-");
+    click();
+    click();
+    CHECK_TEXT(turns(400), "L+L-L+L-");
+    msg<void>(left, "setPressedChangedHandler:", static_cast<void*>(nullptr));
+
+    void* app = msg(cls("NSApplication"), "sharedApplication");
+    const auto next = [&](uint64_t types) -> uint64_t {
+        void* e = msg(app, "nextEventMatchingMask:untilDate:inMode:dequeue:", types, static_cast<void*>(nullptr),
+                      static_cast<void*>(nullptr), true);
+        return e ? msg<uint64_t>(e, "type") : 0;
+    };
+    constexpr uint64_t kAny = ~uint64_t{0}, kKeyDown = 10, kKeyUp = 11, kLeftDown = 1, kLeftUp = 2;
+    while (next(kAny)) {}
+    fw::push_key(0, true);
+    click();
+    fw::push_key(0, false);
+    CHECK(next(1u << kLeftDown) == kLeftDown);
+    CHECK(next((1u << kKeyDown) | (1u << kKeyUp)) == kKeyDown);
+    CHECK(next(1u << kLeftDown) == 0);
+    CHECK(next(kAny) == kLeftUp && next(kAny) == kKeyUp && next(kAny) == 0);
+}
 // Opened by the program, as Path of Exile does in -applicationDidFinishLaunching:.
 static void test_code_storyboard() {
     const auto name_of = [](void* o) { return std::string(o ? objc::object_class(o)->name : "nil"); };
@@ -880,6 +1360,666 @@ static void on_crash(int, siginfo_t* info, void* raw) {
     _exit(3);
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// @protocol(X) of an image: protocol_t and the list of what it adopts.
+struct Proto;
+struct ProtoList {
+    uint64_t count;
+    const Proto* list[2];
+};
+struct Proto {
+    uint64_t isa;
+    const char* name;
+    const ProtoList* adopts;
+    uint64_t rest[8];
+};
+static void test_protocols() {
+    static const Proto resource{0, "MTLResource", nullptr, {}}, heap{0, "MTLHeap", nullptr, {}}, buffer{0, "MTLBuffer", nullptr, {}};
+    static const ProtoList of_resource{1, {&resource, nullptr}};
+    static const Proto texture{0, "MTLTexture", &of_resource, {}}, texture2{0, "MTLTexture", &of_resource, {}};
+    static const Proto enc{0, "MTLCommandEncoder", nullptr, {}}, enc4{0, "MTL4CommandEncoder", nullptr, {}};
+    static const Proto nsobject{0, "NSObject", nullptr, {}}, copying{0, "NSCopying", nullptr, {}};
+    auto* nsobj = static_cast<ObjcClass*>(cls("NSObject"));
+    // The runtime's own Metal classes, told by their names.
+    ObjcClass* tex = objc::register_class("MlrMTLTexture", nsobj, sizeof(ObjcObject));
+    ObjcClass* renc = objc::register_class("MlrMTLRenderCommandEncoder", nsobj, sizeof(ObjcObject));
+    ObjcClass* renc4 = objc::register_class("MlrMTL4RenderCommandEncoder", renc, sizeof(ObjcObject));
+    void* t = objc::alloc_object(tex, sizeof(ObjcObject));
+    void* e = objc::alloc_object(renc, sizeof(ObjcObject));
+    void* e4 = objc::alloc_object(renc4, sizeof(ObjcObject));
+    const auto conforms = [](const void* o, const Proto& p) { return msg<bool>(o, "conformsToProtocol:", static_cast<const void*>(&p)); };
+    CHECK(conforms(t, texture) && conforms(t, texture2) && conforms(t, resource) && conforms(t, nsobject));
+    CHECK(!conforms(t, buffer) && !conforms(t, heap) && !conforms(t, copying));
+    CHECK(conforms(tex, texture) && !conforms(tex, heap));  // +conformsToProtocol:
+    CHECK(conforms(e, enc) && !conforms(e, enc4));
+    CHECK(conforms(e4, enc4) && !conforms(e4, enc));
+    CHECK(!msg<bool>(t, "conformsToProtocol:", static_cast<const void*>(nullptr)));
+    CHECK(conforms(str("a"), copying) && conforms(msg(cls("NSMutableDictionary"), "dictionary"), copying));
+    // A class of the program: what it adds, what that adopts, and its subclasses.
+    const auto pair = sym<ObjcClass* (*)(ObjcClass*, const char*, size_t)>("libobjc", "_objc_allocateClassPair");
+    const auto done = sym<void (*)(ObjcClass*)>("libobjc", "_objc_registerClassPair");
+    const auto add = sym<bool (*)(ObjcClass*, const void*)>("libobjc", "_class_addProtocol");
+    const auto direct = sym<bool (*)(ObjcClass*, const void*)>("libobjc", "_class_conformsToProtocol");
+    ObjcClass* wrap = pair(nsobj, "TestTextureWrapper", 0);
+    done(wrap);
+    ObjcClass* below = pair(wrap, "TestTextureWrapperBelow", 0);
+    done(below);
+    void* w = objc::alloc_object(below, sizeof(ObjcObject));
+    CHECK(!conforms(w, texture));  // asked before it is added: the answer is not kept past the change
+    CHECK(add(wrap, &texture) && !add(wrap, &texture2));
+    CHECK(conforms(w, texture) && conforms(w, resource) && !conforms(w, heap));
+    CHECK(direct(wrap, &texture));
+    CHECK_TEXT(sym<const char* (*)(const void*)>("libobjc", "_protocol_getName")(&texture), "MTLTexture");
+    const auto same = sym<bool (*)(const void*, const void*)>("libobjc", "_protocol_isEqual");
+    CHECK(same(&texture, &texture2) && !same(&texture, &resource));
+    const auto adopts = sym<bool (*)(const void*, const void*)>("libobjc", "_protocol_conformsToProtocol");
+    CHECK(adopts(&texture, &resource) && !adopts(&resource, &texture));
+}
+
+// The pad through -[GCController input] (macOS 14), as NX2Apple's front end takes it: no player index until a press has come,
+// a handler of the older interface on the home button only, and in the live handler a -capture whose time must be later
+// than the one taken when the pad was found.
+static std::string g_live;
+static void* g_live_input = nullptr;
+static double g_not_before = 0.0;
+static void test_live_pad_input() {
+    static const Proto linear{0, "GCLinearInput", nullptr, {}}, live{0, "GCDevicePhysicalInput", nullptr, {}},
+        state_proto{0, "GCDevicePhysicalInputState", nullptr, {}}, axis2d{0, "GCDirectionPadElement", nullptr, {}};
+    const auto conforms = [](const void* o, const Proto& p) { return msg<bool>(o, "conformsToProtocol:", static_cast<const void*>(&p)); };
+    const auto name = [](const char* sym) { return constant("GameController", sym); };
+    void* pad = msg(msg(cls("GCController"), "controllers"), "firstObject");
+    CHECK(msg<int64_t>(pad, "playerIndex") == -1);
+    static Block home{.invoke = reinterpret_cast<void*>(+[](void*, void*, float, bool down) { g_live += down ? "H+ " : "H- "; })};
+    msg<void>(msg(msg(pad, "extendedGamepad"), "buttonHome"), "setPressedChangedHandler:", &home);
+    void* in = g_live_input = msg(pad, "input");
+    CHECK(in != nullptr && in == msg(pad, "input") && in == msg(in, "unmappedInput"));
+    CHECK(conforms(in, live) && conforms(in, state_proto));
+    msg<void>(in, "setQueue:", static_cast<void*>(darwin_dispatch_main_q));
+    CHECK(msg(in, "elementValueDidChangeHandler") == nullptr);
+    void* first = msg(in, "capture");
+    CHECK(first != nullptr && first != in && conforms(first, state_proto) && !conforms(first, live));
+    g_not_before = msg<double>(first, "lastEventTimestamp") + msg<double>(first, "lastEventLatency");
+    static Block changed{.invoke = reinterpret_cast<void*>(+[](void*, void* input, void* element) {
+        CHECK(input == g_live_input);
+        void* s = msg(input, "capture");
+        const double at = msg<double>(s, "lastEventTimestamp");
+        if (!(at > g_not_before)) g_live += "old ";
+        const auto down = [&](const char* sym) {
+            return msg<bool>(msg(msg(msg(s, "buttons"), "objectForKeyedSubscript:", constant("GameController", sym)), "pressedInput"), "isPressed");
+        };
+        if (down("_GCInputButtonA")) g_live += "A";
+        if (down("_GCInputLeftTrigger")) g_live += "LT";
+        if (down("_GCInputLeftPaddle") || down("_GCInputXboxPaddleOne") || down("_GCInputButtonShare")) g_live += "?";
+        void* cross = msg(msg(s, "dpads"), "objectForKeyedSubscript:", constant("GameController", "_GCInputDirectionPad"));
+        if (msg<bool>(msg(cross, "left"), "isPressed")) g_live += "<";
+        void* stick = msg(msg(s, "dpads"), "objectForKeyedSubscript:", constant("GameController", "_GCInputLeftThumbstick"));
+        const float x = msg<float>(msg(stick, "xAxis"), "value");
+        if (x != 0.0f) g_live += "x" + std::to_string(static_cast<int>(x * 100.0f + 0.5f));
+        g_live += ":" + text(msg(msg(element, "aliases"), "anyObject")) + " ";
+    })};
+    msg<void>(in, "setElementValueDidChangeHandler:", &changed);
+    CHECK(msg(in, "elementValueDidChangeHandler") == static_cast<void*>(&changed));
+
+    fw::VirtualGamepadState st{};
+    const auto turns = [&](int ms) {
+        fw::set_virtual_gamepad_state(st);
+        const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+        while (std::chrono::steady_clock::now() < end) {
+            objc::AutoreleasePoolScope pool;
+            fw::main_run_loop_tick();
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        return std::exchange(g_live, std::string());
+    };
+    st.buttons = 1u << fw::kVgpA;
+    CHECK_TEXT(turns(120), "A:Button A ");  // shown though the program has named no player
+    st.lx = 0.5f;
+    CHECK_TEXT(turns(120), "Ax50:Left Thumbstick ");
+    void* held = msg(msg(in, "capture"), "retain");
+    void* held_a = msg(msg(held, "buttons"), "objectForKeyedSubscript:", name("_GCInputButtonA"));
+    CHECK(msg<float>(held_a, "value") == 1.0f && conforms(held_a, linear));
+    const double when = msg<double>(held_a, "lastPressedStateTimestamp"), newest = msg<double>(held, "lastEventTimestamp");
+    CHECK(when > 0.0 && newest > when);
+    st.buttons = 1u << fw::kVgpDpadLeft;
+    st.lx = 0.0f;
+    st.lt = 0.75f;
+    CHECK_TEXT(turns(120), "LT<:Button A LT<:Left Trigger LT<:Direction Pad LT<:Left Thumbstick ");
+    st = {};
+    CHECK_TEXT(turns(120), ":Left Trigger :Direction Pad ");
+    // A state that is held keeps its values, whatever came since and however many others were taken.
+    for (int i = 0; i < 200; ++i) {
+        objc::AutoreleasePoolScope pool;
+        CHECK(msg(in, "capture") != held);
+    }
+    CHECK(msg<bool>(held_a, "isPressed") && msg<double>(held, "lastEventTimestamp") == newest);
+    CHECK(msg<uint64_t>(msg(held, "elements"), "count") == 16 && msg<uint64_t>(msg(held, "axes"), "count") == 0);
+    CHECK(conforms(msg(held, "objectForKeyedSubscript:", name("_GCInputRightThumbstick")), axis2d));
+    CHECK(msg(held, "device") == pad && msg(msg(held, "buttons"), "objectForKeyedSubscript:", static_cast<void*>(nullptr)) == nullptr);
+    msg<void>(held, "release");
+    CHECK(sym<void* (*)(int64_t)>("GameController", "_GCInputBackLeftButton")(1) != nullptr);
+    st.buttons = 1u << fw::kVgpHome;
+    CHECK_TEXT(turns(120), "H+ :Button Home ");
+    st = {};
+    turns(120);
+
+    // The states as a queue: a short press is two of them, in order; without room only the newest is left.
+    msg<void>(in, "setElementValueDidChangeHandler:", static_cast<void*>(nullptr));
+    while (msg(in, "nextInputState")) {}
+    msg<void>(in, "setInputStateQueueDepth:", int64_t{8});
+    st.buttons = 1u << fw::kVgpB;
+    fw::set_virtual_gamepad_state(st);
+    st = {};
+    turns(150);
+    void* one = msg(in, "nextInputState");
+    void* two = msg(in, "nextInputState");
+    CHECK(one && two && msg(in, "nextInputState") == nullptr);
+    void* b = msg(one, "objectForKeyedSubscript:", name("_GCInputButtonB"));
+    CHECK(msg<bool>(b, "isPressed") && !msg<bool>(msg(two, "objectForKeyedSubscript:", name("_GCInputButtonB")), "isPressed"));
+    CHECK(msg<double>(two, "lastEventTimestamp") > msg<double>(one, "lastEventTimestamp"));
+    CHECK(msg<int64_t>(two, "changeForElement:", b) == 1);
+    CHECK(msg<int64_t>(two, "changeForElement:", msg(one, "objectForKeyedSubscript:", name("_GCInputButtonA"))) == 0);
+    void* changes = msg(one, "changedElements");
+    CHECK(msg(changes, "nextObject") == b && msg(changes, "nextObject") == nullptr);
+    msg<void>(in, "setInputStateQueueDepth:", int64_t{1});
+    fw::set_virtual_gamepad_state({.buttons = 1u << fw::kVgpB});
+    turns(150);
+    one = msg(in, "nextInputState");
+    CHECK(one && msg(in, "nextInputState") == nullptr);
+    CHECK(!msg<bool>(msg(one, "objectForKeyedSubscript:", name("_GCInputButtonB")), "isPressed"));
+    msg<void>(msg(msg(pad, "extendedGamepad"), "buttonHome"), "setPressedChangedHandler:", static_cast<void*>(nullptr));
+}
+// Keys that are objects: held while they are in, found by their contents when they compare so.
+static int g_keys_gone = 0;
+struct ContentsObj : ObjcObject {
+    int value;
+};
+static ObjcClass* g_contents_cls = nullptr;
+static void* contents_obj(int v) {
+    auto* o = static_cast<ContentsObj*>(objc::alloc_object(g_contents_cls, sizeof(ContentsObj)));
+    o->value = v;
+    objc::set_object_dtor(o, +[](ObjcObject*) { ++g_keys_gone; });
+    return o;
+}
+static void test_dictionary_keys() {
+    auto* nsobj = static_cast<ObjcClass*>(cls("NSObject"));
+    ObjcClass* plain = objc::register_class("TestPlainKey", nsobj, sizeof(ObjcObject));
+    const auto new_plain = [&] {
+        auto* o = static_cast<ObjcObject*>(objc::alloc_object(plain, sizeof(ObjcObject)));
+        objc::set_object_dtor(o, +[](ObjcObject*) { ++g_keys_gone; });
+        return static_cast<void*>(o);
+    };
+    void* d = msg(msg(cls("NSMutableDictionary"), "alloc"), "init");
+    g_keys_gone = 0;
+    {
+        objc::AutoreleasePoolScope pool;
+        void* key = new_plain();
+        msg<void>(d, "setObject:forKey:", str("one"), key);
+        msg<void>(key, "release");
+        CHECK(g_keys_gone == 0);
+        CHECK_TEXT(text(msg(d, "objectForKey:", key)), "one");
+        msg<void>(d, "setObject:forKey:", str("two"), key);  // the same key again: still one reference
+        void* copy = msg(d, "mutableCopy");
+        msg<void>(d, "removeObjectForKey:", key);
+        CHECK(msg<uint64_t>(d, "count") == 0);
+        CHECK_TEXT(text(msg(copy, "objectForKey:", key)), "two");
+        msg<void>(d, "addEntriesFromDictionary:", copy);
+        msg<void>(copy, "release");
+        CHECK_TEXT(text(msg(d, "objectForKey:", key)), "two");
+        msg<void>(d, "removeAllObjects");
+    }
+    CHECK(g_keys_gone == 1);
+    {   // What convenience constructors and -allKeys hand out stays alive here, and so does a key in it.
+        objc::AutoreleasePoolScope pool;
+        void* key = new_plain();
+        void* literal = msg(cls("NSDictionary"), "dictionaryWithObjects:forKeys:", msg(cls("NSArray"), "arrayWithObject:", str("v")),
+                            msg(cls("NSArray"), "arrayWithObject:", key));
+        CHECK_TEXT(text(msg(literal, "objectForKey:", key)), "v");
+        CHECK(msg(msg(literal, "allKeys"), "firstObject") == key);
+        CHECK(msg(msg(msg(literal, "keyEnumerator"), "allObjects"), "firstObject") == key);
+        CHECK(g_keys_gone == 1);
+    }
+    {
+        objc::AutoreleasePoolScope pool;
+        const auto data = [](const std::string& b) { return msg(cls("NSData"), "dataWithBytes:length:", b.data(), uint64_t{b.size()}); };
+        msg<void>(d, "setObject:forKey:", str("bytes"), data(std::string("a\0b", 3)));
+        CHECK_TEXT(text(msg(d, "objectForKey:", data(std::string("a\0b", 3)))), "bytes");
+        CHECK(msg(d, "objectForKey:", data(std::string("a\0c", 3))) == nullptr);
+        CHECK(msg(d, "objectForKey:", data("a")) == nullptr);
+        CHECK(msg<bool>(msg(msg(d, "allKeys"), "firstObject"), "isEqualToData:", data(std::string("a\0b", 3))));
+        CHECK(msg<uint64_t>(data("xy"), "hash") == msg<uint64_t>(data("xy"), "hash"));
+        msg<void>(d, "removeObjectForKey:", data(std::string("a\0b", 3)));
+        CHECK(msg<uint64_t>(d, "count") == 0);
+    }
+    // MTLFunctionConstantValues and the like: equal by contents, the dictionary keeps a copy.
+    g_contents_cls = objc::register_class("TestContentsKey", nsobj, sizeof(ContentsObj));
+    objc::register_method(g_contents_cls, "copyWithZone:", reinterpret_cast<IMP>(+[](ContentsObj* o, SEL, void*) { return contents_obj(o->value); }));
+    fw::set_key_contents(g_contents_cls, +[](const void* o) { return std::to_string(static_cast<const ContentsObj*>(o)->value); });
+    g_keys_gone = 0;
+    {
+        objc::AutoreleasePoolScope pool;
+        void *a = contents_obj(7), *same = contents_obj(7), *other = contents_obj(8);
+        msg<void>(d, "setObject:forKey:", str("seven"), a);
+        static_cast<ContentsObj*>(a)->value = 9;  // the program goes on to use its object for something else
+        CHECK_TEXT(text(msg(d, "objectForKey:", same)), "seven");
+        CHECK(msg(d, "objectForKey:", other) == nullptr && msg(d, "objectForKey:", a) == nullptr);
+        for (void* o : {a, same, other}) msg<void>(o, "release");
+    }
+    CHECK(g_keys_gone == 3);
+    void* again = msg(d, "mutableCopy");
+    msg<void>(d, "release");
+    CHECK(g_keys_gone == 3);  // the copy holds the same key
+    CHECK(static_cast<ContentsObj*>(msg(msg(again, "allKeys"), "firstObject"))->value == 7);
+}
+
+// What the CFSet functions use for an NSSet.
+static void test_set_bridge() {
+    objc::AutoreleasePoolScope pool;
+    void* s = msg(cls("NSMutableSet"), "set");
+    void *a = str("a"), *b = str("b");
+    CHECK(fw::cf_is_ns_set(s) && !fw::cf_is_ns_set(a) && !fw::cf_is_ns_set(nullptr));
+    fw::cf_ns_set_change(s, a, fw::CfSetChange::kAdd);
+    fw::cf_ns_set_change(s, b, fw::CfSetChange::kAdd);
+    fw::cf_ns_set_change(s, str("a"), fw::CfSetChange::kAdd);
+    CHECK(msg<uint64_t>(s, "count") == 2 && fw::cf_ns_set_objects(s).size() == 2);
+    CHECK(fw::cf_ns_set_member(s, str("a")) == a && fw::cf_ns_set_member(s, str("c")) == nullptr);
+    fw::cf_ns_set_change(s, str("a"), fw::CfSetChange::kRemove);
+    CHECK(fw::cf_ns_set_objects(s).size() == 1 && fw::cf_ns_set_member(s, a) == nullptr);
+    fw::cf_ns_set_change(s, nullptr, fw::CfSetChange::kClear);
+    CHECK(msg<uint64_t>(s, "count") == 0);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Security's SSL functions in the order libcurl calls them, over a made-up TLS that is connected at once. The records
+// and codes are tested in tests/test_tls.
+static std::string g_tls_sent, g_tls_got;
+static int g_tls_open = 0;
+static void test_secure_transport() {
+    fw::register_host_net_shims(g_resolver);
+    static const fw::HostTlsFns host{
+        +[](const fw::HostTlsOptions& o, std::string&) -> uint64_t {
+            CHECK_TEXT(o.host, "api.example.com");
+            CHECK(o.alpn == std::vector<std::string>{"http/1.1"});
+            CHECK(o.min_version == 0x0301 && o.max_version == 0x0303 && o.check_trust);
+            ++g_tls_open;
+            return 1;
+        },
+        +[](uint64_t, fw::HostTlsOp op, const uint8_t* data, size_t n, fw::HostTlsStep& r) {
+            r.status = fw::HostTlsStatus::kOk;
+            r.connected = true;
+            if (op == fw::HostTlsOp::kReceived) r.plain.assign(data + 5, data + n);
+            if (op == fw::HostTlsOp::kSend) r.to_net.assign(data, data + n);
+        },
+        +[](uint64_t, fw::HostTlsPeer& p) { p = {0x0303, 0xC02F, "http/1.1", {{0x30, 0x00}, {0x30, 0x01, 0x00}}}; },
+        +[](uint64_t) { --g_tls_open; }};
+    fw::set_host_tls(&host);
+
+    void* ctx = sym<void* (*)(void*, int, int)>("Security", "_SSLCreateContext")(nullptr, 1, 0);
+    CHECK(ctx != nullptr);
+    CHECK(sym<int32_t (*)(void*, int)>("Security", "_SSLSetProtocolVersionMax")(ctx, 8) == 0);
+    CHECK(sym<int32_t (*)(void*, int)>("Security", "_SSLSetProtocolVersionMin")(ctx, 4) == 0);
+    void* names = msg(cls("NSArray"), "arrayWithObject:", str("http/1.1"));
+    CHECK(sym<int32_t (*)(void*, void*)>("Security", "_SSLSetALPNProtocols")(ctx, names) == 0);
+    CHECK(sym<int32_t (*)(void*, int, uint8_t)>("Security", "_SSLSetSessionOption")(ctx, 0, 0) == 0);
+    CHECK(sym<int32_t (*)(void*, const char*, size_t)>("Security", "_SSLSetPeerDomainName")(ctx, "api.example.com", 15) == 0);
+    size_t n = 0;
+    CHECK(sym<int32_t (*)(void*, size_t*)>("Security", "_SSLGetNumberSupportedCiphers")(ctx, &n) == 0 && n > 4);
+    std::vector<uint16_t> ciphers(n);
+    CHECK(sym<int32_t (*)(void*, uint16_t*, size_t*)>("Security", "_SSLGetSupportedCiphers")(ctx, ciphers.data(), &n) == 0);
+    CHECK(sym<int32_t (*)(void*, const uint16_t*, size_t)>("Security", "_SSLSetEnabledCiphers")(ctx, ciphers.data(), n) == 0);
+    CHECK(sym<int32_t (*)(void*, const void*, size_t)>("Security", "_SSLSetPeerID")(ctx, "id", 2) == 0);
+    using Read = int32_t (*)(const void*, void*, size_t*);
+    using Write = int32_t (*)(const void*, const void*, size_t*);
+    CHECK(sym<int32_t (*)(void*, Read, Write)>("Security", "_SSLSetIOFuncs")(
+              ctx,
+              +[](const void* c, void* data, size_t* k) -> int32_t {
+                  CHECK(c == &g_tls_got);
+                  const size_t have = std::min(*k, g_tls_got.size());
+                  const bool all = have == *k;
+                  std::memcpy(data, g_tls_got.data(), have);
+                  g_tls_got.erase(0, have);
+                  *k = have;
+                  return all ? 0 : -9803;
+              },
+              +[](const void*, const void* data, size_t* k) -> int32_t {
+                  g_tls_sent.append(static_cast<const char*>(data), *k);
+                  return 0;
+              }) == 0);
+    CHECK(sym<int32_t (*)(void*, const void*)>("Security", "_SSLSetConnection")(ctx, &g_tls_got) == 0);
+    auto* handshake = sym<int32_t (*)(void*)>("Security", "_SSLHandshake");
+    CHECK(handshake(ctx) == 0);
+    int state = -1, protocol = 0;
+    uint16_t cipher = 0;
+    CHECK(sym<int32_t (*)(void*, int*)>("Security", "_SSLGetSessionState")(ctx, &state) == 0 && state == 2);
+    CHECK(sym<int32_t (*)(void*, int*)>("Security", "_SSLGetNegotiatedProtocolVersion")(ctx, &protocol) == 0 && protocol == 8);
+    CHECK(sym<int32_t (*)(void*, uint16_t*)>("Security", "_SSLGetNegotiatedCipher")(ctx, &cipher) == 0 && cipher == 0xC02F);
+    void* chosen = nullptr;
+    CHECK(sym<int32_t (*)(void*, void**)>("Security", "_SSLCopyALPNProtocols")(ctx, &chosen) == 0);
+    CHECK(msg<uint64_t>(chosen, "count") == 1);
+    CHECK_TEXT(text(msg(chosen, "firstObject")), "http/1.1");
+    msg<void>(chosen, "release");
+    void* trust = nullptr;
+    CHECK(sym<int32_t (*)(void*, void**)>("Security", "_SSLCopyPeerTrust")(ctx, &trust) == 0 && trust);
+    CHECK(sym<long (*)(void*)>("Security", "_SecTrustGetCertificateCount")(trust) == 2);
+    void* cert = sym<void* (*)(void*, long)>("Security", "_SecTrustGetCertificateAtIndex")(trust, 1);
+    void* der = sym<void* (*)(void*)>("Security", "_SecCertificateCopyData")(cert);
+    CHECK(msg<size_t>(der, "length") == 3);
+    msg<void>(der, "release");
+    msg<void>(trust, "release");
+    void* certs = nullptr;
+    CHECK(sym<int32_t (*)(void*, void**)>("Security", "_SSLCopyPeerCertificates")(ctx, &certs) == 0);
+    CHECK(msg<uint64_t>(certs, "count") == 2);
+    msg<void>(certs, "release");
+
+    CHECK(sym<int32_t (*)(void*, const void*, size_t, size_t*)>("Security", "_SSLWrite")(ctx, "GET /", 5, &n) == 0 && n == 5);
+    CHECK_TEXT(g_tls_sent, "GET /");
+    g_tls_got = std::string("\x17\x03\x03\x00\x06", 5) + "answer";
+    char b[16] = {};
+    auto* read = sym<int32_t (*)(void*, void*, size_t, size_t*)>("Security", "_SSLRead");
+    CHECK(read(ctx, b, 4, &n) == 0 && n == 4);
+    size_t left = 0;
+    CHECK(sym<int32_t (*)(void*, size_t*)>("Security", "_SSLGetBufferedReadSize")(ctx, &left) == 0 && left == 2);
+    CHECK(read(ctx, b + 4, 12, &n) == 0 && n == 2);
+    CHECK_TEXT(b, "answer");
+    CHECK(read(ctx, b, 4, &n) == -9803 && n == 0);
+    CHECK(g_tls_open == 1);
+    CHECK(sym<int32_t (*)(void*)>("Security", "_SSLClose")(ctx) == 0);
+    CHECK(g_tls_open == 0);
+    sym<void (*)(const void*)>("CoreFoundation", "_CFRelease")(ctx);
+    // What is no SSL context: refused, not used. (1 was the answer of the stub until 0.5.77.)
+    CHECK(handshake(nullptr) == -50);
+    CHECK(handshake(names) == -50);
+    fw::set_host_tls(nullptr);
+    void* bare = sym<void* (*)(void*, int, int)>("Security", "_SSLCreateContext")(nullptr, 1, 0);
+    CHECK(handshake(bare) == -50);  // no callbacks yet
+    CHECK(sym<int32_t (*)(void*)>("Security", "_SSLDisposeContext")(bare) == 0);
+}
+
+// What an ARC program (objc::set_arc_program) is handed at +0: gone with its pool, there as long as it holds it, and what
+// it took out of a container or put into one stays. Elsewhere every such object stays, as it always has.
+static int64_t live_objects() {
+    g_log.clear();
+    objc::log_object_stats(1.0, 1);
+    const size_t at = g_log.find(" live |");
+    CHECK(at != std::string::npos);
+    const size_t from = at == std::string::npos ? 0 : g_log.rfind(' ', at - 1);
+    return std::strtoll(g_log.c_str() + from, nullptr, 10);
+}
+// One string for each key, whatever the number of rounds.
+static void* str_key(const std::string& s) {
+    static std::vector<std::pair<std::string, void*>> kept;
+    for (const auto& [t, o] : kept) if (t == s) return o;
+    return kept.emplace_back(s, str(s)).second;
+}
+static void test_arc_program(const std::string& dir) {
+    const std::string file = dir + "/arc.json";
+    const std::string json = R"({"bufs":[{"name":"vb_info","index":0,"rows":[1,2,3.5,true,null]},{"name":"cb0","index":3}],"o":{"k":"v"}})";
+    if (std::FILE* f = std::fopen(file.c_str(), "wb")) {
+        std::fwrite(json.data(), 1, json.size(), f);
+        std::fclose(f);
+    }
+    void* const path = str(file);
+    void* const folder = str(dir);
+    void* const comma = str(",");
+    void* const zero = str("0");
+    const auto retain = [](void* o) { return msg(o, "retain"); };
+    const auto release = [](void* o) { msg<void>(o, "release"); };
+    // One round of what nxnative does with a shader's description, its text and a frame's data.
+    const auto round = [&] {
+        void* const pool = objc::autorelease_pool_push();
+        void* const d = msg(cls("NSData"), "dataWithContentsOfFile:", path);
+        void* const j = msg(cls("NSJSONSerialization"), "JSONObjectWithData:options:error:", d, uint64_t{0}, nullptr);
+        void* const bufs = msg(j, "objectForKey:", str_key("bufs"));
+        CHECK(msg<uint64_t>(bufs, "count") == 2);
+        CHECK_TEXT(text(msg(msg(bufs, "objectAtIndex:", uint64_t{1}), "objectForKey:", str_key("name"))), "cb0");
+        void* const out = msg(cls("NSJSONSerialization"), "dataWithJSONObject:options:error:", j, uint64_t{0}, nullptr);
+        CHECK(msg<uint64_t>(out, "length") > 40);
+        void* const t = msg(cls("NSString"), "stringWithContentsOfFile:encoding:error:", path, uint64_t{4}, nullptr);
+        void* const parts = msg(t, "componentsSeparatedByString:", comma);
+        CHECK(msg<uint64_t>(parts, "count") > 5);
+        void* const changed = msg(t, "stringByReplacingOccurrencesOfString:withString:", zero, comma);
+        CHECK(msg<uint64_t>(changed, "length") == json.size());
+        CHECK_TEXT(text(msg(msg(path, "stringByDeletingLastPathComponent"), "stringByAppendingPathComponent:", msg(path, "lastPathComponent"))), file);
+        msg(msg(msg(t, "substringToIndex:", uint64_t{9}), "substringFromIndex:", uint64_t{2}), "lowercaseString");
+        msg(parts, "componentsJoinedByString:", comma);
+        void* const room = msg(cls("NSMutableData"), "dataWithLength:", uint64_t{4096});
+        CHECK(msg(room, "mutableBytes") != nullptr);
+        msg(cls("NSMutableData"), "dataWithCapacity:", uint64_t{64});
+        msg(cls("NSData"), "data");
+        msg(cls("NSData"), "dataWithData:", room);
+        msg(cls("NSData"), "dataWithBytes:length:", json.data(), uint64_t{16});
+        void* const table = msg(cls("NSHashTable"), "hashTableWithOptions:", uint64_t{0});
+        msg<void>(table, "addObject:", room);
+        CHECK(msg<uint64_t>(table, "count") == 1);
+        msg(cls("NSMapTable"), "weakToStrongObjectsMapTable");
+        // A weak table walked and asked for its members gives each a reference of the pool's.
+        void* const weak = msg(cls("NSHashTable"), "weakObjectsHashTable");
+        msg<void>(weak, "addObject:", room);
+        for (int i = 0; i < 3; ++i) CHECK(msg(weak, "member:", room) == room);
+        // Keys made again for the asking, in a list and in a block.
+        void* const dict = msg(msg(cls("NSMutableDictionary"), "alloc"), "init");
+        msg<void>(dict, "setObject:forKey:", room, msg(path, "lastPathComponent"));
+        msg<void>(dict, "setObject:forKey:", room, msg(cls("NSData"), "dataWithBytes:length:", json.data(), uint64_t{7}));
+        void* const keys = msg(dict, "allKeys");
+        CHECK(msg<uint64_t>(keys, "count") == 2);
+        for (uint64_t i = 0; i < 2; ++i) CHECK(msg(dict, "objectForKey:", msg(keys, "objectAtIndex:", i)) == room);
+        static int s_seen;
+        s_seen = 0;
+        Block each;
+        each.invoke = reinterpret_cast<void*>(+[](Block*, void* k, void* v, bool*) { s_seen += k && msg<uint64_t>(v, "length") == 4096; });
+        msg<void>(dict, "enumerateKeysAndObjectsUsingBlock:", &each);
+        CHECK(s_seen == 2);
+        CHECK(msg<uint64_t>(msg(msg(cls("NSFileManager"), "defaultManager"), "contentsOfDirectoryAtPath:error:", folder, nullptr), "count") > 3);
+        release(dict);
+        objc::autorelease_pool_pop(pool);
+    };
+    round();  // names, tables and constants made at the first use
+    round();
+    const int64_t before = live_objects();
+    for (int i = 0; i < 50; ++i) round();
+    const int64_t elsewhere = live_objects() - before;
+    CHECK(elsewhere > 50 * 20);
+
+    objc::set_arc_program(true);
+    objc::set_fresh_objects_freed(false);  // the switch in the launcher: as it was up to 0.5.82
+    round();
+    const int64_t off = live_objects();
+    for (int i = 0; i < 50; ++i) round();
+    CHECK(live_objects() - off > 50 * 20);
+    CHECK(g_log.find("MACHLATOR_FACTORY_OBJECTS=0") != std::string::npos);
+    objc::set_fresh_objects_freed(true);
+    round();
+    str_key("rows");
+    const int64_t arc = live_objects();
+    for (int i = 0; i < 500; ++i) round();
+    const int64_t left = live_objects() - arc;
+    CHECK(left == 0);
+    std::printf("an ARC program: %lld objects left after 500 rounds, %lld after 50 elsewhere\n", static_cast<long long>(left),
+                static_cast<long long>(elsewhere));
+
+    // A thread that never opens a pool: its objects go when it ends, but not what it handed on with a reference.
+    void* handed = nullptr;
+    std::thread([&] {
+        for (int i = 0; i < 20; ++i) round();
+        for (int i = 0; i < 20; ++i) {
+            void* const j = msg(cls("NSJSONSerialization"), "JSONObjectWithData:options:error:",
+                                msg(cls("NSData"), "dataWithContentsOfFile:", path), uint64_t{0}, nullptr);
+            CHECK(msg<uint64_t>(msg(j, "objectForKey:", str_key("bufs")), "count") == 2);
+            if (i == 7) handed = retain(msg(j, "objectForKey:", str_key("bufs")));
+        }
+        CHECK(live_objects() > arc);
+    }).join();
+    CHECK_TEXT(text(msg(msg(handed, "objectAtIndex:", uint64_t{0}), "objectForKey:", str_key("name"))), "vb_info");
+    release(handed);
+    CHECK(live_objects() == arc);
+    // What the program holds outlives the pool: the tree itself, a part of it, a member of a dictionary, a set, an array.
+    void* const pool = objc::autorelease_pool_push();
+    void* const tree = retain(msg(cls("NSJSONSerialization"), "JSONObjectWithData:options:error:",
+                                  msg(cls("NSData"), "dataWithContentsOfFile:", path), uint64_t{0}, nullptr));
+    void* const other = msg(cls("NSJSONSerialization"), "JSONObjectWithData:options:error:",
+                            msg(cls("NSData"), "dataWithContentsOfFile:", path), uint64_t{0}, nullptr);
+    void* const part = retain(msg(msg(other, "objectForKey:", str_key("bufs")), "objectAtIndex:", uint64_t{0}));
+    void* const dict = msg(msg(cls("NSMutableDictionary"), "alloc"), "init");
+    void* const list = msg(msg(cls("NSMutableArray"), "alloc"), "init");
+    void* const set = msg(msg(cls("NSMutableSet"), "alloc"), "init");
+    void* const key = msg(cls("NSData"), "dataWithBytes:length:", "\x00\x01key", uint64_t{5});
+    msg<void>(dict, "setObject:forKey:", msg(path, "lastPathComponent"), key);
+    msg<void>(dict, "setObject:forKey:", msg(cls("NSMutableData"), "dataWithLength:", uint64_t{3}), msg(path, "stringByAppendingString:", comma));
+    msg<void>(list, "addObject:", msg(cls("NSString"), "stringWithContentsOfFile:encoding:error:", path, uint64_t{4}, nullptr));
+    msg<void>(set, "addObject:", key);
+    objc::autorelease_pool_pop(pool);
+    {
+        objc::AutoreleasePoolScope scope;
+        CHECK(msg<uint64_t>(msg(tree, "objectForKey:", str_key("bufs")), "count") == 2);
+        CHECK_TEXT(text(msg(part, "objectForKey:", str_key("name"))), "vb_info");
+        CHECK(msg<uint64_t>(msg(part, "objectForKey:", str_key("rows")), "count") == 5);
+        void* const again = msg(cls("NSData"), "dataWithBytes:length:", "\x00\x01key", uint64_t{5});
+        CHECK_TEXT(text(msg(dict, "objectForKey:", again)), "arc.json");
+        CHECK(msg<uint64_t>(msg(dict, "objectForKey:", msg(path, "stringByAppendingString:", comma)), "length") == 3);
+        CHECK(msg<uint64_t>(msg(dict, "allKeys"), "count") == 2);
+        CHECK(msg<uint64_t>(msg(list, "objectAtIndex:", uint64_t{0}), "length") == json.size());
+        CHECK(msg<bool>(set, "containsObject:", again));
+    }
+    for (void* o : {tree, part, dict, list, set}) release(o);
+    CHECK(live_objects() == arc);
+    objc::set_arc_program(false);
+    release(path), release(folder), release(comma), release(zero);
+}
+
+// A rumble steered while it plays, the way nxnative does it under ARC: the program holds the list and drops its parameters
+// once they are in it. Nothing of a list may stay behind once the player has read it.
+static void test_steered_rumble() {
+    fw::register_core_haptics(g_resolver);
+    static bool s_sent;
+    fw::set_haptics_sink(+[](int, int, int) { s_sent = true; });
+    const auto retain = [](void* o) { return msg(o, "retain"); };
+    const auto release = [](void* o) { msg<void>(o, "release"); };
+    void* const intensity = str("CHHapticDynamicParameterIDHapticIntensityControl");
+    void* const sharpness = str("CHHapticDynamicParameterIDHapticSharpnessControl");
+    void* const strength = str("CHHapticEventParameterIDHapticIntensity");
+    void* const lasting = str("CHHapticEventTypeHapticContinuous");
+    void* const left = str("GCHapticsLocalityLeftHandle");
+    objc::set_arc_program(true);
+    const auto dynamic = [&](void* id, float v) {
+        return msg(msg(cls("CHHapticDynamicParameter"), "alloc"), "initWithParameterID:value:relativeTime:", id, v, 0.0);
+    };
+    // @[a, b] of two new objects: the list is held, the program's references to the two are given back.
+    const auto literal = [&](std::vector<void*> made) {
+        void* const list = retain(msg(cls("NSArray"), "arrayWithObjects:count:", static_cast<void* const*>(made.data()), uint64_t{made.size()}));
+        for (void* o : made) release(o);
+        return list;
+    };
+    void* const gc = msg(cls("GCDeviceHaptics"), "new");
+    const auto round = [&](int sends) {
+        void* const pool = objc::autorelease_pool_push();
+        void* error = nullptr;
+        void* const engine = msg(gc, "createEngineWithLocality:", left);
+        CHECK(msg<bool>(engine, "startAndReturnError:", &error));
+        void* const eps = literal({msg(msg(cls("CHHapticEventParameter"), "alloc"), "initWithParameterID:value:", strength, 1.0f)});
+        void* const event = msg(msg(cls("CHHapticEvent"), "alloc"), "initWithEventType:parameters:relativeTime:duration:", lasting, eps, 0.0, 100.0);
+        void* const events = literal({event});
+        void* const first = literal({dynamic(intensity, 0.5f), dynamic(sharpness, 0.0f)});
+        void* const pattern = msg(msg(cls("CHHapticPattern"), "alloc"), "initWithEvents:parameters:error:", events, first, &error);
+        CHECK(pattern != nullptr);
+        for (void* o : {eps, events, first}) release(o);
+        void* const player = msg(engine, "createAdvancedPlayerWithPattern:error:", pattern, &error);
+        release(pattern);
+        CHECK(player != nullptr && msg<bool>(player, "startAtTime:error:", 0.0, &error));
+        for (int i = 0; i < sends; ++i) {
+            void* const list = literal({dynamic(intensity, 0.25f), dynamic(sharpness, 0.1f)});
+            CHECK(msg<bool>(player, "sendParameters:atTime:error:", list, 0.0, &error));
+            // Still the program's: a second player may be given the same list.
+            CHECK(msg<uint64_t>(list, "count") == 2);
+            CHECK(msg<float>(msg(list, "objectAtIndex:", uint64_t{0}), "value") == 0.25f);
+            CHECK(msg<bool>(player, "sendParameters:atTime:error:", list, 0.0, &error));
+            release(list);
+        }
+        msg<bool>(player, "stopAtTime:error:", 0.0, &error);
+        objc::autorelease_pool_pop(pool);
+    };
+    round(1);
+    round(1);
+    const int64_t few = live_objects();
+    round(1);
+    const int64_t each = live_objects() - few;  // what a player and its engine leave, whatever is sent to them
+    round(1000);
+    const int64_t left_over = live_objects() - few - 2 * each;
+    CHECK(left_over == 0);
+    std::printf("a steered rumble: %lld objects left after 1000 lists\n", static_cast<long long>(left_over));
+    objc::set_arc_program(false);
+    fw::set_haptics_sink(nullptr);
+}
+
+// -[NSData initWithBytesNoCopy:length:freeWhenDone:]: how Factorio's picture loader starts.
+static void test_nsdata_no_copy() {
+    uint8_t bytes[] = {0x89, 'P', 'N', 'G', 1, 2, 3};
+    void* d = msg(msg(cls("NSData"), "alloc"), "initWithBytesNoCopy:length:freeWhenDone:", bytes, size_t{sizeof(bytes)}, false);
+    CHECK(d != nullptr);
+    if (d) {
+        CHECK(msg<uint64_t>(d, "length") == sizeof(bytes));
+        const void* b = msg<const void*>(d, "bytes");
+        CHECK(b != nullptr && std::memcmp(b, bytes, sizeof(bytes)) == 0);
+    }
+    void* d2 = msg(msg(cls("NSData"), "alloc"), "initWithBytesNoCopy:length:", bytes, size_t{sizeof(bytes)});
+    CHECK(d2 != nullptr && msg<uint64_t>(d2, "length") == sizeof(bytes));
+    void* empty = msg(msg(cls("NSData"), "alloc"), "initWithBytesNoCopy:length:freeWhenDone:", nullptr, size_t{0}, false);
+    CHECK(empty != nullptr && msg<uint64_t>(empty, "length") == 0);
+}
+
+// +[NSBitmapImageRep imageRepWithData:] and -bitmapData. This program is linked without a loader, so the system's decoders
+// (image_decode.cpp) are not there: the pixels are zeros in the size the rep told before, and the rep tells the same after.
+static void test_bitmap_data() {
+    // 2x2 RGBA: red, green (50% alpha) / blue, white (transparent).
+    static const uint8_t kPng[] = {
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00,
+        0x02, 0x00, 0x00, 0x00, 0x02, 0x08, 0x06, 0x00, 0x00, 0x00, 0x72, 0xb6, 0x0d, 0x24, 0x00, 0x00, 0x00, 0x15, 0x49,
+        0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8, 0xcf, 0xc0, 0xf0, 0x1f, 0x08, 0x1b, 0x18, 0x80, 0x34, 0x08, 0x30, 0x00,
+        0x00, 0x43, 0xd3, 0x08, 0x79, 0xc9, 0x15, 0x1c, 0x0f, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42,
+        0x60, 0x82};
+    objc::AutoreleasePoolScope pool;
+    void* d = msg(cls("NSData"), "dataWithBytes:length:", kPng, size_t{sizeof(kPng)});
+    void* rep = msg(cls("NSBitmapImageRep"), "imageRepWithData:", d);
+    CHECK(rep != nullptr);
+    if (!rep) return;
+    const auto layout_told = [&] {
+        CHECK(msg<int64_t>(rep, "pixelsWide") == 2 && msg<int64_t>(rep, "pixelsHigh") == 2);
+        CHECK(msg<int64_t>(rep, "samplesPerPixel") == 4 && msg<int64_t>(rep, "bitsPerSample") == 8);
+        CHECK(msg<int64_t>(rep, "bitsPerPixel") == 32 && msg<int64_t>(rep, "bytesPerRow") == 8);
+    };
+    layout_told();
+    const uint8_t* px = static_cast<const uint8_t*>(msg<void*>(rep, "bitmapData"));
+    static const uint8_t kDecoded[16] = {255, 0, 0, 255, 0, 255, 0, 128, 0, 0, 255, 255, 255, 255, 255, 0}, kNone[16] = {};
+    CHECK(px && std::memcmp(px, fw::img::can_decode_png() ? kDecoded : kNone, 16) == 0);
+    layout_told();
+    CHECK(msg<void*>(rep, "bitmapData") == px);
+    CHECK(msg(rep, "bitmapImageRepByRetaggingWithColorSpace:", nullptr) == rep);
+}
+
+// A rep goes with the pool it was made in, unless somebody holds it: an NSImage does.
+static void test_bitmap_pool() {
+    // PNG signature and IHDR of a 2x2 RGBA image: enough for +imageRepWithData: to make a rep.
+    static const uint8_t kHeader[] = {
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00,
+        0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02, 0x08, 0x06, 0x00, 0x00, 0x00, 0x72, 0xb6, 0x0d, 0x24};
+    void* d = msg(cls("NSData"), "dataWithBytes:length:", kHeader, size_t{sizeof(kHeader)});
+    const int64_t before = live_objects();
+    {
+        objc::AutoreleasePoolScope pool;
+        void* rep = msg(cls("NSBitmapImageRep"), "imageRepWithData:", d);
+        CHECK(rep != nullptr);
+        if (rep) CHECK(msg<int64_t>(rep, "pixelsWide") == 2 && msg<int64_t>(rep, "pixelsHigh") == 2);
+    }
+    CHECK(live_objects() == before);  // the rep went with the pool
+    void* image = nullptr;
+    void* held = nullptr;
+    {
+        objc::AutoreleasePoolScope pool;
+        image = msg(msg(cls("NSImage"), "alloc"), "initWithData:", d);
+        held = msg(msg(image, "representations"), "objectAtIndex:", uint64_t{0});
+    }
+    CHECK(held && msg<int64_t>(held, "pixelsWide") == 2);
+    msg<void>(image, "release");
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) return 2;
     std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -896,18 +2036,35 @@ int main(int argc, char** argv) {
     fw::register_foundation_extras(g_resolver);
     objc::AutoreleasePoolScope pool;
     test_literals();
+    test_nsdata_no_copy();
+    test_protocols();
+    test_dictionary_keys();
+    test_set_bridge();
     test_json();
     test_property_lists(std::string(argv[1]) + "/..");
+    test_lists_in_files(std::string(argv[1]) + "/..");
     test_sizes();
     test_tasks_and_pasteboard();
+    test_open_panel();
+    test_text_alert();
     test_core_functions();
+    test_core_strings(std::string(argv[1]) + "/..");
+    test_no_proxies();
     test_storyboard();
     test_code_storyboard();
+    test_quick_clicks();
+    test_live_pad_input();
     test_view_frames();
     test_window_queries();
+    test_ordered_set();
     test_wait_for_events();
+    test_secure_transport();
+    test_arc_program(std::string(argv[1]) + "/..");
+    test_steered_rumble();
     g_log.clear();
     test_forms();
+    test_bitmap_data();
+    test_bitmap_pool();
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     std::fflush(stdout);
     _Exit(g_failed ? 1 : 0);

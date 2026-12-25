@@ -18,18 +18,18 @@ internal class MacPresets(private val rows: SettingRows, private val groups: Lis
         if (groups.isEmpty()) return emptyList()
         val now = PRESETS.indices.lastOrNull { p -> groups.all { s.gfxLevel(it) == level(it, p) } }
         return listOfNotNull(
-            Setting.Choice("gfx_preset", "Graphics preset", "What this game draws, all at once. Lower is faster." + if (running) "" else " From the next start.",
+            Setting.Choice("gfx_preset", "Graphics preset", "Lower is faster.",
                 PRESETS.mapIndexed { i, name -> Option("$i", name) } + (if (now == null) listOf(Option(OWN, "Your own")) else emptyList()), now?.toString() ?: OWN) { v ->
                 v.toIntOrNull()?.let { p -> rows.live("gfx_preset") { groups.forEach { setGfxLevel(it, level(it, p)) } } }
             },
-            Setting.Page("gfx_groups", "Each part by itself", "Shadows, distance and more.", "", rows.livePage { presets().page(population) }),
+            Setting.Page("gfx_groups", "Shadows, distance and more", "", "", rows.livePage { presets().page(population) }),
         )
     }
 
-    fun page(population: Boolean): List<SettingsSection> = listOf(SettingsSection(Topic.PICTURE, "Each part by itself", groups.map { g ->
+    fun page(population: Boolean): List<SettingsSection> = listOf(SettingsSection(Topic.PICTURE, "", groups.map { g ->
         val w = words(g)
-        Setting.Choice("gfx_${g.id}", w.title, "", w.levels, "${s.gfxLevel(g)}") { v -> v.toIntOrNull()?.let { rows.live("gfx_${g.id}") { setGfxLevel(g, it) } } }
-    } + (if (population) listOf(rows.range("gfx_population", "People and traffic", "At 100 % the game decides. For those who appear anew.", 0, 100, 5, s.population, " %") {
+        Setting.Choice("gfx_${g.id}", w.title, if (running && g.atStart) "From the next start of the game." else "", w.levels, "${s.gfxLevel(g)}") { v -> v.toIntOrNull()?.let { rows.live("gfx_${g.id}") { setGfxLevel(g, it) } } }
+    } + (if (population) listOf(rows.range("gfx_population", "People and traffic", "At 100% the game decides. For those who appear anew.", 0, 100, 5, s.population, "%") {
         this.population = it
     }) else emptyList()), if (running) "Going back to \"$GAME\" may take a new start of the game." else "From the next start of the game."))
 
@@ -51,10 +51,13 @@ internal class MacPresets(private val rows: SettingRows, private val groups: Lis
             "reflections" to Words("Reflections", levels("Off", GAME)),
             "mipbias" to Words("Sharpness of surfaces", levels("Softest|Fastest", "Softer", "Normal", GAME)),
             "world" to Words("Small things in the world", levels("Off|No hair, dirt on walls or weather", GAME)),
-            "pal_view" to Words("How far you see", levels("30 %", "50 %", "65 %|As on handhelds", "80 %", "100 %", GAME)),
+            "pal_view" to Words("How far you see", levels("30%", "50%", "65%|As on handhelds", "80%", "100%", GAME)),
             "pal_far" to Words("Far mountains and towers", levels("Within 1 km", "Within 2 km", "Within 4 km", "Within 8 km", GAME)),
             "pal_lod" to Words("Detail of models", levels("Lowest", "Low|As on handhelds", "Medium", "Full", GAME)),
             "pal_foliage" to Words("Grass and bushes", levels("Lowest|Small plants are not drawn", "Low|As on handhelds", "Medium", "Full", GAME)),
+            "poe2_shadows" to Words("Shadows", levels("Off", "Low|Only from heroes and monsters", "Medium|Not from plants", "High|Thinner from plants", GAME)),
+            "poe2_plants" to Words("Leaves on plants", levels("25%", "50%", "75%", GAME)),
+            "poe2_weather" to Words("Weather", levels("Off", GAME)),
         )
 
         /** One that a later version of the engine adds or changes shows in its own words. */

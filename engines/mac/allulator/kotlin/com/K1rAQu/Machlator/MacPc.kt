@@ -53,7 +53,7 @@ internal object MacPc {
     }
 
     fun row(ctx: Context): Setting = NetHosts.load(ctx).let { hosts ->
-        Setting.Page("pc", "Games on your PC", "For Mac games. They stay on the PC and are read over Wi-Fi while you play.",
+        Setting.Page("pc", "Games on your PC", "They stay on the PC and are read over Wi-Fi while you play.",
             if (hosts.isEmpty()) "" else hosts.singleOrNull()?.let { name(it) } ?: "${hosts.size} PCs") { c -> page(c) }
     }
 
@@ -77,7 +77,7 @@ internal object MacPc {
         val others = near.filter { n -> mine.none { it.id == n.id } }
         return listOf(
             SettingsSection(Topic.STORAGE, "Your PCs", mine.map { h ->
-                Setting.Page("pc ${h.id}", name(h), "Its games, and whether it can be reached.", if (near.any { it.id == h.id }) "Found" else "") { c -> pcPage(c, h.id) }
+                Setting.Page("pc ${h.id}", name(h), "", if (near.any { it.id == h.id }) "Found" else "") { c -> pcPage(c, h.id) }
             }),
             SettingsSection(Topic.STORAGE, "Add a PC", listOfNotNull(
                 if (wifi) null else Setting.Info("pc_no_wifi", "The phone is not on Wi-Fi", "PCs can only be found on the network they share with the phone."),
@@ -86,7 +86,7 @@ internal object MacPc {
             } + listOf(
                 Setting.Task("pc_search", "Search again", if (near.isEmpty()) "No PC was found. Is the program below running there?" else "",
                     run = { _, _, _ -> lookAgain(); TaskResult.done() }),
-                Setting.Task("pc_address", "Pair by address", "When the PC is not found by itself.",
+                Setting.Task("pc_address", "Pair by address", "",
                     input = "Address of the PC, like 192.168.1.20") { c, input, p -> pairAt(c, input.text.trim(), p) },
             )),
             SettingsSection(Topic.STORAGE, "The program for the PC", listOf(

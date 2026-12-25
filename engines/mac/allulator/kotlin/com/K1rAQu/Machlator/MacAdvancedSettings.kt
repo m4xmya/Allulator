@@ -24,7 +24,7 @@ internal class MacAdvancedSettings(private val ctx: Context, private val e: Game
             if (ini.isFile) Setting.Task("old_ini", "Delete old picture settings", "A file from an older version still changes this game at every start.") { _, _, _ ->
                 if (ini.delete()) TaskResult.done("Deleted") else TaskResult.failed("The file could not be deleted.")
             } else null,
-            Setting.Page("testing", "Testing and logs", "For finding errors. Leave it off to play.", if (debug) "On" else "Off", page { testing() }),
+            Setting.Page("testing", "Testing and logs", "Leave it off to play.", if (debug) "On" else "Off", page { testing() }),
         )
     }
 
@@ -43,9 +43,9 @@ internal class MacAdvancedSettings(private val ctx: Context, private val e: Game
     private fun flag(key: String, title: String, note: String, pref: String) = rows.prefToggle(key, title, note, p.getBoolean(pref, false)) { putBoolean(pref, it) }
 
     private fun testing(): List<SettingsSection> {
-        val on = rows.prefToggle("debug_mode", "Use the settings on this page", "Off: none of them counts, and what you chose is kept.", debug) { putBoolean(LogStorage.KEY_DEBUG_MODE, it) }
+        val on = rows.prefToggle("debug_mode", "Use the settings on this page", "", debug) { putBoolean(LogStorage.KEY_DEBUG_MODE, it) }
         if (!debug) return listOf(section("Testing", listOf(on)))
-        val switches = MacSwitches.of(e.bundleId)
+        val switches = switches()
         val set = MacSwitches.values(env())
         val changed = switches.sumOf { g -> g.second.count { it.name in set } }
         val flags = MacPrefs.debugFlags(p)
@@ -67,10 +67,10 @@ internal class MacAdvancedSettings(private val ctx: Context, private val e: Game
                     putInt(LogStorage.KEY_SPLIT_DRAWS, it.toInt())
                 },
                 cpuCount(flags),
-                Setting.Page("gpu_checks", "GPU checks", "For errors in the picture.", count(CHECKS.count { flags and it.bit != 0 }), page { listOf(section("GPU checks", CHECKS.map { bit(it) }, "Each one makes the game slower.")) }),
+                Setting.Page("gpu_checks", "GPU checks", "", count(CHECKS.count { flags and it.bit != 0 }), page { listOf(section("GPU checks", CHECKS.map { bit(it) }, "Each one makes the game slower.")) }),
                 Setting.Page("experiments", "Experiments", "", count(EXPERIMENTS.count { flags and it.bit != 0 }), page { listOf(section("Experiments", EXPERIMENTS.map { bit(it) })) }),
-                Setting.Page("switches", "Switches", "Turn single parts on and off to compare.", count(changed), page { switchPage() }),
-                Setting.Page("turnip", "Driver options", "Only for Turnip drivers.", count(turnip), page { turnipPage() }),
+                Setting.Page("switches", "Switches", "", count(changed), page { switchPage() }),
+                Setting.Page("turnip", "Driver options", "Only for Turnip drivers", count(turnip), page { turnipPage() }),
                 Setting.Text("env_vars", "Environment variables", "One NAME=value per line.", MacSwitches.others(env(), e.bundleId), true) { typed ->
                     MacPrefs.game(ctx, e.id).let { it.edit().putString(LogStorage.KEY_ENV_VARS, MacSwitches.merge(it.getString(LogStorage.KEY_ENV_VARS, "") ?: "", typed, e.bundleId)).apply() }
                 },
@@ -95,9 +95,14 @@ internal class MacAdvancedSettings(private val ctx: Context, private val e: Game
         putInt(LogStorage.KEY_AB_FLAGS, if (it) old or b.bit else old and b.bit.inv())
     }
 
+    private fun switches() = MacSwitches.of(e.bundleId, MacSwitches.Here(
+        turnip = MacPrefs.driver(ctx, e.id)?.isMesa == true,
+        console = GameProfiles.isNintendo(File(e.appDir)),
+        windowsPad = RuntimeVars.windowsRewired(File(e.appDir, "Contents/Resources/Data/Managed").list().orEmpty().toList())))
+
     private fun switchPage(): List<SettingsSection> {
         val set = MacSwitches.values(env())
-        return MacSwitches.of(e.bundleId).map { (title, list) -> section(title, list.map { w ->
+        return switches().map { (title, list) -> section(title, list.map { w ->
             Setting.Toggle(w.name, w.title, w.note, RuntimeVars.ticked(set[w.name], w.value, w.onByDefault)) { on ->
                 val now = MacPrefs.game(ctx, e.id)
                 now.edit().putString(LogStorage.KEY_ENV_VARS, RuntimeVars.with(now.getString(LogStorage.KEY_ENV_VARS, "") ?: "", w.name,

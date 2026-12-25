@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "metal_shaders.hpp"
+#include "varying_link.hpp"
 
 namespace machlator::gfx::metal {
 
@@ -30,6 +31,9 @@ struct ShaderFacts {
     // Vertex shaders: Output Locations of the varyings (not BuiltIn). varyings_scanned: frag_input_mask and this one were
     // read from the SPIR-V; a pipeline compares the two stages (note_varying_gap).
     uint32_t vert_output_mask = 0;
+    // What the varying at each Location is known by (varying_link.hpp), a vertex shader's outputs, a fragment shader's
+    // inputs; 0 = by the Location.
+    uint32_t varying_tags[32] = {};
     // Fragment shaders: Input Locations of the [[stage_in]] varyings (vec4 / flat uvec4, air_lower_interface.cpp) and
     // their interpolation decorations. Used by the G-buffer null-FS experiment (build_null_fs_spirv).
     uint32_t frag_input_mask = 0;
@@ -41,6 +45,8 @@ struct ShaderFacts {
     // Framebuffer fetch ([[color(n)]] parameters): color attachments the SPIR-V reads as input attachments (bit n =
     // InputAttachmentIndex n, set kFetchSet). Pipelines of such a stage use g_fetch_pipeline_layout.
     uint32_t fb_fetch_mask = 0;
+    // Kernels: the [[threadgroup(n)]] parameters whose memory gets its length from the encoder (kThreadgroupSpecBase).
+    uint32_t threadgroup_args = 0;
     bool varyings_scanned = false;
     // Fragment shaders: nothing but color outputs can come out of it (spirv_fs_no_effects): no discard / demote, no
     // BuiltIn output (depth, stencil ref, sample mask), no store outside Function / Private / Output memory, no image
@@ -186,6 +192,21 @@ inline bool spirv_writes_layer(const std::vector<uint32_t>& spirv) {
     return false;
 }
 
+// [[threadgroup(n)]] parameters: OpDecorate <id> SpecId kThreadgroupSpecBase + n.
+inline uint32_t spirv_threadgroup_args(const std::vector<uint32_t>& spv) {
+    uint32_t mask = 0;
+    for (size_t i = 5; i < spv.size();) {
+        const uint32_t op = spv[i] & 0xFFFF, wc = spv[i] >> 16;
+        if (wc == 0 || i + wc > spv.size() || op == 54 /* OpFunction */) break;
+        if (op == 71 /* OpDecorate */ && wc >= 4 && spv[i + 2] == 1 /* SpecId */ && spv[i + 3] >= kThreadgroupSpecBase &&
+            spv[i + 3] < kThreadgroupSpecBase + kThreadgroupArgs) {
+            mask |= 1u << (spv[i + 3] - kThreadgroupSpecBase);
+        }
+        i += wc;
+    }
+    return mask;
+}
+
 // Input Locations a translated vertex shader reads (non-BuiltIn Input variables) and their numeric class; for a
 // fragment shader, its varying inputs and their interpolation (frag_input_*). `of_the_game`: no stub and no module made
 // by the runtime.
@@ -200,6 +221,7 @@ inline ShaderFacts read_shader_facts(const std::vector<uint32_t>& spv, ShaderSta
     fn->frag_no_effects = fragment && of_the_game && spirv_fs_no_effects(spv);
     fn->skinned = stage == ShaderStage::Vertex && spirv_vs_skinned(spv);
     fn->writes_layer = spirv_writes_layer(spv);
+    fn->threadgroup_args = stage == ShaderStage::Compute && of_the_game ? spirv_threadgroup_args(spv) : 0u;
     if (spv.size() < 5 || (stage != ShaderStage::Vertex && !fragment)) return facts;
     // A post-tessellation vertex function is translated to a TessellationEvaluation module (exec model 2): its
     // control-point inputs are arrays (of tess_cps vec4) and stand for the vertex inputs of the pass-through
@@ -209,6 +231,7 @@ inline ShaderFacts read_shader_facts(const std::vector<uint32_t>& spv, ShaderSta
     std::unordered_map<uint32_t, uint32_t> loc, ptr_pointee, vec_comp, int_sign;
     std::unordered_map<uint32_t, uint32_t> interp;  // bit 0 Flat, 1 NoPerspective, 2 Centroid, 3 Sample
     std::unordered_set<uint32_t> builtin;
+    std::unordered_map<uint32_t, uint32_t> tags;      // variable id -> the tag in its OpName
     std::vector<std::pair<uint32_t, uint32_t>> vars;  // (variable id, pointer type id)
     std::vector<uint32_t> out_vars;
     for (size_t i = 5; i < spv.size();) {
@@ -216,6 +239,9 @@ inline ShaderFacts read_shader_facts(const std::vector<uint32_t>& spv, ShaderSta
         if (wc == 0 || i + wc > spv.size() || op == 54 /*OpFunction: globals end*/) break;
         const uint32_t* a = &spv[i + 1];
         switch (op) {
+            case 5:  // OpName
+                if (const uint32_t tag = wc >= 3 ? varying_tag_in_name(a + 1, wc - 2) : 0) tags[a[0]] = tag;
+                break;
             case 71:  // OpDecorate
                 if (wc >= 4 && a[1] == 30) loc[a[0]] = a[2];
                 else if (wc >= 3 && a[1] == 11) builtin.insert(a[0]);
@@ -241,6 +267,10 @@ inline ShaderFacts read_shader_facts(const std::vector<uint32_t>& spv, ShaderSta
         }
         i += wc;
     }
+    const auto tag_of = [&](uint32_t var) {
+        const auto it = tags.find(var);
+        return it != tags.end() ? it->second : 0u;
+    };
     for (const auto& [var, ptr] : vars) {
         auto li = loc.find(var);
         if (builtin.count(var) || li == loc.end() || li->second >= 32) continue;
@@ -258,6 +288,7 @@ inline ShaderFacts read_shader_facts(const std::vector<uint32_t>& spv, ShaderSta
         auto ii = int_sign.find(comp);
         if (fragment) {
             fn->frag_input_mask |= bit;
+            fn->varying_tags[li->second] = tag_of(var);
             if (ii != int_sign.end()) fn->frag_input_int_mask |= bit;
             const auto it = interp.find(var);
             const uint32_t f = it != interp.end() ? it->second : 0u;
@@ -274,10 +305,12 @@ inline ShaderFacts read_shader_facts(const std::vector<uint32_t>& spv, ShaderSta
             if (ii->second) fn->vertex_input_sint_mask |= bit;
         }
     }
-    if (!fragment && !tes) {
+    if (!fragment) {
         for (uint32_t var : out_vars) {
             const auto li = loc.find(var);
-            if (!builtin.count(var) && li != loc.end() && li->second < 32) fn->vert_output_mask |= 1u << li->second;
+            if (builtin.count(var) || li == loc.end() || li->second >= 32) continue;
+            fn->vert_output_mask |= 1u << li->second;
+            fn->varying_tags[li->second] = tag_of(var);
         }
     }
     fn->varyings_scanned = !tes;

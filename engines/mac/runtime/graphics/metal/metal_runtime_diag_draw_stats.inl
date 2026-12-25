@@ -62,6 +62,7 @@ void maybe_log(int64_t now_ns, uint64_t present_count) {
 // 0.4.50: each frame entry also tells the draw calls the game made in those passes (recorded or not) and the parallel
 // sub-encoders: made / drawn in / with a recorded draw. Draws the game makes on a sub-encoder that no longer records
 // (after its endEncoding or its parallel encoder's) and sub-encoders made with no recording target are counted run-wide.
+// Only with performance diagnostics since 0.5.83: nothing but these lines reads any of it.
 namespace gbuf_log {
 std::mutex g_mtx;  // a leaf
 uint64_t g_draws = 0, g_inst = 0, g_verts = 0, g_indirect = 0, g_passes = 0;  // this frame's, under g_mtx
@@ -105,6 +106,7 @@ inline uint64_t fn_hash8(const MlrMTLFunction* fn) {
 // After each recorded draw.
 inline void note_draw(MlrMTLRenderCommandEncoder* enc, uint8_t kind, const void* buf, uint64_t off, uint64_t off2,
                       uint64_t count, uint64_t inst, int64_t base_vertex, uint64_t base_inst) {
+    if (!g_perf_diag) return;
     const MlrMTLRenderCommandEncoder* pk = enc->parallel_child && enc->parallel_root ? enc->parallel_root : enc;
     if (pk->pass_kind != 1) return;
     if (!enc->gbuf_draws) enc->gbuf_draws = new std::vector<DrawRec>();
@@ -313,7 +315,7 @@ inline void diff_frames(const std::vector<DrawRec>& cur, const std::vector<DrawR
     }
 }
 inline void add_pass(MlrMTLRenderCommandEncoder* enc) {
-    if (enc->pass_kind != 1) return;
+    if (!g_perf_diag || enc->pass_kind != 1) return;
     std::lock_guard l(g_mtx);
     if (enc->gbuf_draws) {
         const uint8_t pass = static_cast<uint8_t>(std::min<uint64_t>(g_passes, 255));
@@ -334,6 +336,7 @@ inline void add_pass(MlrMTLRenderCommandEncoder* enc) {
 }
 // Once per game frame, from the present path (as skin_stats::maybe_log).
 void on_frame(int64_t now_ns) {
+    if (!g_perf_diag) return;
     static int64_t s_start_ns = 0;
     static std::string s_seq;
     static uint32_t s_frames = 0, s_shown = 0;
@@ -530,6 +533,18 @@ void maybe_log(int64_t now_ns, uint64_t present_count) {
                  k.count, a.vs_tag.c_str(), static_cast<unsigned long long>(a.ib_addr),
                  static_cast<unsigned long long>(k.off), a.idx ? 100.0 * a.idx_kind[1] / a.idx : 0.0,
                  a.idx ? 100.0 * a.idx_kind[2] / a.idx : 0.0, r.size(), ranges.c_str());
+    }
+    // The vertex shaders that carry the geometry are dumped (AIR + SPIR-V), each once: dump_heavy_shaders goes by the
+    // passes' names, which list only the first pairs of a pass, and Path of Exile 2 draws 76 % of its 23 M indices a frame
+    // with two shaders that never got there. Called on the presenting thread, a few files a run.
+    static std::unordered_set<std::string> s_dumped;
+    std::map<std::string, uint64_t> per_vs;
+    for (const auto& [k, a] : v) per_vs[a.vs_tag] += a.idx;
+    for (const auto& [tag, idx] : per_vs) {
+        if (idx < total / 20 || idx / frames < 5e5 || s_dumped.size() >= 8 || !s_dumped.insert(tag).second) continue;
+        char why[64];
+        std::snprintf(why, sizeof(why), "geometry: %.0f%% of the indices", 100.0 * idx / total);
+        dump_shader_by_tag(tag, why);
     }
 }
 }  // namespace geo_stats

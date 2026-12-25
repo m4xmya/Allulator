@@ -139,12 +139,12 @@ bool emulated() {
         vkGetPhysicalDeviceProperties(g_vk->physical_device(), &p);
         const uint32_t wave = g_vk->translated_subgroup_size();
         const bool wave_ok = wave == 64;
-        const bool arm = p.vendorID == 0x13B5;
+        const bool arm = g_vk->gpu().mali();
         if (!wave_ok || !native || arm) {
             MLR_LOGW(kTag, "GPU compatibility (%s, vendor 0x%x): BC textures %s; subgroup size seen by translated "
                      "shaders %u (%s); %s", p.deviceName, p.vendorID, native ? "native" : "DECODED",
                      wave, wave_ok ? "as the translator assumes" : "the translator assumes 64: subgroup operations of "
-                     "the game's shaders may give wrong results", arm ? "ARM Mali: first-launch support only" : "");
+                     "the game's shaders may give wrong results", arm ? "ARM Mali: basic support, tested by players only" : "");
         } else {
             MLR_LOGI(kTag, "GPU compatibility: BC textures native, subgroup size 64 as the translator assumes");
         }
@@ -197,7 +197,7 @@ VkPipeline pipeline() {
     cpci.stage.module = mod;
     cpci.stage.pName = "main";
     cpci.layout = g_shared_pipeline_layout;
-    const VkResult r = vkCreateComputePipelines(dev, VK_NULL_HANDLE, 1, &cpci, nullptr, &g_pipe);
+    const VkResult r = vkCreateComputePipelines(dev, g_vk->pipeline_cache(), 1, &cpci, nullptr, &g_pipe);
     vkDestroyShaderModule(dev, mod, nullptr);
     if (r != VK_SUCCESS) {
         g_pipe = VK_NULL_HANDLE;

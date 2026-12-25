@@ -42,11 +42,11 @@ internal open class SettingRows(protected val ctx: Context, private val id: Stri
     fun range(key: String, title: String, note: String, min: Int, max: Int, step: Int, value: Int, unit: String, change: LiveSettings.(Int) -> Unit): Setting =
         Setting.Range(key, title, note, min, max, step, value, unit) { v -> live(key) { change(v.coerceIn(min, max)) } }
 
-    fun choice(key: String, title: String, note: String, options: List<Option>, value: Int, change: LiveSettings.(Int) -> Unit): Setting =
-        Setting.Choice(key, title, note, options, "$value") { v -> v.toIntOrNull()?.let { n -> live(key) { change(n) } } }
+    fun choice(key: String, title: String, note: String, options: List<Option>, value: Int, warning: String = "", change: LiveSettings.(Int) -> Unit): Setting =
+        Setting.Choice(key, title, note, options, "$value", warning) { v -> v.toIntOrNull()?.let { n -> live(key) { change(n) } } }
 
-    fun choice(key: String, title: String, note: String, options: List<Option>, value: String, change: LiveSettings.(String) -> Unit): Setting =
-        Setting.Choice(key, title, note, options, value) { v -> live(key) { change(v) } }
+    fun choice(key: String, title: String, note: String, options: List<Option>, value: String, warning: String = "", change: LiveSettings.(String) -> Unit): Setting =
+        Setting.Choice(key, title, note, options, value, warning) { v -> live(key) { change(v) } }
 
     /** A setting that Allulator has for all games ([LiveSettings.followsAllulator]); [shared] is its value there. */
     fun shared(key: String, title: String, note: String, options: List<Option>, now: LiveSettings, value: Int, shared: Int, change: LiveSettings.(Int) -> Unit): Setting {

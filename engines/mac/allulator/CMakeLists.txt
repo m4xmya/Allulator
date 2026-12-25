@@ -6,8 +6,8 @@ project(allulator_engine_mac LANGUAGES C CXX)
 # Machlator builds its APK with tools/build_apk.py, not with Gradle. That script reads the source lists from
 # android-app/CMakeLists.txt and adds its own flags, defines and link options around them. So the upstream
 # CMakeLists.txt is built here as it is, as a subdirectory, and this file adds what build_apk.py adds. Each step below
-# names the part of build_apk.py it copies. The libraries are the same five: machlator, mlr_vkhook, mlr_lsfg,
-# mlr_fsr4lite and mlr_steamhost.
+# names the part of build_apk.py it copies. The version and the translator's numbers are the upstream file's own work. The
+# libraries are the same six: machlator, mlr_vkhook, mlr_lsfg, mlr_fsr4lite, mlr_sqlite3 and mlr_steamhost.
 
 set(MAC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/..")
 cmake_path(NORMAL_PATH MAC_DIR)
@@ -35,42 +35,6 @@ foreach(t machlator mlr_vkhook mlr_steamhost)
         -Wthread-safety -D_LIBCPP_ENABLE_THREAD_SAFETY_ANNOTATIONS)
     target_include_directories(${t} PRIVATE "${MAC_RUNTIME}")
 endforeach()
-# build_apk.py step 1d: the Steam host exports only what it marks.
-target_compile_options(mlr_steamhost PRIVATE -fvisibility=hidden)
-
-# build_apk.py step 1, per-file defines.
-# MLR_BUILD_VERSION_RAW: the version game_runner.cpp prints. It is the engine's own version, from its manifest.
-file(STRINGS "${MAC_DIR}/android-app/src/main/AndroidManifest.xml" mac_version_line REGEX "android:versionName=")
-string(REGEX MATCH "android:versionName=\"([0-9.]+)\"" _ "${mac_version_line}")
-if(NOT CMAKE_MATCH_1)
-    message(FATAL_ERROR "engines/mac: android:versionName not found in android-app/src/main/AndroidManifest.xml")
-endif()
-set(MAC_VERSION "${CMAKE_MATCH_1}")
-
-# MLR_TRANSLATOR_ID: build_apk.py translator_id(). It is the first 16 hex digits of the SHA-256 over the AIR -> SPIR-V
-# translator sources: runtime/graphics/metal, the .cpp/.hpp/.inl/.h files except metal_runtime*, sorted by name. Each
-# file adds its name, then its bytes with CRLF turned into LF. The shader cache keeps the id and empties itself when it
-# changes. Configure runs again when one of these files changes.
-file(GLOB mac_metal_files LIST_DIRECTORIES false "${MAC_RUNTIME}/graphics/metal/*")
-list(SORT mac_metal_files)
-set(mac_translator_text "")
-foreach(f IN LISTS mac_metal_files)
-    get_filename_component(name "${f}" NAME)
-    if(name MATCHES "\\.(cpp|hpp|inl|h)$" AND NOT name MATCHES "^metal_runtime")
-        file(READ "${f}" body)
-        string(REPLACE "\r\n" "\n" body "${body}")
-        string(APPEND mac_translator_text "${name}${body}")
-        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${f}")
-    endif()
-endforeach()
-string(SHA256 mac_translator_sha "${mac_translator_text}")
-string(SUBSTRING "${mac_translator_sha}" 0 16 MAC_TRANSLATOR_ID)
-message(STATUS "engines/mac ${MAC_VERSION}, translator id ${MAC_TRANSLATOR_ID}")
-
-set_source_files_properties("${MAC_RUNTIME}/game/game_runner.cpp" TARGET_DIRECTORY machlator
-    PROPERTIES COMPILE_DEFINITIONS "MLR_BUILD_VERSION_RAW=${MAC_VERSION}")
-set_source_files_properties("${MAC_RUNTIME}/graphics/metal/metal_shaders.cpp" TARGET_DIRECTORY machlator
-    PROPERTIES COMPILE_DEFINITIONS "MLR_TRANSLATOR_ID=0x${MAC_TRANSLATOR_ID}ULL")
 
 # build_fsr4lite(): the shader data goes in through .incbin, which no dependency list names. build_apk.py puts a hash
 # of it on the command line. Here the data files are listed as dependencies of the file that includes them instead.

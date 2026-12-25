@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <ctime>
 #include <string>
 
 struct statvfs;
@@ -142,6 +143,8 @@ struct DarwinTimespec {
     int64_t tv_sec;
     int64_t tv_nsec;
 };
+// The host's time of a futimens / utimensat argument, "now" and "leave as it is" included.
+timespec ts_from_darwin(const DarwinTimespec& d);
 
 // Darwin arm64 struct stat (64-bit inodes, 144 bytes)
 struct DarwinStat {
@@ -191,6 +194,16 @@ struct DarwinStatvfs {
     uint64_t f_flag;
     uint64_t f_namemax;
 };
+
+// struct if_data (net/if_var.h): getifaddrs' link entries and sysctl NET_RT_IFLIST.
+struct DarwinIfData {
+    uint8_t ifi_type, ifi_typelen, ifi_physical, ifi_addrlen, ifi_hdrlen, ifi_recvquota, ifi_xmitquota, ifi_unused1;
+    uint32_t ifi_mtu, ifi_metric, ifi_baudrate, ifi_ipackets, ifi_ierrors, ifi_opackets, ifi_oerrors, ifi_collisions,
+        ifi_ibytes, ifi_obytes, ifi_imcasts, ifi_omcasts, ifi_iqdrops, ifi_noproto, ifi_recvtiming, ifi_xmittiming;
+    int32_t ifi_lastchange_sec, ifi_lastchange_usec;
+    uint32_t ifi_unused2, ifi_hwassist, ifi_reserved1, ifi_reserved2;
+};
+static_assert(sizeof(DarwinIfData) == 96);
 
 // Darwin mach_timebase_info
 struct DarwinMachTimebaseInfo {
@@ -251,11 +264,31 @@ struct DarwinPthreadOnce {
 // layouts. true = the guest handled it and the context was updated: return from the signal. Async-signal-safe.
 bool guest_fault_dispatch(int linux_sig, void* siginfo, void* ucontext);
 // The same for faults whose pc is in [start, end): code of a guest library that takes its own faults as answers (the
-// Java VM). Not for a library whose handler only reports crashes. Up to 4 ranges; before that code runs.
+// Java VM). Not for a library whose handler only reports crashes. Up to 64 ranges; before that code runs.
 void add_guest_fault_range(uintptr_t start, uintptr_t end);
+// For a program that finds writes to its memory by making pages read-only and taking the fault: a refused access
+// (SIGSEGV, SIGBUS) goes to its own handler first, whatever code made it (the C library's memcpy, the runtime's). When
+// the handler returns the access runs again, as on a Mac.
+void set_guest_takes_page_faults(bool on);
+// DISPATCH_SOURCE_TYPE_MEMORYPRESSURE fires (memory_pressure.hpp): for a program known to give back what it can then. Off,
+// such a source is kept and stays silent.
+void set_memory_pressure_events(bool on);
+// For a program that maps code itself: called before memory outside MAP_JIT becomes executable (mprotect, vm_protect),
+// with the memory still as it was. Faults in that code go to the program's handler too.
+// room (may be null): told of the free address space the runtime adds on both sides of what such a program reserves for
+// its code, up to a branch away from it: [start, start + bytes), mapped without access. grows_up: it lies above the
+// code, its low end is the near one.
+void set_exec_memory_hook(void (*hook)(void* addr, size_t len),
+                          void (*room)(void* start, size_t bytes, bool grows_up) = nullptr);
+void (*code_room_hook())(void*, size_t, bool);
+void before_memory_becomes_executable(void* addr, size_t len, int prot);
+// _exit from inside a handler that got a fault: the runtime's crash report first (the handler's own text knows nothing
+// of Android). Nothing when the calling thread is not in one.
+void report_fault_being_handled(const char* follow_up);
 
 int linux_errno_to_darwin(int linux_err);
 int darwin_errno_to_linux(int darwin_err);
+extern "C" const char* darwin_strerror(int darwin_err);  // the text of a Darwin errno value
 int* darwin_errno_ptr();
 void sync_darwin_errno_from_host();
 
@@ -268,7 +301,8 @@ void sync_darwin_errno_from_host();
 // earlier descriptor with this number.
 int guest_fd_adopt(int fd);
 // A kqueue belongs to the open file description, shared by every duplicate descriptor.
-void kqueue_note_dup(int from, int to);
+void kqueue_note_dup(int from, int to);  // `to`: a new number (dup, F_DUPFD)
+int kqueue_dup2(int from, int to);      // dup2() itself, errno as it leaves it
 void kqueue_note_close(int fd);
 // A thread is about to block in recv / accept on the game's socket (+1), or came back (-1).
 void socket_wait_add(int fd, int delta);
@@ -287,8 +321,14 @@ int host_volume_stat(const std::string& host_path, struct ::statvfs* out);
 // reports). The runtime has no /System: remap_darwin_path serves this text as a file under the user data dir.
 const char* system_version_plist();
 // A shim is about to write or make this host path past the darwin_* file calls: the table of the game's folder
-// (darwin_errno_fs.cpp) must not answer for it from before.
-void note_host_path_changed(const std::string& host);
+// (darwin_errno_fs.cpp) must not answer for it from before. `names`: the path itself goes away or moves.
+void note_host_path_changed(const std::string& host, bool names = false);
+// open(2) of a game's path for a host library that opens files itself (SQLite): the path mapped, the bundle's table and
+// a network game's overlay kept right. Host flags, host errno.
+int open_game_file(const char* path, int host_flags, int mode);
+// darwin_sqlite.cpp: registers libmlr_sqlite3.so (`lib`, functions found with `sym`) under the Darwin names through
+// `add`; how many functions there are.
+int register_sqlite(void* lib, void* (*sym)(void*, const char*), void (*add)(void*, const char*, void*), void* ctx);
 // A macOS install path of the game ("/Applications/<name>/") that the game opens by its full name: served from the
 // game folder (set_path_mappings' app_bundle_dir). Profiles name it; logged once.
 void add_game_path_alias(const std::string& macos_dir);
@@ -326,11 +366,23 @@ void set_dlsym_hook(const std::string& image_basename, DlsymHookFn fn);
 // (discord_stub.cpp: Discord_* functions an SDK newer than the stub's table has). Before the game starts.
 void set_dlsym_fallback(DlsymOverrideFn fn);
 
+// CoreCLR (Godot Mono games) opens macOS's /usr/lib/libicucore.dylib for globalization. Android's system ICU is split
+// across libicuuc.so and libicui18n.so (the same pair .NET itself opens on Android); this looks a name of ICU's C API up
+// in both and returns null when neither has it. Registered with set_dlsym_fallback.
+void* icu_host_dlsym(const char* symbol);
+
 // File I/O journal (darwin_errno_fs.cpp): failed and short reads of the game's files, and the files it opened last.
 // write_file_io_report: one summary line ("File reads: N failed, M short in K file(s)"); with `details` (a crash on
 // the game's own check) also the last read problems, the files opened last and a conclusion. Async-signal-tolerant:
 // fixed arrays, no allocation; `emit` gets one finished line at a time.
 void journal_open(const char* path);
 void write_file_io_report(void (*emit)(const char*), bool details);
+
+// What the game's threads together spent in open and read calls, for the report on a pause (performance diagnostics only).
+struct FileUse {
+    uint64_t opens = 0, open_ns = 0, reads = 0, read_ns = 0, read_bytes = 0;
+};
+void set_file_timing(bool on);
+FileUse file_use();
 
 }  // namespace machlator::darwin

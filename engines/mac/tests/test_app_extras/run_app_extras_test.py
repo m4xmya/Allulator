@@ -10,6 +10,7 @@ import plistlib
 import shutil
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -119,19 +120,42 @@ def main() -> int:
     lists.mkdir(exist_ok=True)
     (lists / "lists.plist").write_bytes(plistlib.dumps(LIST))
     (lists / "lists.bin").write_bytes(plistlib.dumps(LIST, fmt=plistlib.FMT_BINARY))
+    for ext, fmt in ((".plist", plistlib.FMT_XML), (".bin", plistlib.FMT_BINARY)):
+        (lists / f"array{ext}").write_bytes(plistlib.dumps([True, LIST, "end"], fmt=fmt))
+        contents = lists / f"Other{ext}.app" / "Contents"
+        contents.mkdir(parents=True, exist_ok=True)
+        (contents / "Info.plist").write_bytes(plistlib.dumps({
+            "CFBundleExecutable": "other", "CFBundleIdentifier": "test.other", "NXOnDevice": True, "More": LIST}, fmt=fmt))
+    info = plistlib.loads((app / "Contents" / "Info.plist").read_bytes())
+    (lists / "Game.plist.bin").write_bytes(plistlib.dumps(info, fmt=plistlib.FMT_BINARY))
+    (lists / "bad.plist").write_text("not a list", encoding="utf-8")
+    (lists / "empty.plist").write_bytes(b"")
+    (lists / "macroman.txt").write_bytes(bytes(range(128, 256)).decode("mac_roman").encode("utf-8"))
     for name in ("out.plist", "out.bin"):
         (lists / name).unlink(missing_ok=True)
     exe = WORK / "app_extras_test"
     rt = ROOT / "runtime"
-    subprocess.run([str(c) for c in (
-        tc.ndk_tool("clang++"), "--target=x86_64-linux-android34", "-std=c++20", "-O1", "-g", "-w", "-static",
-        "-Wl,--unresolved-symbols=ignore-all", "-I", rt, TEST_DIR / "app_extras_test.cpp",
-        rt / "objc" / "objc_runtime.cpp", TEST_DIR / "frameworks_core_pc.cpp", rt / "frameworks" / "frameworks_ext.cpp",
-        rt / "frameworks" / "host_net_util.cpp", rt / "loader" / "symbol_resolver.cpp", rt / "loader" / "macho_parser.cpp",
-        rt / "loader" / "macho_mapper.cpp", "-o", exe)], check=True)
-    script = (f"d=$(mktemp -d) && cp '{wsl_path(exe)}' $d/ && cp -r '{wsl_path(app)}' $d/Game.app && cp '{wsl_path(lists)}'/* $d/ && "
+    sources = (TEST_DIR / "app_extras_test.cpp", rt / "objc" / "objc_runtime.cpp", TEST_DIR / "frameworks_core_pc.cpp",
+               rt / "frameworks" / "frameworks_ext.cpp", rt / "frameworks" / "host_net_util.cpp",
+               rt / "frameworks" / "secure_transport.cpp", rt / "frameworks" / "core_haptics.cpp", rt / "loader" / "symbol_resolver.cpp",
+               rt / "frameworks" / "image_decode.cpp",
+               rt / "loader" / "macho_parser.cpp", rt / "loader" / "macho_mapper.cpp")
+    clang = [str(tc.ndk_tool("clang++")), "--target=x86_64-linux-android34"]
+
+    def compile_one(src: Path) -> str:
+        obj = WORK / (src.stem + ".o")
+        obj.unlink(missing_ok=True)
+        subprocess.run([*clang, "-std=c++20", "-O1", "-g", "-w", "-I", str(rt), "-c", str(src), "-o", str(obj)], check=True)
+        return str(obj)
+
+    with ThreadPoolExecutor(4) as pool:
+        objects = list(pool.map(compile_one, sources))
+    subprocess.run([*clang, "-static", "-Wl,--unresolved-symbols=ignore-all", *objects, "-o", str(exe)], check=True)
+    script = (f"d=$(mktemp -d) && cp '{wsl_path(exe)}' $d/ && cp -r '{wsl_path(app)}' $d/Game.app && cp -r '{wsl_path(lists)}'/* $d/ && "
               f"chmod +x $d/app_extras_test && {'APP_EXTRAS_LOG=1 ' if '--log' in sys.argv else ''}"
-              f"$d/app_extras_test $d/Game.app; r=$?; cp $d/out.* '{wsl_path(lists)}'/; rm -rf $d; exit $r")
+              f"$d/app_extras_test $d/Game.app; r=$?; "
+              # The same start-up (application class, storyboard) named by a binary Info.plist.
+              f"cp $d/Game.plist.bin $d/Game.app/Contents/Info.plist && $d/app_extras_test $d/Game.app || r=1; cp $d/out.* '{wsl_path(lists)}'/; rm -rf $d; exit $r")
     rc = subprocess.run(["wsl", "-e", "bash", "-c", script]).returncode
     for name in ("out.plist", "out.bin"):  # what the runtime wrote, read by another program
         try:

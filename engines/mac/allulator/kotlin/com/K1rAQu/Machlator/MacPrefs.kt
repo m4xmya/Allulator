@@ -77,8 +77,16 @@ internal object MacPrefs {
     fun textureSide(p: SharedPreferences): Int? =
         if (p.contains(LogStorage.KEY_TEXTURE_MAX)) p.getInt(LogStorage.KEY_TEXTURE_MAX, 0).takeIf { it in RuntimeVars.TEXTURE_SIDES } else null
 
-    fun sparseHeaps(p: SharedPreferences): Boolean? =
-        if (p.contains(LogStorage.KEY_SPARSE_HEAPS)) p.getBoolean(LogStorage.KEY_SPARSE_HEAPS, false) else null
+    /** The person's choice, else what the game's profile says for this phone. */
+    fun sparseHeaps(p: SharedPreferences, e: GameEntry): Boolean = GameProfiles.hasMemoryProfile(e.bundleId) &&
+        (if (p.contains(LogStorage.KEY_SPARSE_HEAPS)) p.getBoolean(LogStorage.KEY_SPARSE_HEAPS, false) else GameProfiles.sparseHeapsByItself(e.bundleId, deviceRamMb))
+
+    fun coldMemory(p: SharedPreferences, e: GameEntry): Boolean =
+        if (p.contains(LogStorage.KEY_COLD_MEMORY)) p.getBoolean(LogStorage.KEY_COLD_MEMORY, false) else GameProfiles.coldMemoryByItself(e.bundleId, deviceRamMb)
+
+    /** What the game's profile adds to [debugFlags], without testing too (GameSetup.profileFlags). */
+    fun profileFlags(p: SharedPreferences, e: GameEntry): Int =
+        if (!sparseHeaps(p, e) && GameProfiles.heapTexturesByItself(e.bundleId, deviceRamMb)) MachlatorJni.EXP_HEAP_TEXTURES else 0
 
     fun debugFlags(p: SharedPreferences): Int {
         val f = p.getInt(LogStorage.KEY_AB_FLAGS, 0)

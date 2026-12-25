@@ -85,7 +85,7 @@ internal object MacEnd {
         val own = number(log, RETURNED) ?: number(log, CALLED_EXIT) ?: status.takeIf { reason == ApplicationExitInfo.REASON_EXIT_SELF }
         return when {
             reason in ASKED_FOR || own == EXIT_TIMER -> null
-            GPU_LOST in log || own == EXIT_GPU -> "The graphics chip stopped working on what the game drew. If it happens again, try another GPU driver in the game's " +
+            GPU_LOST in log || own == EXIT_GPU -> "The GPU stopped working on what the game drew. If it happens again, try another GPU driver in the game's " +
                 "settings, under Performance."
             own == 0 -> if (lived >= AT_ONCE_MS) null else "It ended right after its start and gave no error. Some games do that when a file is missing or when they " +
                 "look for a store that is not there."

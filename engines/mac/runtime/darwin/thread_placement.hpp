@@ -27,6 +27,8 @@ void set_enabled(bool on);
 // On the thread that becomes the game's main thread, before the game's code runs and the GPU driver is loaded:
 // remembers the process's threads so far (Android's and the launcher's) and this one, and starts mlr-place.
 void start();
+// The thread that called start(); 0 before that or with the placement switched off.
+int main_tid() noexcept;
 
 // The phone's 10 s thermal forecast, 1.0 = throttling starts (perf_hint::thermal_headroom); NaN when unknown.
 void set_thermal_source(float (*headroom)());
@@ -40,6 +42,10 @@ void set_frame_tick_ns(int64_t ns);
 // the start; `paced_period_ns`: the runtime's own frame limit, 0 without one.
 void note_commit() noexcept;
 void note_present(int64_t now_ns, uint64_t gpu_busy_total_ns, int64_t paced_period_ns) noexcept;
+
+// From the completion thread: the GPU stood idle for `ns` because the game's next command buffer was not there yet (the
+// runtime's own pacing waits left out).
+void note_gpu_starved(int64_t ns) noexcept;
 
 // After each pipeline the driver compiled on a thread of the game itself, with the time it took. Notes which threads
 // do that all the time; on such a thread it may sleep for a while when a frame limit holds and the phone is hot.

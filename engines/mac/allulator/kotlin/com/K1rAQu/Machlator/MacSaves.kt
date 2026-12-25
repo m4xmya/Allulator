@@ -22,15 +22,15 @@ internal class MacSaves(private val ctx: Context, private val e: GameEntry) {
         val items = if (home.isDirectory) SaveArchive.collect(home) else emptyList()
         val old = SaveArchive.backups(backups)
         return listOfNotNull(
-            if (items.isEmpty()) null else Setting.Task("saves_export", "Save a copy", "One file with everything the game has saved.", sizeText(items.sumOf { it.size }),
+            if (items.isEmpty()) null else Setting.Task("saves_export", "Save a copy", "", sizeText(items.sumOf { it.size }),
                 pick = FilePick("Pick a folder for the copy", true)) { _, input, _ -> input.path?.let { export(File(it)) } ?: TaskResult.failed("Pick a folder.") },
-            Setting.Task("saves_import", "Bring saves back", "From a copy made here. The saves of now are kept as an older version.",
+            Setting.Task("saves_import", "Bring saves in", "From a copy made here. The saves of now are kept in Older saves.",
                 pick = FilePick("Pick a copy of the saves", false, listOf(".zip"))) { _, input, _ ->
                 input.path?.let { path -> replace("this file") { File(path).inputStream() } } ?: TaskResult.failed("Pick a file.")
             },
-            Setting.Page("saves_search", "Search for game saves", "Shows where this game keeps its saves, and finds copies on this phone.") { search() },
-            if (old.isEmpty()) null else Setting.Page("saves_old", "Older versions", "Kept each time saves are brought back.", "${old.size}") {
-                listOf(SettingsSection(Topic.SAVES, "Older versions", SaveArchive.backups(backups).map { f -> oldRow(f) }))
+            Setting.Page("saves_search", "Search for game saves") { search() },
+            if (old.isEmpty()) null else Setting.Page("saves_old", "Older saves", "", "${old.size}") {
+                listOf(SettingsSection(Topic.SAVES, "Older saves", SaveArchive.backups(backups).map { f -> oldRow(f) }))
             },
         )
     }
@@ -38,7 +38,7 @@ internal class MacSaves(private val ctx: Context, private val e: GameEntry) {
     private fun oldRow(f: File): Setting {
         val day = Regex("saves_(\\d{4})(\\d\\d)(\\d\\d)_(\\d\\d)(\\d\\d).*").matchEntire(f.name)?.groupValues
             ?.let { "${it[1]}-${it[2]}-${it[3]} ${it[4]}:${it[5]}" } ?: f.name
-        return Setting.Task("old ${f.name}", day, "Use these saves again.", sizeText(f.length()),
+        return Setting.Task("old ${f.name}", "Go back to $day", "", sizeText(f.length()),
             confirm = "Go back to the saves of $day? The saves of now are kept as an older version.") { _, _, _ ->
             replace("this version") { f.inputStream() }
         }
@@ -59,7 +59,7 @@ internal class MacSaves(private val ctx: Context, private val e: GameEntry) {
                     "Start it once. A folder copied from a Mac can only be placed when the game has made its own.") else null,
                 if (places.size > PLACES) Setting.Info("place_more", "And ${places.size - PLACES} more folders", "All of them are in a copy or a backup.") else null,
                 if (places.isEmpty()) null else Setting.Task("saves_backup", "Back up the saves now",
-                    "Kept in Allulator under Older versions, with the ${SaveArchive.KEEP_BACKUPS} newest.") { _, _, _ ->
+                    "Kept under Older saves, with the ${SaveArchive.KEEP_BACKUPS} newest.") { _, _, _ ->
                     if (GameRemoval.gameRunning(ctx)) TaskResult.failed("Quit the running game first.")
                     else keep()?.let { TaskResult.failed(it) } ?: TaskResult.done("Backed up")
                 },

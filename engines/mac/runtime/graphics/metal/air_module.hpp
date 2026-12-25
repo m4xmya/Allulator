@@ -77,12 +77,20 @@ struct AirValue {
     // Then guarded_dyn_base = guarded_root + sext64(4 * guarded_dyn) (u64 id) and loads use it as their base
     // (Turnip zero-extends the 32-bit offset of a root-relative access).
     bool guarded_dyn_signed = false;
+    // Selective loop UBOs (PR #118): guarded_dyn is a multiple of 4 words (16-byte strides only) and, in bytes, at most
+    // this for any index inside its array (each array index < its count, no index on the pointer itself).
+    // UINT32_MAX = not known: such a load is never read from a uniform block, whose window ends at 64 KiB.
+    uint32_t guarded_dyn_vec4_reach = UINT32_MAX;
     uint32_t guarded_dyn_base = 0;
+    uint32_t guarded_dyn_zeros = 0;  // how many low bits of guarded_dyn are surely zero (kTranslatorAbRowLoads)
     // u32 mask of the root's dynamic word offsets: ~0 when the root is a real address, kDynNullWordMask when it was
     // redirected into the null buffer (keeps root + offset inside its zero region). 0 = unknown (no dynamic path).
     uint32_t guard_mask = 0;
+    // != 0: a bool; where it is false the pointer is out of its buffer's range, points at the buffer's word 0 instead, and what is
+    // read through it counts as 0 (air_field_checks.hpp, FieldCheck::reads). Only loads use such a pointer.
+    uint32_t zero_unless = 0;
     bool is_physical_ptr = false;
-    uint32_t local_alloca_elem_air_type = 0;
+    uint32_t local_alloca_elem_air_type = UINT32_MAX;  // an alloca's element type; UINT32_MAX for other values
     uint32_t ce_rec_code = 0;            // Non-zero for CONSTANTS_BLOCK_ID ConstantExprs (CE_BINOP/CE_CAST/CE_GEP)
     uint32_t ce_opcode = 0;              // CE_BINOP / CE_CAST sub-opcode
     uint32_t ce_src_elem_ty = UINT32_MAX;  // CE_GEP source element type or CE_CAST source type
@@ -100,15 +108,25 @@ struct AirInst {
     // promote_const_buffer_allocas moves from a local copy onto the constant buffer: a local array's index was clamped
     // (clamped_index; DXIL->AIR reads element -1 ahead of a select), and an unclamped one would read before the buffer.
     bool clamp_array_indices = false;
+    // BINOP: LLVM's optional flags operand, low byte (add / sub / mul / shl: 1 = nuw, 2 = nsw; div / shr: 1 = exact;
+    // float ops: fast-math bits). 0 when the record has none. lower_binop's (x * C) / C fold needs nsw / nuw here.
+    uint8_t binop_flags = 0;
     SmallVec<uint32_t, 4> args;
     SmallVec<uint32_t, 2> indices;  // extractval/insertval
     std::vector<std::pair<int64_t, uint32_t>> phi_incoming;  // (signed val/rel, bb)
     std::vector<std::pair<uint64_t, uint32_t>> switch_cases;
+    // Not every argument is a value: a branch and a switch name blocks by number, and a block may have the number of the
+    // value a pass is looking for.
+    bool names_block(size_t arg) const {
+        return (rec_code == 11 /* BR */ && arg < 2) || (rec_code == 12 /* SWITCH */ && arg == 1);
+    }
 };
 
 struct AirParamMeta {
     uint32_t arg_idx = 0;
     std::string semantic;     // "air.position", "air.vertex_id", "air.buffer", "air.indirect_buffer", etc.
+    // [[sample_id]]: a kind the metallib decoder does not know, a semantic from the source compiler.
+    bool is_sample_id() const { return unknown == "air.sample_id" || semantic == "air.sample_id"; }
     std::string unknown;      // first "air.*" attribute when it is not a semantic we materialize (logged)
     uint32_t location_idx = UINT32_MAX;
     uint32_t location_count = 1;  // array<texture2d<...>, N>: N slots from location_idx on
@@ -257,6 +275,10 @@ struct AirModule {
 // the module-level types and values get the same ids either way.
 bool decode_air_module(const MetallibFunction& fn, AirModule& mod, std::string& out_error, uint32_t body_fn = ~0u);
 
+// The same without the function's code: types, module-level values, metadata, parameters and outputs. Most of a module is
+// its code, and what a game asks about a function (its arguments, attributes, group size) is not in it.
+bool decode_air_declarations(const MetallibFunction& fn, AirModule& mod, std::string& out_error);
+
 // Alignment, alloc size (the stride of a GEP index) and struct field offset of an AIR type, in bytes.
 uint64_t air_type_align(const AirModule& mod, uint32_t tid, int depth = 0);
 uint64_t air_type_byte_size(const AirModule& mod, uint32_t tid, int depth = 0);
@@ -266,11 +288,16 @@ uint64_t air_struct_field_offset(const AirModule& mod, uint32_t tid, uint32_t fi
 // to direct accesses on that parameter, eliminating giant private register arrays and inner-loop stp/ldp spills.
 void promote_const_buffer_allocas(AirModule& mod, const std::string& fn_name);
 
-// Gives an alloca that is only a scratch cell for atomics' expected value the type it is used with.
+// Gives a type-punned scratch alloca the type its accesses use.
 void retype_scratch_allocas(AirModule& mod);
 
-// Moves the entry block's uniform constant-load chains to its top (sets mod.entry_uniform_prefix).
-void hoist_uniform_constant_loads(AirModule& mod, const std::string& fn_name);
+// A constant array LLVM keeps in pieces, `<{ [155 x i8], [101 x i8] }>` with a tail of zeros, becomes the one array the
+// code indexes.
+void join_split_arrays(AirModule& mod);
+
+// Moves the entry block's uniform constant-load chains to its top (sets mod.entry_uniform_prefix). `kernel`: a compute
+// function, whose checked reads get the larger budget.
+void hoist_uniform_constant_loads(AirModule& mod, const std::string& fn_name, bool kernel);
 
 // Replaces every call of a function defined in the module itself by a copy of its body (Apple's compiler leaves large
 // static functions as calls: 113 of the 499 functions of Baldur's Gate 3's Core.metallib). `k` is fn's decoded module.
@@ -283,6 +310,7 @@ void split_resource_array_params(AirModule& m);
 // air.sample_depth_2d / air.gather_depth_2d / air.read_depth_2d (and _array) become the calls of the colour texture functions: the same
 // arguments but the i32 before the coordinate, the depth in the red channel.
 // air.simd_broadcast.* is air.simd_shuffle.* (every thread names the same lane).
+// The texel reads of Metal 4's compiler (air.get_read_sampler and an offset among their arguments) become those from before it.
 void canonical_calls(AirModule& m);
 
 // Ray generation kernels: merges the linked functions into the kernel's module and inlines them; air.intersect

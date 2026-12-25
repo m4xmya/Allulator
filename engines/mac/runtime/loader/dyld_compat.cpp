@@ -7,6 +7,7 @@
 #include <strings.h>
 
 #include "../core/logger.hpp"
+#include "../core/boot_phase.hpp"
 
 namespace machlator::loader {
 namespace {
@@ -21,14 +22,26 @@ bool is_apple_system_path(const std::string& name) {
 // Crash reporters a game bundles: they install signal and Mach exception handlers and send reports home, nothing the
 // game needs to run, and the Swift ones need a Swift runtime the runtime does not have. Treated as absent, as a missing
 // bundled dylib is: their classes become placeholders and their setup calls return nil. Hades II's Backtrace.framework
-// (Swift, around PLCrashReporter) crashed it at launch in Foundation.URL.
+// (Swift, around PLCrashReporter) crashed it at launch in Foundation.URL. Also the library form some ship as:
+// libSentry.dylib, libsentry.macos.release.dylib (Sentry's Cocoa SDK and Godot addon, Slay the Spire 2), libCrashlytics.dylib.
 bool is_crash_reporter(const std::string& name) {
     static constexpr const char* kNames[] = {"Backtrace", "Sentry", "Crashlytics", "FirebaseCrashlytics",
                                              "Bugsnag", "CrashReporter", "Raygun4Apple", "Instabug"};
     // The framework's binary: <Name>.framework/<Name> or <Name>.framework/Versions/<v>/<Name>.
     const std::string base = dylib_basename(name);
-    return std::any_of(std::begin(kNames), std::end(kNames), [&](const char* n) {
+    const bool is_framework = std::any_of(std::begin(kNames), std::end(kNames), [&](const char* n) {
         return base == n && name.find("/" + base + ".framework/") != std::string::npos;
+    });
+    if (is_framework) return true;
+    // A library: lib<Name>.dylib or lib<Name>.<variant>.dylib, in any letter case (libSentry, libsentry.macos.release).
+    // Not Backtrace: libbacktrace is a common helper that only reads the stack.
+    if (base.size() <= 6 || base.compare(base.size() - 6, 6, ".dylib") != 0) return false;
+    return std::any_of(std::begin(kNames), std::end(kNames), [&](const char* n) {
+        if (std::strcmp(n, "Backtrace") == 0) return false;
+        const std::string prefix = std::string("lib") + n;
+        if (strncasecmp(base.c_str(), prefix.c_str(), prefix.size()) != 0) return false;
+        const char next = base.size() > prefix.size() ? base[prefix.size()] : '\0';
+        return next == '\0' || next == '.' || next == '-' || next == '_';
     });
 }
 
@@ -226,6 +239,14 @@ LoadedImage* DyldRuntime::load_image_locked(const std::string& path, std::string
     std::string base = dylib_basename(path);
     if (LoadedImage* known = known_locked(path)) return known;
 
+    // dlopen of a bundled crash reporter (the Godot Sentry addon, Slay the Spire 2): absent like its framework form.
+    if (is_crash_reporter(path)) {
+        out_error = base + ": crash reporter, not loaded";
+        MLR_LOGI(kTag, "Crash reporter %s: not mapped, as if absent", base.c_str());
+        return nullptr;
+    }
+
+    boot::phase(boot::Phase::kLoadingImage, base.c_str());
     ParsedImage parsed;
     if (!parse_macho_file(path, parsed, out_error)) {
         last_error_ = out_error;

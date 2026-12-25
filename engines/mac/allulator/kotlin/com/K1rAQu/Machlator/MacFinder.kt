@@ -43,7 +43,7 @@ internal object MacFinder {
         val problem = b.problem?.let { MacLaunch.plain(it) }
         val rank = inside.count { it == '/' } + (if (isTool(b.name) || isTool(b.appDir.name)) 10 else 0) + (if (problem != null) 20 else 0)
         // Where it lies tells two of them apart; a bundle picked itself needs no such line.
-        val note = listOf(b.version.let { if (it.isEmpty()) "" else "Version $it" }, inside).filter { it.isNotEmpty() }.joinToString(" · ")
+        val note = listOf(b.version.let { if (it.isEmpty()) "" else "Version $it" }, inside).filter { it.isNotEmpty() }.joinToString()
         return Found(EngineId.MACOS, b.appDir.absolutePath, b.name, note, rank, problem)
     }
 
@@ -54,11 +54,11 @@ internal object MacFinder {
         fun one(title: String, note: String = "", problem: String? = null, path: String = dmg.absolutePath, rank: Int = 0) =
             Found(EngineId.MACOS, path, title, note, rank + (if (problem != null) 20 else 0), problem)
         val name = title(dmg.name)
-        val read = MacInstall.read(ctx, dmg, until - System.currentTimeMillis()) ?: return listOf(one(name, "Disk image · ${sizeText(dmg.length())}"))
+        val read = MacInstall.read(ctx, dmg, until - System.currentTimeMillis()) ?: return listOf(one(name, "Disk image, ${sizeText(dmg.length())}"))
         read.error?.let { return listOf(one(name, "Disk image", it)) }
         if (read.apps.isEmpty()) return listOf(one(name, "Disk image", "There is no Mac game in this disk image."))
         return read.apps.map { a ->
-            one(a.name.dropLast(".app".length), "Disk image · ${sizeText(a.bytes)}", a.foreignCpu?.let { MacInstall.INTEL_ONLY },
+            one(a.name.dropLast(".app".length), "Disk image, ${sizeText(a.bytes)}", a.foreignCpu?.let { MacInstall.INTEL_ONLY },
                 if (read.apps.size == 1) dmg.absolutePath else dmg.absolutePath + INSIDE + a.volumePath.trimStart('/'),
                 if (isTool(a.name)) 10 else 0)
         }.sortedBy { it.rank }

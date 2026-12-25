@@ -3,6 +3,9 @@
 // with zeros), a pause is honoured before the first chunk, a paused download goes on where it was, and data that is
 // gone is downloaded again. Run by tests/test_library/run_store_files_test.py <empty folder>.
 
+import com.K1rAQu.Machlator.DownloadSpeed
+import com.K1rAQu.Machlator.ServerChoice
+import com.K1rAQu.Machlator.SteamBuild
 import com.K1rAQu.Machlator.StoreDownload
 import com.K1rAQu.Machlator.StoreListing
 import java.io.File
@@ -109,15 +112,166 @@ private fun lookTests() {
     check("an arm64 tool does not make an Intel game one", Shelf(game("G.app", "G", intel) + game("Game Updater.app", "U", arm)).look().result == StoreListing.INTEL_ONLY)
     check("names in another case", Shelf(mapOf("G.app/contents/info.plist" to plist("GAME"), "G.app/contents/macos/Game" to arm)).look().result == StoreListing.ARM64)
 
+    // Arma 3 from Steam: an old port in a wrapper, the native program beside it, both offered by the store.
+    val wrapped = game("Old.app", "Old", arm) + listOf("Old.app/Contents/Resources/eonJitIntel64.cache", "Old.app/Contents/Resources/x.vpfs", "Old.app/Contents/Frameworks/libxed.dylib").associateWith { arm }
+    val both = wrapped + game("Old AS Native.app", "Native", arm)
+    val options = listOf("Old.app", "Old AS Native.app")
+    check("a wrapped program alone", Shelf(wrapped).look().let { it.result == StoreListing.ARM64 && it.wrapper?.kind == "eON" })
+    check("the native program beside a wrapped one", Shelf(both).look(launch = options).let { it.exe?.path == "Old AS Native.app/Contents/MacOS/Native" && it.wrapper == null }, Shelf(both).look(launch = options).describe())
+    check("... an Intel one is no better", Shelf(wrapped + game("Old AS Native.app", "Native", intel)).look(launch = options).let { it.exe?.path == "Old.app/Contents/MacOS/Old" && it.wrapper?.kind == "eON" })
+    check("... and one the store does not start does not count", Shelf(both).look(launch = listOf("Old.app")).let { it.exe?.path == "Old.app/Contents/MacOS/Old" && it.wrapper?.kind == "eON" })
+    check("the wrapper's files beside the programs count for each", Shelf(both + mapOf("game.vpfs" to arm, "libxed.dylib" to arm)).look(launch = options).wrapper?.kind == "eON")
+
+    // Names that differ only in case are one file, on a Mac's disk as on the phone's.
+    fun item(path: String, b: ByteArray, group: String = "g") = StoreDownload.Item(path, b.size.toLong(), sha(b), group, listOf(StoreDownload.Chunk(sha(b), 0, b.size, null)), false)
+    fun laid(vararg items: StoreDownload.Item) = StoreDownload.layOut("Case", File("case"), File("case.journal"), items.toList(), emptyList(), emptyList(), listOf("7: add-on"), "v1")
+    val a = byteArrayOf(1, 2, 3); val b = byteArrayOf(4, 5)
+    val alike = laid(item("Dta/languagelist.bin", a), item("x", b), item("Dta/languageList.bin", a))
+    check("two names of the same file: the first", alike.files.map { it.path } == listOf("Dta/languagelist.bin", "x") && alike.bytes == 5L, alike.files.map { it.path })
+    check("... and it is noted", alike.leftOut.size == 2 && "Dta/languageList.bin" in alike.leftOut[1] && "the same file" in alike.leftOut[1], alike.leftOut)
+    val differ = laid(item("Base/a.pk3", a, "1"), item("x", b), item("base/a.pk3", b, "2"))
+    check("two files under one name: the last, in the first one's place", differ.files.map { it.path + it.group } == listOf("base/a.pk32", "xg") && "3 bytes, 2 taken" in differ.leftOut[1], differ.leftOut)
+    check("other names stay as they are", laid(item("b", a), item("a", a), item("c", b)).let { p -> p.files.map { it.path } == listOf("b", "a", "c") && p.leftOut == listOf("7: add-on") })
+
     // Nothing to run, and why.
     val bare = Shelf(mapOf("hl2_osx" to intel)).look(listOf("5: no public manifest", "6: Steam gave no key (not owned)"))
     check("no .app", bare.result == StoreListing.NOTHING && bare.reason == StoreListing.REASON_NO_APP + "; 6: Steam gave no key (not owned)", bare.reason)
     check("the online services are noted", Shelf(game("G.app", "G", arm) + ("G.app/Contents/Frameworks/libEOSSDK-Mac-Shipping.dylib" to arm)).look().notes == StoreListing.EOS)
 }
 
+/** What is kept of an installed Steam game: is there an update, and what of the old version goes ([SteamBuild]). */
+private fun buildTests(root: File) {
+    val file = File(root, "builds/steam_10.txt")
+    val depots = linkedMapOf(11 to 100L, 12 to 200L)
+    SteamBuild("/games/Ten", depots, setOf(13), listOf("G.app/Contents/Info.plist", "G.app/Contents/Data/a.pak", "G.app/Contents/Data/Old/b.pak", "x y.txt")).write(file)
+    val b = SteamBuild.read(file)!!
+    check("the record is read as it was written", b.dest == "/games/Ten" && b.depots == depots && b.refused == setOf(13) && b.files.size == 4 && b.files[3] == "x y.txt")
+    fun now(vararg d: Triple<Int, Long, Boolean>) = d.map { SteamBuild.Now(it.first, it.second, it.third) }
+    check("the same versions: no update", !b.outdated(now(Triple(11, 100L, true), Triple(12, 200L, true))))
+    check("another version of a depot: an update", b.outdated(now(Triple(11, 100L, true), Triple(12, 201L, true))))
+    check("another version of an installed add-on: an update", b.outdated(now(Triple(11, 100L, true), Triple(12, 201L, false))))
+    check("a depot Steam gave no key for says nothing", !b.outdated(now(Triple(11, 100L, true), Triple(13, 999L, true))))
+    check("a new part of the game itself: an update", b.outdated(now(Triple(11, 100L, true), Triple(14, 1L, true))))
+    check("an add-on that is not installed: no update", !b.outdated(now(Triple(11, 100L, true), Triple(15, 1L, false))))
+    check("a depot that is gone: no update", !b.outdated(now(Triple(11, 100L, true))))
+    check("what is gone", b.gone(listOf("G.app/Contents/Info.plist", "G.app/Contents/data/A.pak", "G.app/Contents/Data/c.pak", "x y.txt")) == listOf("G.app/Contents/Data/Old/b.pak"),
+        b.gone(listOf("G.app/Contents/Info.plist", "G.app/Contents/data/A.pak", "x y.txt")))
+    check("a folder that became a copy keeps its files", b.gone(listOf("G.app/Contents/Info.plist", "G.app/Contents/Data", "x y.txt")).isEmpty())
+    file.writeText(file.readText().dropLast(5))
+    check("a torn record counts for nothing", SteamBuild.read(file) == null)
+    check("no record", SteamBuild.read(File(root, "builds/none.txt")) == null)
+    check("the depots of a download", SteamBuild.depotsOf("steam 10 11:100,12:200") == depots, SteamBuild.depotsOf("steam 10 11:100,12:200"))
+    check("a download without depots", SteamBuild.depotsOf("steam 10 ").isEmpty())
+
+    // An installation without a record: are its files those of the version the store has now?
+    val dest = File(root, "ten")
+    val info = "version 2".toByteArray(); val program = ByteArray(5000) { 7 }; val pak = ByteArray(9000) { 1 }
+    fun item(p: String, d: ByteArray) = StoreDownload.Item(p, d.size.toLong(), sha(d), "11", emptyList(), false)
+    val items = listOf(item("G.app/Contents/Info.plist", info), item("G.app/Contents/MacOS/G", program), item("G.app/Contents/Data/a.pak", pak))
+    fun put(p: String, d: ByteArray) = File(dest, p).apply { parentFile.mkdirs() }.writeBytes(d)
+    put("G.app/Contents/Info.plist", info); put("G.app/Contents/MacOS/G", program); put("G.app/Contents/Data/a.pak", pak)
+    fun holds() = SteamBuild.holds(dest, items) { sha(it.readBytes()) }
+    check("the version of now is known by its files", holds())
+    put("G.app/Contents/Info.plist", "version 1".toByteArray())
+    check("another Info.plist of the same size: another version", !holds())
+    put("G.app/Contents/Info.plist", info); put("G.app/Contents/Data/a.pak", ByteArray(8999))
+    check("another size of a file: another version", !holds())
+    File(dest, "G.app/Contents/Data/a.pak").delete()
+    check("a missing file: another version", !holds())
+}
+
+/**
+ * Eight workers on made-up servers and a made-up clock: [ms] says how long a chunk of a MiB takes from a server at a time
+ * (in ms), 0 when that server lets the request hang (10 s, then a failure). Returns the chunks each server gave.
+ */
+private fun servers(seconds: Int, count: Int, near: (Int) -> Boolean, workers: Int = 8, ms: (Int, Long) -> Int): IntArray {
+    var clock = 0L
+    val choice = ServerChoice({ count }, near) { clock * 1_000_000 }
+    val got = IntArray(count)
+    class Under(val end: Long, val turn: ServerChoice.Turn, val good: Boolean)
+    fun ask(): Under { val t = choice.take(); val m = ms(t.server, clock); return Under(clock + if (m > 0) m else 10_000, t, m > 0) }
+    val under = java.util.PriorityQueue<Under>(compareBy { it.end })
+    repeat(workers) { under += ask() }
+    while (true) {
+        val u = under.poll()
+        if (u.end > seconds * 1000L) return got
+        clock = u.end
+        if (u.good) { got[u.turn.server]++; choice.done(u.turn, 1 shl 20) } else choice.failed(u.turn)
+        under += ask()
+    }
+}
+
+/** Which server a chunk is asked of: 2026-12-24, 8 servers near by and 16 far away, asked in turn, a download at a tenth of its speed. */
+private fun choiceTests(root: File) {
+    val near = { i: Int -> i < 8 }
+    fun far(got: IntArray) = got.drop(8).sum()
+    // The most eight workers could get in a minute from servers that need 100 ms: 4800 chunks.
+    servers(60, 24, near) { i, _ -> if (near(i)) 100 else 2000 }.let { check("near servers are asked, slow far ones hardly", it.sum() > 4600 && far(it) < 10, "${it.sum()} chunks, ${far(it)} from far") }
+    servers(60, 24, near) { i, _ -> if (near(i)) 100 else 0 }.let { check("far servers that hang do not hold the download up", it.sum() > 4300, "${it.sum()} chunks") }
+    servers(60, 24, near) { i, _ -> if (near(i)) 100 else 2000 }.let { check("... and the near ones share the work", it.take(8).all { n -> n > 300 }, it.take(8)) }
+    // Near servers that hang: ten seconds are lost, then the far ones carry it (300 ms: 3200 chunks in two minutes).
+    servers(120, 24, near) { i, _ -> if (near(i)) 0 else 300 }.let { check("near servers that hang are left alone", it.sum() > 2600, "${it.sum()} chunks") }
+    // A server among the near ones that hangs costs little; the others go on.
+    servers(120, 24, near) { i, _ -> if (i == 3) 0 else if (near(i)) 100 else 2000 }.let { check("one bad server among good ones", it.sum() > 9000 && it[3] == 0, "${it.sum()} chunks") }
+    // Near ones slower than far ones: the measured time counts, not the region.
+    servers(120, 24, near) { i, _ -> if (near(i)) 3000 else 300 }.let { check("far servers that are faster are found", far(it) > 2700, "${it.sum()} chunks, ${far(it)} from far") }
+    // Near ones that get bad for a while and good again are used again.
+    val later = IntArray(24)
+    servers(1500, 24, near) { i, t -> val bad = t in 60_000..120_000; val m = if (near(i)) (if (bad) 3000 else 100) else 300; if (t > 600_000) later[i]++; m }
+    check("servers that got better are used again", later.take(8).sum() > later.sum() * 9 / 10, "${later.take(8).sum()} of ${later.sum()}")
+    // The whole line slow for two minutes: afterwards the near ones carry the download again, soon.
+    val after = IntArray(24)
+    servers(600, 24, near) { i, t -> val m = (if (near(i)) 100 else 800) * (if (t in 60_000..180_000) 30 else 1); if (t > 240_000) after[i]++; m }
+    check("a bad time of the whole line is forgotten", after.take(8).sum() > after.sum() * 9 / 10 && after.sum() > 24_000, "${after.take(8).sum()} of ${after.sum()}")
+    // No region at all, one server alone, everything down: a server is always named.
+    servers(60, 24, { false }) { _, _ -> 200 }.let { check("servers of no region are all used alike", it.count { n -> n > 0 } >= 8 && it.sum() > 2300, "${it.sum()} chunks from ${it.count { n -> n > 0 }}") }
+    servers(60, 1, { true }) { _, _ -> 100 }.let { check("one server alone takes every worker", it[0] > 4700, it[0]) }
+    servers(600, 3, { true }) { _, t -> if (t < 300_000) 0 else 100 }.let { check("servers that all hung are asked until they answer", it.sum() > 15_000, it.sum()) }
+    run {
+        var clock = 0L
+        val c = ServerChoice({ 2 }, { it == 0 }) { clock }
+        val a = c.take(); clock += 500_000_000; c.done(a, 1 shl 20)
+        val b = c.take(); c.failed(b)
+        check("the report names what came from where", c.report { "s$it" } == "1 chunks, 1.0 MiB, 1 failed: s0 1 (1.0 MiB, 500 ms/MiB, 1 failed)")
+        check("... and only once", c.report { "s$it" } == null)
+        val old = c.take(); c.forget(); c.done(old, 1 shl 20)
+        check("a chunk of a list that was read again does not count for the new one", c.report { "s$it" } == null)
+    }
+
+    // The downloader itself: far servers that take their time.
+    val p = plan(File(root, "servers"))
+    val lines = ArrayList<String>()
+    val from = java.util.concurrent.ConcurrentHashMap<Int, AtomicInteger>()
+    val store = object : StoreDownload.Source {
+        val shop = Shop()
+        override val hashAlgorithm = "SHA-1"
+        override val servers = 24
+        override fun serverName(server: Int) = "server $server"
+        override fun near(server: Int) = server < 8
+        override fun fetch(item: StoreDownload.Item, chunk: StoreDownload.Chunk, server: Int, dest: ByteArray): Int {
+            Thread.sleep(if (server < 8) 3 else 400)
+            from.computeIfAbsent(server) { AtomicInteger() }.incrementAndGet()
+            return shop.fetch(item, chunk, server, dest)
+        }
+    }
+    val out = StoreDownload(store) { synchronized(lines) { lines += it } }.run(p, 8, { _, _, _ -> }, { false })
+    check("a download takes the near servers", out == StoreDownload.Outcome.DONE && complete(p) && from.keys.all { it < 8 } && from.size == 8, from.keys.sorted())
+    check("... and says where its chunks came from", lines.any { "${p.files.sumOf { f -> f.chunks.size }} chunks" in it && "0 failed: server " in it && "and 2 more" in it }, lines.lastOrNull { "chunks," in it })
+
+    // The speed shown: a chunk of 1 MiB every four seconds is a quarter of a MiB a second, never 0.
+    val speed = DownloadSpeed()
+    val shown = (0..60).map { t -> speed.at(t * 1_000_000_000L, (t / 4) * 1048576L) }
+    check("the speed of a slow download is not 0", shown.drop(10).all { it in 180_000..360_000 }, shown.drop(10).minOrNull())
+    check("... and is when nothing comes any more", (61..90).map { speed.at(it * 1_000_000_000L, 15 * 1048576L) }.last() == 0L)
+    speed.clear()
+    check("... and starts anew after a pause", speed.at(200_000_000_000L, 90L shl 20) == 0L && speed.at(201_000_000_000L, 92L shl 20) == 2L shl 20)
+}
+
 fun main(args: Array<String>) {
     val root = File(args[0])
+    choiceTests(root)
     lookTests()
+    buildTests(File(args[0], "build_records"))
     val quiet = { _: Long, _: Long, _: Int -> }
 
     // A pause asked before the first chunk: nothing is fetched, no file takes room.
@@ -332,6 +486,21 @@ fun main(args: Array<String>) {
         val outS = runCatching { StoreDownload(shopS).run(s, 8, { d, t, ph -> if (written(d, t, ph)) for (ci in s.files[3].chunks.indices) spoil(s, 3, ci) }, { false }) }
         check("with digests of the chunks the same drive ends the run the same way",
             outS.exceptionOrNull()?.message?.contains(StoreDownload.DRIVE_UNRELIABLE) == true && shopS.fetched.get() == all, outS.exceptionOrNull() ?: outS.getOrNull())
+
+        // Files of one chunk, whose own digest and the file's are of the same bytes: read back changed, and named wrongly
+        // by the store.
+        val o = plan(File(root, "o")); val shopO = Shop()
+        var spoiledO = false
+        val outO = runCatching {
+            StoreDownload(shopO).run(o, 8, { d, t, ph -> if (written(d, t, ph) && !spoiledO) { spoiledO = true; spoil(o, 2, 0); spoil(o, 4, 0) } }, { false })
+        }
+        check("a changed file of one chunk is fetched again", outO.getOrNull() == StoreDownload.Outcome.DONE && complete(o) && shopO.fetched.get() == all + 2,
+            outO.exceptionOrNull() ?: "${shopO.fetched.get()} fetched for $all pieces")
+        val q0 = plan(File(root, "q"))
+        val q = StoreDownload.layOut("Test", File(File(root, "q"), "game"), File(File(root, "q"), "journal"), q0.files.mapIndexed { fi, f ->
+            StoreDownload.Item(f.path, f.size, if (fi == 4) sha(byteArrayOf(1)) else f.hash, f.group, f.chunks, false) }, listOf("empty"), emptyList(), emptyList(), "v1")
+        val outQ = runCatching { StoreDownload(Shop()).run(q, 8, quiet, { false }) }
+        check("one whose file checksum differs is not taken for good", outQ.isFailure || outQ.getOrNull() != StoreDownload.Outcome.DONE, outQ.getOrNull())
     }
 
     // Another version of the game in the folder, no journal (an installed game repaired): what is the same stays, also in

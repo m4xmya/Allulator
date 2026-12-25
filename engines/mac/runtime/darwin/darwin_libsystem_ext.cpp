@@ -1,6 +1,5 @@
 #include "darwin_libsystem_ext.hpp"
 
-#include <dirent.h>
 #include <fcntl.h>
 #include <ifaddrs.h>
 #include <linux/fs.h>
@@ -40,6 +39,7 @@
 #include <thread>
 #include <cctype>
 #include <cerrno>
+#include <climits>
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
@@ -53,11 +53,16 @@
 #include <vector>
 
 #include "../core/logger.hpp"
+#include "../core/memory_fault_hook.hpp"
+#include "cold_memory.hpp"
+#include "clone_tree.hpp"
 #include "darwin_abi.hpp"
+#include "darwin_fts.hpp"
 #include "fork_in_place.hpp"
 #include "guest_pthread.hpp"
 #include "icmp_dgram.hpp"
 #include "darwin_libarchive.hpp"
+#include "thread_policy.hpp"
 #include "../vfs/net_vfs.hpp"
 
 namespace machlator::darwin {
@@ -66,6 +71,8 @@ extern "C" ssize_t darwin_read(int fd, void* buf, size_t n);
 extern "C" int darwin_pthread_attr_set_qos_class_np(DarwinPthreadAttr* attr, int qos, int rel);
 extern "C" int darwin_pthread_create(pthread_t* thread, const DarwinPthreadAttr* attr, void* (*start)(void*), void* arg);
 extern "C" int darwin_pthread_get_qos_class_np(pthread_t thr, int* qos, int* rel);
+extern "C" unsigned darwin_if_nametoindex(const char* name);  // darwin_sysctl_env.cpp
+extern "C" int darwin_sysctlnametomib(const char* name, int* mibp, size_t* sizep);  // darwin_sysctl_env.cpp
 extern "C" void darwin_qos_note_main_thread();
 }  // namespace machlator::darwin
 
@@ -225,6 +232,61 @@ std::string caller_text(const void* caller) {
     char t[32];
     std::snprintf(t, sizeof(t), "%p", caller);
     return t;
+}
+
+// A segment (`sect` null) or a section of an image in memory, found through its header.
+uint8_t* mapped_part(const uint8_t* mh, const char* seg, const char* sect, unsigned long* size) {
+    if (size) *size = 0;
+    if (!mh || !seg) return nullptr;
+    uint32_t magic = 0, ncmds = 0;
+    std::memcpy(&magic, mh, 4);
+    std::memcpy(&ncmds, mh + 16, 4);
+    if (magic != 0xfeedfacfu) return nullptr;
+    // The slide: where the header is, less the vmaddr of the segment that maps the file's start (__TEXT). It may come
+    // after the segment asked for.
+    intptr_t slide = 0;
+    bool have_slide = false;
+    uint64_t found = 0, found_size = 0;
+    bool have_part = false;
+    const uint8_t* p = mh + 32;
+    for (uint32_t i = 0; i < ncmds; ++i) {
+        uint32_t cmd = 0, csize = 0;
+        std::memcpy(&cmd, p, 4);
+        std::memcpy(&csize, p + 4, 4);
+        if (cmd == 0x19) {  // LC_SEGMENT_64: section_64 entries of 80 bytes follow the 72-byte command
+            uint64_t vmaddr = 0, vmsize = 0, fileoff = 0, filesize = 0;
+            uint32_t nsects = 0;
+            std::memcpy(&vmaddr, p + 24, 8);
+            std::memcpy(&vmsize, p + 32, 8);
+            std::memcpy(&fileoff, p + 40, 8);
+            std::memcpy(&filesize, p + 48, 8);
+            std::memcpy(&nsects, p + 64, 4);
+            if (!have_slide && fileoff == 0 && filesize != 0) {
+                slide = reinterpret_cast<intptr_t>(mh) - static_cast<intptr_t>(vmaddr);
+                have_slide = true;
+            }
+            if (!have_part && !sect && std::strncmp(reinterpret_cast<const char*>(p + 8), seg, 16) == 0) {
+                found = vmaddr;
+                found_size = vmsize;
+                have_part = true;
+            }
+            for (uint32_t s = 0; sect && !have_part && s < nsects; ++s) {
+                const uint8_t* sc = p + 72 + 80 * s;
+                if (std::strncmp(reinterpret_cast<const char*>(sc), sect, 16) != 0 ||
+                    std::strncmp(reinterpret_cast<const char*>(sc + 16), seg, 16) != 0) {
+                    continue;
+                }
+                std::memcpy(&found, sc + 32, 8);
+                std::memcpy(&found_size, sc + 40, 8);
+                have_part = true;
+            }
+        }
+        if (csize == 0) break;
+        p += csize;
+    }
+    if (!have_slide || !have_part) return nullptr;
+    if (size) *size = static_cast<unsigned long>(found_size);
+    return reinterpret_cast<uint8_t*>(static_cast<intptr_t>(found) + slide);
 }
 
 struct LaunchData {  // launch_data_t, as far as a message to launchd needs it
@@ -438,8 +500,10 @@ int sem_post_impl(void* s) {
         set_err(kDarwinEINVAL);
         return -1;
     }
-    n->value.fetch_add(1, std::memory_order_release);
-    if (n->waiters.load(std::memory_order_acquire)) futex_wake(&n->value, 1);
+    // Both seq_cst: with less the load may pass the count, a waiter that counted itself in between then finds 0 and sleeps,
+    // and nobody wakes it.
+    n->value.fetch_add(1, std::memory_order_seq_cst);
+    if (n->waiters.load(std::memory_order_seq_cst)) futex_wake(&n->value, 1);
     return 0;
 }
 bool sem_try_take(NamedSem* n) {
@@ -456,8 +520,8 @@ int sem_wait_impl(void* s) {
         return -1;
     }
     while (!sem_try_take(n)) {
-        n->waiters.fetch_add(1, std::memory_order_acq_rel);
-        if (n->value.load(std::memory_order_acquire) == 0) futex_wait(&n->value, 0);
+        n->waiters.fetch_add(1, std::memory_order_seq_cst);
+        if (n->value.load(std::memory_order_seq_cst) == 0) futex_wait(&n->value, 0);
         n->waiters.fetch_sub(1, std::memory_order_acq_rel);
     }
     return 0;
@@ -1187,18 +1251,26 @@ int mach_thread_info(uint32_t port, int flavor, int32_t* info, uint32_t* count) 
 
 // --- pthread *_np -----------------------------------------------------------------------------------------------------
 pthread_t g_game_main = 0;
+}  // namespace
+bool on_game_main_thread() { return pthread_equal(pthread_self(), g_game_main) != 0; }
+namespace {
 std::mutex g_port_mtx;
 std::unordered_map<uint32_t, pthread_t> g_pthread_by_port;
 
-// `t` may be the game's handle (guest_pthread.hpp); the map holds host pthread_t values.
-uint32_t port_of(pthread_t t) {
-    if (t) {
-        t = guest_to_host(t);
-        if (!t) return 0;  // MACH_PORT_NULL: the thread is gone
+// `t` may be the game's handle (guest_pthread.hpp); the map holds host pthread_t values. The name is noted in the handle:
+// allocators and lock libraries ask for the calling thread's at every lock, and each time took g_port_mtx.
+uint32_t port_of(pthread_t asked) {
+    if (!asked) asked = pthread_self();
+    if (const uint32_t known = guest_port(asked)) return known;
+    pthread_t t = asked;
+    t = guest_to_host(t);
+    if (!t) return 0;  // MACH_PORT_NULL: the thread is gone
+    const pid_t tid = pthread_equal(t, pthread_self()) ? gettid() : pthread_gettid_np(t);
+    {
+        std::lock_guard lock(g_port_mtx);
+        g_pthread_by_port[static_cast<uint32_t>(tid)] = t;
     }
-    const pid_t tid = (t == 0 || pthread_equal(t, pthread_self())) ? gettid() : pthread_gettid_np(t);
-    std::lock_guard lock(g_port_mtx);
-    g_pthread_by_port[static_cast<uint32_t>(tid)] = t ? t : pthread_self();
+    if (tid > 0) guest_set_port(asked, static_cast<uint32_t>(tid));  // after the map has it
     return static_cast<uint32_t>(tid);
 }
 
@@ -1270,12 +1342,26 @@ int mach_vm_remap_impl(uint32_t, uint64_t* address, uint64_t size, uint64_t mask
     const uint64_t pg = static_cast<uint64_t>(getpagesize());
     const size_t len = static_cast<size_t>((size + (src & (pg - 1)) + pg - 1) & ~(pg - 1));
     const uintptr_t src_page = static_cast<uintptr_t>(src & ~(pg - 1));
-    MapInfo mi;
-    if (!find_mapping(src_page, mi) || src_page + len > mi.hi) return kInvalidAddress;
     void* want = (flags & kAnywhere) ? nullptr : reinterpret_cast<void*>(*address);
     if (want && reinterpret_cast<uintptr_t>(want) < (uintptr_t{1} << 32)) return kNoSpace;  // ART's heap lives there
     (void)mask;
+    // A piece of the program's memory over a range it has reserved (a console game's virtual memory pool): memory shared with
+    // the GPU can be in two places. A second address anywhere is not worth that much: those callers have another way.
+    if (const auto twice = core::g_memory_twice_hook.load(std::memory_order_acquire); twice && !copy && want && (flags & kOverwrite)) {
+        cold::Change change(want, len);
+        if (twice(reinterpret_cast<void*>(src_page), len, want)) {
+            change.unmapped();
+            *address = reinterpret_cast<uint64_t>(want) + (src & (pg - 1));
+            if (cur_prot) *cur_prot = PROT_READ | PROT_WRITE;
+            if (max_prot) *max_prot = PROT_READ | PROT_WRITE;
+            return kKernSuccess;
+        }
+    }
+    MapInfo mi;
+    if (!find_mapping(src_page, mi) || src_page + len > mi.hi) return kInvalidAddress;
     void* dst = MAP_FAILED;
+    if (want && (flags & kOverwrite) && (copy || mi.shared)) core::before_unmap(want, len);
+    cold::Change change(want, want && (flags & kOverwrite) ? len : 0);
     if (copy) {
         const int fixed = want ? ((flags & kOverwrite) ? MAP_FIXED : 0x100000 /* MAP_FIXED_NOREPLACE */) : 0;
         dst = ::mmap(want, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | fixed, -1, 0);
@@ -1295,6 +1381,7 @@ int mach_vm_remap_impl(uint32_t, uint64_t* address, uint64_t size, uint64_t mask
                  caller_text(__builtin_return_address(0)).c_str());
         return kKernFailure;
     }
+    change.unmapped();
     *address = reinterpret_cast<uint64_t>(dst) + (src & (pg - 1));
     if (cur_prot) *cur_prot = mi.prot;
     if (max_prot) *max_prot = PROT_READ | PROT_WRITE | PROT_EXEC;
@@ -1319,13 +1406,6 @@ int futimes_impl(int fd, const DarwinTimeval* tv) {
         h[1] = tv_from_darwin(tv[1]);
     }
     return ::futimes(fd, tv ? h : nullptr) == 0 ? 0 : fail_host();
-}
-// Darwin UTIME_NOW -1, UTIME_OMIT -2; Linux (1 << 30) - 1 and (1 << 30) - 2.
-timespec ts_from_darwin(const DarwinTimespec& d) {
-    timespec t{static_cast<time_t>(d.tv_sec), static_cast<long>(d.tv_nsec)};
-    if (d.tv_nsec == -1) t.tv_nsec = UTIME_NOW;
-    else if (d.tv_nsec == -2) t.tv_nsec = UTIME_OMIT;
-    return t;
 }
 int futimens_impl(int fd, const DarwinTimespec* ts) {
     timespec h[2];
@@ -1491,8 +1571,6 @@ int fsctl_impl(const char* path, unsigned long request, void*, unsigned int) {
     return -1;
 }
 
-// clonefile(src, dst, flags): a copy-on-write clone (FICLONE) where the file system has it; Android's ext4 / f2fs do
-// not, and macOS answers ENOTSUP for a volume without clones -- LLVM's copy_file then copies with copyfile.
 // A Mac's extended attributes (com.apple.quarantine and the like): no file here has one, so a name is always "not found"
 // (ENOATTR) for a file that exists.
 int no_xattr(const char* path) {
@@ -1529,35 +1607,6 @@ int mkfifo_impl(const char* path, uint32_t mode) {
     return ::mkfifo(host.c_str(), mode & 07777) == 0 ? 0 : fail_host();
 }
 
-int clonefile_impl(const char* src, const char* dst, uint32_t) {
-    const std::string hs = remap_darwin_path(src);
-    // A network game's file (runtime/vfs): the source is fetched whole, the copy lands in the overlay.
-    const vfs::OpenPlan dplan = vfs::plan_open(remap_darwin_path(dst), O_WRONLY | O_CREAT | O_EXCL, true);
-    const std::string& hd = dplan.path;
-    note_host_path_changed(hd);
-    if (!vfs::ensure_file(hs) || dplan.err) {
-        set_err(kDarwinEIO);
-        return -1;
-    }
-    const int in = ::open(hs.c_str(), O_RDONLY | O_CLOEXEC);
-    if (in < 0) return fail_host();
-    struct stat st {};
-    ::fstat(in, &st);
-    const int out = ::open(hd.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, st.st_mode & 07777);
-    if (out < 0) {
-        ::close(in);
-        return fail_host();
-    }
-    const int rc = ::ioctl(out, FICLONE, in);
-    const int err = errno;
-    ::close(in);
-    ::close(out);
-    if (rc == 0) return 0;
-    ::unlink(hd.c_str());
-    set_err(err == EXDEV ? kDarwinEXDEV : kDarwinENOTSUP);
-    return -1;
-}
-
 // The bytes (COPYFILE_DATA 8) and the mode and times (COPYFILE_STAT 2) of `in` (whose stat is `st`) into `out`.
 int copy_fd_contents(int in, int out, const struct stat& st, uint32_t flags) {
     int rc = 0;
@@ -1587,6 +1636,42 @@ int copy_fd_contents(int in, int out, const struct stat& st, uint32_t flags) {
         ::futimens(out, times);
     }
     return rc;
+}
+
+// clonefile(src, dst, flags): a copy that shares its blocks with the original (FICLONE) where the file system can do
+// that. Android's ext4 and f2fs cannot; there the bytes are copied, which the caller cannot tell apart. Until 0.5.67 the
+// answer was ENOTSUP, a Mac volume's without clones: a program that keeps its saves by cloning the whole folder
+// (nxnative's save transactions) then mounted them read-only. A folder is cloned with all it holds, and what was made is
+// taken away again if a part fails, so `dst` is whole or not there.
+int clonefile_impl(const char* src, const char* dst, uint32_t flags) {
+    if (!src || !dst) {
+        set_err(14);  // EFAULT
+        return -1;
+    }
+    std::string hs = remap_darwin_path(src);
+    // A network game's file (runtime/vfs): the source is fetched whole, the copy lands in the overlay.
+    const vfs::OpenPlan dplan = vfs::plan_open(remap_darwin_path(dst), O_WRONLY | O_CREAT | O_EXCL, true);
+    const std::string& hd = dplan.path;
+    note_host_path_changed(hd);
+    if (!vfs::ensure_file(hs) || dplan.err) {
+        set_err(kDarwinEIO);
+        return -1;
+    }
+    while (hs.size() > 1 && hs.back() == '/') hs.pop_back();
+    if (!(flags & 1u)) {  // without CLONE_NOFOLLOW a link at the top is followed
+        char real[PATH_MAX];
+        if (::realpath(hs.c_str(), real)) hs = real;
+    }
+    std::string to = hd;
+    while (to.size() > 1 && to.back() == '/') to.pop_back();
+    if (to.compare(0, hs.size() + 1, hs + "/") == 0) {  // into itself
+        set_err(22);  // EINVAL
+        return -1;
+    }
+    const int err = clone_tree(hs, to);
+    if (err == 0) return 0;
+    errno = err;
+    return fail_host();
 }
 
 // copyfile(from, to, state, flags): COPYFILE_DATA 8 copies the bytes, COPYFILE_STAT 2 the mode and times; ACLs and
@@ -1996,6 +2081,7 @@ ssize_t recvmsg_impl(int fd, DarwinMsghdr* m, int flags) {
         hm.msg_control = ctl.data();
         hm.msg_controllen = ctl.size();
     }
+    const cold::KernelWrites kernel_writes(hm.msg_iov, hm.msg_iovlen);
     const ssize_t n = ::recvmsg(fd, &hm, msg_flags_to_host(flags));
     const int e = errno;
     if ((n >= 0 || !sockjournal_would_block(e)) && sockjournal_take(fd)) {
@@ -2160,6 +2246,7 @@ struct SocketWait {
 };
 
 ssize_t recv_impl(int fd, void* buf, size_t n, int flags) {
+    const cold::KernelWrite kernel_write(buf, n);
     const SocketWait wait(fd);
     sockaddr_storage from{};
     socklen_t from_len = sizeof(from);
@@ -2176,6 +2263,7 @@ ssize_t recv_impl(int fd, void* buf, size_t n, int flags) {
     return r;
 }
 ssize_t recvfrom_impl(int fd, void* buf, size_t n, int flags, void* addr, socklen_t* len) {
+    const cold::KernelWrite kernel_write(buf, n);
     sockaddr_storage h{};
     socklen_t hl = sizeof(h);
     const SocketWait wait(fd);
@@ -2199,6 +2287,9 @@ int accept_impl(int fd, void* addr, socklen_t* len) {
     const SocketWait wait(fd);
     const int c = ::accept(fd, reinterpret_cast<sockaddr*>(&h), &hl);
     if (c < 0) return fail_host();
+    // macOS hands the listening socket's O_NONBLOCK on to the new one, Linux does not: a program that counts on it would
+    // stand in its first recv.
+    if (const int fl = ::fcntl(fd, F_GETFL); fl >= 0 && (fl & O_NONBLOCK)) ::fcntl(c, F_SETFL, fl | O_NONBLOCK);
     if (addr && len) *len = sockaddr_to_darwin(h, hl, addr, *len);
     const int gc = guest_fd_adopt(c);
     if (sockjournal::take(gc, true)) {
@@ -2360,14 +2451,6 @@ struct DarwinIfaddrs {
     void* ifa_dst;  // ifa_dstaddr / ifa_broadaddr (a macro name in Bionic's ifaddrs.h)
     void* ifa_data_;
 };
-struct DarwinIfData {
-    uint8_t ifi_type, ifi_typelen, ifi_physical, ifi_addrlen, ifi_hdrlen, ifi_recvquota, ifi_xmitquota, ifi_unused1;
-    uint32_t ifi_mtu, ifi_metric, ifi_baudrate, ifi_ipackets, ifi_ierrors, ifi_opackets, ifi_oerrors, ifi_collisions,
-        ifi_ibytes, ifi_obytes, ifi_imcasts, ifi_omcasts, ifi_iqdrops, ifi_noproto, ifi_recvtiming, ifi_xmittiming;
-    int32_t ifi_lastchange_sec, ifi_lastchange_usec;
-    uint32_t ifi_unused2, ifi_hwassist, ifi_reserved1, ifi_reserved2;
-};
-static_assert(sizeof(DarwinIfData) == 96);
 
 size_t darwin_sockaddr_size(const sockaddr* sa) {
     if (!sa) return 0;
@@ -3178,9 +3261,7 @@ void register_libsystem_ext(loader::SymbolResolver& resolver) {
         return memmem(h, hl, n, nl);
     });
     reg(sys, "_memset_pattern8", +[](void* dst, const void* pattern, size_t len) {
-        auto* d = static_cast<uint8_t*>(dst);
-        const auto* p = static_cast<const uint8_t*>(pattern);
-        for (size_t i = 0; i < len; ++i) d[i] = p[i & 7];
+        fill_pattern(dst, pattern, 8, len);
     });
     // mincore: Darwin's vector holds one char per page like Linux's (MINCORE_INCORE = 1 is the same bit).
     reg(sys, "_mincore", +[](void* addr, size_t len, char* vec) -> int {
@@ -3188,8 +3269,14 @@ void register_libsystem_ext(loader::SymbolResolver& resolver) {
         if (r != 0) set_err(linux_errno_to_darwin(errno));
         return r;
     });
-    reg(sys, "_thread_switch", +[](uint32_t, int, uint32_t) -> int {
-        sched_yield();
+    // thread_switch(thread, option, time): with SWITCH_OPTION_WAIT 2 and OSLOCK_WAIT 5 (milliseconds) or
+    // DISPATCH_CONTENTION 3 (microseconds) the thread sleeps that long, with the others it gives way, as sched_yield.
+    // Spin locks call it between their tries.
+    reg(sys, "_thread_switch", +[](uint32_t, int option, uint32_t time) -> int {
+        const uint64_t ns = option == 2 || option == 5 ? time * 1'000'000ull : option == 3 ? time * 1'000ull : 0;
+        if (ns == 0) return darwin_sched_yield();  // 0 = KERN_SUCCESS
+        const timespec ts{static_cast<time_t>(ns / 1'000'000'000), static_cast<long>(ns % 1'000'000'000)};
+        ::nanosleep(&ts, nullptr);
         return kKernSuccess;
     });
     reg(sys, "_mach_approximate_time", +[]() -> uint64_t {
@@ -3216,51 +3303,13 @@ void register_libsystem_ext(loader::SymbolResolver& resolver) {
         return 0x10004003;  // MACH_RCV_TIMED_OUT
     });
     // getsegmentdata(mh, segname, &size): the segment's address in memory (its vmaddr moved by the image's slide).
+    // getsectiondata(mh, segname, sectname, &size): the same for a section.
     reg(sys, "_getsegmentdata", +[](const uint8_t* mh, const char* seg, unsigned long* size) -> uint8_t* {
+        return mapped_part(mh, seg, nullptr, size);
+    });
+    reg(sys, "_getsectiondata", +[](const uint8_t* mh, const char* seg, const char* sect, unsigned long* size) -> uint8_t* {
         if (size) *size = 0;
-        if (!mh || !seg) return nullptr;
-        uint32_t magic = 0, ncmds = 0;
-        std::memcpy(&magic, mh, 4);
-        std::memcpy(&ncmds, mh + 16, 4);
-        if (magic != 0xfeedfacfu) return nullptr;
-        // The slide: where the header is, less the vmaddr of the segment that maps the file's start (__TEXT).
-        const uint8_t* p = mh + 32;
-        intptr_t slide = 0;
-        bool have_slide = false;
-        for (uint32_t i = 0; i < ncmds && !have_slide; ++i) {
-            uint32_t cmd = 0, csize = 0;
-            std::memcpy(&cmd, p, 4);
-            std::memcpy(&csize, p + 4, 4);
-            uint64_t vmaddr = 0, fileoff = 0, filesize = 0;
-            if (cmd == 0x19) {
-                std::memcpy(&vmaddr, p + 24, 8);
-                std::memcpy(&fileoff, p + 40, 8);
-                std::memcpy(&filesize, p + 48, 8);
-                if (fileoff == 0 && filesize != 0) {
-                    slide = reinterpret_cast<intptr_t>(mh) - static_cast<intptr_t>(vmaddr);
-                    have_slide = true;
-                }
-            }
-            if (csize == 0) break;
-            p += csize;
-        }
-        if (!have_slide) return nullptr;
-        p = mh + 32;
-        for (uint32_t i = 0; i < ncmds; ++i) {
-            uint32_t cmd = 0, csize = 0;
-            std::memcpy(&cmd, p, 4);
-            std::memcpy(&csize, p + 4, 4);
-            if (cmd == 0x19 && std::strncmp(reinterpret_cast<const char*>(p + 8), seg, 16) == 0) {
-                uint64_t vmaddr = 0, vmsize = 0;
-                std::memcpy(&vmaddr, p + 24, 8);
-                std::memcpy(&vmsize, p + 32, 8);
-                if (size) *size = static_cast<unsigned long>(vmsize);
-                return reinterpret_cast<uint8_t*>(static_cast<intptr_t>(vmaddr) + slide);
-            }
-            if (csize == 0) break;
-            p += csize;
-        }
-        return nullptr;
+        return sect ? mapped_part(mh, seg, sect, size) : nullptr;
     });
     // What a crash reporter in the game asks of the process (Assassin's Creed Shadows, 2026-12-18). Unresolved, each
     // returned 0 = KERN_SUCCESS with its outputs left unset. Refused instead: the reporter has nothing to inspect.
@@ -3277,10 +3326,7 @@ void register_libsystem_ext(loader::SymbolResolver& resolver) {
         return kKernFailure;
     });
     reg(sys, "_exc_server", +[](const void*, void*) -> int { return 0; });  // no Mach exception message ever comes
-    reg(sys, "_sysctlnametomib", +[](const char*, int*, size_t*) -> int {
-        set_err(2);  // ENOENT: callers fall back to sysctlbyname
-        return -1;
-    });
+    reg(sys, "_sysctlnametomib", &darwin_sysctlnametomib);
     // Vouchers (QoS / importance tracking that follows work between processes): none here.
     reg(sys, "_voucher_adopt", +[](void*) -> void* { return nullptr; });
     reg(sys, "_os_release", +[](void* obj) {
@@ -3324,7 +3370,14 @@ void register_libsystem_ext(loader::SymbolResolver& resolver) {
     reg(sys, "_thread_set_exception_ports", +[](uint32_t, uint32_t, uint32_t, int, int) -> int { return kKernSuccess; });
 
     // pthread *_np
-    reg(sys, "_pthread_main_np", +[]() -> int { return pthread_equal(pthread_self(), g_game_main) ? 1 : 0; });
+    reg(sys, "_pthread_main_np", +[]() -> int { return on_game_main_thread() ? 1 : 0; });
+    // A QoS override of another thread: nothing to raise here (thread_policy.hpp goes by the thread's own class). The
+    // token only has to be one.
+    reg(sys, "_pthread_override_qos_class_start_np", +[](pthread_t, int, int) -> void* {
+        static int s_token;
+        return &s_token;
+    });
+    reg(sys, "_pthread_override_qos_class_end_np", +[](void*) -> int { return 0; });
     // Darwin's stackaddr is the stack's top (highest address); size is the whole stack.
     reg(sys, "_pthread_get_stackaddr_np", +[](pthread_t t) -> void* {
         uint8_t* lo = nullptr;
@@ -3356,6 +3409,119 @@ void register_libsystem_ext(loader::SymbolResolver& resolver) {
         return kKernSuccess;
     });
     reg(sys, "_mach_vm_remap", &mach_vm_remap_impl);
+    reg(sys, "_vm_remap", &mach_vm_remap_impl);
+    // vm_write(task, address, data, count): into the process itself; memory that cannot be written is an answer here,
+    // not a fault.
+    const auto vm_write_impl = +[](uint32_t, uint64_t addr, uint64_t data, uint32_t count) -> int {
+        iovec local{reinterpret_cast<void*>(data), count};
+        iovec remote{reinterpret_cast<void*>(addr), count};
+        return ::process_vm_writev(getpid(), &local, 1, &remote, 1, 0) == static_cast<ssize_t>(count)
+                   ? kKernSuccess
+                   : 1 /* KERN_INVALID_ADDRESS */;
+    };
+    reg(sys, "_vm_write", vm_write_impl);
+    reg(sys, "_mach_vm_write", vm_write_impl);
+    // A task's role (foreground application ...): the system's business here.
+    reg(sys, "_task_policy_set", +[](uint32_t, int, const void*, uint32_t) -> int { return kKernSuccess; });
+    // The memory left before iOS ends the process; a Mac has no such limit and answers 0.
+    reg(sys, "_os_proc_available_memory", +[]() -> size_t { return 0; });
+    // Instructions and cycles of the calling thread: a program may not read them here.
+    reg(sys, "_thread_selfcounts", +[](int, void* out, size_t n) -> int {
+        if (out) std::memset(out, 0, n);
+        set_err(kDarwinENOTSUP);
+        return -1;
+    });
+    // The size malloc would really give: a multiple of 16, as bionic's allocator and Apple's small sizes have it.
+    reg(sys, "_malloc_good_size", +[](size_t n) -> size_t { return n == 0 ? 16 : (n + 15) & ~size_t{15}; });
+    // mergesort(base, count, size, compare): the stable one of BSD's sorts.
+    reg(sys, "_mergesort", +[](void* base, size_t count, size_t width, int (*compare)(const void*, const void*)) -> int {
+        if (!base || width == 0 || !compare) {
+            set_err(22);  // EINVAL
+            return -1;
+        }
+        auto* const bytes = static_cast<uint8_t*>(base);
+        const std::vector<uint8_t> from(bytes, bytes + count * width);
+        std::vector<size_t> at(count);
+        for (size_t i = 0; i < count; ++i) at[i] = i;
+        std::stable_sort(at.begin(), at.end(), [&](size_t a, size_t b) {
+            return compare(from.data() + a * width, from.data() + b * width) < 0;
+        });
+        for (size_t i = 0; i < count; ++i) std::memcpy(bytes + i * width, from.data() + at[i] * width, width);
+        return 0;
+    });
+    // qsort_b / bsearch_b: the comparison is a block (its function at +16 takes the block first).
+    reg(sys, "_qsort_b", +[](void* base, size_t count, size_t width, void* block) {
+        if (!base || width == 0 || !block || count < 2) return;
+        const auto compare = *reinterpret_cast<int (**)(void*, const void*, const void*)>(static_cast<uint8_t*>(block) + 16);
+        auto* const bytes = static_cast<uint8_t*>(base);
+        const std::vector<uint8_t> from(bytes, bytes + count * width);
+        std::vector<size_t> at(count);
+        for (size_t i = 0; i < count; ++i) at[i] = i;
+        std::stable_sort(at.begin(), at.end(), [&](size_t a, size_t b) {
+            return compare(block, from.data() + a * width, from.data() + b * width) < 0;
+        });
+        for (size_t i = 0; i < count; ++i) std::memcpy(bytes + i * width, from.data() + at[i] * width, width);
+    });
+    reg(sys, "_bsearch_b", +[](const void* key, const void* base, size_t count, size_t width, void* block) -> const void* {
+        if (!base || !block) return nullptr;
+        const auto compare = *reinterpret_cast<int (**)(void*, const void*, const void*)>(static_cast<uint8_t*>(block) + 16);
+        size_t lo = 0, hi = count;
+        while (lo < hi) {
+            const size_t mid = lo + (hi - lo) / 2;
+            const void* const at = static_cast<const uint8_t*>(base) + mid * width;
+            const int c = compare(block, key, at);
+            if (c == 0) return at;
+            if (c < 0) hi = mid; else lo = mid + 1;
+        }
+        return nullptr;
+    });
+    // What thread_policy_set was told is not kept: every thread has the default policy, and that is the answer.
+    reg(sys, "_thread_policy_get", +[](uint32_t, uint32_t flavor, int* info, uint32_t* count, int* get_default) -> int {
+        if (info && count) std::memset(info, 0, std::min<uint32_t>(*count, 16) * sizeof(int));
+        if (info && count && *count >= 1 && flavor == 1 /* THREAD_EXTENDED_POLICY */) info[0] = 1;  // timeshare
+        if (get_default) *get_default = 1;
+        return kKernSuccess;
+    });
+    // System notifications by polling: none is registered here (NOTIFY_STATUS_FAILED), as a Mac answers a name it
+    // cannot serve.
+    reg(sys, "_notify_register_check", +[](const char*, int* token) -> uint32_t {
+        if (token) *token = -1;
+        return 1000000;
+    });
+    reg(sys, "_notify_get_state", +[](int, uint64_t* state) -> uint32_t {
+        if (state) *state = 0;
+        return 1000000;
+    });
+    reg(sys, "_notify_check", +[](int, int* check) -> uint32_t {
+        if (check) *check = 0;
+        return 1000000;
+    });
+    // Folder walk
+    reg(sys, "_fts_open", &darwin_fts_open);
+    reg(sys, "_fts_read", &darwin_fts_read);
+    reg(sys, "_fts_children", &darwin_fts_children);
+    reg(sys, "_fts_set", &darwin_fts_set);
+    reg(sys, "_fts_close", &darwin_fts_close);
+    // Network
+    reg(sys, "_getservbyname", &::getservbyname);  // struct servent is the same on both systems
+    reg(sys, "_disconnectx", +[](int fd, uint32_t, uint32_t) -> int {
+        sockaddr none{};
+        none.sa_family = AF_UNSPEC;
+        return ::connect(fd, &none, sizeof(none)) == 0 ? 0 : fail_host();
+    });
+    for (const char* n : {"_htonl", "_ntohl"}) reg(sys, n, +[](uint32_t v) -> uint32_t { return __builtin_bswap32(v); });
+    for (const char* n : {"_htons", "_ntohs"}) reg(sys, n, +[](uint16_t v) -> uint16_t { return __builtin_bswap16(v); });
+    // Bonjour: no such service here (kDNSServiceErr_ServiceNotRunning), with nothing left unset.
+    reg(sys, "_DNSServiceSetDispatchQueue", +[](void*, void*) -> int32_t { return -65563; });
+    reg(sys, "_DNSServiceReconfirmRecord", +[](uint32_t, uint32_t, const char*, uint16_t, uint16_t, uint16_t,
+                                              const void*) -> int32_t { return -65563; });
+    for (const char* n : {"_DNSServiceResolve", "_DNSServiceGetAddrInfo", "_DNSServiceBrowse", "_DNSServiceQueryRecord",
+                          "_DNSServiceCreateConnection"}) {
+        reg(sys, n, +[](void** ref) -> int32_t {
+            if (ref) *ref = nullptr;
+            return -65563;
+        });
+    }
     // mlock is limited by RLIMIT_MEMLOCK on Android (64 KiB for an app): a larger request fails as on a Mac over its
     // limit (EAGAIN / ENOMEM), which callers treat as "not locked".
     reg(sys, "_mlock", +[](const void* a, size_t n) -> int { return ::mlock(a, n) == 0 ? 0 : fail_host(); });
@@ -3478,6 +3644,23 @@ void register_libsystem_ext(loader::SymbolResolver& resolver) {
         return no_xattr(path);
     });
     reg(sys, "_removexattr", +[](const char* path, const char*, int) -> int { return no_xattr(path); });
+    reg(sys, "_setxattr", +[](const char* path, const char*, const void*, size_t, uint32_t, int) -> int {
+        no_xattr(path);  // a file that is not there keeps its own error
+        if (*darwin_errno_ptr() == kDarwinENOATTR) set_err(kDarwinENOTSUP);  // as a disk without them answers
+        return -1;
+    });
+    // getattrlistbulk(dirfd, attributes, buffer, size, options): a folder's names and attributes in one call. Not here, and
+    // said so (ENOTSUP, a volume that does not have the call): unresolved, its 0 meant "no more entries", so any folder
+    // looked empty. readdir is what a program has left. Unity's player links to it.
+    reg(sys, "_getattrlistbulk", +[](int, void*, void*, size_t, uint64_t) -> int {
+        static std::atomic<bool> s_logged{false};
+        if (!s_logged.exchange(true)) {
+            MLR_LOGW(kTag, "getattrlistbulk from %s: not available, -1 (ENOTSUP; logged once)",
+                     caller_text(__builtin_return_address(0)).c_str());
+        }
+        set_err(kDarwinENOTSUP);
+        return -1;
+    });
 
     // System, users, time
     reg(sys, "_uname", &uname_impl);
@@ -3524,6 +3707,7 @@ void register_libsystem_ext(loader::SymbolResolver& resolver) {
     // Network
     reg(sys, "_getifaddrs", &getifaddrs_impl);
     reg(sys, "_freeifaddrs", &freeifaddrs_impl);
+    reg(sys, "_if_nametoindex", &darwin_if_nametoindex);
     reg(sys, "_sendmsg", &sendmsg_impl);
     reg(sys, "_recvmsg", &recvmsg_impl);
     reg(sys, "_socket", &socket_impl);
@@ -3606,6 +3790,8 @@ void register_libsystem_ext(loader::SymbolResolver& resolver) {
 
     // libarchive (libmetalirconverter: MetalLibObjectWriter::writeSources and CreateDepArchiveForModule pack the shader
     // sources / dependencies into a tar.bz2 in memory): darwin_libarchive.cpp.
+    reg("libbz2.1.0.dylib", "_BZ2_bzBuffToBuffCompress", &mlr_bz2_buff_to_buff_compress);
+    reg("libbz2.1.0.dylib", "_BZ2_bzBuffToBuffDecompress", &mlr_bz2_buff_to_buff_decompress);
     const char* la = "libarchive.2.dylib";
     reg(la, "_archive_write_new", &mlr_archive_write_new);
     reg(la, "_archive_write_set_format_pax_restricted", &mlr_archive_write_set_format_pax_restricted);

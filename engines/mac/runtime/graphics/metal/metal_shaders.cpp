@@ -4,9 +4,13 @@
 #ifndef MLR_TRANSLATOR_ID
 #define MLR_TRANSLATOR_ID 0ULL
 #endif
+#ifndef MLR_MSL_TRANSLATOR_ID  // the part that compiles Metal source
+#define MLR_MSL_TRANSLATOR_ID 0ULL
+#endif
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -29,7 +33,6 @@
 #include "../../core/logger.hpp"
 #include "constexpr_sampler.hpp"
 #include "msl_to_air.hpp"
-#include "spirv_fences.hpp"
 #include "spirv_relaxed.hpp"
 
 namespace machlator::gfx::metal {
@@ -207,8 +210,8 @@ void decode_abbrev_record(
 AbbrevDef read_define_abbrev(BitReader& r) {
     uint64_t num_ops = r.read_vbr(5);
     AbbrevDef def;
-    def.reserve(static_cast<size_t>(num_ops));
-    for (uint64_t i = 0; i < num_ops; ++i) {
+    def.reserve(static_cast<size_t>(std::min<uint64_t>(num_ops, 64)));  // a damaged file may give any number
+    for (uint64_t i = 0; i < num_ops && !r.at_end(); ++i) {
         bool is_lit = r.read_bits(1) != 0;
         if (is_lit) {
             def.push_back({AbbrevOp::Literal, r.read_vbr(8)});
@@ -238,7 +241,7 @@ bool parse_metallib(const uint8_t* data, size_t size, ParsedMetallib& out, std::
     uint64_t bc_base_off = read_u64(data + 72);
     uint64_t bc_total_sz = read_u64(data + 80);
 
-    if (fn_list_off + fn_list_sz > size || bc_base_off + bc_total_sz > size) {
+    if (fn_list_off > size - 4 || fn_list_sz > size - fn_list_off || bc_base_off > size || bc_total_sz > size - bc_base_off) {
         out_error = "MTLB section offsets out of bounds";
         return false;
     }
@@ -285,10 +288,18 @@ bool parse_metallib(const uint8_t* data, size_t size, ParsedMetallib& out, std::
             rpos += plen;
         }
 
-        if (sub_bc_sz == 0 && fn_count == 1) {
+        // A metallib without MDSZ (an older one: SDL 2's built-in shaders) has each module's size only in the header of
+        // its bitcode wrapper.
+        if (sub_bc_sz == 0 && bc_total_sz >= 20 && sub_bc_off <= bc_total_sz - 20) {
+            const uint8_t* wrapper = data + bc_base_off + sub_bc_off;
+            if (read_u32(wrapper) == kBitcodeWrapperMagic) {
+                sub_bc_sz = static_cast<uint64_t>(read_u32(wrapper + 8)) + read_u32(wrapper + 12);
+            }
+        }
+        if (sub_bc_sz == 0 && fn_count == 1 && sub_bc_off <= bc_total_sz) {
             sub_bc_sz = bc_total_sz - sub_bc_off;
         }
-        if (bc_base_off + sub_bc_off + sub_bc_sz <= size && sub_bc_sz > 0) {
+        if (sub_bc_off <= size - bc_base_off && sub_bc_sz <= size - bc_base_off - sub_bc_off && sub_bc_sz > 0) {
             fn.bitcode_offset = bc_base_off + sub_bc_off;
             fn.bitcode_size = sub_bc_sz;
             if (copy_bitcode) {
@@ -360,8 +371,7 @@ bool walk_llvm_bitcode(
             uint32_t sub_id = static_cast<uint32_t>(r.read_vbr(8));
             uint32_t new_abbrev_len = static_cast<uint32_t>(r.read_vbr(4));
             r.align32();
-            uint32_t num_words = static_cast<uint32_t>(r.read_bits(32));
-            (void)num_words;
+            const uint32_t num_words = static_cast<uint32_t>(r.read_bits(32));
             BlockScope sub{sub_id, new_abbrev_len, {}};
             if (auto it = blockinfo_abbrevs.find(sub_id); it != blockinfo_abbrevs.end()) {
                 sub.local_abbrevs = it->second;
@@ -371,7 +381,13 @@ bool walk_llvm_bitcode(
                 BitcodeRecord ev;
                 ev.kind = BitcodeRecord::Kind::EnterSubblock;
                 ev.block_id = sub_id;
+                bool skip = false;
+                ev.skip_block = &skip;
                 visitor(ev);
+                if (skip) {
+                    r.bit_pos += size_t{num_words} * 32;  // past the end: the loop ends
+                    stack.pop_back();
+                }
             }
         } else if (abbrev_id == 2) {
             AbbrevDef def = read_define_abbrev(r);
@@ -387,8 +403,8 @@ bool walk_llvm_bitcode(
             if (abbrev_id == 3) {
                 rec_code = static_cast<uint32_t>(r.read_vbr(6));
                 uint64_t nops = r.read_vbr(6);
-                ops.reserve(static_cast<size_t>(nops));
-                for (uint64_t i = 0; i < nops; ++i) {
+                ops.reserve(static_cast<size_t>(std::min<uint64_t>(nops, 4096)));
+                for (uint64_t i = 0; i < nops && !r.at_end(); ++i) {
                     ops.push_back(r.read_vbr(6));
                 }
             } else {
@@ -448,6 +464,8 @@ const char* shader_stage_tag(ShaderStage stage) {
         case ShaderStage::Vertex: return "vs";
         case ShaderStage::Fragment: return "fs";
         case ShaderStage::Compute: return "cs";
+        case ShaderStage::Mesh: return "ms";
+        case ShaderStage::Object: return "os";
         default: return "other";
     }
 }
@@ -1149,7 +1167,7 @@ namespace {
 // shaders). Only the first of them has the words in its file. The others' ends after the reason, which is the name of that
 // file then (kWordsElsewhere).
 constexpr uint32_t kDiskCacheMagic = 0x4353324Du;  // "M2SC"
-constexpr uint32_t kFallbackStub = 1u, kWordsElsewhere = 2u;  // DiskCacheHeader::flags
+constexpr uint32_t kFallbackStub = 1u, kWordsElsewhere = 2u, kFromSource = 4u;  // DiskCacheHeader::flags
 
 struct DiskCacheHeader {
     uint32_t magic;
@@ -1157,7 +1175,7 @@ struct DiskCacheHeader {
     uint64_t key_check;
     uint64_t spirv_hash;
     uint32_t bitcode_size;
-    uint32_t flags;  // kFallbackStub, kWordsElsewhere
+    uint32_t flags;  // kFallbackStub, kWordsElsewhere, kFromSource (a function made from Metal source)
     uint32_t reason_len;
     uint32_t spirv_words;
 };
@@ -1187,22 +1205,55 @@ std::atomic<uint32_t> g_gpu_fault_stubs{0};
 constexpr const char* kGpuFaultFile = "/gpu_faults.txt";
 std::string g_gpu_fault_driver = "system";  // driver of this run, guarded by g_disk_cache_mtx
 
-uint64_t fnv1a(uint64_t h, const void* data, size_t len) {
-    const auto* p = static_cast<const uint8_t*>(data);
-    for (size_t i = 0; i < len; ++i) {
-        h ^= p[i];
-        h *= 0x100000001b3ULL;
+// The hash of a module's words, two at a step (MurmurHash64A). Up to 0.5.89 it was FNV-1a, a multiplication for each
+// byte, one waiting for the other: 0.9 s of the game's own threads in a first run of Path of Exile 2 (11,000 shaders).
+// Two functions whose words have the same hash and number share one file, so it has to be a good one.
+uint64_t words_hash(const std::vector<uint32_t>& words) {
+    constexpr uint64_t kMul = 0xc6a4a7935bd1e995ULL;
+    uint64_t h = 0xcbf29ce484222325ULL ^ (words.size() * kMul);
+    const auto add = [&](uint64_t k) {
+        k *= kMul;
+        k ^= k >> 47;
+        h = (h ^ (k * kMul)) * kMul;
+    };
+    size_t i = 0;
+    for (; i + 2 <= words.size(); i += 2) {
+        uint64_t k;
+        std::memcpy(&k, &words[i], sizeof(k));
+        add(k);
     }
-    return h;
+    if (i < words.size()) add(words[i]);
+    h = (h ^ (h >> 47)) * kMul;
+    h ^= h >> 47;
+    return h ? h : 1;  // 0 = there is none
 }
 
-uint64_t function_key(const MetallibFunction& fn, uint64_t seed) {
-    uint64_t h = seed;
-    uint8_t st = static_cast<uint8_t>(fn.stage);
-    h = fnv1a(h, &st, 1);
-    h = fnv1a(h, fn.name.data(), fn.name.size());
-    h = fnv1a(h, fn.bitcode.data(), fn.bitcode.size());
-    return h;
+// A function's cache key and the second hash its entry is checked with: FNV-1a over the stage, the name and the bitcode
+// with two seeds, in one pass (the two multiplications overlap, so the second hash is nearly free).
+struct FunctionKeys {
+    uint64_t key = 0xcbf29ce484222325ULL;
+    uint64_t check = 0x84222325cbf29ce4ULL;
+};
+
+FunctionKeys function_keys(const MetallibFunction& fn) {
+    uint64_t a = FunctionKeys{}.key, b = FunctionKeys{}.check;
+    const auto add = [&](const uint8_t* p, size_t len) {
+        for (size_t i = 0; i < len; ++i) {
+            a = (a ^ p[i]) * 0x100000001b3ULL;
+            b = (b ^ p[i]) * 0x100000001b3ULL;
+        }
+    };
+    const uint8_t st = static_cast<uint8_t>(fn.stage);
+    add(&st, 1);
+    // MLR_MESH_BEGIN
+    if (fn.stage == ShaderStage::Mesh || fn.stage == ShaderStage::Object) {
+        const uint64_t id = mesh_translator_id();
+        add(reinterpret_cast<const uint8_t*>(&id), sizeof(id));
+    }
+    // MLR_MESH_END
+    add(reinterpret_cast<const uint8_t*>(fn.name.data()), fn.name.size());
+    add(fn.bitcode.data(), fn.bitcode.size());
+    return {a ? a : 1, b};
 }
 
 std::string disk_cache_dir() {
@@ -1214,19 +1265,28 @@ std::string disk_cache_dir() {
 // group reductions differs between the two settings, so the two variants have separate cache entries.
 std::atomic<bool> g_subgroup_clustered{true};
 std::atomic<bool> g_u64_bitcast_split{true};
+// MLR_ADDR_BEGIN
+std::atomic<bool> g_high_addresses{false};
+// MLR_ADDR_END
 std::atomic<bool> g_sg_inactive_unsafe{false};
 std::atomic<bool> g_ubo_cbuffers{false};
+std::atomic<bool> g_ubo_cbuffers_dyn_only{false};
+std::atomic<bool> g_ubo_cbuffers_exact{false};
 std::atomic<bool> g_clip_emulated{false};
 std::atomic<bool> g_aligned_word_loads{false};
+std::atomic<bool> g_const_hoist{true};  // set_const_hoist
 std::atomic<bool> g_texel_views{true};
 std::atomic<bool> g_texel_views_complete{true};
 std::atomic<bool> g_texel_writes{true};
 std::atomic<bool> g_rbuf_views{false};
 std::atomic<bool> g_image_atomic64{true};
+std::atomic<bool> g_buffer_atomic64{true};
+std::atomic<bool> g_fragment_barycentric{true};
 std::atomic<uint32_t> g_texbuf_slots{kMaxTexBufSlots};  // set_texture_buffer_slots
 std::atomic<bool> g_texel_read_check{false};
 std::atomic<bool> g_helper_texel_reads{false};  // set_helper_texel_reads
 std::atomic<uint32_t> g_translator_ab{0};  // kTranslatorAb* bits (machlator_translator_ab)
+std::atomic<uint32_t> g_float_controls_preserve{0};
 
 // The cache variant suffix of this run ("" for Turnip without developer switches), see disk_cache_file.
 std::string disk_cache_variant_suffix() {
@@ -1238,13 +1298,18 @@ std::string disk_cache_variant_suffix() {
     // addresses (both 2026-12-14; they mean something only with the views on), 2048 = no 64-bit texture atomics
     // (image_atomic64, 2026-12-15), 4096 = kSmallTexBufSlots texture-buffer slots (2026-12-20), 8192 = reads through
     // texel buffer views check the range themselves (texel_read_check, 2026-12-20), 65536 = helper invocations kept
-    // through texel reads (helper_texel_reads, Turnip on Adreno 8xx, 2026-12-21; 16384 and 32768 were test builds').
+    // through texel reads (helper_texel_reads, Turnip on Adreno 8xx, 2026-12-21), 32768 = the blocks of 16 bound at the
+    // buffer's own address (ubo_cbuffers_exact, Mali, 2026-12-22), 131072 = no 64-bit atomics on buffers
+    // (buffer_atomic64, 2026-12-23), 262144 = constant loads stay where they are used (const_hoist, PanVK, 2026-12-23), 524288 = no
+    // barycentric fragment inputs (fragment_barycentric).
     // No suffix = none of them (Turnip on Adreno 6xx / 7xx).
     // "_e<mask>": translator_env_switches() (developer environment switches; none in a normal run).
     const int quirks = (g_subgroup_clustered.load(std::memory_order_relaxed) ? 0 : 1) |
                        (g_u64_bitcast_split.load(std::memory_order_relaxed) ? 0 : 2) |
                        (g_sg_inactive_unsafe.load(std::memory_order_relaxed) ? 8 : 0) |
                        (g_ubo_cbuffers.load(std::memory_order_relaxed) ? 16 : 0) |
+                       (g_ubo_cbuffers_dyn_only.load(std::memory_order_relaxed) ? 16384 : 0) |
+                       (g_ubo_cbuffers_exact.load(std::memory_order_relaxed) ? 32768 : 0) |
                        (g_clip_emulated.load(std::memory_order_relaxed) ? 32 : 0) |
                        (g_texel_views.load(std::memory_order_relaxed) ? 0 : 64) |
                        (g_rbuf_views.load(std::memory_order_relaxed) ? 128 : 0) |
@@ -1254,15 +1319,22 @@ std::string disk_cache_variant_suffix() {
                        (g_image_atomic64.load(std::memory_order_relaxed) ? 0 : 2048) |
                        (texture_buffer_slots() == kMaxTexBufSlots ? 0 : 4096) |
                        (texel_views_complete() && texel_read_check() ? 8192 : 0) |
-                       (helper_texel_reads() ? 65536 : 0);
+                       (helper_texel_reads() ? 65536 : 0) |
+                       (buffer_atomic64() ? 0 : 131072) |
+                       (const_hoist() ? 0 : 262144) |
+                       (fragment_barycentric() ? 0 : 524288);
     // "_a<mask>": translator A/B switches (kTranslatorAb*, marker machlator_translator_ab).
     const uint32_t env = translator_env_switches();
-    const uint32_t ab = g_translator_ab.load(std::memory_order_relaxed) & kTranslatorAbCacheBits;
+    const uint32_t ab = translator_ab() & kTranslatorAbCacheBits;
     char suffix[40] = "";
     int n = 0;
     if (quirks != 0) n = std::snprintf(suffix, sizeof(suffix), "_q%d", quirks);
     if (env != 0) n += std::snprintf(suffix + n, sizeof(suffix) - static_cast<size_t>(n), "_e%u", env);
-    if (ab != 0) std::snprintf(suffix + n, sizeof(suffix) - static_cast<size_t>(n), "_a%u", ab);
+    if (ab != 0) n += std::snprintf(suffix + n, sizeof(suffix) - static_cast<size_t>(n), "_a%u", ab);
+    // MLR_ADDR_BEGIN
+    if (high_buffer_addresses()) n += std::snprintf(suffix + n, sizeof(suffix) - static_cast<size_t>(n), "_h%u", kHighAddressForm);
+    // MLR_ADDR_END
+    if (other_shader_form()) std::snprintf(suffix + n, sizeof(suffix) - static_cast<size_t>(n), "_f1");
     return suffix;
 }
 
@@ -1277,15 +1349,16 @@ std::string disk_cache_file(const std::string& dir, const MetallibFunction& fn) 
     return dir + "/" + disk_cache_name(fn.stage, shader_function_key(fn));
 }
 
-// Loads the entry of `fn`, whose key is `key`, or the one it names. info.cache_path is the file the words are in.
-bool disk_cache_load(const std::string& path, const MetallibFunction& fn, uint64_t key,
+// Loads the entry of `fn`, whose keys are `keys`, or the one it names. info.cache_path is the file the words are in.
+bool disk_cache_load(const std::string& path, const MetallibFunction& fn, const FunctionKeys& keys,
                      std::vector<uint32_t>& out_spirv, ShaderTranslateInfo& info) {
     FILE* f = std::fopen(path.c_str(), "rb");
     if (!f) return false;
+    uint64_t key = keys.key;
     DiskCacheHeader h{};
     bool ok = std::fread(&h, sizeof(h), 1, f) == 1 && h.magic == kDiskCacheMagic &&
               h.version == kShaderCacheVersion &&
-              h.key_check == function_key(fn, 0x84222325cbf29ce4ULL) &&
+              h.key_check == keys.check &&
               h.bitcode_size == fn.bitcode.size() && h.spirv_words >= 5 && h.spirv_words < (64u << 20) &&
               h.reason_len < 4096;
     std::string reason;
@@ -1296,14 +1369,29 @@ bool disk_cache_load(const std::string& path, const MetallibFunction& fn, uint64
         if (!elsewhere) words.resize(h.spirv_words);
         ok = (h.reason_len == 0 || std::fread(reason.data(), 1, h.reason_len, f) == h.reason_len) &&
              (elsewhere || (std::fread(words.data(), 4, h.spirv_words, f) == h.spirv_words && words[0] == kSpirvMagic &&
-                            fnv1a(0xcbf29ce484222325ULL, words.data(), words.size() * 4) == h.spirv_hash));
+                            words_hash(words) == h.spirv_hash));
     }
     std::fclose(f);
     std::string with_words = path;
     if (elsewhere && ok) {
         with_words = path.substr(0, path.find_last_of('/') + 1) + reason;
-        ok = read_cached_spirv(with_words, words) && words.size() == h.spirv_words &&
-             fnv1a(0xcbf29ce484222325ULL, words.data(), words.size() * 4) == h.spirv_hash;
+        if (read_cached_spirv(with_words, words)) {
+            ok = words.size() == h.spirv_words && words_hash(words) == h.spirv_hash;
+        } else {
+            // There and not to be opened (no descriptor left, no memory): nothing is known against either file.
+            if (FILE* w = std::fopen(with_words.c_str(), "rb")) {
+                std::fclose(w);
+            } else if (errno != ENOENT) {
+                return false;
+            }
+            // That file goes too, and is not named again: disk_cache_store looks at its size only, and this function would be
+            // translated anew at every start.
+            ok = false;
+            std::remove(with_words.c_str());
+            std::lock_guard lock(g_words_at_mtx);
+            const auto it = g_words_at.find(h.spirv_hash);
+            if (it != g_words_at.end() && disk_cache_name(it->second.stage, it->second.key) == reason) g_words_at.erase(it);
+        }
         // "<stage>_<16 hex digits of the key>..."
         key = ok ? std::strtoull(reason.c_str() + reason.find('_') + 1, nullptr, 16) : 0;
         reason.clear();
@@ -1322,18 +1410,24 @@ bool disk_cache_load(const std::string& path, const MetallibFunction& fn, uint64
     return true;
 }
 
+bool made_from_source(const MetallibFunction& fn) {
+    MetallibFunction inner;
+    return msl::is_msl_function(fn) || (split_specialized_function(fn, nullptr, &inner) && msl::is_msl_function(inner));
+}
+
 // Writes the entry of `fn`, or, when another function's entry holds the same words, one that names that. info.cache_path
 // is then the file the words are in.
-bool disk_cache_store(const std::string& path, const MetallibFunction& fn, uint64_t key,
+bool disk_cache_store(const std::string& path, const MetallibFunction& fn, const FunctionKeys& keys,
                       const std::vector<uint32_t>& spirv, ShaderTranslateInfo& info) {
     if (spirv.empty()) return false;
+    const uint64_t key = keys.key;
     DiskCacheHeader h{};
     h.magic = kDiskCacheMagic;
     h.version = kShaderCacheVersion;
-    h.key_check = function_key(fn, 0x84222325cbf29ce4ULL);
-    h.spirv_hash = fnv1a(0xcbf29ce484222325ULL, spirv.data(), spirv.size() * 4);
+    h.key_check = keys.check;
+    h.spirv_hash = words_hash(spirv);
     h.bitcode_size = static_cast<uint32_t>(fn.bitcode.size());
-    h.flags = info.fallback ? kFallbackStub : 0u;
+    h.flags = (info.fallback ? kFallbackStub : 0u) | (made_from_source(fn) ? kFromSource : 0u);
     h.spirv_words = static_cast<uint32_t>(spirv.size());
     std::string text = info.reason, with_words = path;
     uint64_t words_key = key;
@@ -1357,7 +1451,13 @@ bool disk_cache_store(const std::string& path, const MetallibFunction& fn, uint6
     }
     const bool elsewhere = (h.flags & kWordsElsewhere) != 0;
     h.reason_len = static_cast<uint32_t>(std::min<size_t>(text.size(), 4095));
-    std::string tmp = path + ".tmp" + std::to_string(g_disk_cache_tmp_seq.fetch_add(1));
+    // The process id: two processes of one game share the folder.
+#if defined(_WIN32)
+    const std::string who = "0";
+#else
+    const std::string who = std::to_string(static_cast<long>(::getpid()));
+#endif
+    const std::string tmp = path + ".tmp" + who + "_" + std::to_string(g_disk_cache_tmp_seq.fetch_add(1));
     FILE* f = std::fopen(tmp.c_str(), "wb");
     if (!f) return false;
     bool ok = std::fwrite(&h, sizeof(h), 1, f) == 1 &&
@@ -1382,13 +1482,82 @@ bool disk_cache_store(const std::string& path, const MetallibFunction& fn, uint6
     return true;
 }
 
+// The translator number a cache folder was written with, "" = none.
+std::string read_id(const std::filesystem::path& file) {
+    std::string have;
+    if (FILE* f = std::fopen(file.string().c_str(), "r")) {
+        char buf[64] = {};
+        if (std::fgets(buf, sizeof(buf), f)) have.assign(buf, std::strcspn(buf, "\r\n"));
+        std::fclose(f);
+    }
+    return have;
+}
+void write_id(const std::filesystem::path& file, const char* id) {
+    if (FILE* f = std::fopen(file.string().c_str(), "w")) {
+        std::fputs(id, f);
+        std::fputc('\n', f);
+        std::fclose(f);
+    }
+}
+
+// What the runs before learned of the game's sources (metal_runtime_msl_known.hpp). The file has the number of the compiler
+// for Metal source in it, and is started anew by itself when that is another one.
+constexpr const char* kKnownSourcesFile = "msl_sources.idx";
+
+// Only the compiler for Metal source has changed: what was made from source goes, and every file that may name such a shader
+// (all that are not known here to have none). A cache without a shader from source and without a known source has nothing of
+// that compiler's, and stays as it is.
+void drop_what_came_from_source(const std::filesystem::path& dir, const char* id) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    std::vector<fs::path> from_source, others;
+    size_t kept = 0;
+    for (const auto& ent : fs::directory_iterator(dir, ec)) {
+        const std::string n = ent.path().filename().string();
+        if (ent.path().extension() == ".spv") {
+            DiskCacheHeader h{};
+            FILE* f = std::fopen(ent.path().string().c_str(), "rb");
+            const bool whole = f && std::fread(&h, sizeof(h), 1, f) == 1 && h.magic == kDiskCacheMagic;
+            if (f) std::fclose(f);
+            if (whole && (h.flags & kFromSource) == 0) ++kept;
+            else from_source.push_back(ent.path());
+        } else if (n != "translator.id" && n != "translator_msl.id" && n != kKnownSourcesFile && n != kGpuFaultFile + 1 &&
+                   n != "constexpr_samplers.txt" && n != "pretranslated.txt" &&
+                   !(ent.path().extension() == ".bin" && (n.rfind("vk_pipeline_cache", 0) == 0 || n == "vulkan_pipelines.bin"))) {
+            others.push_back(ent.path());
+        }
+    }
+    std::error_code sz_ec;
+    const std::uintmax_t known = fs::file_size(dir / kKnownSourcesFile, sz_ec);
+    size_t removed = 0;
+    if (!from_source.empty() || (!sz_ec && known > 64)) {
+        // The shaders last: a sweep that was cut short finds one of them at the next start, and begins again.
+        for (const auto* list : {&others, &from_source}) {
+            for (const fs::path& p : *list) {
+                std::error_code rm_ec;
+                if (fs::remove_all(p, rm_ec) != static_cast<std::uintmax_t>(-1)) ++removed;
+            }
+        }
+    }
+    MLR_LOGI(kTag, "Shader cache: the compiler for Metal source is another one now (%s): %zu shaders made from source, %zu "
+             "files removed in all, %zu shaders of compiled libraries kept", id, from_source.size(), removed, kept);
+}
+
 }  // namespace
 
+uint64_t msl_translator_id() { return MLR_MSL_TRANSLATOR_ID; }
+
 std::string shader_variant_suffix() { return disk_cache_variant_suffix(); }
+// MLR_MESH_BEGIN
+
+#ifndef MLR_MESH_TRANSLATOR_ID
+#define MLR_MESH_TRANSLATOR_ID 0ULL
+#endif
+uint64_t mesh_translator_id() { return MLR_MESH_TRANSLATOR_ID; }
+// MLR_MESH_END
 
 uint64_t shader_function_key(const MetallibFunction& fn) {
-    const uint64_t h = function_key(fn, 0xcbf29ce484222325ULL);
-    return h ? h : 1;
+    return function_keys(fn).key;
 }
 
 std::string shader_cache_entry(ShaderStage stage, uint64_t key) {
@@ -1426,7 +1595,7 @@ bool read_cached_spirv(const std::string& path, std::vector<uint32_t>& out_spirv
         words.resize(h.spirv_words);
         ok = std::fseek(f, static_cast<long>(h.reason_len), SEEK_CUR) == 0 &&
              std::fread(words.data(), 4, h.spirv_words, f) == h.spirv_words && words[0] == kSpirvMagic &&
-             fnv1a(0xcbf29ce484222325ULL, words.data(), words.size() * 4) == h.spirv_hash;
+             words_hash(words) == h.spirv_hash;
     }
     std::fclose(f);
     if (ok) out_spirv = std::move(words);
@@ -1474,16 +1643,16 @@ std::string init_shader_disk_cache(const std::string& root_dir, const std::strin
     // VkPipelineCache files stay (see below). Until 0.1.78 only a kShaderCacheVersion bump did that, and a forgotten bump left stale,
     // sometimes invalid modules behind (Palworld 0.1.72, Stray's flicker until "clear cache").
     {
-        const fs::path id_file = root / cur_name / "translator.id";
-        char want[32];
+        const fs::path id_file = root / cur_name / "translator.id", msl_id_file = root / cur_name / "translator_msl.id";
+        char want[32], want_msl[32];
         std::snprintf(want, sizeof(want), "%016llx", static_cast<unsigned long long>(MLR_TRANSLATOR_ID));
-        std::string have;
-        if (FILE* f = std::fopen(id_file.string().c_str(), "r")) {
-            char buf[64] = {};
-            if (std::fgets(buf, sizeof(buf), f)) have.assign(buf, std::strcspn(buf, "\r\n"));
-            std::fclose(f);
+        std::snprintf(want_msl, sizeof(want_msl), "%016llx", static_cast<unsigned long long>(MLR_MSL_TRANSLATOR_ID));
+        const std::string have = read_id(id_file);
+        std::string was = have.empty() ? "unmarked" : have;
+        if (have == want && !constexpr_sampler_registry_whole((root / cur_name).string())) {
+            was = "without a whole list of its samplers";
         }
-        if (have != want) {
+        if (was != want) {
             size_t removed = 0, kept_caches = 0;
             const std::string keep = std::string(kGpuFaultFile).substr(1);
             // The driver's pipeline cache stays (2026-12-08): the driver finds an entry by the SPIR-V it was compiled
@@ -1497,7 +1666,7 @@ std::string init_shader_disk_cache(const std::string& root_dir, const std::strin
             // ~150 MiB, which leaves room for the new entries).
             constexpr std::uintmax_t kKeepPipelineCacheBytes = 256ull << 20;
             for (const auto& ent : fs::directory_iterator(root / cur_name, ec)) {
-                if (ent.path().filename() == keep) continue;
+                if (ent.path().filename() == keep || ent.path().filename() == kKnownSourcesFile) continue;
                 if (ent.path().extension() == ".bin" &&
                     ent.path().filename().string().rfind("vk_pipeline_cache", 0) == 0) {
                     std::error_code sz_ec;
@@ -1510,21 +1679,34 @@ std::string init_shader_disk_cache(const std::string& root_dir, const std::strin
                 std::error_code rm_ec;
                 if (fs::remove_all(ent.path(), rm_ec) != static_cast<std::uintmax_t>(-1)) ++removed;
             }
-            if (FILE* f = std::fopen(id_file.string().c_str(), "w")) {
-                std::fputs(want, f);
-                std::fputc('\n', f);
-                std::fclose(f);
-            }
+            write_id(msl_id_file, want_msl);
+            write_id(id_file, want);
             MLR_LOGI(kTag, "Shader cache: translator %s (cache was %s): %zu cached entries removed, modules are "
                      "translated anew; %zu driver pipeline cache file(s) kept (unchanged shaders keep their compiled "
-                     "pipelines)", want, have.empty() ? "unmarked" : have.c_str(), removed, kept_caches);
+                     "pipelines)", want, was.c_str(), removed, kept_caches);
         } else {
             MLR_LOGI(kTag, "Shader cache: translator %s, cache matches", want);
+            if (read_id(msl_id_file) != want_msl) {
+                drop_what_came_from_source(root / cur_name, want_msl);
+                write_id(msl_id_file, want_msl);
+            }
         }
     }
     size_t existing = 0;
+    std::vector<fs::path> left_over;
     for (const auto& ent : fs::directory_iterator(root / cur_name, ec)) {
-        if (ent.path().extension() == ".spv") ++existing;
+        if (ent.path().extension() == ".spv") {
+            ++existing;
+        } else if (ent.path().filename().string().find(".spv.tmp") != std::string::npos) {
+            // An entry being written when its process was killed. A live process renames its own within moments.
+            std::error_code t_ec;
+            const auto written = fs::last_write_time(ent.path(), t_ec);
+            if (!t_ec && fs::file_time_type::clock::now() - written > std::chrono::hours(1)) left_over.push_back(ent.path());
+        }
+    }
+    for (const fs::path& p : left_over) {
+        std::error_code rm_ec;
+        fs::remove(p, rm_ec);
     }
     const std::string dir = (root / cur_name).string();
     std::unordered_set<std::string> deny;
@@ -1593,6 +1775,10 @@ std::string init_shader_disk_cache(const std::string& root_dir, const std::strin
         g_gpu_fault_strikes = std::move(strikes);
         g_gpu_fault_driver = driver_tag;
     }
+    {
+        std::lock_guard lock(g_words_at_mtx);
+        g_words_at.clear();  // what a cache emptied above had
+    }
     MLR_LOGI(kTag, "Shader cache v%u at %s (%zu cached modules)", kShaderCacheVersion, dir.c_str(), existing);
     constexpr_sampler_registry_open(dir);  // the slots cached modules name (constexpr_sampler.hpp)
     return dir;
@@ -1630,6 +1816,10 @@ bool subgroup_clustered_supported() { return g_subgroup_clustered.load(std::memo
 void set_u64_split_by_bitcast_ok(bool ok) { g_u64_bitcast_split.store(ok, std::memory_order_relaxed); }
 
 bool u64_split_by_bitcast_ok() { return g_u64_bitcast_split.load(std::memory_order_relaxed); }
+// MLR_ADDR_BEGIN
+void set_high_buffer_addresses(bool high) { g_high_addresses.store(high, std::memory_order_relaxed); }
+bool high_buffer_addresses() { return g_high_addresses.load(std::memory_order_relaxed); }
+// MLR_ADDR_END
 
 void set_subgroup_inactive_source_unsafe(bool unsafe) {
     g_sg_inactive_unsafe.store(unsafe, std::memory_order_relaxed);
@@ -1641,6 +1831,14 @@ void set_ubo_cbuffers(bool on) { g_ubo_cbuffers.store(on, std::memory_order_rela
 
 bool ubo_cbuffers() { return g_ubo_cbuffers.load(std::memory_order_relaxed); }
 
+void set_ubo_cbuffers_dyn_only(bool on) { g_ubo_cbuffers_dyn_only.store(on, std::memory_order_relaxed); }
+
+bool ubo_cbuffers_dyn_only() { return g_ubo_cbuffers_dyn_only.load(std::memory_order_relaxed); }
+
+void set_ubo_cbuffers_exact(bool on) { g_ubo_cbuffers_exact.store(on, std::memory_order_relaxed); }
+
+bool ubo_cbuffers_exact() { return g_ubo_cbuffers_exact.load(std::memory_order_relaxed); }
+
 void set_clip_distance_emulated(bool on) { g_clip_emulated.store(on, std::memory_order_relaxed); }
 
 bool clip_distance_emulated() { return g_clip_emulated.load(std::memory_order_relaxed); }
@@ -1649,9 +1847,27 @@ void set_aligned_word_loads(bool on) { g_aligned_word_loads.store(on, std::memor
 
 bool aligned_word_loads() { return g_aligned_word_loads.load(std::memory_order_relaxed); }
 
+void set_const_hoist(bool on) { g_const_hoist.store(on, std::memory_order_relaxed); }
+
+bool const_hoist() { return g_const_hoist.load(std::memory_order_relaxed) && !other_shader_form(); }
+
+namespace {
+thread_local bool t_other_form = false;
+}  // namespace
+OtherShaderForm::OtherShaderForm() { t_other_form = true; }
+OtherShaderForm::~OtherShaderForm() { t_other_form = false; }
+bool other_shader_form() { return t_other_form; }
+
 void set_translator_ab(uint32_t mask) { g_translator_ab.store(mask, std::memory_order_relaxed); }
 
-uint32_t translator_ab() { return g_translator_ab.load(std::memory_order_relaxed); }
+uint32_t translator_ab() {
+    const uint32_t ab = g_translator_ab.load(std::memory_order_relaxed);
+    return (float_controls_preserve() & 32u) ? ab : ab & ~kTranslatorAbHonestNan;
+}
+
+void set_float_controls_preserve(uint32_t widths) { g_float_controls_preserve.store(widths, std::memory_order_relaxed); }
+
+uint32_t float_controls_preserve() { return g_float_controls_preserve.load(std::memory_order_relaxed); }
 
 void set_texture_buffer_slots(uint32_t slots) { g_texbuf_slots.store(slots, std::memory_order_relaxed); }
 
@@ -1683,9 +1899,17 @@ void set_rbuf_views(bool on) { g_rbuf_views.store(on, std::memory_order_relaxed)
 
 bool rbuf_views() { return g_rbuf_views.load(std::memory_order_relaxed); }
 
+void set_fragment_barycentric(bool on) { g_fragment_barycentric.store(on, std::memory_order_relaxed); }
+
+bool fragment_barycentric() { return g_fragment_barycentric.load(std::memory_order_relaxed); }
+
 void set_image_atomic64(bool on) { g_image_atomic64.store(on, std::memory_order_relaxed); }
 
 bool image_atomic64() { return g_image_atomic64.load(std::memory_order_relaxed); }
+
+void set_buffer_atomic64(bool on) { g_buffer_atomic64.store(on, std::memory_order_relaxed); }
+
+bool buffer_atomic64() { return g_buffer_atomic64.load(std::memory_order_relaxed); }
 
 std::atomic<uint64_t> g_rbuf_eligible{0}, g_rbuf_shaders{0}, g_rbuf_loads{0};
 
@@ -1862,11 +2086,11 @@ bool translate_air_to_spirv(
     }
     const std::string dir = is_spirv ? std::string() : disk_cache_dir();
     std::string path;
-    uint64_t key = 0;
+    FunctionKeys keys;
     if (!dir.empty() && !shader_audit_enabled()) {
-        key = shader_function_key(fn);
-        path = dir + "/" + disk_cache_name(fn.stage, key);
-        if (disk_cache_load(path, fn, key, out_spirv, info)) {
+        keys = function_keys(fn);
+        path = dir + "/" + disk_cache_name(fn.stage, keys.key);
+        if (disk_cache_load(path, fn, keys, out_spirv, info)) {
             auto& ctr = counters();
             const size_t si = stage_index(fn.stage);
             g_disk_cache_hits.fetch_add(1, std::memory_order_relaxed);
@@ -1886,7 +2110,7 @@ bool translate_air_to_spirv(
                 const size_t words_before = out_spirv.size();
                 maybe_relax_precision(fn, out_spirv);  // P3 experiment; the cache keeps the unrelaxed module
                 info.post_processed = out_spirv.size() != words_before;  // every relaxed result adds an OpDecorate
-                if (spirv_fences::apply(out_spirv)) info.post_processed = true;
+                if (maybe_drop_subgroup_shared_fences(fn, out_spirv)) info.post_processed = true;
             }
             return true;
         }
@@ -1894,14 +2118,14 @@ bool translate_air_to_spirv(
     if (!translate_air_to_spirv_uncached(fn, out_spirv, out_error, info)) return false;
     report_translation_warnings(fn, out_spirv);
     if (!path.empty() && !info.passthrough && constexpr_sampler_registry_saved()) {
-        disk_cache_store(path, fn, key, out_spirv, info);
+        disk_cache_store(path, fn, keys, out_spirv, info);
     }
     if (!info.fallback && !info.passthrough) {
         note_subgroup_use(fn, out_spirv);  // diagnostics only (subgroups narrower than 64 lanes)
         const size_t words_before = out_spirv.size();
         maybe_relax_precision(fn, out_spirv);
         info.post_processed = out_spirv.size() != words_before;
-        if (spirv_fences::apply(out_spirv)) info.post_processed = true;
+        if (maybe_drop_subgroup_shared_fences(fn, out_spirv)) info.post_processed = true;
     }
     return true;
 }
@@ -2001,18 +2225,18 @@ bool translate_linked_vertex_to_spirv(
     }
     const std::string dir = disk_cache_dir();
     std::string path;
-    uint64_t key = 0;
+    FunctionKeys keys;
     if (!dir.empty() && !shader_audit_enabled()) {
-        key = shader_function_key(key_fn);
-        path = dir + "/" + disk_cache_name(key_fn.stage, key);
-        if (disk_cache_load(path, key_fn, key, out_spirv, info) && !info.fallback) {
+        keys = function_keys(key_fn);
+        path = dir + "/" + disk_cache_name(key_fn.stage, keys.key);
+        if (disk_cache_load(path, key_fn, keys, out_spirv, info) && !info.fallback) {
             info.cache_hit = true;
             g_disk_cache_hits.fetch_add(1, std::memory_order_relaxed);
             note_subgroup_use(fn, out_spirv);
             const size_t words_before = out_spirv.size();
             maybe_relax_precision(fn, out_spirv);
             info.post_processed = out_spirv.size() != words_before;
-            if (spirv_fences::apply(out_spirv)) info.post_processed = true;
+            if (maybe_drop_subgroup_shared_fences(fn, out_spirv)) info.post_processed = true;
             return true;
         }
         info = ShaderTranslateInfo{};
@@ -2025,12 +2249,12 @@ bool translate_linked_vertex_to_spirv(
         return false;
     }
     report_translation_warnings(fn, out_spirv);
-    if (!path.empty() && constexpr_sampler_registry_saved()) disk_cache_store(path, key_fn, key, out_spirv, info);
+    if (!path.empty() && constexpr_sampler_registry_saved()) disk_cache_store(path, key_fn, keys, out_spirv, info);
     note_subgroup_use(fn, out_spirv);
     const size_t words_before = out_spirv.size();
     maybe_relax_precision(fn, out_spirv);
     info.post_processed = out_spirv.size() != words_before;
-    if (spirv_fences::apply(out_spirv)) info.post_processed = true;
+    if (maybe_drop_subgroup_shared_fences(fn, out_spirv)) info.post_processed = true;
     return true;
 }
 
@@ -2285,6 +2509,12 @@ void SpirvBuilder::add_execution_mode(uint32_t fn_id, uint32_t mode, std::initia
 
 void SpirvBuilder::add_decorate(uint32_t target, uint32_t decoration, std::initializer_list<uint32_t> params) {
     push_joined(annotations_, 71 /* OpDecorate */, {target, decoration}, params);
+}
+
+void SpirvBuilder::add_name(uint32_t target, const char* name) {
+    std::vector<uint32_t> w{target};
+    push_str(w, name);
+    push_word(names_, 5 /* OpName */, w);
 }
 
 void SpirvBuilder::add_member_decorate(uint32_t struct_type, uint32_t member, uint32_t decoration, std::initializer_list<uint32_t> params) {
@@ -2566,6 +2796,12 @@ uint32_t SpirvBuilder::spec_const_composite(uint32_t type_id, const std::vector<
     return id;
 }
 
+uint32_t SpirvBuilder::spec_const_op(uint32_t type_id, uint32_t opcode, const std::vector<uint32_t>& operands) {
+    uint32_t id = alloc_id();
+    push_joined(types_consts_, 52 /* OpSpecConstantOp */, {type_id, id, opcode}, operands);
+    return id;
+}
+
 uint32_t SpirvBuilder::add_variable(uint32_t ptr_type_id, uint32_t storage_class, uint32_t initializer) {
     uint32_t id = alloc_id();
     if (initializer != 0) {
@@ -2621,58 +2857,13 @@ void SpirvBuilder::note_result_type(uint16_t opcode, const uint32_t* operands, s
 }
 
 void SpirvBuilder::emit_op(uint16_t opcode, std::span<const uint32_t> operands) {
-    if (keep_helpers_ && opcode >= 87 && opcode <= 98 &&
-        emit_texel_read_kept(opcode, operands.data(), operands.size())) {
-        return;
-    }
     note_result_type(opcode, operands.data(), operands.size());
     push_words(functions_, opcode, operands.data(), operands.size());
 }
 
 void SpirvBuilder::emit_op(uint16_t opcode, std::initializer_list<uint32_t> operands) {
-    if (keep_helpers_ && opcode >= 87 && opcode <= 98 &&
-        emit_texel_read_kept(opcode, operands.begin(), operands.size())) {
-        return;
-    }
     note_result_type(opcode, operands.begin(), operands.size());
     push_words(functions_, opcode, operands.begin(), operands.size());
-}
-
-void SpirvBuilder::keep_helpers_through_texel_reads() {
-    add_capability(61 /* GroupNonUniform */);
-    add_capability(68 /* GroupNonUniformQuad */);
-    keep_helpers_ = true;
-}
-
-// Opcodes 87..98: OpImageSample* (87-94), OpImageFetch (95), OpImageGather (96), OpImageDrefGather (97), OpImageRead
-// (98), all <result type, result id, ...>. The read gets a new id; the caller's id is the read with one component sent
-// through two horizontal quad swaps (keep_helpers_through_texel_reads). False: written as it is.
-bool SpirvBuilder::emit_texel_read_kept(uint16_t opcode, const uint32_t* operands, size_t count) {
-    if (count < 2) return false;
-    const uint32_t rt = operands[0], id = operands[1];
-    uint32_t comp = rt;
-    for (const auto& [key, vec] : t_vecs_) {
-        if (vec == rt) { comp = static_cast<uint32_t>(key >> 8); break; }
-    }
-    if (numeric_type_bits(comp) != 32) return false;  // 16-bit subgroup operations need an extra feature
-    const uint32_t raw = alloc_id();
-    std::vector<uint32_t> w(operands, operands + count);
-    w[1] = raw;
-    note_result_type(opcode, w.data(), w.size());
-    push_words(functions_, opcode, w.data(), w.size());
-    const uint32_t c3 = const_u32(3) /* Subgroup */, horiz = const_u32(0);
-    if (comp == rt) {
-        const uint32_t s1 = alloc_id();
-        emit_op(366 /* OpGroupNonUniformQuadSwap */, {rt, s1, c3, raw, horiz});
-        emit_op(366 /* OpGroupNonUniformQuadSwap */, {rt, id, c3, s1, horiz});
-        return true;
-    }
-    const uint32_t x = alloc_id(), s1 = alloc_id(), s2 = alloc_id();
-    emit_op(81 /* OpCompositeExtract */, {comp, x, raw, 0u});
-    emit_op(366 /* OpGroupNonUniformQuadSwap */, {comp, s1, c3, x, horiz});
-    emit_op(366 /* OpGroupNonUniformQuadSwap */, {comp, s2, c3, s1, horiz});
-    emit_op(82 /* OpCompositeInsert */, {rt, id, s2, raw, 0u});
-    return true;
 }
 
 void SpirvBuilder::insert_function_words(size_t pos, const std::vector<uint32_t>& words) {
@@ -2703,7 +2894,7 @@ void SpirvBuilder::end_function() {
 std::vector<uint32_t> SpirvBuilder::finalize() const {
     std::vector<uint32_t> out;
     out.reserve(8 + caps_.size() + exts_.size() + ext_imports_.size() + entry_points_.size() + exec_modes_.size() +
-                annotations_.size() + types_consts_.size() + functions_.size());
+                names_.size() + annotations_.size() + types_consts_.size() + functions_.size());
     out.push_back(kSpirvMagic);
     out.push_back(version_);
     out.push_back(0u);           // generator
@@ -2716,6 +2907,7 @@ std::vector<uint32_t> SpirvBuilder::finalize() const {
     push_word(out, 14 /* OpMemoryModel */, {addr_model_, mem_model_});
     out.insert(out.end(), entry_points_.begin(), entry_points_.end());
     out.insert(out.end(), exec_modes_.begin(), exec_modes_.end());
+    out.insert(out.end(), names_.begin(), names_.end());
     out.insert(out.end(), annotations_.begin(), annotations_.end());
     out.insert(out.end(), types_consts_.begin(), types_consts_.end());
     out.insert(out.end(), functions_.begin(), functions_.end());

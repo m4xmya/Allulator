@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <pthread.h>
 #if defined(__ANDROID__)
+#include <android/api-level.h>
 #include <android/fdsan.h>
 #endif
 #include <sys/ioctl.h>
@@ -13,6 +14,7 @@
 #include <sys/stat.h>
 #include <strings.h>
 #include <sys/statvfs.h>
+#include <sys/syscall.h>
 #include <sys/uio.h>
 #include <time.h>
 #include <unistd.h>
@@ -21,6 +23,7 @@
 #include <array>
 #include <atomic>
 #include <cctype>
+#include <climits>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -38,6 +41,7 @@
 
 #include "../core/logger.hpp"
 #include "../core/memory_fault_hook.hpp"
+#include "cold_memory.hpp"
 #include "../objc/objc_runtime.hpp"
 #include "../vfs/net_vfs.hpp"
 
@@ -142,6 +146,14 @@ bool names_bundle(const std::string& path) {
     return std::equal(b.begin(), b.end(), path.begin(), [&](char x, char y) { return x == y || low(x) == low(y); });
 }
 
+// The folder's table if something has listed it already, without the file system.
+BundleFolderPtr bundle_folder_listed(const std::string& dir) {
+    BundleTable& t = bundle_table();
+    std::shared_lock lock(t.mtx);
+    const auto it = t.folders.find(dir);
+    return it == t.folders.end() ? nullptr : it->second;
+}
+
 // The folder's table; nullptr when it cannot be listed or is being changed (then nothing is assumed about it).
 BundleFolderPtr bundle_folder(const std::string& dir) {
     BundleTable& t = bundle_table();
@@ -181,7 +193,9 @@ enum class InBundle { Unknown, Absent, Present };
 
 // Looks a path up in the table. `real`: its host path, absolute, with the letter case of the files, without "." and
 // "..". Unknown: outside the bundle, or only the file system can tell.
-InBundle bundle_lookup(const std::string& asked, std::string* real) {
+// `unlisted`: no folder is listed for this path. Where the table has no answer it is set, and `real` is the path with the
+// rest of it as asked, which may or may not be there.
+InBundle bundle_lookup(const std::string& asked, std::string* real, bool* unlisted = nullptr) {
     if (asked.empty() || vfs::active()) return InBundle::Unknown;  // a network game: the PC has the files
     const std::string& b = path_roots().bundle_dir;
     if (b.empty()) return InBundle::Unknown;
@@ -207,7 +221,13 @@ InBundle bundle_lookup(const std::string& asked, std::string* real) {
         if (std::any_of(name.begin(), name.end(), [](char c) { return static_cast<unsigned char>(c) >= 0x80; })) {
             return InBundle::Unknown;
         }
-        const BundleFolderPtr folder = bundle_folder(dir);
+        const BundleFolderPtr folder = unlisted ? bundle_folder_listed(dir) : bundle_folder(dir);
+        if (!folder && unlisted) {
+            if (path.find("/.", start - 1) != std::string::npos) return InBundle::Unknown;  // "." and "..": by the table
+            *unlisted = true;
+            if (real) real->assign(dir).append("/").append(path, start, std::string::npos);
+            return InBundle::Unknown;
+        }
         if (!folder) return InBundle::Unknown;  // not a folder, or not readable
         if (name == ".") continue;
         if (name == "..") {
@@ -357,6 +377,17 @@ void bundle_changed(const std::string& mapped, bool names = false) {
     } else {
         t.folders.erase(parent);
         t.folders.erase(host);
+        // Folders made in one go (create_directories("a/b/c") names only the last one): every folder above whose table does
+        // not have the next name yet is listed again, or all of the new ones stay "not there" for the game.
+        for (std::string d = parent; d.size() > path_roots().bundle_dir.size();) {
+            const size_t cut = d.rfind('/');
+            const std::string name = d.substr(cut + 1);
+            d.resize(cut);
+            const auto it = t.folders.find(d);
+            if (it != t.folders.end() && it->second && it->second->find(name)) break;
+            t.folders.erase(d);
+            t.changed[d] = now;
+        }
     }
 }
 
@@ -438,6 +469,7 @@ void convert_stat(const struct stat& st, DarwinStat* out) {
 
 struct DarwinDirWrapper {
     DIR* host_dir = nullptr;
+    int game_fd = -1;  // fdopendir: the game's descriptor, which dirfd() answers and closedir() closes
     // A folder of the game's bundle: its entries come from the table; host_dir is opened only for dirfd().
     BundleFolderPtr table;
     size_t table_pos = 0;
@@ -953,7 +985,8 @@ const char* system_version_plist() {
            "</dict>\n</plist>\n";
 }
 
-std::string remap_darwin_path(const char* path) {
+// `unlisted`: bundle_lookup.
+static std::string remap_path(const char* path, bool* unlisted) {
     if (!path) return "";
     std::string p(path);
     const PathRoots& roots = path_roots();  // no lock, no copies (see PathRoots)
@@ -1015,6 +1048,11 @@ std::string remap_darwin_path(const char* path) {
         }
     }
     // The game's bundle: answered from its table, without the file system (a missing file too).
+    if (unlisted) {
+        std::string real;
+        bundle_lookup(p, &real, unlisted);
+        return real;
+    }
     if (std::string real; bundle_lookup(p, &real) != InBundle::Unknown) return real;
     // A network game (runtime/vfs): its overlay's copy of a file wins over the mirror of the PC's folder.
     const bool at_home = !roots.home_dir.empty() && p.size() > roots.home_dir.size() &&
@@ -1022,8 +1060,54 @@ std::string remap_darwin_path(const char* path) {
     return vfs::map_path(resolve_ci_path(p, at_home ? roots.home_dir.size() : 0));
 }
 
-void note_host_path_changed(const std::string& host) {
-    bundle_changed(host);
+std::string remap_darwin_path(const char* path) {
+    return remap_path(path, nullptr);
+}
+
+// A file of the game's opened for reading by the name the game gives, while nothing has listed its folder: shared storage
+// does not mind the letter case, and most names are exact anyway. Empty: the folder is listed, or it is no such file; and
+// where this name does not open, the caller goes by the table as well.
+// Listing a folder takes 5 - 10 ms on shared storage. Path of Exile 2 opens 800 files in 430 folders on its first screen,
+// most of them on the main thread: it stood still for 3.4 - 5.3 s there (0.5.68, logs 174309, 175447, 175931).
+static std::string unlisted_bundle_file(const char* path) {
+    if (!path || !*path || vfs::active()) return {};
+    bool unlisted = false;
+    std::string host = remap_path(path, &unlisted);
+    if (!unlisted) host.clear();
+    return host;
+}
+
+void note_host_path_changed(const std::string& host, bool names) {
+    bundle_changed(host, names);
+}
+
+// Darwin UTIME_NOW -1, UTIME_OMIT -2; Linux (1 << 30) - 1 and (1 << 30) - 2.
+timespec ts_from_darwin(const DarwinTimespec& d) {
+    timespec t{static_cast<time_t>(d.tv_sec), static_cast<long>(d.tv_nsec)};
+    if (d.tv_nsec == -1) t.tv_nsec = UTIME_NOW;
+    else if (d.tv_nsec == -2) t.tv_nsec = UTIME_OMIT;
+    return t;
+}
+
+int open_game_file(const char* path, int host_flags, int mode) {
+    std::string mapped = remap_darwin_path(path);
+    if (!(host_flags & O_CREAT) && known_absent_in_bundle(mapped)) {
+        errno = ENOENT;
+        return -1;
+    }
+    if ((host_flags & (O_CREAT | O_TRUNC)) || (host_flags & O_ACCMODE) != O_RDONLY) bundle_changed(mapped);
+    struct stat st{};
+    if (vfs::active() && !(::stat(mapped.c_str(), &st) == 0 && S_ISDIR(st.st_mode))) {
+        // The library reads past the darwin layer: a PC file is fetched whole first; writes go to the overlay.
+        const vfs::OpenPlan plan = vfs::plan_open(mapped, host_flags, false);
+        if (plan.err != 0) {
+            errno = plan.err;
+            return -1;
+        }
+        mapped = plan.path;
+    }
+    if (host_flags & O_CREAT) ensure_user_parent_dirs(mapped);
+    return ::open(mapped.c_str(), host_flags, mode);
 }
 
 extern "C" void darwin_note_opened_file(FILE* f, const char* host_path, const char* mode);  // darwin_crt.cpp
@@ -1037,8 +1121,60 @@ extern "C" int* darwin___error() {
     return &g_darwin_errno;
 }
 
+static int opened_game_file(int fd, const std::string& mapped, int oflag) {
+    // Once per path: the pak reader opens the same chunk files ~35 times a second.
+    if (log_first_time(("open:" + mapped).c_str())) {
+        MLR_LOGI(kTag, "open ok(%d): '%s' (logged once per path)", fd, mapped.c_str());
+    }
+    journal_open(mapped.c_str());
+    darwin_note_opened_fd(fd, mapped.c_str(), (oflag & 3) != 0);  // O_WRONLY / O_RDWR: a log of the game's?
+    return fd;
+}
+
+std::atomic<bool> g_time_files{false};
+std::atomic<uint64_t> g_timed_opens{0}, g_timed_open_ns{0}, g_timed_reads{0}, g_timed_read_ns{0}, g_timed_bytes{0};
+
+void set_file_timing(bool on) { g_time_files.store(on, std::memory_order_relaxed); }
+
+FileUse file_use() {
+    constexpr auto r = std::memory_order_relaxed;
+    return {g_timed_opens.load(r), g_timed_open_ns.load(r), g_timed_reads.load(r), g_timed_read_ns.load(r), g_timed_bytes.load(r)};
+}
+
+// Around one open or read call of the game.
+class FileTimer {
+public:
+    explicit FileTimer(bool open) : open_(open), from_(g_time_files.load(std::memory_order_relaxed) ? now() : 0) {}
+    FileTimer(const FileTimer&) = delete;
+    FileTimer& operator=(const FileTimer&) = delete;
+    ~FileTimer() {
+        if (!from_) return;
+        (open_ ? g_timed_opens : g_timed_reads).fetch_add(1, std::memory_order_relaxed);
+        (open_ ? g_timed_open_ns : g_timed_read_ns).fetch_add(now() - from_, std::memory_order_relaxed);
+    }
+    void got(ssize_t bytes) const {
+        if (from_ && bytes > 0) g_timed_bytes.fetch_add(static_cast<uint64_t>(bytes), std::memory_order_relaxed);
+    }
+
+private:
+    static uint64_t now() {
+        timespec t{};
+        ::clock_gettime(CLOCK_MONOTONIC, &t);
+        return static_cast<uint64_t>(t.tv_sec) * 1'000'000'000ULL + static_cast<uint64_t>(t.tv_nsec);
+    }
+    const bool open_;
+    const uint64_t from_;
+};
+
 extern "C" int darwin_open_mode(const char* path, int oflag, int mode_arg) {
+    const FileTimer timer(/*open=*/true);
     mode_t mode = (oflag & kDarwinOCreat) ? static_cast<mode_t>(mode_arg) : 0;
+    if ((oflag & (kDarwinOCreat | kDarwinOTrunc)) == 0 && (oflag & kDarwinOAccmode) == kDarwinORdonly) {
+        if (const std::string host = unlisted_bundle_file(path); !host.empty()) {
+            const int fd = ::open(host.c_str(), open_flags_darwin_to_linux(oflag));
+            if (fd >= 0) return opened_game_file(guest_fd_adopt(fd), host, oflag);
+        }
+    }
     std::string mapped = remap_darwin_path(path);
     const bool net = vfs::active();
     if (!(oflag & kDarwinOCreat) && known_absent_in_bundle(mapped)) {
@@ -1077,18 +1213,29 @@ extern "C" int darwin_open_mode(const char* path, int oflag, int mode_arg) {
         if (is_nonempty_path(path)) {
             MLR_LOGW(kTag, "open failed: '%s' -> '%s' (errno=%d)", path, mapped.c_str(), errno);
         }
-    } else {
-        // Once per path: the pak reader opens the same chunk files ~35 times a second.
-        if (log_first_time(("open:" + mapped).c_str())) {
-            MLR_LOGI(kTag, "open ok(%d): '%s' (logged once per path)", fd, mapped.c_str());
-        }
-        journal_open(mapped.c_str());
-        darwin_note_opened_fd(fd, mapped.c_str(), (oflag & 3) != 0);  // O_WRONLY / O_RDWR: a log of the game's?
+        return fd;
     }
-    return fd;
+    return opened_game_file(fd, mapped, oflag);
+}
+
+static FILE* opened_game_stream(FILE* f, const std::string& mapped, const char* mode) {
+    // Once per path and mode: Baldur's Gate 3 opened one file 2,272 times in three seconds.
+    if (log_first_time(("fopen:" + mapped + ":" + (mode ? mode : "")).c_str())) {
+        MLR_LOGI(kTag, "fopen ok: '%s' (%s) (logged once per path)", mapped.c_str(), mode ? mode : "");
+    }
+    guest_fd_stdio_seen(::fileno(f));  // the game's FILE: its descriptor is not a closed number of the game's
+    darwin_note_opened_file(f, mapped.c_str(), mode);  // darwin_crt.cpp: the game's own log is copied
+    sd_reads_opened(f, mode);
+    return f;
 }
 
 extern "C" FILE* darwin_fopen(const char* path, const char* mode) {
+    const FileTimer timer(/*open=*/true);
+    if (mode && mode[0] == 'r' && !std::strchr(mode, '+')) {
+        if (const std::string host = unlisted_bundle_file(path); !host.empty()) {
+            if (FILE* f = std::fopen(host.c_str(), mode)) return opened_game_stream(f, host, mode);
+        }
+    }
     std::string mapped = remap_darwin_path(path);
     if (mode && mode[0] == 'r' && known_absent_in_bundle(mapped)) {
         errno = ENOENT;
@@ -1122,13 +1269,9 @@ extern "C" FILE* darwin_fopen(const char* path, const char* mode) {
             MLR_LOGW(kTag, "fopen failed: '%s' -> '%s' (mode=%s, errno=%d)",
                      path, mapped.c_str(), mode ? mode : "", errno);
         }
-    } else {
-        MLR_LOGI(kTag, "fopen ok: '%s' (%s)", mapped.c_str(), mode ? mode : "");
-        guest_fd_stdio_seen(::fileno(f));  // the game's FILE: its descriptor is not a closed number of the game's
-        darwin_note_opened_file(f, mapped.c_str(), mode);  // darwin_crt.cpp: the game's own log is copied
-        sd_reads_opened(f, mode);
+        return nullptr;
     }
-    return f;
+    return opened_game_stream(f, mapped, mode);
 }
 
 extern "C" int darwin_open(const char* path, int oflag, ...) {
@@ -1335,10 +1478,13 @@ void journal_failed_read(const char* call, int fd, ssize_t r, int host_errno, in
 extern "C" ssize_t darwin_read(int fd, void* buf, size_t n) {
     const void* caller = __builtin_return_address(0);
     if (!guest_fd_io_begin(fd, "read", caller)) return -1;
+    const FileTimer timer(/*open=*/false);
     machlator::core::prepare_memory(buf, n);  // a sparse heap's memory gets its pages before the kernel writes there
+    const machlator::darwin::cold::KernelWrite kernel_write(buf, n);
     ssize_t r = 0;
     if (!vfs::active() || !vfs::read_fd(fd, buf, n, r)) r = complete_short_read(fd, buf, n, ::read(fd, buf, n), -1, caller);
     const int host_errno = r < 0 ? errno : 0;
+    timer.got(r);
     journal_failed_read("read", fd, r, host_errno, -1, n);
     guest_fd_io_end(fd);
     if (r < 0) {
@@ -1369,12 +1515,15 @@ extern "C" ssize_t darwin_write(int fd, const void* buf, size_t n) {
 extern "C" ssize_t darwin_pread(int fd, void* buf, size_t n, off_t off) {
     const void* caller = __builtin_return_address(0);
     if (!guest_fd_io_begin(fd, "pread", caller)) return -1;
+    const FileTimer timer(/*open=*/false);
     machlator::core::prepare_memory(buf, n);
+    const machlator::darwin::cold::KernelWrite kernel_write(buf, n);
     ssize_t r = 0;
     if (!vfs::active() || !vfs::pread_fd(fd, buf, n, off, r)) {
         r = complete_short_read(fd, buf, n, ::pread(fd, buf, n, off), off, caller);
     }
     const int host_errno = r < 0 ? errno : 0;
+    timer.got(r);
     journal_failed_read("pread", fd, r, host_errno, off, n);
     guest_fd_io_end(fd);
     if (r < 0) {
@@ -1435,7 +1584,8 @@ extern "C" ssize_t darwin_pwritev(int fd, const iovec* iov, int count, off_t off
 
 extern "C" off_t darwin_lseek(int fd, off_t off, int whence) {
     if (!guest_fd_io_begin(fd, "lseek", __builtin_return_address(0))) return -1;
-    off_t r = ::lseek(fd, off, whence);
+    // SEEK_HOLE and SEEK_DATA are 3 and 4 on Darwin, the other way round here.
+    off_t r = ::lseek(fd, off, whence == 3 ? SEEK_HOLE : whence == 4 ? SEEK_DATA : whence);
     const int host_errno = errno;
     guest_fd_io_end(fd);
     if (r < 0) {
@@ -1557,6 +1707,21 @@ extern "C" int darwin_fstatat(int dirfd, const char* path, DarwinStat* out, int 
     return 0;
 }
 
+namespace {
+// Shared storage is mounted without the right to execute, so X_OK is refused there for every file. On a Mac a program
+// inside its app has the right: a Mach-O file or a script that can be read counts as executable.
+bool program_file(const std::string& mapped) {
+    struct stat st {};
+    if (::stat(mapped.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return false;
+    const int fd = ::open(mapped.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+    uint32_t magic = 0;
+    const bool got = ::read(fd, &magic, sizeof(magic)) == static_cast<ssize_t>(sizeof(magic));
+    ::close(fd);
+    return got && (magic == 0xfeedfacfu || magic == 0xbebafecau || magic == 0xbfbafecau || (magic & 0xFFFFu) == 0x2123u);
+}
+}  // namespace
+
 extern "C" int darwin_access(const char* path, int mode) {
     std::string mapped = remap_darwin_path(path);
     if (known_absent_in_bundle(mapped)) {
@@ -1567,6 +1732,9 @@ extern "C" int darwin_access(const char* path, int mode) {
     }
     if (mode == F_OK && bundle_lookup(mapped, nullptr) == InBundle::Present) return 0;
     int r = ::access(mapped.c_str(), mode);
+    if (r < 0 && (mode & X_OK) && errno == EACCES && ::access(mapped.c_str(), mode & ~X_OK) == 0 && program_file(mapped)) {
+        return 0;
+    }
     if (r < 0) {
         sync_darwin_errno_from_host();
         if (is_nonempty_path(path)) note_quiet_miss("access", path, mapped);
@@ -1607,6 +1775,12 @@ bool net_fs_result(bool handled, int err, int& r) {
 extern "C" int darwin_unlink(const char* path) {
     std::string mapped = remap_darwin_path(path);
     int r = 0, err = 0;
+    // "Remove it if it is there": nothing changes, so the folders' tables stay.
+    if (known_absent_in_bundle(mapped)) {
+        errno = ENOENT;
+        sync_darwin_errno_from_host();
+        return -1;
+    }
     bundle_changed(mapped, true);
     if (vfs::active() && net_fs_result(vfs::remove_path(mapped, false, err), err, r)) return r;
     r = ::unlink(mapped.c_str());
@@ -1632,6 +1806,92 @@ extern "C" int darwin_rename(const char* oldp, const char* newp) {
     int r = 0, err = 0;
     if (vfs::active() && net_fs_result(vfs::rename_paths(m1, m2, err), err, r)) return r;
     r = ::rename(m1.c_str(), m2.c_str());
+    if (r < 0) sync_darwin_errno_from_host();
+    return r;
+}
+
+// openat / unlinkat and the other calls that take a folder's descriptor: `path` below an open folder becomes a full path,
+// then as open / unlink / rmdir. The folder's path is the host's; remap_darwin_path leaves such a path as it is.
+namespace {
+bool path_at(int dirfd, const char* path, std::string& full) {
+    if (!path) {
+        g_darwin_errno = kDarwinEFAULT;
+        return false;
+    }
+    if (!*path) {  // not the folder itself
+        errno = ENOENT;
+        sync_darwin_errno_from_host();
+        return false;
+    }
+    if (path[0] == '/' || dirfd == -2 /* Darwin's AT_FDCWD */) {
+        full = path;
+        return true;
+    }
+    char link[64], dir[PATH_MAX];
+    std::snprintf(link, sizeof(link), "/proc/self/fd/%d", dirfd);
+    const ssize_t n = ::readlink(link, dir, sizeof(dir));
+    if (n <= 0 || dir[0] != '/' || static_cast<size_t>(n) >= sizeof(dir)) {
+        errno = EBADF;
+        sync_darwin_errno_from_host();
+        return false;
+    }
+    full.assign(dir, static_cast<size_t>(n));
+    full += '/';
+    full += path;
+    return true;
+}
+}  // namespace
+
+extern "C" int darwin_openat_mode(int dirfd, const char* path, int oflag, int mode) {
+    std::string full;
+    return path_at(dirfd, path, full) ? darwin_open_mode(full.c_str(), oflag, mode) : -1;
+}
+extern "C" int darwin_unlinkat(int dirfd, const char* path, int flags) {
+    std::string full;
+    if (!path_at(dirfd, path, full)) return -1;
+    return (flags & 0x0080 /* AT_REMOVEDIR */) ? darwin_rmdir(full.c_str()) : darwin_unlink(full.c_str());
+}
+// The protection class is iOS's data protection; the rest is open.
+extern "C" int darwin_open_dprotected_mode(const char* path, int oflag, int /*protection*/, int /*dpflags*/, int mode) {
+    return darwin_open_mode(path, oflag, mode);
+}
+
+// renamex_np(from, to, flags): RENAME_SWAP (2) exchanges the two in one step, RENAME_EXCL (4) fails when `to` is there.
+// Where the file system (shared storage) cannot do that, by plain renames, which is not one step.
+extern "C" int darwin_renamex_np(const char* oldp, const char* newp, unsigned flags) {
+    constexpr unsigned kSwap = 2, kExcl = 4;
+    if (flags & ~(kSwap | kExcl) || flags == (kSwap | kExcl)) {
+        errno = EINVAL;
+        sync_darwin_errno_from_host();
+        return -1;
+    }
+    if (flags == 0) return darwin_rename(oldp, newp);
+    const std::string a = remap_darwin_path(oldp), b = remap_darwin_path(newp);
+    bundle_changed(a, true);
+    bundle_changed(b, true);
+    int r = static_cast<int>(::syscall(SYS_renameat2, AT_FDCWD, a.c_str(), AT_FDCWD, b.c_str(), flags == kSwap ? 2u : 1u));
+    if (r == 0) return 0;
+    if (errno == EINVAL || errno == ENOSYS || errno == ENOTSUP) {
+        struct stat st {};
+        const bool there = ::lstat(b.c_str(), &st) == 0;
+        if (flags == kExcl) {
+            if (!there) r = ::rename(a.c_str(), b.c_str());
+            else errno = EEXIST;
+        } else if (!there) {
+            errno = ENOENT;
+        } else {
+            const std::string aside = b + ".swap-" + std::to_string(gettid());
+            if (::rename(b.c_str(), aside.c_str()) == 0) {
+                if (::rename(a.c_str(), b.c_str()) == 0) {
+                    r = ::rename(aside.c_str(), a.c_str());
+                } else {
+                    const int err = errno;
+                    ::rename(aside.c_str(), b.c_str());
+                    errno = err;
+                }
+            }
+        }
+    }
     if (r < 0) sync_darwin_errno_from_host();
     return r;
 }
@@ -1663,6 +1923,77 @@ extern "C" int darwin_fchmodat(int dirfd, const char* path, mode_t mode, int fla
         target = mapped.c_str();
     }
     const int r = ::fchmodat(host_dirfd, target, mode, host_flags);
+    if (r < 0) sync_darwin_errno_from_host();
+    return r;
+}
+
+// The rest of the calls with a folder's descriptor. Python's os module takes them all from libSystem; its Path.touch()
+// makes the file only when utimensat fails, so the stub that answered 0 left it out (Hogwarts Legacy packed by nxnative,
+// log 2026-12-23 012659).
+extern "C" int darwin_utimensat(int dirfd, const char* path, const DarwinTimespec* ts, int flags) {
+    std::string full;
+    if (!path_at(dirfd, path, full)) return -1;
+    std::string mapped = remap_darwin_path(full.c_str());
+    if (vfs::active()) mapped = vfs::writable_path(mapped);
+    bundle_changed(mapped);
+    timespec h[2];
+    if (ts) {
+        h[0] = ts_from_darwin(ts[0]);
+        h[1] = ts_from_darwin(ts[1]);
+    }
+    const int r = ::utimensat(AT_FDCWD, mapped.c_str(), ts ? h : nullptr, (flags & 0x0020) ? AT_SYMLINK_NOFOLLOW : 0);
+    if (r < 0) sync_darwin_errno_from_host();
+    return r;
+}
+extern "C" int darwin_mkdirat(int dirfd, const char* path, mode_t mode) {
+    std::string full;
+    return path_at(dirfd, path, full) ? darwin_mkdir(full.c_str(), mode) : -1;
+}
+extern "C" int darwin_renameat(int from_fd, const char* from, int to_fd, const char* to) {
+    std::string a, b;
+    return path_at(from_fd, from, a) && path_at(to_fd, to, b) ? darwin_rename(a.c_str(), b.c_str()) : -1;
+}
+// AT_EACCESS (0x10) asks for the effective user, who is the real one here.
+extern "C" int darwin_faccessat(int dirfd, const char* path, int mode, int /*flags*/) {
+    std::string full;
+    return path_at(dirfd, path, full) ? darwin_access(full.c_str(), mode) : -1;
+}
+extern "C" ssize_t darwin_readlinkat(int dirfd, const char* path, char* buf, size_t n) {
+    std::string full;
+    if (!path_at(dirfd, path, full)) return -1;
+    const ssize_t r = ::readlink(remap_darwin_path(full.c_str()).c_str(), buf, n);
+    if (r < 0) sync_darwin_errno_from_host();
+    return r;
+}
+// What the link says stays as the game wrote it.
+extern "C" int darwin_symlinkat(const char* target, int dirfd, const char* path) {
+    std::string full;
+    if (!target) {
+        g_darwin_errno = kDarwinEFAULT;
+        return -1;
+    }
+    if (!path_at(dirfd, path, full)) return -1;
+    const std::string mapped = remap_darwin_path(full.c_str());
+    bundle_changed(mapped, true);
+    const int r = ::symlink(target, mapped.c_str());
+    if (r < 0) sync_darwin_errno_from_host();
+    return r;
+}
+extern "C" int darwin_linkat(int from_fd, const char* from, int to_fd, const char* to, int flags) {
+    std::string a, b;
+    if (!path_at(from_fd, from, a) || !path_at(to_fd, to, b)) return -1;
+    const std::string mapped = remap_darwin_path(b.c_str());
+    bundle_changed(mapped, true);
+    const int r = ::linkat(AT_FDCWD, remap_darwin_path(a.c_str()).c_str(), AT_FDCWD, mapped.c_str(),
+                           (flags & 0x0040) ? AT_SYMLINK_FOLLOW : 0);
+    if (r < 0) sync_darwin_errno_from_host();
+    return r;
+}
+extern "C" int darwin_fchownat(int dirfd, const char* path, uid_t u, gid_t g, int flags) {
+    std::string full;
+    if (!path_at(dirfd, path, full)) return -1;
+    const int r = ::fchownat(AT_FDCWD, remap_darwin_path(full.c_str()).c_str(), u, g,
+                             (flags & 0x0020) ? AT_SYMLINK_NOFOLLOW : 0);
     if (r < 0) sync_darwin_errno_from_host();
     return r;
 }
@@ -1833,7 +2164,6 @@ constexpr int64_t kFdQuarantineNs = 3'000'000'000LL;
 std::mutex g_fdq_mtx;
 std::array<std::pair<int, int64_t>, kFdQuarantineMax> g_fdq{};  // ring: number, time it was closed
 size_t g_fdq_head = 0, g_fdq_size = 0;
-int g_fd_null = -2;  // /dev/null, opened at the first close (-1: could not be opened, numbers are released at once)
 std::atomic<uint64_t> g_fdq_held{0};
 std::atomic<bool> g_fdq_fail_logged{false};
 
@@ -1847,13 +2177,14 @@ int64_t fd_now_ns() {
 int release_game_fd(int fd) {
     if (vfs::active()) vfs::forget_fd(fd);  // before the number can be reused
     if (fd >= 0 && fd < kGuestFdSlots) {
-        std::vector<int> expired;
-        bool held = false;
-        {
-            std::lock_guard lock(g_fdq_mtx);
-            if (g_fd_null == -2) g_fd_null = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
-            if (g_fd_null >= 0 && ::dup3(g_fd_null, fd, O_CLOEXEC) == fd) {
-                held = true;
+        // -1: could not be opened, numbers are released at once.
+        static const int s_null = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
+        // Not under the lock: this closes the game's file, and that waits for the shared storage's service, or for the
+        // whole of a written file to reach it, while other threads want to close theirs.
+        if (s_null >= 0 && ::dup3(s_null, fd, O_CLOEXEC) == fd) {
+            std::vector<int> expired;
+            {
+                std::lock_guard lock(g_fdq_mtx);
                 const int64_t now = fd_now_ns();
                 while (g_fdq_size > 0 && (g_fdq_size == kFdQuarantineMax ||
                                           now - g_fdq[g_fdq_head].second >= kFdQuarantineNs)) {
@@ -1864,18 +2195,16 @@ int release_game_fd(int fd) {
                 g_fdq[(g_fdq_head + g_fdq_size) % kFdQuarantineMax] = {fd, now};
                 ++g_fdq_size;
             }
-        }
-        for (int old : expired) {
-            if (old >= 0) ::close(old);  // still the /dev/null copy: nothing else could have taken the number
-        }
-        if (held) {
+            for (int old : expired) {
+                if (old >= 0) ::close(old);  // still the /dev/null copy: nothing else could have taken the number
+            }
             g_fdq_held.fetch_add(1, std::memory_order_relaxed);
             return 0;
         }
         if (!g_fdq_fail_logged.exchange(true)) {
             const int saved = errno;
             MLR_LOGW(kTag, "close(%d): the number cannot be held back (/dev/null fd %d, errno %d): numbers the game "
-                     "closes are reused at once (logged once)", fd, g_fd_null, saved);
+                     "closes are reused at once (logged once)", fd, s_null, saved);
             errno = saved;
         }
     }
@@ -2179,6 +2508,9 @@ static int record_lock(int fd, int cmd, DarwinFlock* dl) {
 
 // Reached from mlr_darwin_fcntl (darwin_crt.cpp) by a tail branch, so the return address is the game's call site.
 extern "C" int darwin_fcntl_arg(int fd, int cmd, intptr_t arg) {
+    // A number the game has closed is held back for a while (/dev/null): "is it open?" must say no.
+    if (!guest_fd_io_begin(fd, "fcntl", __builtin_return_address(0))) return -1;
+    guest_fd_io_end(fd);
     switch (cmd) {
         case 0: /* F_DUPFD */ {
             int r = guest_fd_adopt(::fcntl(fd, F_DUPFD, static_cast<int>(arg)));
@@ -2248,6 +2580,7 @@ extern "C" int darwin_fcntl_arg(int fd, int cmd, intptr_t arg) {
             }
             if (arg != 0) return apply_fadvise(fd, cmd, 0, 0, POSIX_FADV_NOREUSE);
             return 0;
+        case 102:  // F_GETPATH_NOFIRMLINK
         case kDarwinFGetPath: {
             char* out = reinterpret_cast<char*>(arg);
             if (!out) {
@@ -2321,29 +2654,31 @@ extern "C" int darwin_fcntl(int fd, int cmd, ...) {
     return darwin_fcntl_arg(fd, cmd, arg);
 }
 
-extern "C" void* darwin_opendir(const char* name) {
-    std::string mapped = remap_darwin_path(name);
+namespace {
+// A stream over the folder `mapped` (a host path). The bundle's table, a network game's overlay and virtual entries
+// come from the path; `d` reads the folder itself (nullptr: opened from the path). nullptr when neither is there.
+DarwinDirWrapper* open_dir_stream(std::string mapped, DIR* d) {
     // A network game's folder: the mirror's listing, plus what only its overlay has, minus what the game deleted.
     vfs::DirPlan plan;
     const bool merged = vfs::active() && vfs::plan_dir(mapped, plan);
-    if (merged) mapped = plan.primary;
+    if (merged) {
+        // A descriptor's own stream stays when the overlay's folder is gone: a deleted folder lists empty.
+        DIR* primary = ::opendir(plan.primary.c_str());
+        if (primary || !d) {
+            if (d) ::closedir(d);
+            d = primary;
+            mapped = plan.primary;
+            if (!d) return nullptr;
+        }
+    }
     BundleFolderPtr table;
     if (!merged) {
         std::string folder = mapped;
         while (folder.size() > 1 && folder.back() == '/') folder.pop_back();
         if (bundle_lookup(folder, nullptr) == InBundle::Present) table = bundle_folder(folder);
     }
-    DIR* d = table ? nullptr : ::opendir(mapped.c_str());
-    if (!d && !table) {
-        sync_darwin_errno_from_host();
-        if (is_nonempty_path(name)) {
-            MLR_LOGW(kTag, "opendir failed: '%s' -> '%s' (errno=%d)", name, mapped.c_str(), errno);
-        }
-        return nullptr;
-    }
-    if (log_first_time(("opendir:" + mapped).c_str())) {
-        MLR_LOGI(kTag, "opendir ok: '%s' (logged once per path)", mapped.c_str());
-    }
+    if (!d && !table) d = ::opendir(mapped.c_str());
+    if (!d && !table) return nullptr;
     auto* wrap = new DarwinDirWrapper();
     wrap->host_dir = d;
     wrap->table = std::move(table);
@@ -2372,6 +2707,48 @@ extern "C" void* darwin_opendir(const char* name) {
             break;
         }
     }
+    return wrap;
+}
+}  // namespace
+
+extern "C" void* darwin_opendir(const char* name) {
+    const std::string mapped = remap_darwin_path(name);
+    DarwinDirWrapper* wrap = open_dir_stream(mapped, nullptr);
+    if (!wrap) {
+        sync_darwin_errno_from_host();
+        if (is_nonempty_path(name)) {
+            MLR_LOGW(kTag, "opendir failed: '%s' -> '%s' (errno=%d)", name, mapped.c_str(), errno);
+        }
+        return nullptr;
+    }
+    if (log_first_time(("opendir:" + wrap->host_path).c_str())) {
+        MLR_LOGI(kTag, "opendir ok: '%s' (logged once per path)", wrap->host_path.c_str());
+    }
+    return wrap;
+}
+
+// fdopendir: the stream reads the folder through a copy of the descriptor (a deleted folder lists empty, as on
+// Darwin), and lists the bundle's table or a network game's overlay as opendir does on the descriptor's path. The
+// game's descriptor stays its own number: dirfd() answers it and closedir() closes it.
+extern "C" void* darwin_fdopendir(int fd) {
+    struct stat st {};
+    if (::fstat(fd, &st) != 0) {
+        sync_darwin_errno_from_host();
+        return nullptr;
+    }
+    if (!S_ISDIR(st.st_mode)) {
+        g_darwin_errno = kDarwinENOTDIR;
+        return nullptr;
+    }
+    const int own = ::dup(fd);
+    DIR* d = own >= 0 ? ::fdopendir(own) : nullptr;
+    if (!d) {
+        sync_darwin_errno_from_host();
+        if (own >= 0) ::close(own);
+        return nullptr;
+    }
+    DarwinDirWrapper* wrap = open_dir_stream(fd_host_path(fd), d);  // never null when given a stream
+    wrap->game_fd = fd;
     return wrap;
 }
 
@@ -2467,8 +2844,9 @@ extern "C" int darwin_closedir(void* raw_dir) {
     if (!wrap) return -1;
     if (wrap->record) log_dir_listing(*wrap);
     int r = wrap->host_dir ? ::closedir(wrap->host_dir) : 0;
-    delete wrap;
     if (r < 0) sync_darwin_errno_from_host();
+    if (wrap->game_fd >= 0 && darwin_close(wrap->game_fd) < 0) r = -1;
+    delete wrap;
     return r;
 }
 
@@ -2512,6 +2890,7 @@ extern "C" int darwin_alphasort(const DarwinDirent** a, const DarwinDirent** b) 
 
 extern "C" int darwin_dirfd(void* raw_dir) {
     auto* wrap = static_cast<DarwinDirWrapper*>(raw_dir);
+    if (wrap && wrap->game_fd >= 0) return wrap->game_fd;
     if (wrap && !wrap->host_dir && wrap->table) wrap->host_dir = ::opendir(wrap->host_path.c_str());
     if (!wrap || !wrap->host_dir) {
         g_darwin_errno = kDarwinEBADF;
@@ -2519,6 +2898,7 @@ extern "C" int darwin_dirfd(void* raw_dir) {
     }
     const int fd = ::dirfd(wrap->host_dir);
     if (fd < 0) sync_darwin_errno_from_host();
+    else guest_fd_stdio_seen(fd);  // opendir may have got a number the game closed earlier: it is open again
     return fd;
 }
 

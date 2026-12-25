@@ -4,7 +4,6 @@ import android.app.Activity
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
-import android.widget.Toast
 import java.io.File
 
 /**
@@ -14,7 +13,10 @@ import java.io.File
  * as the button was pressed (user, 2026-12-13). With the mark the launcher knows the process alive is one that is
  * ending, waits for it under a window of its own and then goes on with what was asked.
  *
- * The mark is a file in the app's own storage (both processes see it) holding the time it was made.
+ * The mark is a file in the app's own storage (both processes see it) holding the time it was made. A game that ends by
+ * itself or falls leaves none; the kernel then says whether its process is on the way out ([leaving]): one of 5 GB is
+ * taken down for seconds. A process that neither ends nor shows a game (up to 0.5.96 nothing could be started until the
+ * app was stopped in the phone's settings, user, 2026-12-24) can be closed from here.
  */
 object GameClosing {
     private const val FILE = "game_closing"
@@ -35,30 +37,72 @@ object GameClosing {
         return System.currentTimeMillis() - at in 0..WINDOW_MS
     }
 
+    /** The game's process, 0 when there is none. */
+    private fun pid(ctx: Context): Int = runCatching {
+        (ctx.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).runningAppProcesses.orEmpty()
+            .firstOrNull { it.processName.endsWith(GameActivity.PROCESS) }?.pid
+    }.getOrNull() ?: 0
+
+    /** The process [pid] has been told to die or is being taken down by the kernel: it only has to be waited for. */
+    private fun leaving(pid: Int): Boolean {
+        val stat = runCatching { File("/proc/$pid/stat").readText() }.getOrNull() ?: return !File("/proc/$pid").exists()
+        val status = runCatching { File("/proc/$pid/status").readText() }.getOrDefault("")
+        return ProcessEnd.leaving(stat, status)
+    }
+
+    private const val CLOSED = "game_closed"
+
+    /** The game of process [pid] was closed by the player from the launcher: its screen, made again by Android, ends. */
+    fun closedByPlayer(ctx: Context, pid: Int): Boolean =
+        runCatching { File(ctx.macFilesDir, CLOSED).readText().trim().toInt() }.getOrNull() == pid
+
+    /** Called as a game's process begins: a record of its own number is of an earlier process that had it. */
+    fun forgetClosed(ctx: Context) {
+        if (closedByPlayer(ctx, android.os.Process.myPid())) runCatching { File(ctx.macFilesDir, CLOSED).delete() }
+    }
+
+    /** Over the launcher: a game's process is there and nothing says that it is ending. "Close it" ends it at once. */
+    private fun askToClose(activity: Activity, ui: UiKit, text: Int, then: () -> Unit) {
+        val box = ui.panel()
+        box.addView(ui.header("", str(R.string.a_game_is_still_open)))
+        box.addView(ui.body(str(text), Ui.MUTED, 13.5f))
+        box.addView(ui.body(str(R.string.closing_it_here_loses), Ui.MUTED, 13.5f))
+        lateinit var dialog: android.app.Dialog
+        box.addView(ui.primary(str(R.string.close_the_game), Ui.DANGER) {
+            dialog.dismiss()
+            val pid = pid(activity)
+            if (pid != 0) {
+                runCatching { File(activity.macFilesDir, CLOSED).writeText(pid.toString()) }
+                mark(activity)
+                android.os.Process.killProcess(pid)  // of the same app: allowed
+            }
+            if (!holdsUp(activity, ui, then)) then()
+        }, ui.full(android.view.View(activity), 16))
+        box.addView(ui.ghost(str(R.string.mac_cancel), Ui.MUTED) { dialog.dismiss() }, ui.full(android.view.View(activity), 8))
+        dialog = ui.dialog(activity, box)
+        dialog.show()
+    }
+
     /** The launcher's UI thread only: one wait at a time, however often a button is pressed. */
     private var waiting = false
 
     /**
      * True when a game's process is alive. One that is closing is waited for under a window ("Closing the previous
-     * game") and [then] runs when it is gone; any other gets the word that a game is running. False: nothing runs,
-     * the caller goes on by itself.
+     * game") and [then] runs when it is gone; for any other the player is asked whether to close it. False: nothing
+     * runs, the caller goes on by itself.
      */
     fun holdsUp(activity: Activity, ui: UiKit, then: () -> Unit): Boolean {
         if (!GameRemoval.gameRunning(activity)) return false
         if (waiting) return true
-        if (!recent(activity)) {
-            Toast.makeText(activity, tr("A game is already running. Return to it from its notification and close it first.",
-                "Игра уже запущена. Вернитесь в неё через уведомление и сначала закройте её.",
-                "Гру вже запущено. Поверніться до неї через сповіщення і спочатку закрийте її."), Toast.LENGTH_LONG).show()
+        if (!recent(activity) && !leaving(pid(activity))) {
+            askToClose(activity, ui, R.string.a_game_is_already_running_return, then)
             return true
         }
         waiting = true
         val handler = Handler(Looper.getMainLooper())
         var over = false
-        val dialog = ui.busyDialog(activity, tr("Closing the previous game", "Закрытие предыдущей игры", "Закриття попередньої гри"),
-            tr("It is saving on its way out. This goes on by itself in a few seconds.",
-                "Она сохраняется перед выходом. Через несколько секунд всё продолжится само.",
-                "Вона зберігається перед виходом. За кілька секунд усе продовжиться само.")) { over = true; waiting = false }
+        val dialog = ui.busyDialog(activity, str(R.string.closing_the_previous_game),
+            str(R.string.it_is_saving_on_its_way)) { over = true; waiting = false }
         dialog.setOnDismissListener { over = true; waiting = false }
         val until = android.os.SystemClock.elapsedRealtime() + WINDOW_MS
         val poll = object : Runnable {
@@ -72,13 +116,12 @@ object GameClosing {
                     then()
                     return
                 }
-                if (android.os.SystemClock.elapsedRealtime() > until) {
+                // A game that uploads its saves on the way out says every few seconds that it is still at it.
+                if (android.os.SystemClock.elapsedRealtime() > until && !recent(activity) && !leaving(pid(activity))) {
                     over = true
                     waiting = false
                     runCatching { dialog.dismiss() }
-                    Toast.makeText(activity, tr("The game is still running. Return to it from its notification, or try again a little later.",
-                        "Игра всё ещё работает. Вернитесь в неё через уведомление или повторите чуть позже.",
-                        "Гра все ще працює. Поверніться до неї через сповіщення або повторіть трохи пізніше."), Toast.LENGTH_LONG).show()
+                    askToClose(activity, ui, R.string.the_game_is_still_running_return, then)
                     return
                 }
                 handler.postDelayed(this, POLL_MS)

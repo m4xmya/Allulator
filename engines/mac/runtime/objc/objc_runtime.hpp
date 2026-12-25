@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <initializer_list>
 #include <new>
@@ -33,6 +34,16 @@ struct SelNameHash {
     size_t operator()(std::string_view s) const noexcept { return std::hash<std::string_view>{}(s); }
 };
 using MethodTable = std::unordered_map<std::string, IMP, SelNameHash, std::equal_to<>>;
+
+// An instance variable added at run time with class_addIvar (objc2's ClassBuilder, Rust's AccessKit in Godot).
+// `alignment` is the log2 of the byte alignment, as objc/runtime.h asks; `offset` is from the start of the object.
+struct ObjcIvar {
+    const char* name = nullptr;
+    const char* type = nullptr;
+    ptrdiff_t offset = 0;
+    size_t size = 0;
+    uint8_t alignment = 0;
+};
 
 struct ObjcClass {
     ObjcClass* isa = nullptr;         // metaclass
@@ -82,6 +93,11 @@ struct ObjcClass {
     bool custom_alloc_with_zone = false;
     bool from_game = false;  // registered from a game image (register_macho_objc_metadata)
     bool game_memory = false;  // its instances lie in memory of the game's own allocator (add_game_memory_root)
+    // True only between objc_allocateClassPair and objc_registerClassPair: the window in which class_addIvar is allowed.
+    bool dynamic_unregistered = false;
+    // Ivars added to a dynamic class before it is registered (class_addIvar). They follow the superclass's instance
+    // size, in the order added, and are never changed once the class is in use. A deque: Ivar is a pointer to one.
+    std::deque<ObjcIvar> ivars;
 };
 
 // Method cache statistics of objc_msgSend (slow-path lookups = cache misses, entries = cached (isa, SEL) pairs).
@@ -118,6 +134,14 @@ ObjcClass* lookup_class(const char* name);
 std::vector<ObjcClass*> game_classes_implementing(const char* sel);
 SEL register_selector(const char* name);
 
+// Protocols. One is told by its name: every image of a program has its own copy of @protocol(X). A class of the game
+// conforms to what its metadata lists; a class of the runtime to what add_protocols says, and one named Mlr<X>, the
+// implementation of Metal's protocol X, to X and what X adopts, without being told of.
+// `protocol`: a protocol_t of an image (what @protocol(X) is in the program).
+void add_protocols(ObjcClass* cls, std::initializer_list<const char*> names);
+bool class_conforms(const ObjcClass* cls, const void* protocol);
+bool class_conforms_to(const ObjcClass* cls, const char* name);
+
 // Allocates a host ObjC object backed by an arbitrary C++ subclass of ObjcObject.
 ObjcObject* alloc_object(ObjcClass* cls, size_t size_bytes);
 void retain_object(ObjcObject* obj);
@@ -126,6 +150,9 @@ void retain_object(ObjcObject* obj);
 // under the same lock before the memory goes), then try_retain_object there.
 bool try_retain_object(ObjcObject* obj);
 void release_object(ObjcObject* obj);
+// The (host) object is never destroyed, however often it is released: one that lives for the whole run, as libdispatch's
+// global queues do. A release past the references that were taken is named in the log.
+void make_immortal(ObjcObject* obj);
 // What objc_release does with the object (objc_runtime.cpp rt_objc_release): an NSAutoreleasePool is drained, as
 // -release does, before its object goes; anything else is release_object. For CFRelease of an Objective-C object,
 // which on macOS sends it -release.
@@ -211,6 +238,28 @@ private:
 // semaphore its constructor makes: Paralives crashed on a null one). What they make is not destroyed with the switch off.
 void set_object_lifecycle(bool on);
 bool object_lifecycle();
+// A program built with ARC that has no allocator of its own (0.5.69; nxnative's dmhost): the reference counts of its
+// objects are the compiler's and the only thing that frees anything, so all of them have to be honoured. On:
+//  - the life cycle above, for every class of its images;
+//  - whatever it autoreleases is released with the pool, of any class: the compiler gives away a reference it has taken
+//    itself (a function that returns an object at +0 does that with every call: Mario Kart 8's texture heaps got 43
+//    references a frame that nobody ever gave back);
+//  - a container it asks a factory for (+array, +dictionary, +set, -allValues ...) is the pool's (autorelease_made).
+// What host code autoreleases goes by the class as before (pool_managed): there a plain pointer may be left.
+// Call before its images are registered.
+void set_arc_program(bool on);
+bool arc_program();
+// For a factory of ours that made `obj` for this very call and keeps no pointer to it: released with the pool in an ARC
+// program (set_arc_program), as autorelease_object says otherwise. Returns obj.
+ObjcObject* autorelease_made(ObjcObject* obj);
+// The same for what else our factories make for the call: data, the contents of a file or a folder, the tree out of a JSON
+// text, a string made of another one. Up to 0.5.82 each kept its one reference for good (Hogwarts Legacy, 2026-12-23: 2.1
+// million objects after five minutes, most of them the trees that describe its shaders). A switch of its own, because host
+// code that kept one of them by plain pointer would only now be left with a dead one. On unless told otherwise, and only
+// in an ARC program: in any other autorelease_fresh is autorelease_object.
+void set_fresh_objects_freed(bool on);
+bool fresh_objects_freed();
+ObjcObject* autorelease_fresh(ObjcObject* obj);
 
 // --- Objects in memory of the game's own allocator (0.5.28) ---------------------------------------------------------
 // An engine may place the instances of its classes itself: Unreal's FApplePlatformObject takes memory from the engine's

@@ -39,7 +39,7 @@ internal class MacGameSettings(private val ctx: Context, private val e: GameEntr
             SettingsSection(Topic.PERFORMANCE, "Heat and battery", live.heat()),
             SettingsSection(Topic.PERFORMANCE, "GPU driver", listOf(driver())),
             SettingsSection(Topic.PERFORMANCE, "Shaders", shaders()),
-            SettingsSection(Topic.PERFORMANCE, "Processor and memory", listOf(live.cores(), memory())),
+            SettingsSection(Topic.PERFORMANCE, "Processor and memory", listOf(live.cores(), memory(), coldMemory())),
             SettingsSection(Topic.CONTROLS, "Touch controls", live.touch()),
             SettingsSection(Topic.CONTROLS, "Mouse and camera", live.mouse()),
             SettingsSection(Topic.CONTROLS, "Gyroscope", live.gyro()),
@@ -74,18 +74,17 @@ internal class MacGameSettings(private val ctx: Context, private val e: GameEntr
         val profile = GameProfiles.hasMemoryProfile(e.bundleId)
         val byItself = GameProfiles.textureSideByItself(e.bundleId, ram)
         return listOfNotNull(
-            rows.pref("texture_max_side", "Texture quality", "Lower it if the game closes by itself or runs out of memory. From the next start.",
+            rows.pref("texture_max_side", "Texture quality", "Lower it if the game closes by itself.",
                 listOf(Option("", "Automatic", if (byItself > 0) "Up to $byItself pixels for this game" else "Full"), Option("0", "Full"),
                     Option("1024", "High", "Up to 1024 pixels"), Option("512", "Medium", "Up to 512 pixels"), Option("256", "Low", "Up to 256 pixels")),
                 MacPrefs.textureSide(p)?.toString() ?: "") {
                 if (it.isEmpty()) remove(LogStorage.KEY_TEXTURE_MAX) else putInt(LogStorage.KEY_TEXTURE_MAX, it.toInt())
             },
-            if (profile) rows.prefToggle("sparse_heaps", "Take memory only where it is used", "This game reserves more than it needs. Turn it off if the picture " +
-                "has errors or the game hangs. Needs a Turnip driver.", MacPrefs.sparseHeaps(p) ?: GameProfiles.sparseHeapsByItself(e.bundleId, ram)) {
+            if (profile) rows.prefToggle("sparse_heaps", "Take memory only where it is used", "Turn it off if the picture " +
+                "has errors or the game hangs. Needs a Turnip driver.", MacPrefs.sparseHeaps(p, e)) {
                 putBoolean(LogStorage.KEY_SPARSE_HEAPS, it)
             } else null,
-            if (unreal5()) rows.toggle("nanite_off", "Simpler models", "Draws without Nanite: faster, with coarser edges. Also worth a try when the picture stays " +
-                "black. From the next start.", s.naniteOff) { naniteOff = it } else null,
+            if (unreal5()) rows.toggle("nanite_off", "Simpler models", "Faster, with coarser edges. Try it when the picture stays black.", s.naniteOff) { naniteOff = it } else null,
             live.hdr(),
         )
     }
@@ -97,7 +96,7 @@ internal class MacGameSettings(private val ctx: Context, private val e: GameEntr
     private fun driver(): Setting {
         val drivers = DriverStore.list(ctx)
         val default = MacPrefs.defaultDriver(ctx).let { id -> drivers.firstOrNull { it.id == id }?.name ?: PHONE }
-        return rows.pref("vk_driver", "GPU driver", "Try another one if the picture is wrong or the game closes. From the next start.",
+        return rows.pref("vk_driver", "GPU driver", "Try another one if the picture is wrong or the game closes.",
             listOf(Option("*", "Same as Allulator's setting", default), Option(GpuDrivers.SYSTEM, PHONE)) + drivers.map { Option(it.id, it.name, it.driverVersion) },
             when (val own = MacPrefs.ownDriver(ctx, e.id)) { null -> "*"; "" -> GpuDrivers.SYSTEM; else -> own }) {
             when (it) {
@@ -127,12 +126,11 @@ internal class MacGameSettings(private val ctx: Context, private val e: GameEntr
                 Option("${LiveSettings.START_ALL}", "Everything", "Longest start after an update")), s.startupBuild) { startupBuild = it },
             rows.choice("compile_mode", "How hard it works on that", "Slower keeps the phone cooler.", listOf(Option("${LiveSettings.COMPILE_FAST}", "Fast"),
                 Option("${LiveSettings.COMPILE_BALANCED}", "Balanced"), Option("${LiveSettings.COMPILE_QUIET}", "Cool")), s.compileMode) { compileMode = it },
-            if (unreal5()) rows.toggle("pso_precache_off", "Skip the game's own preparation", "Much shorter loading and less memory, but new things may appear a moment late. " +
-                "From the next start.", s.psoPrecacheOff) { psoPrecacheOff = it } else null,
+            if (unreal5()) rows.toggle("pso_precache_off", "Skip the game's own preparation", "Much shorter loading and less memory, but new things may appear a moment late.", s.psoPrecacheOff) { psoPrecacheOff = it } else null,
             MacShaders(ctx, e, dataDir).row(::compile),
-            if (compiled > 0) Setting.Task("clear_shaders", "Clear prepared shaders", "Worth a try when the picture is wrong. They are made again at the next start.",
+            if (compiled > 0) Setting.Task("clear_shaders", "Clear prepared shaders", "Try it when the picture is wrong.",
                 sizeText(compiled), confirm = "Clear ${sizeText(compiled)} of prepared shaders? The next start takes longer.", run = clear(false)) else null,
-            if (all > 0) Setting.Task("clear_shaders_all", "Clear everything about shaders", "Also forgets what the game has drawn: it may stutter again for a while.",
+            if (all > 0) Setting.Task("clear_shaders_all", "Clear everything about shaders", "",
                 sizeText(all), danger = true, confirm = "Clear all ${sizeText(all)}? The game may stutter again until it has drawn everything once more.", run = clear(true)) else null,
             if (faults.isNotEmpty()) Setting.Task("gpu_faults", "Bring back switched-off effects", "Some effects were turned off because the GPU failed on them, so the " +
                 "picture may be incomplete.", run = work {
@@ -147,8 +145,11 @@ internal class MacGameSettings(private val ctx: Context, private val e: GameEntr
     /** A run that only prepares the shaders. */
     private fun compile(a: Activity) = MacLaunch.later(a, e.id) { MacLaunch.play(a.applicationContext, it, warmup = true) }
 
-    private fun memory(): Setting = rows.choice("game_ram", "Memory the game sees", "Less makes some games choose smaller textures. From the next start.",
+    private fun memory(): Setting = rows.choice("game_ram", "Memory the game sees", "Less makes some games choose smaller textures.",
         MacPrefs.ramOptions().map { if (it == 0) Option("0", "What the phone has") else Option("$it", "${it / 1024} GB") }, MacPrefs.gameRamMb(s)) { gameRamMb = it }
+
+    private fun coldMemory(): Setting = rows.prefToggle("cold_memory", "Move unused memory to storage", "For games that close by themselves. Needs several GB of free space.",
+        MacPrefs.coldMemory(p, e)) { putBoolean(LogStorage.KEY_COLD_MEMORY, it) }
 
     // ---- files and start ----
 
@@ -158,7 +159,7 @@ internal class MacGameSettings(private val ctx: Context, private val e: GameEntr
         val parts = GameLibrary.partsOf(all).values.count { it == e.id }
         return listOfNotNull(
             Setting.Info("folder", if (e.isNet) "The game is on a PC" else "Folder of the game", MacBridge.place(ctx, e)),
-            if (scan.items.isEmpty()) null else MacFiles.logsTask("Delete this game's logs", "What the game wrote down for finding errors.", scan) {
+            if (scan.items.isEmpty()) null else MacFiles.logsTask("Delete this game's logs", "", scan) {
                 LogCleanup.scan(it, e, GameRemoval.gameRunning(it))
             },
             if (parts == 0) null else Setting.Toggle("show_parts", "Show its other programs", "This game brings $parts more. They get tiles of their own.",
@@ -182,8 +183,8 @@ internal class MacGameSettings(private val ctx: Context, private val e: GameEntr
             if (MacPrefs.isAppStoreGame(e, p)) Setting.Task("mac_address", "Address of your Mac", "A game from the App Store only runs with the network address of the Mac it was " +
                 "downloaded on. On the Mac: System Settings, Wi-Fi or Ethernet, Details, Hardware.", MacPrefs.macAddress(ctx, p), input = "Address, like a4:83:e7:12:34:56",
                 inputValue = MacPrefs.macAddress(ctx, p)) { c, input, _ -> setMacAddress(c, input.text.trim()) } else null,
-            if (hasSteam()) rows.prefToggle("steam_drm_free", "Start without Steam", "On: the game believes that Steam is running and starts offline. No achievements, friends or " +
-                "online play. Off: the game's own check decides, and some games refuse to start.", p.getBoolean(LogStorage.KEY_STEAM_DRM_FREE, false)) {
+            if (hasSteam()) rows.prefToggle("steam_drm_free", "Start without Steam", "The game starts offline, without achievements, friends or " +
+                "online play. Some games refuse to start without it.", p.getBoolean(LogStorage.KEY_STEAM_DRM_FREE, false)) {
                 putBoolean(LogStorage.KEY_STEAM_DRM_FREE, it)
             } else null,
             if (hasDiscord()) rows.prefToggle("discord_stub", "Turn off the game's Discord link", "It does not work on a phone and can make the game close.",

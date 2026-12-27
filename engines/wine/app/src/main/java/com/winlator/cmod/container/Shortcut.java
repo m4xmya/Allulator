@@ -33,6 +33,7 @@ public class Shortcut {
     public final String wmClass;
     private final JSONObject extraData = new JSONObject();
     private Bitmap coverArt;
+    private boolean coverArtLoaded;
     private String customCoverArtPath;
 
     private static final String COVER_ART_DIR = "app_data/cover_arts/";
@@ -122,7 +123,6 @@ public class Shortcut {
         this.wmClass = wmClass;
 
         this.customCoverArtPath = getExtra("customCoverArtPath");
-        loadCoverArt();
         try { VideoDecoderSettings.migrateLegacy(extraData, false); }
         catch (JSONException ignored) {}
         Container.checkObsoleteOrMissingProperties(extraData);
@@ -203,11 +203,13 @@ public class Shortcut {
                     ? (container.isShowFPS() ? "2" : null) : container.getExtra("hudMode")},   // Allulator: none = SharedDefaults.overlay
             {"displayServer", container.getExtra("displayServer", "native")},
             {"freedrenoVersion", container.getExtra("freedrenoVersion", "Bundled")},
+            {"gladioVersion", container.getExtra("gladioVersion", "Bundled")},
             {"rendererNative", flag(getRendererNative())},
             {"useDisplayX", flag(getUseDisplayX())},
             {"surfaceFormat", getSurfaceFormat()},
             {"trueDisplayX", flag(getTrueDisplayX())},
             {"displayXPerformanceMode", flag(getDisplayXPerformanceMode())},
+            {"performanceBoost", flag(getPerformanceBoost())},
             {"displayXPresentAtRefreshRate", flag(getDisplayXPresentAtRefreshRate())},
             {"displayXPresentMode", getDisplayXPresentMode()},
             {"displayXDynamicRange", getDisplayXDynamicRange()},
@@ -219,7 +221,7 @@ public class Shortcut {
             {"graphicsSharpness", container.getExtra("graphicsSharpness", "50")},
             {"graphicsPostFXMode", container.getExtra("graphicsPostFXMode", "0")},
             {"graphicsColorMode", container.getExtra("graphicsColorMode", "0")},
-            {"frameGenEngine", container.getExtra("frameGenEngine", "lsfg")},
+            {"frameGenEngine", container.getExtra("frameGenEngine", "zerofg")},
             {"frameGen", container.getExtra("frameGen", "0")},
             {"frameGenMultiplier", container.getExtra("frameGenMultiplier", "2")},
             {"frameGenTargetRate", container.getExtra("frameGenTargetRate", "-1")},
@@ -236,7 +238,7 @@ public class Shortcut {
             keepSetting("graphicsFpsPreset", container.getExtra("graphicsFpsPreset", "0"));
         }
         for (String[] value : values) keepSetting(value[0], value[1]);
-        // Missing SSBS intentionally means Container Default in this editor.
+        keepSetting("forceSsbs", flag(container.isForceSsbs()));
         putExtra("envVars", environment);
         putExtra("autoMesaGlVersionOverride", "0");
         putExtra(SETTINGS_SNAPSHOT, "1");
@@ -259,8 +261,19 @@ public class Shortcut {
         }
     }
 
-    public Bitmap getCoverArt() { return coverArt; }
-    public void setCoverArt(Bitmap coverArt) { this.coverArt = coverArt; }
+    // The Compose library reads artwork by path through its bounded image cache.
+    // Keep the legacy bitmap available on demand without decoding every cover on navigation.
+    public Bitmap getCoverArt() {
+        if (!coverArtLoaded) {
+            loadCoverArt();
+            coverArtLoaded = true;
+        }
+        return coverArt;
+    }
+    public void setCoverArt(Bitmap coverArt) {
+        this.coverArt = coverArt;
+        coverArtLoaded = true;
+    }
     public String getCustomCoverArtPath() { return customCoverArtPath; }
 
     public void setCustomCoverArtPath(String customCoverArtPath) {
@@ -361,7 +374,7 @@ public class Shortcut {
 
             File coverFile = new File(coverArtDir, this.name + ".png");
             if (FileUtils.saveBitmapToFile(coverArt, coverFile)) {
-                this.coverArt = coverArt;
+                setCoverArt(coverArt);
                 setCustomCoverArtPath(coverFile.getPath());
             }
         } catch (Exception e) {
@@ -376,7 +389,7 @@ public class Shortcut {
         }
 
         this.customCoverArtPath = null;
-        this.coverArt = null;
+        setCoverArt(null);
         putExtra("customCoverArtPath", null);
         saveData();
     }
@@ -487,6 +500,14 @@ public class Shortcut {
         putExtra("displayXPerformanceMode", v ? "1" : "0");
     }
 
+    public boolean getPerformanceBoost() {
+        String v = getExtra(com.winlator.cmod.core.GamePerformanceBooster.EXTRA_ENABLED, null);
+        return v != null ? v.equals("1") : container.getPerformanceBoost();
+    }
+    public void setPerformanceBoost(boolean v) {
+        putExtra(com.winlator.cmod.core.GamePerformanceBooster.EXTRA_ENABLED, v ? "1" : "0");
+    }
+
     public boolean getDisplayXPresentAtRefreshRate() {
         String v = getExtra("displayXPresentAtRefreshRate", null);
         if (v == null) v = getLegacyDisplayXValue("presentRR");
@@ -557,7 +578,7 @@ public class Shortcut {
 
     public int getRendererFilterMode() {
         String v = getExtra("graphicsFilterMode", getExtra("rendererFilterMode", null));
-        try { return v != null && !v.isEmpty() ? Integer.parseInt(v) : Integer.parseInt(container.getExtra("graphicsFilterMode", String.valueOf(container.getRendererFilterMode()))); }
+        try { return v != null && !v.isEmpty() ? Integer.parseInt(v) : container.getRendererFilterMode(); }
         catch (NumberFormatException e) { return 0; }
     }
     public void setRendererFilterMode(int v) { putExtra("graphicsFilterMode", null); putExtra("rendererFilterMode", String.valueOf(v)); }

@@ -81,6 +81,7 @@ A OnePlus 15, three kinds of game, one app. The bar on the left is Allulator's o
 - 📋 **One menu in every game.** Swipe in from the left, or press the controller's middle button: pause, picture, speed, controls and saves, always in the same place.
 - 🖼️ **Settings by what they do.** Picture, performance, controls, saves, storage. For every game, or for one.
 - 🌡️ **Runs cooler if you want.** "Keep the phone cooler" for Windows games, frame limits, upscaling (FSR, Snapdragon GSR) and added frames with your own copy of Lossless Scaling.
+- 📁 **One folder for each game.** Its files, saves, shaders and logs are together in `Games` on your phone, each in a folder that says what it is.
 - 💾 **Your saves are yours.** Search this phone for the saves of your games, back them up, put them back.
 - 🎨 **Six colours, three sets of sounds.** The icon on your home screen, the app and the menu over the game change together.
 

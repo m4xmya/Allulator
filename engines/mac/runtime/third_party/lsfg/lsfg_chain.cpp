@@ -19,7 +19,7 @@ namespace lsfg {
 namespace {
 
 constexpr uint32_t FIXED_DESCRIPTOR_SETS = 64;
-constexpr uint32_t DESCRIPTOR_SETS_PER_SLOT = 112;
+constexpr uint32_t DESCRIPTOR_SETS_PER_SLOT = 112 + LsfgSettle::SETS_PER_SLOT;
 [[nodiscard]] constexpr bool HasDelta(size_t i) {
     return i >= LSFG_FIRST_DELTA_LEVEL && i <= LSFG_LAST_DELTA_LEVEL;
 }
@@ -83,6 +83,15 @@ LsfgChain::LsfgChain(const Device& device, const LsfgShaders& shaders, VkExtent2
     valid = true;
 }
 
+void LsfgChain::UseSettle(const Device& device, bool on) {
+    settle_on = on;
+    if (!valid || !on || settle_tried) return;
+    settle_tried = true;
+    settle = std::make_unique<LsfgSettle>(device, resources, descriptor_pool, frames, gamma[LSFG_MIP_LEVELS - 1].Output(),
+                                          delta[LSFG_DELTA_INSTANCES - 1].Output1());
+    if (!settle->Valid()) settle.reset();   // LSFG's own frame, as without it
+}
+
 LsfgChain::~LsfgChain() {
     if (descriptor_pool != VK_NULL_HANDLE) {
         vkd.DestroyDescriptorPool(owner, descriptor_pool, nullptr);
@@ -102,9 +111,11 @@ void LsfgChain::DispatchShared(VkCommandBuffer cmdbuf, uint64_t frame_count) {
         }
         barriers.Build();
 
-        alpha_passes.Get(stage).BindPipeline(cmdbuf);
-        for (auto& level : alpha) {
-            level.DispatchStage(cmdbuf, frame_count, stage);
+        for (size_t part = 0; part < alpha_passes.Get(stage).Parts(); ++part) {
+            alpha_passes.Get(stage).BindPipeline(cmdbuf, part);
+            for (auto& level : alpha) {
+                level.DispatchStage(cmdbuf, frame_count, stage);
+            }
         }
     }
 
@@ -143,7 +154,11 @@ void LsfgChain::DispatchGeneration(VkCommandBuffer cmdbuf, uint64_t frame_count,
             }
         }
     }
-    generate.Dispatch(cmdbuf, frame_count, slot, target, image, extent);
+    generate.Dispatch(cmdbuf, frame_count, slot, target, image, extent, Settles());
+    if (Settles()) {
+        settle->Dispatch(cmdbuf, frame_count, slot, target, image, extent);
+        LsfgGenerate::Finish(cmdbuf, image);
+    }
 }
 
 }

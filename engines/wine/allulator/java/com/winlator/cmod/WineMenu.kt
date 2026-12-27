@@ -26,6 +26,8 @@ import com.winlator.cmod.core.CPUStatus
 import com.winlator.cmod.core.ProcessHelper
 import com.winlator.cmod.inputcontrols.ExternalController
 import com.winlator.cmod.ui.library.formatBinarySize
+import com.winlator.cmod.ui.CompleteHudOptions
+import com.winlator.cmod.ui.UiStrings
 import com.winlator.cmod.widget.AspectFrameView
 import com.winlator.cmod.widget.SeekBar
 import com.winlator.cmod.widget.VulkanRendererControls
@@ -251,17 +253,38 @@ internal class WineMenu private constructor(private val game: XServerDisplayActi
         val style = game.findViewById<Spinner>(R.id.SPHudStyle)
         val now = if (!master.isChecked) 0 else style.selectedItemPosition + 1
         return listOfNotNull(
-            Setting.Choice("hudMode", "Numbers over the game", "Frames per second and more", listOf(Option("0", "Off"), Option("1", "Simple"), Option("2", "Detailed")), "$now") { v ->
+            Setting.Choice("hudMode", "Numbers over the game", "Frames per second and more", listOf(Option("0", "Off")) + WineGameSettings.NUMBERS, "$now") { v ->
                 val want = v.toInt()
                 if (want == 0) master.isChecked = false else { select(style, want - 1); master.isChecked = true }
             },
-            if (now != 2) null else Setting.Page("hudShow", "What they show") { listOf(SettingsSection(Topic.PICTURE, "", shownNumbers())) },
+            if (now == 3) fullLayout() else null,
+            if (now < 2) null else Setting.Page("hudShow", "What they show") { listOf(SettingsSection(Topic.PICTURE, "", if (now == 3) shownInFull() else shownNumbers())) },
             range(R.id.SBHudScale, "hudScale", "Size of the numbers", min = 20, max = 200, step = 10, per = 2),
             range(R.id.SBHudAlpha, "hudAlpha", "How visible the numbers are"),
-            if (now != 2) null else old<View>(R.id.BTResetHud)?.let { reset ->
+            if (now < 2) null else old<View>(R.id.BTResetHud)?.let { reset ->
                 Setting.Action("hudReset", "Reset the numbers", "Their place, size and contents") { reset.performClick() }
             },
         )
+    }
+
+    /** The switches of the full numbers: the engine makes them when these are shown. */
+    private fun full(): CompleteHudOptions? = game.findViewById<ViewGroup>(R.id.LLModernHudOptions)?.let { all ->
+        (0 until all.childCount).firstNotNullOfOrNull { all.getChildAt(it) as? CompleteHudOptions }
+    }?.also { it.syncLayout() }
+
+    private fun fullLayout(): Setting? = full()?.let { all -> (0 until all.childCount).firstNotNullOfOrNull { all.getChildAt(it) as? Spinner } }?.let { view ->
+        Setting.Choice("hudLayout", "Shape of the numbers", "", listOf(Option("0", "Below each other"), Option("1", "Side by side"), Option("2", "Small")), "${view.selectedItemPosition}") {
+            select(view, it.toInt())
+        }
+    }
+
+    private fun shownInFull(): List<Setting> {
+        val boxes = ArrayList<CompoundButton>()
+        fun look(view: View) { if (view is CompoundButton) boxes += view else if (view is ViewGroup) for (i in 0 until view.childCount) look(view.getChildAt(i)) }
+        full()?.let(::look)
+        return WinlatorHUD.COMPLETE_LABELS.toList().zip(FULL_NUMBERS).mapIndexedNotNull { i, (label, name) ->
+            boxes.firstOrNull { it.text.toString() == UiStrings.get(label) }?.let { box -> Setting.Toggle("hud_full_$i", name, "", box.isChecked) { box.isChecked = it } }
+        }
     }
 
     private fun shownNumbers(): List<Setting> {
@@ -274,24 +297,74 @@ internal class WineMenu private constructor(private val game: XServerDisplayActi
     }
 
     private fun sharper(): List<Setting> {
+        if (game.isDisplayXEffectComposerActive) {   // drawn by the engine's other way, which has no old switches
+            val now = game.displayXUpscalerMode
+            return listOfNotNull(
+                Setting.Choice("rendererFilterMode", WineGameSettings.FILTER_TITLE, WineGameSettings.FILTER_NOTE,
+                    listOf(NO_FILTER) + WineGameSettings.FILTERS.filter { it.value.toInt() in WineGameSettings.DIRECT_FILTERS }, "$now") { game.displayXUpscalerMode = it.toInt() },
+                if (now == 0 || now == 4) null else Setting.Range("graphicsSharpness", "Sharpness", "", 0, 100, 5, (game.displayXUpscalerSharpness * 100).roundToInt(), "%") {
+                    game.displayXUpscalerSharpness = it / 100f
+                },
+            )
+        }
         val on = old<CompoundButton>(R.id.SWEnableFSR) ?: return emptyList()
         val way = game.findViewById<Spinner>(R.id.SPUpscalerMode)
         return listOfNotNull(
-            Setting.Choice("rendererFilterMode", "Enlarge the picture with", "Counts when the resolution is below the screen's.",
-                listOf(Option("0", "Nothing special")) + WineGameSettings.FILTERS.drop(2), if (on.isChecked) "${way.selectedItemPosition + 2}" else "0") { v ->
+            Setting.Choice("rendererFilterMode", WineGameSettings.FILTER_TITLE, WineGameSettings.FILTER_NOTE,
+                listOf(NO_FILTER) + WineGameSettings.FILTERS.drop(2), if (on.isChecked) "${way.selectedItemPosition + 2}" else "0") { v ->
                 val want = v.toInt()
                 if (want == 0) on.isChecked = false else { select(way, want - 2); on.isChecked = true }
             },
-            range(R.id.SBSharpness, "graphicsSharpness", "Sharpness"),
+            range(R.id.SBSharpness, "graphicsSharpness", if (on.isChecked) "Sharpness" else "Strength of the effect"),
+        )
+    }
+
+    /** What the engine's other way can do to the finished picture. */
+    private fun directEffects(): List<Setting> {
+        fun on() = game.sidebarScreenEffectsCsv.split(';').map(String::trim).filter(String::isNotEmpty)
+        return listOf(
+            Setting.Page("screenEffects", "Effects", "", on().size.let { if (it == 0) "Off" else "$it on" }) {
+                listOf(SettingsSection(Topic.PICTURE, "", DIRECT_EFFECTS.map { (key, mode) ->
+                    val effect = EFFECTS.first { it.value == "$mode" }
+                    Setting.Toggle("effect_$key", effect.label, effect.note, key in on()) { want ->
+                        val now = on()
+                        game.sidebarScreenEffectsCsv = DIRECT_EFFECTS.map { it.first }.filter { if (it == key) want else it in now }.joinToString(";")
+                    }
+                }))
+            },
+            Setting.Page("colours", "Colours", "The same for every Windows game") { listOf(SettingsSection(Topic.PICTURE, "", colours())) },
+        )
+    }
+
+    private fun colours(): List<Setting> {
+        fun set(curve: Int = game.tonemapCurve, light: Float = game.tonemapBrightness, exposure: Float = game.tonemapExposure, contrast: Float = game.tonemapContrast,
+            colour: Float = game.tonemapSaturation, gamma: Float = game.tonemapGamma) = game.applyTonemapValues(curve, light, exposure, contrast, colour, gamma)
+        fun part(key: String, title: String, min: Int, max: Int, now: Float, unit: String = "%", per: Int = 100, set: (Float) -> Unit) =
+            Setting.Range(key, title, "", min, max, if (per == 100) 5 else 1, (now * per).roundToInt(), unit) { set(it / per.toFloat()) }
+        return listOf(
+            part("toneBrightness", "Brightness", -50, 50, game.tonemapBrightness) { set(light = it) },
+            part("toneExposure", "Exposure", -20, 20, game.tonemapExposure, "", 10) { set(exposure = it) },
+            part("toneContrast", "Contrast", 50, 150, game.tonemapContrast) { set(contrast = it) },
+            part("toneSaturation", "Saturation", 0, 200, game.tonemapSaturation) { set(colour = it) },
+            part("toneGamma", "Gamma", 50, 200, game.tonemapGamma) { set(gamma = it) },
+            Setting.Choice("toneCurve", "Softer bright places", "", listOf(Option("0", "Off"), Option("1", "Reinhard"), Option("2", "AgX")), "${game.tonemapCurve}") { set(curve = it.toInt()) },
+            Setting.Toggle("toneSwap", "Swap red and blue", "", game.tonemapInvertColors) { game.tonemapInvertColors = it },
+            Setting.Action("toneReset", "Reset the colours", "") {
+                game.tonemapInvertColors = false
+                set(0, 0f, 0f, 1f, 1f, 1f)
+                menu.refresh()
+            },
         )
     }
 
     private fun effects(): List<Setting> {
+        if (game.isDisplayXEffectComposerActive) return directEffects()
         val look = old<Spinner>(R.id.SPReshadeEffect)
         val strength = game.findViewById<android.widget.SeekBar>(R.id.SBReshadeStrength)
         return listOfNotNull(
-            choice(R.id.SPPostFXMode, "graphicsPostFXMode", "Effect", "", listOf(Option("", "None"), Option("", "Sharper", "Without adding noise"), Option("", "Old television"),
-                Option("", "HDR look", "More contrast"), Option("", "Natural", "Softer colours"))),
+            old<Spinner>(R.id.SPPostFXMode)?.let { view ->
+                Setting.Choice("graphicsPostFXMode", "Effect", "", EFFECTS, "${view.selectedItemPosition}") { usable(view); select(view, it.toInt()) }
+            },
             choice(R.id.SPReshadeEffect, "reshade", "Look", "Until the game is closed. It takes the place of the effect."),
             if (look == null || look.selectedItemPosition <= 0 || strength == null) null
             else Setting.Range("reshadeStrength", "Strength of the look", "", 0, 100, 5, strength.progress, "%") { strength.progress = it },
@@ -300,15 +373,19 @@ internal class WineMenu private constructor(private val game: XServerDisplayActi
 
     private fun frames(): List<Setting> {
         val on = old<CompoundButton>(R.id.SWEnableFrameGen) ?: return emptyList()
-        val own = (game.xServerView as? VulkanRendererControls)?.frameGenerationEngine == "wfg"
-        val ready = own || WineLossless.added(game)
+        val maker = game.findViewById<Spinner>(R.id.SPFrameGenEngine)
+        val makers = WineGameSettings.FRAME_MAKERS.take(maker.adapter.count - 1)   // the first entry is "off"
+        val now = if (on.isChecked) makers.getOrNull(maker.selectedItemPosition - 1)?.value ?: makers[0].value else "0"
         return listOfNotNull(
-            Setting.Toggle("frameGen", "Added frames", if (ready) "Smoother, with a little more delay" else "Needs the file Lossless.dll: add it in Settings, under Performance.", on.isChecked) { v ->
+            Setting.Choice("frameGen", WineGameSettings.FRAMES_TITLE, WineGameSettings.FRAMES_NOTE, listOf(Option("0", "Off")) + makers, now) { v ->
                 usable(on)
-                require(!v || ready) { "Add the file Lossless.dll first, or choose the built-in way." }
-                on.isChecked = v
+                if (v == "0") on.isChecked = false
+                else {
+                    WineGameSettings.checkMaker(game, v)
+                    save("frameGenEngine", v)
+                    select(maker, makers.indexOfFirst { it.value == v } + 1)
+                }
             },
-            choice(R.id.SPFrameGenEngine, "frameGenEngine", "Made by", "", WineGameSettings.FRAME_MAKERS),
             choice(R.id.SPFrameGenMode, "frameGenTargetRate", "How many", "", WineGameSettings.FRAME_COUNTS),
             choice(R.id.SPFrameGenMultiplier, "frameGenMultiplier", "Multiply by", "", WineGameSettings.FRAME_TIMES),
             choice(R.id.SPFrameGenQuality, "frameGenFlowScale", "Accuracy of the added frames", "", WineGameSettings.FRAME_ACCURACY),
@@ -440,6 +517,27 @@ internal class WineMenu private constructor(private val game: XServerDisplayActi
         private val PANELS = setOf(R.id.LLSubGraphics, R.id.LLSubScreen, R.id.LLSubInput, R.id.LLSubFPS, R.id.LLSubTaskManager)
         private val AXES = intArrayOf(MotionEvent.AXIS_X, MotionEvent.AXIS_Y, MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ, MotionEvent.AXIS_HAT_X, MotionEvent.AXIS_HAT_Y,
             MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_RTRIGGER, MotionEvent.AXIS_BRAKE, MotionEvent.AXIS_GAS)
+        private val NO_FILTER = Option("0", "Nothing special")
+        /** The number of the renderer's effects, with "none": window_postfx.frag. */
+        const val EFFECT_COUNT = 22
+        /** Some are the same as another one, and are not in the list. */
+        private val EFFECTS = listOf(
+            Option("0", "None"), Option("1", "Sharper", "Without adding noise"), Option("10", "Clear", "More detail"), Option("4", "Natural", "Softer colours"),
+            Option("5", "Livelier colours"), Option("12", "Vivid", "Strong colours"), Option("21", "Colour boost"), Option("3", "HDR look", "More contrast"),
+            Option("6", "Deeper contrast"), Option("9", "Darker blacks"), Option("15", "Film"), Option("11", "Cinema"), Option("8", "Technicolor", "Old colour films"),
+            Option("13", "Competition", "Enemies are easier to see"), Option("16", "Arcade"), Option("20", "Drawn edges", "For cartoon games"),
+            Option("19", "Clean pixels", "For pixel art"), Option("2", "Old television"), Option("17", "Old television, stronger"),
+        )
+        /** The same effects under the names of the engine's other way, in its order. */
+        private val DIRECT_EFFECTS = listOf("hdr" to 3, "vivid" to 12, "filmic" to 15, "gameclarity" to 10, "anime" to 20, "crt" to 2, "dls" to 1, "natural" to 4,
+            "vibrance" to 5, "curves" to 6, "technicolor" to 8, "levels" to 9, "cinematic" to 11, "competitive" to 13, "arcade" to 16)
+        /** @return whether the effect with this number can be made weaker and stronger */
+        @JvmStatic fun hasStrength(effect: Int) = effect == 1 || effect > 4
+
+        /** In the order of WinlatorHUD.COMPLETE_LABELS. */
+        private val FULL_NUMBERS = listOf("Frames per second of the game", "Frames per second with the added ones", "Time for a frame, average", "Time for the slowest frames",
+            "How even the frames are", "Graph of the frames", "GPU, load", "Processor, load", "Memory", "Power used", "Processor, temperature", "Battery, temperature",
+            "Name of the GPU", "What draws the game", "Processor, speed", "GPU, speed", "Battery, charge", "Battery, time left")
         private val NUMBERS = listOf(
             WinlatorHUD.SHOW_FPS to "Frames per second", WinlatorHUD.SHOW_GPU_USAGE to "GPU, load", WinlatorHUD.SHOW_CPU_USAGE to "Processor, load",
             WinlatorHUD.SHOW_CPU_TEMP to "Processor, temperature", WinlatorHUD.SHOW_RAM to "Memory", WinlatorHUD.SHOW_BATTERY_TEMP to "Battery, temperature",

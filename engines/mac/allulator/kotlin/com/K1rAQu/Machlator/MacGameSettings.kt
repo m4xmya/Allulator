@@ -23,12 +23,13 @@ internal class MacGameSettings(private val ctx: Context, private val e: GameEntr
     private val contents = File(e.appDir, "Contents")
     private val rows = SettingRows(ctx, e.id)
     /** Those that the menu of the running game has too. */
-    val live = MacRows(ctx, rows, s, Found(e.profileId, MetalFxProbe.hasRun(dataDir), ::hasOwnFrameGeneration, Components.lsfgDll(ctx).isFile))
+    val live = MacRows(ctx, rows, s, Found(e.profileId, MetalFxProbe.hasRun(dataDir), ::hasOwnFrameGeneration, Components.lsfgDll(ctx).isFile,
+        npu = Components.npuPossible(), nfru = Components.npuPack(ctx) != null && NfruFile.installed(ctx.macFilesDir)))
 
     fun sections(): List<SettingsSection> {
         MacPrefs.migrate(ctx, e)
         return listOf(
-            SettingsSection(Topic.PICTURE, "Graphics", live.gamePicture()),
+            SettingsSection(Topic.PICTURE, "Graphics", live.gamePicture() + listOfNotNull(packed())),
             SettingsSection(Topic.PICTURE, "Resolution", listOf(resolution()) + live.shape()),
             SettingsSection(Topic.PICTURE, "Sharper picture", live.sharper()),
             SettingsSection(Topic.PICTURE, "Frame generation", live.frameGeneration()),
@@ -52,6 +53,29 @@ internal class MacGameSettings(private val ctx: Context, private val e: GameEntr
     }
 
     // ---- picture ----
+
+    /** A console's game that was packed on the phone: what its packer lets the player choose, kept in the game's own folder. */
+    private fun packed(): Setting? {
+        if (!NxNativeGames.isOne(e)) return null
+        return Setting.Page("packed_game", "What this packed game offers", "", "", rows.page { packedPage() })
+    }
+
+    private fun packedPage(): List<SettingsSection> {
+        val nx = NxNativeFiles.Settings(File(e.appDir), false)
+        if (nx.rows.isEmpty()) return listOf(SettingsSection(Topic.PICTURE, "", listOf(Setting.Info("packed_none", "Nothing to choose yet",
+            "Open the program that packed this game once: it writes the list into the game."))))
+        fun choose(r: NxNativeFiles.Row, value: String) =
+            require(NxNativeFiles.Settings(File(e.appDir), false).choose(r, value)) { "The game's folder cannot be written to." }
+        return nx.rows.filter { nx.shown(it) }.groupBy { it.section }.map { (section, all) -> SettingsSection(Topic.PICTURE, section, all.map { r ->
+            val key = "packed_${r.name}"
+            val now = nx.value(r)
+            when {
+                nx.fixed(r) -> Setting.Info(key, r.label, "${r.values.firstOrNull { it.first == now }?.second ?: now}. Set by a line in the game's env.txt.")
+                r.toggle -> Setting.Toggle(key, r.label, r.note, now == r.values[0].first) { choose(r, r.values[if (it) 0 else 1].first) }
+                else -> Setting.Choice(key, r.label, r.note, r.values.map { Option(it.first, it.second) }, now) { choose(r, it) }
+            }
+        }) }
+    }
 
     fun recordings() = MacRecordings(ctx, e, s, rows, live)
 

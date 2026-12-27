@@ -660,7 +660,8 @@ vk::RenderPass PipelineCache::retrieve_render_pass(vk::Format format, bool force
         .storeOp = store_op,
         .stencilLoadOp = load_op,
         .stencilStoreOp = store_op,
-        .initialLayout = force_load ? vk::ImageLayout::eDepthStencilReadOnlyOptimal : vk::ImageLayout::eUndefined,
+        // an undefined layout would also discard the samples outside of the render area
+        .initialLayout = vk::ImageLayout::eDepthStencilReadOnlyOptimal,
         .finalLayout = vk::ImageLayout::eDepthStencilReadOnlyOptimal
     };
 
@@ -1132,7 +1133,6 @@ vk::Pipeline PipelineCache::retrieve_pipeline(VKContext &context, SceGxmPrimitiv
     const bool use_shader_interlock = !maskupdate && !is_fragment_disabled && !context.shader_hints.masked_framebuffer_fetch && state.features.support_shader_interlock && gxm_fragment_shader->is_frag_color_used();
     const vk::RenderPass render_pass = maskupdate ? retrieve_mask_render_pass() : (use_shader_interlock ? context.current_shader_interlock_pass : context.current_render_pass);
     // update the shader hints
-    context.shader_hints.color_format = record.color_surface.colorFormat;
     context.shader_hints.attributes = &vertex_program_gxm.attributes;
 
     // note: the flag can_use_deferred_compilation is not considered here because it causes way too many false positives

@@ -31,7 +31,7 @@ CORES = {
         "never": ["src/libretro/version.h"],   # CMake writes it into the sources
     },
     "armsx2": {
-        "name": "ARMSX2 3.0.6", "license": "GPL-3.0",
+        "name": "ARMSX2 3.1", "license": "GPL-3.0",
         # read at run time (system_ps2.zip)
         "also": [r"bin/resources/(GameIndex|RedumpDatabase)\.yaml", r"bin/resources/(shaders|upscale|arcade|fonts)/.*", r"bin/resources-overlay/.*"],
         "changed": [f"{ANDROID}/CMakeLists.txt", "pcsx2/GS/Renderers/Vulkan/VKLibretro.cpp", "pcsx2/GS/Renderers/Vulkan/VKLibretro.h", "pcsx2-libretro/Main.cpp"],
@@ -65,12 +65,12 @@ CORES = {
         "never": ["src/core/hw/default_keys.h"],   # Nintendo's keys
     },
     "dolphin": {
-        "name": "Dolphin 2609.2", "license": "GPL-2.0-or-later",
+        "name": "Dolphin 2612", "license": "GPL-2.0-or-later",
         # what its version script reads, and what the core reads at run time (system_gc.zip)
         "also": [r"Source/Core/Common/scmrev\.h\.in", r"Data/Sys/.*",
                  # what only a new build folder asks for, and what only a computer without Windows does
                  r"Externals/curl/curl/CMake/CurlTests\.c", r"Externals/libspng/libspng/cmake/libspng\.pc\.in"],
-        "changed": ["CMakeLists.txt", "Source/Android/jni/CMakeLists.txt", "Source/Core/Core/DSP/DSPCaptureLogger.h", "Source/Core/Core/IOS/IOSC.cpp", "Source/Core/DiscIO/VolumeWad.h"],
+        "changed": ["CMakeLists.txt", "Externals/mGBA/CMakeLists.txt", "Source/Android/jni/CMakeLists.txt", "Source/Core/Core/DSP/DSPCaptureLogger.h", "Source/Core/Core/IOS/IOSC.cpp", "Source/Core/DiscIO/VolumeWad.h", "Source/Core/DolphinLibretro/Boot.cpp"],
     },
     "mgba": {"name": "mGBA 0.11.0", "license": "MPL-2.0", "also": [], "changed": ["CMakeLists.txt", "src/platform/libretro/libretro.c"]},
 }

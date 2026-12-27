@@ -5,8 +5,10 @@
 #include "engine_module.hpp"
 #include "game_profile.hpp"
 #include "program_image.hpp"
+#include "swift_program.hpp"
 #include "runner_markers.hpp"
 #include "turnip_options.hpp"
+#include "uncached_atomics.hpp"
 #include "verified_patch.hpp"
 
 #include <algorithm>
@@ -55,6 +57,7 @@
 #include "../core/logger.hpp"
 #include "../core/memory_fault_hook.hpp"
 #include "../core/trampoline_pool.hpp"
+#include "../core/uncached_memory.hpp"
 #include "../darwin/cold_memory.hpp"
 #include "../darwin/darwin_abi.hpp"
 #include "../darwin/playfab_party_stub.hpp"
@@ -682,8 +685,10 @@ void write_fault_report(int sig, void* info_raw, void* uctx_raw, const char* fol
         emit_crash_line(sig == SIGTRAP
                             ? "\n  The game stopped on its own check (a breakpoint in its code, usually a failed assert). "
                               "Its message is among the texts below.\n"
-                            : "\n  The game aborted itself (abort(): a failed check or an unhandled error). Its message "
-                              "is among the texts below, if it left one.\n");
+                            : "\n  abort() was called: by the game after a failed check or an unhandled error (its message is "
+                              "among the texts below, if it left one), or by the system's heap, which found a block of "
+                              "memory written over: then the calls lead through free or delete, and what wrote there "
+                              "ran earlier and is not among them.\n");
         if (uc) dump_register_texts(uc);
         darwin::write_file_io_report(&emit_crash_line, true);
     } else if (sig != SIGALRM) {
@@ -771,6 +776,11 @@ void crash_handler(int sig, siginfo_t* info, void* uctx_raw) {
         }
     }
 #endif
+    // An atomic instruction in uncached GPU memory that no stub stands in front of (code made at run time).
+    if (sig == SIGBUS && info && info->si_code == BUS_OBJERR && core::uncached::on() && core::uncached::on_bus_error(uctx_raw)) {
+        errno = saved_errno;
+        return;
+    }
     // A fault in the guest's JIT code that the guest's own handler turns into an exception (Mono: a managed
     // NullReferenceException): not a crash either.
     if (darwin::guest_fault_dispatch(sig, info, uctx_raw)) {
@@ -1834,7 +1844,8 @@ struct GamePaths {
 // nested in the one the launcher named (Valheim: Contents/Game/valheim.app) is that bundle's, as on a Mac; `paths`
 // then names the nested one.
 void set_program_identity(GamePaths& paths, const RunnerConfig& cfg, GameProfile* profile) {
-    std::string bundle_id = profile ? profile->reported_bundle_id() : cfg.bundle_id;
+    std::string bundle_id = profile ? profile->reported_bundle_id() : "";
+    if (bundle_id.empty()) bundle_id = cfg.bundle_id;
     const std::string own = bundle_of_executable(paths.exe_path);
     if (!own.empty() && path_inside(own, paths.bundle_dir)) {
         MLR_LOGI(kTag, "The program belongs to a bundle inside %s: that one is the game's main bundle", paths.bundle_dir.c_str());
@@ -2423,7 +2434,8 @@ bool init_vulkan(const RunnerConfig& cfg, const MarkerSettings& m, const gfx::vk
     }
     vk_ctx.set_ray_query_requested(ray_query_requested);
     vk_ctx.set_mali_ray_query(m.mali_rt);  // ARM Mali: ray query stays off without machlator_mali_rt (VkContext::init)
-    vk_ctx.set_prerotate(m.prerotate);
+    const char* prerotate = std::getenv("MACHLATOR_PREROTATE");
+    vk_ctx.set_prerotate(m.prerotate && !(prerotate && std::strcmp(prerotate, "0") == 0));
     vk_ctx.set_present_unlocked(gfx::metal::present_unlocked_requested());  // in-game setting, sent before the start
     // docs/runtime-audit.md M1/M3: buffers and images in the GPU allocator's blocks (A/B bit: own allocations + P10).
     vk_ctx.set_suballocation((cfg.ab_flags & RunnerConfig::kAbLegacyAllocation) == 0);
@@ -2786,6 +2798,7 @@ loader::LoadedImage* load_game_image(const std::string& exe_path, loader::DyldRu
     gi.ray_tracing = vk_ctx.supports_ray_query();
     if (profile) profile->patch_image(gi);
     strengthen_acquire_loads(main_img);
+    guard_uncached_atomics(main_img);
     objc::register_macho_objc_metadata(*main_img);
     run_classes_hooks(*main_img);
     if (profile) profile->image_ready(gi);
@@ -3022,9 +3035,17 @@ int run_game(const RunnerConfig& cfg) {
         }
     }
 
+    // Before the first class of ObjC is made: Swift compares the addresses of classes, a tagged one would never be equal.
+    const std::string swift_dir = swift_libraries_for(other_first ? first.path : paths.exe_path);
+    if (!swift_dir.empty()) {
+        disable_heap_pointer_tags();
+        prepare_for_swift();
+    }
+
     auto world = std::make_unique<GameWorld>();
     gfx::vk::VkContext& vk_ctx = world->vk_ctx;
     if (other_first) vk_ctx.set_placed_maps_requested(first.gpu_in_game_memory);
+    if (other_first && first.honest_nan) gfx::metal::keep_honest_nan();
     if (!init_vulkan(cfg, markers, vk_driver, paths, vk_ctx)) return 1;
 
     TrampolinePool& trampolines = world->trampolines;
@@ -3032,6 +3053,7 @@ int run_game(const RunnerConfig& cfg) {
     loader::DyldRuntime& dyld = world->dyld;
     g_dyld_for_crash = &dyld;
     dyld.set_library_path(g_library_path);
+    if (!swift_dir.empty()) use_swift_libraries(dyld, swift_dir);
     // When the world ends with this function, a late crash report must not read it.
     struct ClearDyld {
         const std::unique_ptr<GameWorld>& world;
@@ -3057,6 +3079,7 @@ int run_game(const RunnerConfig& cfg) {
         run_image_hooks(img, cfg);
         profile_image(cfg, img);
         strengthen_acquire_loads(&img);
+        guard_uncached_atomics(&img);
         objc::register_macho_objc_metadata(img);
         run_classes_hooks(img);
         MLR_LOGI(kTag, "ObjC metadata of %s registered", img.parsed.path.c_str());
@@ -3116,7 +3139,7 @@ int run_game(const RunnerConfig& cfg) {
                 return profile->intercept_export(image_basename, name, addr);
             });
     }
-    disable_heap_pointer_tags();
+    if (swift_dir.empty()) disable_heap_pointer_tags();
     install_crash_handlers(cfg.alarm_seconds);
     start_stall_sampler(cfg.perf_diagnostics);
     // SIGRTMIN + 7: the stall sampler; + 9, + 10: darwin_libsystem_ext.cpp.

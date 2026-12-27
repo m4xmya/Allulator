@@ -27,9 +27,8 @@ struct Peer {
     void Complete(u8 id, u32 index, u64 present, u32 mode) {
         if (present == UINT64_MAX && mode != 2)
             return;
-        const auto packet = displayx_wire::completion({{id, present, index}});
         std::lock_guard lock(output);
-        if (connected && !displayx_wire::sendPacket(fd, packet)) Stop();
+        if (connected && !displayx_wire::sendSingleCompletion(fd, id, present, index)) Stop();
     }
 };
 } // namespace
@@ -212,12 +211,14 @@ struct NativeDisplayXBridge::Impl {
                     frame->completion = [peer, id, index, present, mode = chain.mode] {
                         peer->Complete(id, index, present, mode);
                     };
+                    bool windowMapped = false;
                     {
                         auto lock = server.Lock();
                         auto *resource = server.GetResource(chain.window);
                         if (!resource || resource->GetType() != ObjectKind::WindowNode ||
                             resource->As<WindowNode>()->generation != chain.generation)
                             break;
+                        windowMapped = resource->As<WindowNode>()->IsMapped();
                         chain.latest = frame;
                         server.GetScreen()
                             .UpdateExternal(chain.window, chain.generation, frame);
@@ -225,13 +226,26 @@ struct NativeDisplayXBridge::Impl {
                     // FIFO publishes the next image only after Draw has claimed this one.
                     // Several claimed images can be in flight; completion still waits for presentation.
                     // Mailbox may replace an unsubmitted scene; RAII completion releases the dropped image.
-                    if (chain.mode == 2) {
+                    if (chain.mode == 2 && windowMapped) {
                         std::unique_lock lock(frame->completionMutex);
                         while (!frame->claimed && !frame->acknowledged && !stopped && peer->connected) {
                             frame->completionCv.wait_for(lock, std::chrono::milliseconds(100));
                             pollfd input{peer->fd, POLLIN, 0};
                             if (poll(&input, 1, 0) > 0 && (input.revents & (POLLHUP | POLLERR | POLLNVAL)))
                                 peer->Stop();
+                            if (!frame->claimed && !frame->acknowledged && !stopped && peer->connected) {
+                                lock.unlock();
+                                bool stillMapped = false;
+                                {
+                                    auto srvLock = server.Lock();
+                                    auto *res = server.GetResource(chain.window);
+                                    stillMapped = res && res->GetType() == ObjectKind::WindowNode &&
+                                                  res->As<WindowNode>()->generation == chain.generation &&
+                                                  res->As<WindowNode>()->IsMapped();
+                                }
+                                lock.lock();
+                                if (!stillMapped) break;
+                            }
                         }
                     }
                 } else if (opcode == displayx_wire::Hdr) {
@@ -246,10 +260,25 @@ struct NativeDisplayXBridge::Impl {
                 } else if (opcode == displayx_wire::Destroy) {
                     if (packet.size != 5 || packet.fence >= 0) break;
                     const u8 id = packet.get<u8>(4);
+                    sp<NativeExternalFrame> pendingFrame;
                     if (auto found = chains.find(id); found != chains.end()) {
+                        pendingFrame = found->second.latest;
                         remove(found->second);
+                        if (pendingFrame) {
+                            std::unique_lock lock(pendingFrame->completionMutex);
+                            if (pendingFrame->claimed && !pendingFrame->acknowledged) {
+                                pendingFrame->completionCv.wait_for(
+                                    lock, std::chrono::milliseconds(500),
+                                    [&] { return pendingFrame->acknowledged || stopped; });
+                            }
+                        }
                         chains.erase(found);
-                        std::lock_guard output(peer->output); peer->ids.erase(id);
+                    }
+                    {
+                        std::lock_guard output(peer->output);
+                        peer->ids.erase(id);
+                        if (peer->connected && !displayx_wire::sendDestroyComplete(peer->fd, id))
+                            peer->Stop();
                     }
                 } else
                     break;

@@ -24,6 +24,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import org.vita3k.emulator.Emulator
 import org.vita3k.emulator.NativeLib
+import org.vita3k.emulator.data.EmulatorConfig
 import org.vita3k.emulator.data.NativeImeState
 
 /** The window of a running PS Vita game. Its core brings the window itself ([Emulator]); what lies over the picture is every console's ([Over]). */
@@ -88,9 +89,18 @@ class VitaActivity : Emulator() {
     /** SDL's thread. */
     override fun prepare(): Boolean {
         val v = Values(this, Console.VITA, game.id)
+        try { Home(this, game).turn() } catch (e: java.io.IOException) {
+            note("the folder of ${game.id}: $e")
+            fail("could not start", "The game's folder can't be used. Is its storage in the phone, and does it have free space?")
+            return false
+        }
         if (!NativeLib.init(Dirs.vita(this).apply { mkdirs() }.path)) { fail("could not start", "The PS Vita engine could not get ready. Is there free space on the phone?"); return false }
         NativeLib.prepareFrontend()
-        NativeLib.saveSettings(null, VitaConfig.of(this, v))
+        val config = VitaConfig.of(this, v)
+        NativeLib.saveSettings(null, config)
+        // The core takes another rate of the screen only from the settings of one game.
+        if (config.vblankRate != EmulatorConfig().vblankRate) NativeLib.saveSettings(game.serial, config)
+        else if (NativeLib.hasCustomConfig(game.serial)) NativeLib.deleteCustomConfig(game.serial)
         writeCheats(v)
         VitaCore.cheats(true)
         return true

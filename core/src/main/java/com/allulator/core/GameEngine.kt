@@ -69,6 +69,32 @@ interface GameEngine {
     /** What can be done about that for one game now, for the game's own sheet. null: nothing on this phone. */
     fun preparing(ctx: Context, game: GameRef): Preparing? = null
 
+    /**
+     * Takes a save the person has, for the game's own sheet: the task asks for a file, or with [folder] for a folder, and keeps the save of now.
+     * null: this game's saves cannot be brought in.
+     */
+    fun importSave(ctx: Context, game: GameRef, folder: Boolean): Setting.Task? = null
+
+    // ---- the game's own folder ([GameFolders]) ----
+
+    /** Whether this engine can keep a game's things in one folder. Quick, any thread. */
+    val hasFolders: Boolean get() = false
+
+    /**
+     * All files and folders that are this new game and nothing else. Empty when it has to stay where it is, or is in the library already; null when
+     * the engine makes the game's files itself and puts them into a folder on its own.
+     */
+    fun filesOf(ctx: Context, found: Found): List<File>? = emptyList()
+
+    /** The same for a game of the library. Throws an IOException with words for the person when it cannot be moved now. */
+    fun filesOf(ctx: Context, game: GameRef): List<File> = emptyList()
+
+    /** The game's files are at another place now. @return the game as it is known from now on, or null when the engine cannot follow */
+    fun moved(ctx: Context, game: GameRef, moved: GameFolders.Moved): GameRef? = null
+
+    /** The game keeps its saves, shaders and logs in [folder] from now on, and what it has of them moves there. @return what did not work, or null */
+    fun settle(ctx: Context, game: GameRef, folder: File, progress: Progress): String? = null
+
     // ---- settings ----
 
     /** One game's settings, with their current values. */
@@ -119,7 +145,10 @@ interface Progress {
  */
 class Found @JvmOverloads constructor(
     val engine: EngineId, val path: String, val title: String, val note: String = "", val rank: Int = 0, val problem: String? = null,
-)
+) {
+    /** The same game at another place. */
+    fun at(path: String) = Found(engine, path, title, note, rank, problem)
+}
 
 class AddResult private constructor(val game: GameRef?, val error: String?, val cancelled: Boolean) {
     companion object {

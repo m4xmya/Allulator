@@ -24,6 +24,7 @@ public final class NativeX11View extends XServerRendererView implements SurfaceH
         Pointer.OnPointerMotionListener, Keyboard.OnKeyboardListener, VulkanRendererControls {
     private long handle;
     private final int backend;
+    private final boolean presentAtRefreshRate;
     private boolean fullscreen, cursorVisible, destroyed;
     private int fpsLimit;
     private volatile float zoom = 1f;
@@ -31,7 +32,7 @@ public final class NativeX11View extends XServerRendererView implements SurfaceH
     private float sharpness = .5f;
     private boolean frameGenRequested, frameGenEnabled, paused;
     private String frameGenCache;
-    private String frameGenEngine = "lsfg";
+    private String frameGenEngine = "zerofg";
     private int frameGenMultiplier = 2, frameGenTargetRate = -1, frameGenFlowScale = 70;
     private float frameGenRefresh = 60f;
     private long visualRevision, generatedFrames;
@@ -97,7 +98,7 @@ public final class NativeX11View extends XServerRendererView implements SurfaceH
                     boolean changed = window != hudWindow;
                     if (window != 0) {
                         if (changed || !hudRenderer.equals(sample[2]) || !hudGpu.equals(sample[3])) {
-                            if (hudMode == 2 && modernHud != null) {
+                            if (hudMode >= 2 && modernHud != null) {
                                 modernHud.onRendererDetected(sample[2].isEmpty() ? ((com.winlator.cmod.XServerDisplayActivity)getContext()).getHudGraphicsFallback() : sample[2]);
                                 if (!sample[3].isEmpty()) modernHud.setGpuName(sample[3]);
                             }
@@ -113,7 +114,7 @@ public final class NativeX11View extends XServerRendererView implements SurfaceH
                                 if (frameBatchListener != null) frameBatchListener.onFrames(delta);
                                 else for (long i = 0; i < delta; i++) notifyFrameRendered();
                             }
-                            if (hudMode == 2 && modernHud != null) modernHud.onNativeFrames(delta);
+                            if (hudMode >= 2 && modernHud != null) modernHud.onNativeFrames(delta);
                             if (hudMode == 1 && classicHud != null) classicHud.updateNativeFrames(delta, now - hudTime);
                         }
                     } else if (hudWindow != 0) {
@@ -158,7 +159,7 @@ public final class NativeX11View extends XServerRendererView implements SurfaceH
                     return;
                 }
             }
-            postDelayed(this, 100L);
+            postDelayed(this, 25L);
         }
     };
     static { System.loadLibrary("ludashix11"); }
@@ -172,10 +173,19 @@ public final class NativeX11View extends XServerRendererView implements SurfaceH
                          String driverPath, String libraryName, String nativeLibDir, int presentMode, boolean swapRB, int backend, int displayXFlags) {
         super(context, inputProxy);
         this.backend = backend == 1 || backend == 2 ? backend : 0;
+        this.presentAtRefreshRate = (displayXFlags & 4) != 0;
         highRefreshRate = com.allulator.core.SharedDefaults.maxRefresh(context);   // Allulator
         displayManager = (DisplayManager) context.getSystemService(Context.DISPLAY_SERVICE);
+        java.io.File cacheDir = null;
+        if (this.backend == 0 && context instanceof com.winlator.cmod.XServerDisplayActivity) {
+            com.winlator.cmod.XServerDisplayActivity activity = (com.winlator.cmod.XServerDisplayActivity) context;
+            if (activity.getContainer() != null) {
+                cacheDir = RenderCache.directory(context, activity.getContainer().id, activity.getShortcut());
+                if (!cacheDir.isDirectory() && !cacheDir.mkdirs()) cacheDir = null;
+            }
+        }
         handle = nativeCreate(inputProxy.screenInfo.width, inputProxy.screenInfo.height, validationEnabled,
-                driverPath, libraryName, nativeLibDir, presentMode, swapRB, this.backend, displayXFlags);
+                driverPath, libraryName, nativeLibDir, presentMode, swapRB, this.backend, displayXFlags, cacheDir != null ? cacheDir.getAbsolutePath() : "");
         setRawInputEnabled(!inputProxy.isRelativeMouseMovement());
         nativeWindowListener(handle, this);
         inputProxy.setXServerView(this);
@@ -186,7 +196,7 @@ public final class NativeX11View extends XServerRendererView implements SurfaceH
         getHolder().addCallback(this);
         updateOptions();
     }
-    private Object displayTimeline;
+    private boolean displayTimelineActive;
     @androidx.annotation.Keep
     private void onNativeWindowMapped(int pid, String className, boolean wow64) {
         post(() -> {
@@ -196,30 +206,16 @@ public final class NativeX11View extends XServerRendererView implements SurfaceH
     }
     private static native void nativeWindowListener(long handle, NativeX11View view);
     private void startDisplayTimeline() {
-        if (backend == 2 && !paused && !destroyed && displayTimeline == null && Build.VERSION.SDK_INT >= 33)
-            displayTimeline = new DisplayTimeline33(this);
+        if (backend == 2 && presentAtRefreshRate && !paused && !destroyed && !displayTimelineActive && handle != 0 && Build.VERSION.SDK_INT >= 33) {
+            displayTimelineActive = nativeStartDisplayTimeline(handle);
+        }
     }
     private void stopDisplayTimeline() {
-        if (displayTimeline != null && Build.VERSION.SDK_INT >= 33) {
-            ((DisplayTimeline33) displayTimeline).stop();
-            displayTimeline = null;
+        if (displayTimelineActive && handle != 0) {
+            nativeStopDisplayTimeline(handle);
         }
+        displayTimelineActive = false;
         if (handle != 0) nativeFrameTimeline(handle, -1);
-    }
-    @androidx.annotation.RequiresApi(33)
-    private static final class DisplayTimeline33 implements android.view.Choreographer.VsyncCallback {
-        final NativeX11View view;
-        final android.view.Choreographer choreographer = android.view.Choreographer.getInstance();
-        boolean running = true;
-        DisplayTimeline33(NativeX11View view) { this.view = view; choreographer.postVsyncCallback(this); }
-        public void onVsync(android.view.Choreographer.FrameData frame) {
-            synchronized (view) {
-                if (!running || view.destroyed || view.paused || view.handle == 0) return;
-                nativeFrameTimeline(view.handle, frame.getPreferredFrameTimeline().getVsyncId());
-                choreographer.postVsyncCallback(this);
-            }
-        }
-        void stop() { running = false; choreographer.removeVsyncCallback(this); }
     }
 
     public boolean isVulkanBackend() { return backend == 0; }
@@ -375,7 +371,14 @@ public final class NativeX11View extends XServerRendererView implements SurfaceH
     @Override public void toggleFullscreen() { fullscreen = !fullscreen; updateOptions(); }
     @Override public boolean isFullscreen() { return fullscreen; }
     @Override public void setCursorVisible(boolean value) { cursorVisible = value; updateOptions(); }
-    @Override public void setFpsLimit(int value) { fpsLimit = Math.max(0, value); updateOptions(); }
+    /** @param insideRgb 0xRRGGBB for the light part of Wine's cursors, @param outlineRgb for the dark part; -1 keeps Wine's colors */
+    public synchronized void setCursorColors(int insideRgb, int outlineRgb) {
+        if (handle != 0) nativeCursorColors(handle, insideRgb, outlineRgb);
+    }
+    @Override public synchronized void setFpsLimit(int value) { fpsLimit = Math.max(0, value); updateOptions(); }
+    public synchronized boolean enableVulkanPacer(File state, int dxvkLimit) {
+        return handle != 0 && state != null && nativeEnableVulkanPacer(handle, state.getAbsolutePath(), fpsLimit, dxvkLimit);
+    }
     @Override public int getFpsLimit() { return fpsLimit; }
     @Override public synchronized void setMagnifierZoom(float value) {
         zoom = Float.isFinite(value) ? Math.max(1f, Math.min(3f, value)) : 1f;
@@ -406,7 +409,7 @@ public final class NativeX11View extends XServerRendererView implements SurfaceH
         } else if (rating instanceof WinlatorHUD) {
             modernHud = (WinlatorHUD) rating;
             modernHud.setFrameGenerationSource(this);
-            setHudMode(2);
+            setHudMode(modernHud.isCompleteStyle() ? 3 : 2);
         }
     }
     public synchronized void setHudMode(int mode) {
@@ -419,25 +422,41 @@ public final class NativeX11View extends XServerRendererView implements SurfaceH
         nativeHudEnabled(handle, needPoll);
         if (needPoll) post(hudCheck);
     }
+    public synchronized long getHudFrameCount() {
+        if (hudMode != 0) return hudFrames;
+        return (handle != 0 && !destroyed) ? nativePresentedFrames(handle) : -1L;
+    }
+    public boolean isDisplayXBackend() { return backend == 2; }
+    private boolean supportsFrameGen() { return isVulkanBackend() || isDisplayXBackend(); }
+    private int resolveEngineId() {
+        if (isDisplayXBackend()) return 2;
+        if ("zerofg".equals(frameGenEngine)) return 2;
+        if ("wfg".equals(frameGenEngine)) return 1;
+        return 0;
+    }
     private void applyVisualOptions() {
         if (handle == 0 || destroyed) return;
         visualRevision = nativeVisualOptions(handle, filterMode, postFXMode, stretchMode, sharpness,
                 frameGenRequested, frameGenCache, frameGenMultiplier, frameGenTargetRate,
-                frameGenFlowScale, frameGenRefresh, "wfg".equals(frameGenEngine) ? 1 : 0);
+                frameGenFlowScale, frameGenRefresh, resolveEngineId());
         if (frameGenRequested || frameGenEnabled) {
             removeCallbacks(frameGenCheck);
             post(frameGenCheck);
         }
     }
     @Override public synchronized void setFilterMode(int mode) {
-        filterMode = backend == 2 ? 0 : backend == 1 ? (mode == 1 ? 1 : 0) : Math.max(0, Math.min(5, mode)); applyVisualOptions();
+        final boolean upscale = mode == 2 || mode == 3 || mode == 4 || mode == 6;
+        if (backend == 2) filterMode = upscale ? mode : 0;
+        else if (backend == 1) filterMode = (mode == 1 || upscale) ? mode : 0;
+        else filterMode = Math.max(0, Math.min(6, mode));
+        applyVisualOptions();
     }
     @Override public synchronized void setPostFXMode(int mode) {
-        postFXMode = isVulkanBackend() ? Math.max(0, Math.min(20, mode)) : 0; applyVisualOptions();
+        postFXMode = isVulkanBackend() ? Math.max(0, Math.min(21, mode)) : 0; applyVisualOptions();
     }
     @Override public boolean isIntegerScaling() { return stretchMode == 2; }
     @Override public synchronized void setStretchMode(int mode) {
-        stretchMode = isVulkanBackend() ? Math.max(0, Math.min(2, mode)) : 0;
+        stretchMode = (isVulkanBackend() || backend == 2) ? Math.max(0, Math.min(2, mode)) : 0;
         viewTransformation.update(getWidth(), getHeight(), xServer.screenInfo.width,
                 xServer.screenInfo.height, isIntegerScaling());
         applyVisualOptions();
@@ -446,10 +465,18 @@ public final class NativeX11View extends XServerRendererView implements SurfaceH
         sharpness = Float.isNaN(value) ? .5f : Math.max(0f, Math.min(1f, value)); applyVisualOptions();
     }
     @Override public synchronized void setFrameGenerationEngine(String engine) {
-        if (!frameGenRequested && !frameGenEnabled)
-            frameGenEngine = "wfg".equals(engine) ? "wfg" : "lsfg";
+        if (!frameGenRequested && !frameGenEnabled) {
+            if (isDisplayXBackend()) {
+                frameGenEngine = "zerofg";
+            } else {
+                frameGenEngine = "zerofg".equals(engine) ? "zerofg"
+                    : "wfg".equals(engine) ? "wfg" : "lsfg";
+            }
+        }
     }
-    @Override public synchronized String getFrameGenerationEngine() { return frameGenEngine; }
+    @Override public synchronized String getFrameGenerationEngine() {
+        return isDisplayXBackend() ? "zerofg" : frameGenEngine;
+    }
 
     // Called only during an explicit sidebar engine switch. A requested disable
     // is not complete until the present worker has applied its visual revision.
@@ -464,14 +491,18 @@ public final class NativeX11View extends XServerRendererView implements SurfaceH
     @Override public synchronized void setFrameGenerationConfig(boolean enabled, String cachePath,
             int multiplier, int targetRate, int flowScalePercent, float refreshRate) {
         frameGenCache = cachePath;
-        frameGenRequested = isVulkanBackend() && enabled && ("wfg".equals(frameGenEngine) ||
+        if (isDisplayXBackend()) frameGenEngine = "zerofg";
+        boolean noCacheNeeded = "wfg".equals(frameGenEngine) || "zerofg".equals(frameGenEngine);
+        frameGenRequested = supportsFrameGen() && enabled && (noCacheNeeded ||
             (cachePath != null && !cachePath.isEmpty()));
         frameGenRefresh = refreshRate >= 1f ? refreshRate : 60f;
         setFrameGenerationSettings(multiplier, targetRate, flowScalePercent);
     }
     @Override public synchronized boolean setFrameGenerationEnabled(boolean enabled) {
-        if (destroyed || handle == 0 || enabled && !isVulkanBackend()) return false;
-        if (enabled && !"wfg".equals(frameGenEngine) && (frameGenCache == null || !new File(frameGenCache).isFile())) {
+        if (destroyed || handle == 0 || (enabled && !supportsFrameGen())) return false;
+        if (isDisplayXBackend()) frameGenEngine = "zerofg";
+        boolean noCacheNeeded = "wfg".equals(frameGenEngine) || "zerofg".equals(frameGenEngine);
+        if (enabled && !noCacheNeeded && (frameGenCache == null || !new File(frameGenCache).isFile())) {
             File cache = LosslessScaling.resolveCacheFile(getContext(), true);
             if (cache == null) return false;
             frameGenCache = cache.getAbsolutePath();
@@ -499,21 +530,44 @@ public final class NativeX11View extends XServerRendererView implements SurfaceH
     private void notifyFrameGenerationStateChanged() {
         if (frameGenListener != null) post(frameGenListener);
     }
+    public synchronized android.graphics.Bitmap getWindowIcon(int pid, String processName) {
+        if (destroyed || handle == 0) return null;
+        int[] packed = nativeWindowIcon(handle, pid, processName);
+        if (packed == null || packed.length < 2) return null;
+        int w = packed[0];
+        int h = packed[1];
+        if (w <= 0 || h <= 0 || w > 256 || h > 256 || packed.length != 2 + w * h) return null;
+        return android.graphics.Bitmap.createBitmap(packed, 2, w, w, h, android.graphics.Bitmap.Config.ARGB_8888);
+    }
+    private static native int[] nativeWindowIcon(long handle, int pid, String processName);
     private static native long nativeVisualOptions(long handle, int filter, int postFX, int stretch,
             float sharpness, boolean frameGen, String cachePath, int multiplier, int targetRate,
             int flowScale, float refreshRate, int engine);
+    public synchronized void setScreenEffects(String effectsCsv) {
+        if (!destroyed && handle != 0) nativeSetScreenEffects(handle, effectsCsv != null ? effectsCsv : "");
+    }
+    public synchronized void setTonemap(int curve, float brightness, float exposure, float contrast, float saturation, float gamma) {
+        if (!destroyed && handle != 0) nativeSetTonemap(handle, curve, brightness, exposure, contrast, saturation, gamma);
+    }
+    private static native void nativeSetScreenEffects(long handle, String effectsCsv);
+    private static native void nativeSetTonemap(long handle, int curve, float brightness, float exposure, float contrast, float saturation, float gamma);
     private static native long[] nativeVisualState(long handle);
     private static native boolean nativeStartupContent(long handle);
     private static native void nativeHudEnabled(long handle, boolean enabled);
+    private static native long nativePresentedFrames(long handle);
     private static native String[] nativeHudSnapshot(long handle);
     private static native long nativeCreate(int width, int height, boolean validationEnabled,
-            String driverPath, String libraryName, String nativeLibDir, int presentMode, boolean swapRB, int backend, int displayXFlags);
+            String driverPath, String libraryName, String nativeLibDir, int presentMode, boolean swapRB, int backend, int displayXFlags, String cacheDir);
     private static native void nativeStart(long handle, String socket, String shm);
     private static native void nativeDestroy(long handle);
     private static native void nativeSurface(long handle, Surface surface);
     private static native void nativeInput(long handle, int kind, int a, int b);
     private static native void nativeFrameTimeline(long handle, long id);
+    private static native boolean nativeStartDisplayTimeline(long handle);
+    private static native void nativeStopDisplayTimeline(long handle);
     private static native void nativeOptions(long handle, boolean fullscreen, boolean cursor, int fps, float refresh);
+    private static native boolean nativeEnableVulkanPacer(long handle, String path, int fps, int dxvkLimit);
+    private static native void nativeCursorColors(long handle, int insideRgb, int outlineRgb);
     private static native void nativeMagnifierZoom(long handle, float zoom);
     private static native void nativeRefreshRates(long handle, int[] rates);
     private static native void nativeDiagnostics(long handle, boolean enabled, boolean commandCacheEnabled);
@@ -522,4 +576,10 @@ public final class NativeX11View extends XServerRendererView implements SurfaceH
     private static native boolean nativeHasContent(long handle);
     private static native long nativeFocusHandle(long handle);
     private static native boolean nativeHasWindow(long handle, long hwnd);
+
+    @Override public synchronized void readFrameHistory(java.nio.ByteBuffer buffer, boolean enabled) {
+        if (handle != 0) nativeReadFrameHistory(handle, buffer, enabled);
+    }
+    private static native void nativeReadFrameHistory(long handle, java.nio.ByteBuffer buffer, boolean enabled);
+
 }

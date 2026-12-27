@@ -34,11 +34,13 @@ struct Window {
     jobject windowObj;
     std::unordered_map<int, std::unique_ptr<struct Drawable>> directContents;
     Drawable *externalContent;
-    ASurfaceControl *control;
+    std::shared_ptr<ASurfaceControl> control;
     bool backPressureEnabled{};
     uint32_t displayXColorSpace{UINT32_MAX};
     std::array<float, 12> displayXHdr{};
     bool displayXHasHdr{};
+    int displayXSrcW{};
+    int displayXSrcH{};
     Window *surface;
         
     bool hasExternalContents() {
@@ -130,7 +132,7 @@ class WindowManager {
         void disableAllDescendants(Window *window);
         Window *getWindow(int id);
         void addWindow(int id, std::unique_ptr<struct Window> window);
-        void deleteWindow(Window *window);
+        void deleteWindow(Window *window, JNIEnv *env = nullptr);
         Window* getRootWindow();
         void setRootWindow(Window *window); 
         void reparentWindow(Window *window, Window *parent);

@@ -22,6 +22,9 @@ Every fact in sections 1 and 2 was read from the cloned repos at these commits:
 | Wick3dPhant0m/BananaNative, branch `android` (merged in P69) | `ae54055` | 2026-12-25 |
 | K1rAQu/Machlator | `9bcc0bd` | 2026-12-21 |
 | K1rAQu/Machlator 0.6.16 (merged in P67) | `9f7dcd1` | 2026-12-25 |
+| StevenMXZ/Winlator-Ludashi 5.1 (merged in P71) | `99a1bc0` | 2026-12-25 |
+| Wick3dPhant0m/BananaNative, branch `android` (merged in P71) | `77f8aae` | 2026-12-27 |
+| K1rAQu/Machlator 0.6.43 (merged in P71) | `9510956` | 2026-12-27 |
 
 Anything not confirmed from code is marked **VERIFY**. It gets checked inside the patch that needs it, before code is written against it.
 
@@ -502,6 +505,17 @@ Rules for every patch:
   - *From the first evening on the owner's phone*: the second name did not lift the clock limits, Android's performance mode for the app did. The app says once before a game, and in Performance, when
     that mode is off (`Model.performanceOff`). Only the person can turn it on.
   - *Not measured*: whether any of it is faster. Checks 95 to 107 of `DEVICE_CHECK.md`.
+
+- **P71 A folder for each game, and new versions of eight engines.** The owner's wish: a game's files, saves and shaders were in many places, and nobody could find them.
+  - *The folder*: `Games/<name>` on the phone, with `game`, `saves`, `shaders`, `logs`, and `saved moments`, `cheats`, `textures` or `save copies` where a game has them. A game that is added goes into it. One that
+    was in the library goes when the person says so ("Move to its own folder"). `GameFolders` in `:core` has the rules; each engine puts its things there (`NxHome`, `WineHome`, `MacHome`, `Home`).
+  - *How*: the files really are in the folder. The Switch engine reads them there. The consoles and the Mac engine's shaders are reached by links from inside the app. The saves of Windows and Mac games are in both places,
+    because these engines need them inside, and `SaveMirror` keeps the two the same before and after a game.
+  - *Nothing is deleted by bringing something in*. What was in its place goes to `older`, and so does the file that was picked. The folder stays when Allulator is uninstalled.
+  - *In a game's sheet*: "Import save" and "Import save folder". They were in the game's settings.
+  - *New versions*: Winlator-Ludashi 5.1, Machlator 0.6.43, Banana Native of 27 December 2026, ARMSX2 3.1, Dolphin 2612, and PPSSPP, mGBA and Vita3K of these days. `engines/PATCHES.md` says what stayed ours.
+  - *Held back*: SwanStation, which was written anew within three days and has no release of it, and Azahar 2128, an alpha.
+  - *Not seen on a phone*: all of it. Checks 108 to 122 of `DEVICE_CHECK.md`.
 
 *Done* means: written, and its unit tests pass on a computer. What P57 does not name has not been seen on a phone.
 

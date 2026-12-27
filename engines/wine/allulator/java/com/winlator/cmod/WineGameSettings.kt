@@ -16,6 +16,7 @@ import com.winlator.cmod.container.Shortcut
 import com.winlator.cmod.container.ShortcutPresetManager
 import com.winlator.cmod.contents.ContentProfile.ContentType
 import com.winlator.cmod.contents.D7VKManager
+import com.winlator.cmod.contents.GladioPackageManager
 import com.winlator.cmod.contents.OpenGLDriverManager
 import com.winlator.cmod.core.AudioOutputSettings
 import com.winlator.cmod.core.DefaultVersion
@@ -24,6 +25,7 @@ import com.winlator.cmod.core.GameProcess
 import com.winlator.cmod.core.GameSaveManager
 import com.winlator.cmod.core.OpenGLDriverDefaults
 import com.winlator.cmod.core.StringUtils
+import com.winlator.cmod.core.VulkanPacer
 import com.winlator.cmod.fexcore.FEXCorePresetManager
 import com.winlator.cmod.inputcontrols.InputControlsManager
 import com.winlator.cmod.midi.MidiManager
@@ -106,9 +108,21 @@ internal class WineGameSettings private constructor(private val ctx: Context, pr
         val LIMITS = listOf(Option("0", "No limit")) + ((20..120 step 5) + listOf(144, 165)).map { Option("$it", "$it") }
         val FILTERS = listOf(
             Option("0", "Smooth"), Option("1", "Sharp pixels", "For pixel art"), Option("2", "Snapdragon Super Resolution", "Sharper, light"),
-            Option("3", "AMD FidelityFX Super Resolution", "Sharper"), Option("4", "Lanczos", "Fine detail"), Option("5", "Stronger colours"),
+            Option("3", "AMD FidelityFX Super Resolution", "Sharper"), Option("4", "Lanczos", "Fine detail"), Option("5", "Stronger colours"), Option("6", "LSR", "Clean edges"),
         )
-        val FRAME_MAKERS = listOf(Option("lsfg", "Lossless Scaling", "Needs the file from your own copy"), Option("wfg", "The built-in way"))
+        const val FILTER_TITLE = "Enlarge the picture with"
+        const val FILTER_NOTE = "Counts when the resolution is below the screen's."
+        /** Those that OpenGL ES and Direct have too. */
+        val DIRECT_FILTERS = setOf(2, 3, 4, 6)
+        val NUMBERS = listOf(Option("1", "Simple"), Option("2", "Detailed"), Option("3", "Full", "With frame times and a graph"))
+        const val FRAMES_TITLE = "Added frames"
+        const val FRAMES_NOTE = "Smoother, with a little more delay"
+        /** In the order of the engine's list. Direct only has the first. */
+        val FRAME_MAKERS = listOf(Option("zerofg", "ZeroFG", "Needs a GPU driver with Vulkan 1.3"), Option("lsfg", "Lossless Scaling", "Needs the file from your own copy"), Option("wfg", "WFG"))
+        fun checkMaker(ctx: Context, maker: String) =
+            require(maker != "lsfg" || WineLossless.added(ctx)) { "Add the file Lossless.dll first: in Settings, under Performance." }
+        /** Before there was a choice of three, a game that has none written down used Lossless Scaling. */
+        fun maker(s: Shortcut) = s.getExtra("frameGenEngine").ifEmpty { if (s.getExtra("frameGen") == "1") "lsfg" else "zerofg" }
         val FRAME_COUNTS = listOf(Option("-1", "As the screen needs"), Option("0", "A fixed number")) + listOf(60, 90, 120, 144, 165).map { Option("$it", "Up to $it per second") }
         val FRAME_TIMES = listOf("2", "3", "4").map { Option(it, "×$it") }
         val FRAME_ACCURACY = listOf(Option("40", "Lowest", "Fastest"), Option("50", "Low"), Option("70", "Medium"), Option("100", "High", "Slowest"))
@@ -195,8 +209,8 @@ internal class WineGameSettings private constructor(private val ctx: Context, pr
                 "hudMode", "Numbers over the game", "Frames per second and more",
                 listOf(
                     Option(SAME, "Same as Allulator's setting", if (SharedDefaults.overlay(ctx)) "On" else "Off"),
-                    Option("0", "Off"), Option("1", "Simple"), Option("2", "Detailed"),
-                ), hud.ifEmpty { SAME },
+                    Option("0", "Off"),
+                ) + NUMBERS, hud.ifEmpty { SAME },
             ) { v -> edit { putExtra("hudMode", v.takeIf { it != SAME }) } },
             Setting.Choice(
                 "nativeFpsLimit", LIMIT_TITLE, LIMIT_NOTE, LIMITS, "$limit",
@@ -212,9 +226,8 @@ internal class WineGameSettings private constructor(private val ctx: Context, pr
     private fun sharper(): List<Setting> {
         val effect = s.getExtra("sharpnessEffect", "None")
         return listOfNotNull(
-            if (output == "DisplayX") null else Setting.Choice(
-                "rendererFilterMode", "Enlarge the picture with", "Counts when the resolution is below the screen's.",
-                if (output == "EGL") FILTERS.take(2) else FILTERS, "${s.rendererFilterMode}",
+            Setting.Choice(
+                "rendererFilterMode", FILTER_TITLE, FILTER_NOTE, FILTERS.filter { filters(output, it.value.toInt()) }, "${s.rendererFilterMode.takeIf { filters(output, it) } ?: 0}",
             ) { v -> edit { rendererFilterMode = v.toInt() } },
             choice("sharpnessEffect", "Sharpen", "Costs a little speed. For games drawn with Vulkan or DXVK.", listOf(
                 Option("None", "Off"), Option("CAS", "AMD CAS", "Light"), Option("DLS", "Denoised", "Sharpens without adding noise")), "None"),
@@ -223,24 +236,23 @@ internal class WineGameSettings private constructor(private val ctx: Context, pr
         )
     }
 
+    private fun filters(output: String, filter: Int) = output == "Vulkan" || filter == 0 || filter in DIRECT_FILTERS || output == "EGL" && filter == 1
+
     private fun frames(): List<Setting> {
-        if (output != "Vulkan") return emptyList()
-        val own = s.getExtra("frameGenEngine", "lsfg") == "wfg"
-        val ready = own || WineLossless.added(ctx)
-        val on = s.getExtra("frameGen", "0") == "1"
+        if (output == "EGL") return emptyList()
+        val makers = if (output == "Vulkan") FRAME_MAKERS else FRAME_MAKERS.take(1)
+        val maker = if (output == "Vulkan") maker(s) else makers[0].value
+        val on = s.getExtra("frameGen", "0") == "1" && (maker != "lsfg" || WineLossless.added(ctx))
         val target = s.getExtra("frameGenTargetRate", "-1")
         val flow = s.getExtra("frameGenFlowScale", "70").toIntOrNull() ?: 70
         return listOfNotNull(
-            Setting.Toggle("frameGen", "Added frames", if (ready) "Smoother, with a little more delay" else "Needs the file Lossless.dll: add it in Settings, under Performance.", on && ready) { v ->
-                check(!v || ready) { "Add the file Lossless.dll first, or choose the built-in way." }
-                edit { putExtra("frameGen", if (v) "1" else "0") }
+            Setting.Choice("frameGen", FRAMES_TITLE, FRAMES_NOTE, listOf(Option("0", "Off")) + makers, if (on) maker else "0") { v ->
+                checkMaker(ctx, v)
+                edit { putExtra("frameGen", if (v == "0") "0" else "1"); if (v != "0") putExtra("frameGenEngine", v) }
             },
-            Setting.Choice("frameGenEngine", "Made by", "", FRAME_MAKERS, if (own) "wfg" else "lsfg") { v ->
-                edit { putExtra("frameGenEngine", v) }
-            },
-            if (on && ready) choice("frameGenTargetRate", "How many", "", FRAME_COUNTS, "-1") else null,
-            if (on && ready && target == "0") choice("frameGenMultiplier", "Multiply by", "", FRAME_TIMES, "2") else null,
-            if (on && ready) Setting.Choice("frameGenFlowScale", "Accuracy of the added frames", "", FRAME_ACCURACY,
+            if (on) choice("frameGenTargetRate", "How many", "", FRAME_COUNTS, "-1") else null,
+            if (on && target == "0") choice("frameGenMultiplier", "Multiply by", "", FRAME_TIMES, "2") else null,
+            if (on) Setting.Choice("frameGenFlowScale", "Accuracy of the added frames", "", FRAME_ACCURACY,
                 FRAME_ACCURACY.minBy { kotlin.math.abs(it.value.toInt() - flow) }.value) { v -> edit { putExtra("frameGenFlowScale", v) } } else null,
         )
     }
@@ -251,12 +263,14 @@ internal class WineGameSettings private constructor(private val ctx: Context, pr
         val fex = emulator() == "FEXCore"
         val presets = if (fex) FEXCorePresetManager.getPresets(ctx).map { Option(it.id, it.name) } else Box64PresetManager.getPresets("box64", ctx).map { Option(it.id, it.name) }
         val cool = "At most 30 frames per second, a smaller picture that is enlarged again, simpler textures and a calmer screen."
-        return listOf(
+        return listOfNotNull(
             Setting.Choice("cool", "Keep the phone cooler", cool, listOf(
                 Option(SAME, "Same as Allulator's setting", if (WineCool.forAll(ctx)) "On" else "Off"), Option("1", "On"), Option("0", "Off")), s.getExtra(WineCool.CHOICE).ifEmpty { SAME },
             ) { v -> edit { WineCool.choose(ctx, this, if (v == SAME) null else v == "1") } },
             choice(if (fex) "fexcorePreset" else "box64Preset", "Speed or stability", "Faster can make a game crash. Choose Compatibility when it does.", presets,
                 if (fex) s.container.fexCorePreset.orEmpty() else s.container.box64Preset.orEmpty()),
+            if (output == "DisplayX" || WineCool.isOn(s)) null
+            else Setting.Toggle("performanceBoost", "Performance mode", "Asks the phone for more speed when the game falls behind", s.performanceBoost) { on -> edit { performanceBoost = on } },
             driver(),
             Setting.Choice("dxwrapper", "DirectX is drawn with", "", listOf(
                 Option("dxvk+vkd3d", "DXVK and VKD3D", "Fast. For most games"), Option("wined3d", "WineD3D", "Slower. For old games that show errors")),
@@ -369,6 +383,7 @@ internal class WineGameSettings private constructor(private val ctx: Context, pr
                     if (r.ok) TaskResult.done("${r.fileCount} files were put back.") else TaskResult.failed(plain(r.error, "The copy could not be put back."))
                 }
             }),
+            WineSaves.importing(ctx, key, false, ::saveWork), WineSaves.importing(ctx, key, true, ::saveWork),
             WineSaves.page(key, ::saveWork),
             Setting.Text("saveFolder", "Folder of the saves", "On the C: drive, like C:\\users\\xuser\\Documents\\My Game. Empty: it is looked for.", folder) { v ->
                 edit { locations(this, line(v), GameSaveManager.getBackupLocation(this)) }
@@ -387,11 +402,7 @@ internal class WineGameSettings private constructor(private val ctx: Context, pr
         throw IllegalArgumentException(plain(e.message, "This folder can't be used."))
     }
 
-    private fun saveWork(c: Context, work: (Shortcut) -> TaskResult): TaskResult {
-        if (WineLaunch.isRunning(key)) return TaskResult.failed("Close the game first.")
-        val game = WineLibrary.open(c, key) ?: return TaskResult.failed("This game is not in the library any more.")
-        return WineLibrary.editing(game.container.id) { work(game) } ?: TaskResult.failed(WineLibrary.BUSY)
-    }
+    private fun saveWork(c: Context, work: (Shortcut) -> TaskResult): TaskResult = WineLibrary.work(c, key, work)
 
     /** The engine's messages, where a person can do something with them. */
     private fun plain(error: String?, other: String) = when (error) {
@@ -578,8 +589,11 @@ internal class WineGameSettings private constructor(private val ctx: Context, pr
                 graphics.choice("resourceType", "Memory for pictures", "", listOf(Option("auto", "Automatic"), Option("dmabuf", "dma-buf"), Option("ahb", "Android buffers"), Option("opaque", "Opaque")), "auto"),
             )),
             advanced("OpenGL", listOf(
-                Setting.Choice("graphicsDriver", "OpenGL driver", "", listOf(Option("wrapper", "Zink", "Draws through Vulkan"), Option("freedreno", "Freedreno", "For Adreno graphics")), gl) { v -> edit { putExtra("graphicsDriver", v) } },
+                Setting.Choice("graphicsDriver", "OpenGL driver", "", listOf(Option("wrapper", "Zink", "Draws through Vulkan"), Option("freedreno", "Freedreno", "For Adreno graphics"), Option("gladio", "Gladio", "Draws with the phone's own OpenGL ES")), gl) { v -> edit { putExtra("graphicsDriver", v) } },
                 if (gl == "freedreno") choice("freedrenoVersion", "Freedreno version", "", OpenGLDriverManager(ctx).versionLabels(glVersion).map { Option(it.key, it.value) }, "Bundled") else null,
+                if (gl == "gladio") s.getExtra("gladioVersion", "Bundled").ifEmpty { "Bundled" }.let { now ->
+                    choice("gladioVersion", "Gladio version", "", GladioPackageManager(ctx).versionLabels(now).map { Option(it.key, if (it.key == "Bundled") "Comes with the app" else it.value) }, "Bundled")
+                } else null,
             )),
         )
     }
@@ -616,12 +630,12 @@ internal class WineGameSettings private constructor(private val ctx: Context, pr
 
     private fun outputPage(): List<SettingsSection> = listOf(
         advanced("Picture output", listOf(
-            Setting.Choice("output", "Drawn with", "", listOf(Option("Vulkan", "Vulkan", "Has filters and added frames"), Option("EGL", "OpenGL ES", "Simple. For older phones"), Option("DisplayX", "Direct", "Fastest, without filters")), output) { v ->
+            Setting.Choice("output", "Drawn with", "", listOf(Option("Vulkan", "Vulkan", "Has the most choices"), Option("EGL", "OpenGL ES", "Simple. For older phones"), Option("DisplayX", "Direct", "Straight to the phone's screen")), output) { v ->
                 edit {
                     rendererNative = v == "EGL"
                     useDisplayX = v == "DisplayX"
                     surfaceFormat = if (v == "DisplayX") "rgba8" else "bgra8"
-                    if (v == "EGL" && rendererFilterMode > 1) rendererFilterMode = 0
+                    if (!filters(v, rendererFilterMode)) rendererFilterMode = 0
                 }
             },
             Setting.Choice("surfaceFormat", "Order of the colours", "Change it when red and blue are swapped.", listOf(Option("rgba8", "Red, green, blue"), Option("bgra8", "Blue, green, red")), s.surfaceFormat) { v -> edit { surfaceFormat = v } },
@@ -638,6 +652,7 @@ internal class WineGameSettings private constructor(private val ctx: Context, pr
             Setting.Choice("displayXPresentMode", "Order of the frames", "", listOf(Option("auto", "Automatic"), Option("mailbox", "Newest first"), Option("fifo", "One after the other")), s.displayXPresentMode) { v -> edit { displayXPresentMode = v } },
             if (s.trueDisplayX) Setting.Choice("displayXDynamicRange", "Brightness range", "", listOf(Option("sdr", "Standard"), Option("hdr", "HDR")), s.displayXDynamicRange) { v -> edit { displayXDynamicRange = v } } else null,
         )) else advanced("Frames", listOf(
+            if (output == "Vulkan" && s.getExtra("displayServer", "native") != "java") toggle(VulkanPacer.EXTRA_ENABLED, "Even spacing", "Keeps the frames of a game with a limit equally far apart", off = "0") else null,
             if (output == "EGL") null else Setting.Choice("rendererPresentMode", "Order of the frames", "", listOf(Option("mailbox", "Newest first", "Least delay"), Option("fifo", "One after the other", "Steadiest"), Option("immediate", "At once", "Can tear")), s.rendererPresentMode) { v -> edit { rendererPresentMode = v } },
             if (output == "EGL") null else Setting.Choice("rendererDriverId", "Driver for the output", "", listOf(Option("", "Automatic"), Option("system", "The phone's own driver")) + WineDrivers.list(ctx).map { Option(it.id, it.name, it.version) }, s.rendererDriverId) { v -> edit { rendererDriverId = v } },
         )),
@@ -674,5 +689,5 @@ private val SETTINGS = listOf(
     "graphicsFilterMode", "rendererSwapRB", "graphicsSharpness", "graphicsPostFXMode", "graphicsColorMode", "frameGenEngine", "frameGen", "frameGenMultiplier",
     "frameGenTargetRate", "frameGenFlowScale", "alsaAudioApi", "alsaBufferSize", "pulseLatencyMs", "nativeFpsLimit", "nativeFpsLimiterEnabled", "graphicsFpsPreset",
     "envVars", "autoMesaGlVersionOverride", "forceSsbs", "sharpnessEffect", "sharpnessLevel", "sharpnessDenoise", "controlsProfile", "enableRelativeMouse",
-    "disableMouse", "hideCursor", "simTouchScreen", "execArgs", "blacklistedExtensions", WineCool.CHOICE, WineCool.BEFORE, WineThreads.ALWAYS,
+    "gladioVersion", "performanceBoost", VulkanPacer.EXTRA_ENABLED, "screenEffects", "disableMouse", "hideCursor", "simTouchScreen", "execArgs", "blacklistedExtensions", WineCool.CHOICE, WineCool.BEFORE, WineThreads.ALWAYS,
 )

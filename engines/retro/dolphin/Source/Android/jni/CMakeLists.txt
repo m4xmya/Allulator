@@ -13,7 +13,11 @@ add_library(main SHARED
   GameList/GameFile.cpp
   GameList/GameFile.h
   GameList/GameFileCache.cpp
+  GameList/TitleDatabase.cpp
+  GameList/TitleDatabase.h
   GpuDriver.cpp
+  HotkeyScheduler.cpp
+  HotkeyScheduler.h
   InfinityConfig.cpp
   Input/Control.cpp
   Input/Control.h
@@ -59,8 +63,8 @@ PRIVATE
 
 target_include_directories(main
 PRIVATE
-    ${CMAKE_SOURCE_DIR}/Externals/libadrenotools/include
-    ${CMAKE_SOURCE_DIR}/Externals/VulkanMemoryAllocator/include
+    ${PROJECT_SOURCE_DIR}/Externals/libadrenotools/include
+    ${PROJECT_SOURCE_DIR}/Externals/VulkanMemoryAllocator/include
 )
 
 # Allulator: Data/Sys is packed by the app itself (system_gc.zip); no copy of it is made in the sources

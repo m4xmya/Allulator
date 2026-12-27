@@ -209,7 +209,7 @@ internal object OverlayHudPage {
     private fun hudPlace(h: OverlayHost, item: OverlayItem) {
         val live = h.live
         if (!live.hud.on) return
-        h.selectRow(str(R.string.hud_layout), "", HUD_LAYOUTS, if (live.hud.line) 0 else 1) { i ->
+        h.selectRow(str(R.string.mac_hud_layout), "", HUD_LAYOUTS, if (live.hud.line) 0 else 1) { i ->
             live.hud.line = i == 0
             h.save()
             h.onHudChanged()
@@ -476,6 +476,13 @@ internal object ControlsPage {
                 h.onPadChanged()
             },
             onDone = { h.save() }).first
+        extras += h.sliderRow(str(R.string.gyroscope_speed_up_down), str(R.string.gyroscope_speed_up_down_hint), LiveSettings.LOOK_SENS_MIN,
+            LiveSettings.LOOK_SENS_MAX, live.gyroSensY, 10, { "$it %" },
+            onChange = { v ->
+                live.gyroSensY = v
+                h.onPadChanged()
+            },
+            onDone = { h.save() }).first
         extras += h.switchRow(str(R.string.invert_up_down), "", live.gyroInvertY) { on ->
             live.gyroInvertY = on
             h.save()
@@ -574,7 +581,7 @@ internal object DebugPage {
             },
             if (f.mfxFrameGen) str(R.string.frame_generation_2) else null)
         row(str(R.string.metalfx_in_the_game), when {
-            mfx.isNotEmpty() -> mfx.joinToString(", ")
+            mfx.isNotEmpty() -> mfx.joinToString(listComma())
             !f.mfxKnown -> str(R.string.not_searched_yet)
             else -> str(R.string.mac_none)
         })

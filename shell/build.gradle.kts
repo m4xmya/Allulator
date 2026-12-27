@@ -21,6 +21,7 @@ android {
     buildFeatures { compose = true }
 
     testOptions { unitTests.isIncludeAndroidResources = true }
+    sourceSets["test"].java.srcDir("../core/src/testLinks")
 }
 
 kotlin {

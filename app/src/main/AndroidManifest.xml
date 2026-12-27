@@ -183,6 +183,7 @@
         <activity android:name="com.winlator.cmod.stores.StoreLoginActivity" tools:node="remove" tools:ignore="Instantiatable" />
         <activity android:name="com.winlator.cmod.stores.StoreDetailActivity" tools:node="remove" tools:ignore="Instantiatable" />
         <service android:name="com.winlator.cmod.stores.StoreDownloadService" tools:node="remove" tools:ignore="Instantiatable" />
+        <receiver android:name="com.winlator.cmod.stores.DownloadActionReceiver" tools:node="remove" tools:ignore="Instantiatable" />
         <activity android:name="com.winlator.cmod.steam.StoresActivity" tools:node="remove" tools:ignore="Instantiatable" />
         <activity android:name="com.winlator.cmod.steam.SteamFriendsActivity" tools:node="remove" tools:ignore="Instantiatable" />
         <activity android:name="com.winlator.cmod.steam.StoreSettingsActivity" tools:node="remove" tools:ignore="Instantiatable" />

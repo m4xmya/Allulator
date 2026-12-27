@@ -15,6 +15,9 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+
+    testOptions { unitTests.isIncludeAndroidResources = true }
+    sourceSets["test"].java.srcDir("src/testLinks")   // PlainLinks, which the engines' tests use too
 }
 
 kotlin {
@@ -23,4 +26,5 @@ kotlin {
 
 dependencies {
     testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
 }

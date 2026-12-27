@@ -409,7 +409,7 @@ bool GSFrontState::CoverageAlphaRefusedLive() const
 		return true;
 	if (!GSIsHardwareRenderer() || g_gs_device->Features().aa1)
 		return false;
-	if (GSConfig.UserHacks_DisableSafeFeatures || (PRIM->TME && m_context->TEX0.TCC))
+	if (GSConfig.UserHacks_DisableSafeFeatures || AA1LineCoverageLost(PRIM->TME, m_context->TEX0.TCC))
 		return true;
 	return !m_last_flush_line && GSConfig.UserHacks_CPUSpriteRenderBW == 0;
 }
@@ -503,6 +503,7 @@ void GSState::Reset(bool hardware_reset)
 	m_vertex->tail = 0;
 	m_vertex->next = 0;
 	m_index->tail = 0;
+	m_draw_open_past_undrawn = false;
 	m_scanmask_used = 0;
 	m_texflush_flag = false;
 	m_channel_shuffle = false;
@@ -935,6 +936,11 @@ void GSState::DrainBackQueue()
 	m_chan->sema.WaitForEmpty();
 }
 
+bool GSState::IsBackQueueDrained() const
+{
+	return !m_chan->consumer_running || m_chan->sema.IsWorkerWaiting();
+}
+
 void GSState::BackThreadLoop()
 {
 	Threading::SetNameOfCurrentThread("GS Back");
@@ -1035,7 +1041,7 @@ void GSState::FlushBuffers(bool flush_base_only, bool use_flush_reason, GSFlushR
 
 		const GIFRegSCANMSK scanmsk = m_prev_env.SCANMSK;
 
-		FlushDraw(use_flush_reason ? flush_reason : GSFlushReason::CONTEXTCHANGE);
+		FlushDraw(use_flush_reason ? flush_reason : GSFlushReason::CONTEXTCHANGE, m_env.PRIM.PRIM);
 
 		m_index = &m_index_buffers[0];
 		m_vertex = &m_vertex_buffers[0];
@@ -1044,6 +1050,7 @@ void GSState::FlushBuffers(bool flush_base_only, bool use_flush_reason, GSFlushR
 	}
 
 	const int current_idx = m_current_buffer_idx;
+	const u32 sent_prim = m_env.PRIM.PRIM; // the loop puts other environments into m_env
 	bool restore_env = false;
 
 	if (m_used_buffers_idx > 0)
@@ -1090,10 +1097,12 @@ void GSState::FlushBuffers(bool flush_base_only, bool use_flush_reason, GSFlushR
 			else if (restore_env)
 				memcpy(&m_env, &m_temp_env, sizeof(m_env));
 
+			// The other buffers handed theirs over when they were switched away from.
+			const u32 unused_prim = (i == current_idx) ? sent_prim : static_cast<u32>(GS_INVALID);
 			if (use_flush_reason && (i == current_idx || flush_reason == VSYNC))
-				FlushDraw(flush_reason);
+				FlushDraw(flush_reason, unused_prim);
 			else
-				FlushDraw(GSFlushReason::CONTEXTCHANGE);
+				FlushDraw(GSFlushReason::CONTEXTCHANGE, unused_prim);
 		}
 	}
 
@@ -2070,6 +2079,198 @@ __inline void GSState::CheckFlushes()
 	}
 }
 
+// Whether the primitives are antialiased lines and the renderer cannot draw their coverage.
+template <u32 prim>
+__fi bool GSState::LineCoverageLost() const
+{
+	if constexpr (GSUtil::GetPrimClass(prim) == GS_LINE_CLASS)
+		return PRIM->AA1 && AA1LineCoverageLost(PRIM->TME, m_context->TEX0.TCC);
+	else
+		return false;
+}
+
+template <u32 prim>
+__fi bool GSState::AsksBeforeKick() const
+{
+	if constexpr (prim == GS_POINTLIST)
+		return GSConfig.UserHacks_DrawBuffering;
+	else
+		return !LineCoverageLost<prim>() || GSConfig.UserHacks_DrawBuffering;
+}
+
+// The kick of a line whose coverage the renderer cannot draw. Whether it is not drawn. If it is, this ends the pending draw
+// as CheckFlushes would have done before the kick.
+//
+// A game smooths the edges of its polygons with such lines, one along each edge. Without the coverage they smooth nothing,
+// so they are left out. Any other line is drawn, at full strength.
+bool GSState::SkipsLineWithoutCoverage(u32 skip)
+{
+	const bool completes_line = m_vertex->tail > m_vertex->head;
+	if (completes_line && !skip && !m_scissor_invalid)
+	{
+		const GSVertex& before = m_vertex->buff[m_vertex->tail - 1];
+		const GSVertexKernels::CullMirrorEntry e0 = MakeKickMirror(GS_LINE_CLASS,
+			static_cast<int>(m_v.XYZ.X) - m_xyof.I32[0], static_cast<int>(m_v.XYZ.Y) - m_xyof.I32[1]);
+		const GSVertexKernels::CullMirrorEntry e1 = MakeKickMirror(GS_LINE_CLASS,
+			static_cast<int>(before.XYZ.X) - m_xyof.I32[0], static_cast<int>(before.XYZ.Y) - m_xyof.I32[1]);
+		if (!GSVertexKernels::CullTestScalar<2, GS_LINE_CLASS>(e0, e1, e1) && !LineSmoothsTriangles())
+		{
+			CheckFlushes();
+			return false;
+		}
+	}
+
+	if (!UndrawnLeavesDrawOpen())
+		CheckFlushes();
+	return true;
+}
+
+// Whether the line from the last vertex to the one about to be kicked smooths the triangles just drawn: its ends are two
+// vertices of one of them, in everything a vertex has, or those of a line before it were and nothing was drawn since. Nothing
+// but the type and the antialiasing may differ from the draw of the triangles.
+bool GSState::LineSmoothsTriangles()
+{
+	// The registers are compared with the pending draw's. With none pending, nothing tells what the last draw had.
+	constexpr u32 same_prim = PRIM_REG_MASK & ~0x87u;
+	constexpr u32 max_count = 64 * 3;
+	const u32 indices = m_index->tail;
+	if (indices == 0 || (m_dirty_gs_regs & ~(1u << DIRTY_REG_PRIM)) ||
+		((m_env.PRIM.U32[0] ^ m_prev_env.PRIM.U32[0]) & same_prim))
+		return false;
+
+	EdgeLines& lines = m_edge_lines;
+	if (lines.draw == s_n && lines.indices == indices)
+		return true;
+
+	const GSVertex& a = m_vertex->buff[m_vertex->tail - 1];
+	const GSVertex& b = m_v;
+	const auto same = [](const GSVertex& v, const GSVertex& end) {
+		return v.XYZ.U32[0] == end.XYZ.U32[0] && std::memcmp(&v, &end, sizeof(GSVertex)) == 0;
+	};
+	const auto find = [&](u32 start, u32 count, const auto& vertex) {
+		if (a.XYZ.U32[0] == b.XYZ.U32[0]) // no line at all, and at a corner
+			return false;
+		for (u32 n = 0, i = start; n < count; n += 3, i = (i + 3 < count) ? i + 3 : 0)
+		{
+			const GSVertex& v0 = vertex(i);
+			const GSVertex& v1 = vertex(i + 1);
+			const GSVertex& v2 = vertex(i + 2);
+			if ((same(v0, a) || same(v1, a) || same(v2, a)) && (same(v0, b) || same(v1, b) || same(v2, b)))
+				return true;
+		}
+		return false;
+	};
+
+	bool found;
+	if (GSUtil::GetPrimClass(m_prev_env.PRIM.PRIM) == GS_TRIANGLE_CLASS)
+	{
+		const u32 count = std::min(indices, max_count);
+		const u32 first = indices - count;
+		const auto vertex = [buff = m_vertex->buff, index = &m_index->buff[first]](u32 i) -> const GSVertex& { return buff[index[i]]; };
+
+		// These are the lines of the triangles that came since the last ones.
+		found = find((lines.draw == s_n && lines.indices > first) ? lines.indices - first : 0, count, vertex);
+		if (!found)
+		{
+			// This line is drawn and ends their draw. The lines after it can still be theirs.
+			lines.missed.clear();
+			lines.missed.reserve(max_count);
+			for (u32 i = 0; i < count; i++)
+				lines.missed.push_back(vertex(i));
+			lines.missed_draw = s_n;
+		}
+	}
+	else
+	{
+		found = lines.missed_draw + 1 == s_n &&
+			find(0, static_cast<u32>(lines.missed.size()), [&lines](u32 i) -> const GSVertex& { return lines.missed[i]; });
+	}
+
+	if (found)
+	{
+		lines.draw = s_n;
+		lines.indices = indices;
+	}
+	return found;
+}
+
+// Whether the point about to be kicked is not drawn and the pending draw stays open across it.
+bool GSState::PointLeavesDrawOpen(u32 skip)
+{
+	// With no register changed there is nothing to end the draw for. This is most points that are drawn.
+	if (m_index->tail == 0 || !m_dirty_gs_regs)
+		return false;
+
+	if (!skip && !m_scissor_invalid)
+	{
+		const GSVertexKernels::CullMirrorEntry e = MakeKickMirror(GS_POINT_CLASS,
+			static_cast<int>(m_v.XYZ.X) - m_xyof.I32[0], static_cast<int>(m_v.XYZ.Y) - m_xyof.I32[1]);
+		if (!GSVertexKernels::CullTestScalar<1, GS_POINT_CLASS>(e, e, e))
+			return false;
+	}
+
+	return UndrawnLeavesDrawOpen();
+}
+
+// Whether the pending draw stays open across a primitive that is not drawn.
+//
+// The registers may differ from the draw's at that primitive. The next one that is drawn asks CheckFlushes, and goes on
+// with the draw if they are back. Whatever reads or writes GS memory makes the draw first (m_draw_open_past_undrawn), so no
+// primitive from before the undrawn one moves behind such an access.
+bool GSState::UndrawnLeavesDrawOpen()
+{
+	if (m_index->tail == 0 || !m_dirty_gs_regs)
+		return true;
+
+	// The answer below does not change within a draw.
+	if (m_draw_open_past_undrawn || !TestDrawChanged())
+		return true;
+
+	// The primitives after it read what this draw writes, so it has to be made here.
+	if (PendingDrawReadsItsTarget())
+		return false;
+
+	m_draw_open_past_undrawn = true;
+	return true;
+}
+
+bool GSState::PendingDrawReadsItsTarget() const
+{
+	if (!m_prev_env.PRIM.TME)
+		return false;
+
+	const GSDrawingContext& ctx = m_prev_env.CTXT[m_prev_env.PRIM.CTXT];
+
+	// To the last texel and not to the end: the region modes of CLAMP name the last one, and halving an end for a smaller
+	// level can lose one.
+	GSVector4i texels = GetTEX0Rect(ctx);
+	texels.z -= ctx.CLAMP.WMS <= CLAMP_CLAMP;
+	texels.w -= ctx.CLAMP.WMT <= CLAMP_CLAMP;
+
+	const auto overlaps_target = [&ctx, &texels](u32 level, u32 bp, u32 bw) {
+		const GSVector4i rect = texels.sra32(level).add32(GSVector4i(0, 0, 1, 1));
+		return GSLocalMemory::HasOverlap(bp, bw, ctx.TEX0.PSM, rect, ctx.FRAME.Block(), ctx.FRAME.FBW, ctx.FRAME.PSM, ctx.scissor.in) ||
+		       (!ctx.ZBUF.ZMSK &&
+				   GSLocalMemory::HasOverlap(bp, bw, ctx.TEX0.PSM, rect, ctx.ZBUF.Block(), ctx.FRAME.FBW, ctx.ZBUF.PSM, ctx.scissor.in));
+	};
+
+	if (overlaps_target(0, ctx.TEX0.TBP0, ctx.TEX0.TBW))
+		return true;
+
+	if (ctx.TEX1.MMIN < 2 || ctx.TEX1.MMIN > 5)
+		return false;
+
+	for (u32 level = 1; level <= std::min<u32>(ctx.TEX1.MXL, 6); level++)
+	{
+		// Three levels a register, each a 14-bit block address and a 6-bit width.
+		const u64 mip = ((level <= 3) ? ctx.MIPTBP1.U64 : ctx.MIPTBP2.U64) >> (((level - 1) % 3) * 20);
+		if (overlaps_target(level, mip & 0x3FFF, (mip >> 14) & 0x3F))
+			return true;
+	}
+
+	return false;
+}
+
 // Deleting the NOPs from a tag's descriptor list, and recognising what is left.
 // Declared in GSRegs.h beside GIFPath; defined here because it is out of line and
 // SetTag is force-inlined into Transfer.
@@ -2202,7 +2403,7 @@ void GSState::GIFPackedRegHandlerXYZF2(const GIFPackedReg* RESTRICT r)
 {
 	const bool skip = adc || r->XYZF2.Skip();
 
-	if (!skip || GSUtil::GetPrimClass(m_prev_env.PRIM.PRIM) != GSUtil::GetPrimClass(m_env.PRIM.PRIM) || (m_dirty_gs_regs & (1 << DIRTY_REG_XYOFFSET)))
+	if (AsksBeforeKick<prim>() && (!skip || GSUtil::GetPrimClass(m_prev_env.PRIM.PRIM) != GSUtil::GetPrimClass(m_env.PRIM.PRIM) || (m_dirty_gs_regs & (1 << DIRTY_REG_XYOFFSET))))
 		CheckFlushes();
 
 	GSVector4i xy = GSVector4i::loadnt(r);
@@ -2221,7 +2422,7 @@ void GSState::GIFPackedRegHandlerXYZ2(const GIFPackedReg* RESTRICT r)
 {
 	const bool skip = adc || r->XYZ2.Skip();
 
-	if (!skip || GSUtil::GetPrimClass(m_prev_env.PRIM.PRIM) != GSUtil::GetPrimClass(m_env.PRIM.PRIM) || (m_dirty_gs_regs & (1 << DIRTY_REG_XYOFFSET)))
+	if (AsksBeforeKick<prim>() && (!skip || GSUtil::GetPrimClass(m_prev_env.PRIM.PRIM) != GSUtil::GetPrimClass(m_env.PRIM.PRIM) || (m_dirty_gs_regs & (1 << DIRTY_REG_XYOFFSET))))
 		CheckFlushes();
 
 	const GSVector4i xy = GSVector4i::loadnt(r);
@@ -2694,7 +2895,8 @@ void GSState::GIFPackedRegHandlerSTQRGBAXYZF2(const GIFPackedReg* RESTRICT r, u3
 {
 	pxAssert(size > 0 && size % 3 == 0);
 
-	CheckFlushes();
+	if (AsksBeforeKick<prim>())
+		CheckFlushes();
 
 	// The autoflush arm returns from inside, and walks `r` itself rather than a
 	// second cursor. That is not style: keeping the original `r` and `size` live
@@ -2786,7 +2988,8 @@ void GSState::GIFPackedRegHandlerSTQRGBAXYZ2(const GIFPackedReg* RESTRICT r, u32
 {
 	pxAssert(size > 0 && size % 3 == 0);
 
-	CheckFlushes();
+	if (AsksBeforeKick<prim>())
+		CheckFlushes();
 
 	// The autoflush arm returns from inside, and walks `r` itself rather than a
 	// second cursor. That is not style: keeping the original `r` and `size` live
@@ -3140,7 +3343,7 @@ void GSState::GIFRegHandlerUV_Hack(const GIFReg* RESTRICT r)
 template <u32 prim, u32 adc, bool auto_flush>
 void GSState::GIFRegHandlerXYZF2(const GIFReg* RESTRICT r)
 {
-	if (!adc || GSUtil::GetPrimClass(m_prev_env.PRIM.PRIM) != GSUtil::GetPrimClass(m_env.PRIM.PRIM) || (m_dirty_gs_regs & (1 << DIRTY_REG_XYOFFSET)))
+	if (AsksBeforeKick<prim>() && (!adc || GSUtil::GetPrimClass(m_prev_env.PRIM.PRIM) != GSUtil::GetPrimClass(m_env.PRIM.PRIM) || (m_dirty_gs_regs & (1 << DIRTY_REG_XYOFFSET))))
 		CheckFlushes();
 
 	const GSVector4i xyzf = GSVector4i::loadl(&r->XYZF);
@@ -3155,7 +3358,7 @@ void GSState::GIFRegHandlerXYZF2(const GIFReg* RESTRICT r)
 template <u32 prim, u32 adc, bool auto_flush>
 void GSState::GIFRegHandlerXYZ2(const GIFReg* RESTRICT r)
 {
-	if (!adc || GSUtil::GetPrimClass(m_prev_env.PRIM.PRIM) != GSUtil::GetPrimClass(m_env.PRIM.PRIM) || (m_dirty_gs_regs & (1 << DIRTY_REG_XYOFFSET)))
+	if (AsksBeforeKick<prim>() && (!adc || GSUtil::GetPrimClass(m_prev_env.PRIM.PRIM) != GSUtil::GetPrimClass(m_env.PRIM.PRIM) || (m_dirty_gs_regs & (1 << DIRTY_REG_XYOFFSET))))
 		CheckFlushes();
 
 	m_v.m[1] = GSVector4i::load(&r->XYZ, &m_v.UV);
@@ -3197,7 +3400,7 @@ void GSState::ApplyTEX0(GIFRegTEX0& TEX0)
 		for (int b = 0; b < m_used_buffers_idx; b++)
 		{
 			const GSDrawingEnvironment& buffered_env = BufferEnv(b);
-			if ((buffered_env.PRIM.TME && (buffered_env.CTXT[buffered_env.PRIM.CTXT].TEX0.PSM & 0x7) >= 3) || (m_mem.m_clut.IsInvalid() & 2))
+			if ((buffered_env.PRIM.TME && (buffered_env.CTXT[buffered_env.PRIM.CTXT].TEX0.PSM & 0x7) >= 3) || (m_mem.m_clut.IsInvalid() & 2) || m_draw_open_past_undrawn)
 				Flush(GSFlushReason::CLUTCHANGE);
 		}
 		FlushWrite();
@@ -3795,14 +3998,14 @@ void GSState::Flush(GSFlushReason reason)
 	ResetDrawBufferIdx();
 }
 
-void GSState::FlushDraw(GSFlushReason reason)
+void GSState::FlushDraw(GSFlushReason reason, u32 unused_prim)
 {
 	FlushWrite();
 
 	if (m_index->tail > 0)
 	{
 		// Unless Vsync really needs the pending draw, don't do it when VSync happens as it can really screw up our heuristics when looking ahead.
-		if (reason == VSYNC)
+		if (reason == VSYNC && !m_draw_open_past_undrawn)
 		{
 			GSDrawingContext* draw_ctx = &m_prev_env.CTXT[m_prev_env.PRIM.CTXT];
 			const u32 start_bp = GSLocalMemory::GetStartBlockAddress(draw_ctx->FRAME.Block(), draw_ctx->FRAME.FBW, draw_ctx->FRAME.PSM, temp_draw_rect);
@@ -3834,7 +4037,8 @@ void GSState::FlushDraw(GSFlushReason reason)
 		// May show the field, so before this draw is set up.
 		NotePendingDraw();
 
-		m_state_flush_reason = reason;
+		// A draw left open past a primitive that is not drawn ends for the registers that differed there.
+		m_state_flush_reason = m_draw_open_past_undrawn ? GSFlushReason::CONTEXTCHANGE : reason;
 
 		// Used to prompt the current draw that it's modifying its own CLUT.
 		CheckCLUTValidity(m_prev_env.PRIM.PRIM);
@@ -3843,7 +4047,7 @@ void GSState::FlushDraw(GSFlushReason reason)
 		PRIM = &m_prev_env.PRIM;
 		UpdateContext();
 
-		FlushPrim();
+		FlushPrim(unused_prim);
 
 		m_draw_env = &m_env;
 		PRIM = &m_env.PRIM;
@@ -3915,6 +4119,17 @@ void GSState::FlushWriteSlow()
 		m_env.TRXDIR.XDIR = 3;
 }
 
+/// The rows of its rectangle that a slice of an upload writes, from the cursor (x, y) on, with pixels of `bpp` bits.
+static GSVector4i RowsOfSlice(const GSBackQueue::TransferRecord& rec, int x, int y, u32 bpp)
+{
+	const int left = rec.pos.DSAX;
+	const int width = rec.reg.RRW;
+	if (width == 0)
+		return GSVector4i::zero();
+	const int pixels = static_cast<int>((static_cast<u32>(rec.len) * 8 + bpp - 1) / bpp);
+	return GSVector4i(left, y, left + width, y + (x - left + pixels + width - 1) / width);
+}
+
 void GSState::ExecTransferRecord(const GSBackQueue::TransferRecord& rec)
 {
 	if (rec.first_slice)
@@ -3977,11 +4192,18 @@ void GSState::ExecTransferRecord(const GSBackQueue::TransferRecord& rec)
 	GIFRegTRXREG reg = rec.reg;
 	const int async_start_x = m_exec_tr_x;
 	const int async_start_y = m_exec_tr_y;
+	// The writers take the address from rec.blit but, in some paths, the swizzle from rec.env_blit.DPSM, so if the
+	// two differ either layout counts, here and for the marks below.
+	{
+		const u32 bpp = std::min(GSLocalMemory::m_psm[rec.blit.DPSM].trbpp, GSLocalMemory::m_psm[rec.env_blit.DPSM].trbpp);
+		const GSVector4i rows = RowsOfSlice(rec, m_exec_tr_x, m_exec_tr_y, bpp);
+		m_mem.BeforeAccess(rec.blit.DBP, rec.blit.DBW, rec.blit.DPSM, rows);
+		if (rec.env_blit.DPSM != rec.blit.DPSM)
+			m_mem.BeforeAccess(rec.blit.DBP, rec.blit.DBW, rec.env_blit.DPSM, rows);
+	}
 	wi(m_mem, m_exec_tr_x, m_exec_tr_y, rec.payload, rec.len, blit, pos, reg);
 
 	// The whole rectangle, not the shrunk `r`: a slice after the first starts below the top of the rectangle.
-	// The writers take the address from rec.blit but, in some paths, the swizzle from rec.env_blit.DPSM, so if the
-	// two differ mark both layouts.
 	m_mem.MarkPagesWritten(m_mem.GetOffset(rec.blit.DBP, rec.blit.DBW, rec.blit.DPSM), rec.rect);
 	if (rec.env_blit.DPSM != rec.blit.DPSM)
 		m_mem.MarkPagesWritten(m_mem.GetOffset(rec.blit.DBP, rec.blit.DBW, rec.env_blit.DPSM), rec.rect);
@@ -4076,7 +4298,10 @@ u32 GSState::CalcMask(int exp, int max_exp)
 	return (1 << std::min(amount, 23)) - 1;
 }
 
-void GSState::FlushPrim()
+// unused_prim is the type of the vertices after the last primitive of the draw. They are of the primitive that is being sent,
+// and the draw can have begun with another type of its class. The vertex of a line that may not be drawn can follow a draw of
+// any class. GS_INVALID if there are none.
+void GSState::FlushPrim(u32 unused_prim)
 {
 	if (m_index->tail == 0)
 		return;
@@ -4098,7 +4323,7 @@ void GSState::FlushPrim()
 
 	if (tail > head)
 	{
-		switch (PRIM->PRIM)
+		switch (unused_prim)
 		{
 			case GS_POINTLIST:
 				pxAssert(0);
@@ -4129,7 +4354,7 @@ void GSState::FlushPrim()
 				ASSUME(0);
 		}
 
-		pxAssert((int)unused < GSUtil::GetVertexCount(PRIM->PRIM));
+		pxAssert(unused == 0 || (int)unused < GSUtil::GetVertexCount(unused_prim));
 	}
 
 	// Front side: draw serials are front-assigned — the front decides draw order.
@@ -4245,6 +4470,7 @@ void GSState::FlushPrim()
 	// must run after the executor (Draw reads the buffer); with the split on it
 	// targets the fresh front buffer the draw node was exchanged for.
 	m_index->tail = 0;
+	m_draw_open_past_undrawn = false;
 	m_vertex->head = 0;
 
 	if (unused > 0)
@@ -4252,7 +4478,7 @@ void GSState::FlushPrim()
 		memcpy(m_vertex->buff, buff, sizeof(GSVertex) * unused);
 		if (PinePacket::Sources()) [[unlikely]]
 		{
-			PinePacket::MoveVertices(0, PRIM->PRIM == GS_TRIANGLEFAN ? head : tail - unused, 1);
+			PinePacket::MoveVertices(0, unused_prim == GS_TRIANGLEFAN ? head : tail - unused, 1);
 			if (unused == 2)
 				PinePacket::MoveVertices(1, tail - 1, 1);
 		}
@@ -4262,7 +4488,7 @@ void GSState::FlushPrim()
 
 		// If it's a Triangle fan the XY buffer needs to be updated to point to the correct head vert
 		// Jak 3 shadows get spikey (with autoflush) if you don't.
-		if (PRIM->PRIM == GS_TRIANGLEFAN)
+		if (unused_prim == GS_TRIANGLEFAN)
 		{
 			for (u32 i = 0; i < unused; i++)
 			{
@@ -4489,7 +4715,7 @@ void GSState::DrawRecordTail(u64 draw_serial)
 	}
 }
 
-GSVector4i GSState::GetTEX0Rect(GSDrawingContext prev_ctx)
+GSVector4i GSState::GetTEX0Rect(const GSDrawingContext& prev_ctx)
 {
 	GSVector4i ret = GSVector4i::zero();
 
@@ -4530,6 +4756,9 @@ GSVector4i GSState::GetTEX0Rect(GSDrawingContext prev_ctx)
 
 void GSState::CheckWriteOverlap(bool req_write, bool req_read)
 {
+	if (m_draw_open_past_undrawn)
+		Flush(GSFlushReason::CONTEXTCHANGE);
+
 	const int w = m_env.TRXREG.RRW;
 	const int h = m_env.TRXREG.RRH;
 	const GIFRegBITBLTBUF& blit = m_env.BITBLTBUF;
@@ -4816,6 +5045,7 @@ void GSState::InitReadFIFO(u8* mem, int len)
 	}
 
 	// Read the image all in one go.
+	m_mem_target->m_mem.BeforeAccess(m_env.BITBLTBUF.SBP, m_env.BITBLTBUF.SBW, m_env.BITBLTBUF.SPSM, r);
 	m_mem_target->m_mem.ReadImageX(m_tr.x, m_tr.y, m_tr.buff, m_tr.total, m_env.BITBLTBUF, m_env.TRXPOS, m_env.TRXREG);
 
 	if (GSConfig.SaveTransferImages && GSConfig.ShouldDump(s_n, g_perfmon.GetFrame()))
@@ -4928,50 +5158,10 @@ void GSState::ExecClutLoadRecord(const GSBackQueue::ClutLoadRecord& rec)
 	// waits for rasterizer threads still drawing into it, the hardware renderer reads back
 	// targets that overlap it. This runs here rather than at submit because only the object
 	// that owns local memory can do either.
-	const GIFRegTEX0& TEX0 = rec.TEX0;
 	GIFRegBITBLTBUF BITBLTBUF = {};
-	GSVector4i r;
-
-	if (TEX0.CSM == 0)
-	{
-		BITBLTBUF.SBP = TEX0.CBP;
-		BITBLTBUF.SBW = 1;
-		BITBLTBUF.SPSM = TEX0.CPSM;
-
-		r.left = 0;
-		r.top = 0;
-		r.right = GSLocalMemory::m_psm[TEX0.CPSM].bs.x;
-		r.bottom = GSLocalMemory::m_psm[TEX0.CPSM].bs.y;
-
-		int blocks = 4;
-
-		if (GSLocalMemory::m_psm[TEX0.CPSM].trbpp == 16)
-			blocks >>= 1;
-
-		if (GSLocalMemory::m_psm[TEX0.PSM].trbpp == 4)
-			blocks >>= 1;
-
-		// Invalidating videomem is slow, so *only* do it when it's definitely a CLUT draw in HW mode.
-		for (int j = 0; j < blocks; j++, BITBLTBUF.SBP++)
-		{
-			if (!InvalidateLocalMem(BITBLTBUF, r, true))
-				return;
-		}
-	}
-	else
-	{
-		BITBLTBUF.SBP = TEX0.CBP;
-		BITBLTBUF.SBW = rec.TEXCLUT.CBW;
-		BITBLTBUF.SPSM = TEX0.CPSM;
-
-		r.left = rec.TEXCLUT.COU;
-		r.top = rec.TEXCLUT.COV;
-		r.right = r.left + GSLocalMemory::m_psm[TEX0.CPSM].pal;
-		r.bottom = r.top + 1;
-
-		if (!InvalidateLocalMem(BITBLTBUF, r, true))
-			return;
-	}
+	const GSVector4i r = GSClut::GetLoadRect(rec.TEX0, rec.TEXCLUT, BITBLTBUF);
+	if (!InvalidateLocalMem(BITBLTBUF, r, true))
+		return;
 
 	// The load decision (which palette is current, and that it is clean) was recorded on the
 	// submitting object. With multi-threading on that is the front, and the draw-time palette
@@ -7987,6 +8177,13 @@ __forceinline void GSState::VertexKick(u32 skip, const void* payload)
 	if constexpr (prim != GS_INVALID)
 		ApplyDepthClamp(m_v.XYZ.Z);
 
+	if (prim == GS_POINTLIST && !AsksBeforeKick<prim>())
+	{
+		if (PointLeavesDrawOpen(skip))
+			return;
+		CheckFlushes();
+	}
+
 	const GSVector4i v0(m_v.m[0]);
 	const GSVector4i v1(m_v.m[1]);
 
@@ -8020,6 +8217,18 @@ __forceinline void GSState::VertexKickDirect(u32 skip, u32 xraw, u32 yraw, const
 		c.vb->fmm_watermark = std::min(c.vb->fmm_watermark, c.head);
 #endif
 		return;
+	}
+
+	// It reads the vertex out of m_v, as the overlap check below does, and can end the pending draw. A line that is left out
+	// takes the road of one that is off the screen: its vertices still move the window on.
+	if (primclass == GS_LINE_CLASS && !AsksBeforeKick<prim>())
+	{
+		m_v.m[0] = v0;
+		m_v.m[1] = v1;
+
+		c.Store();
+		skip = SkipsLineWithoutCoverage(skip);
+		c.Load(*this);
 	}
 
 	// Overlap check (draw buffering): the slow path reads the incoming vertex's XY
@@ -9045,15 +9254,15 @@ bool GSState::AA1LineCoverageFromPixelRunsLive(bool tme, bool tcc)
 	// expansion and no feedback loop, which is the whole difference from the HWAA1 road.
 	//
 	// That only holds while the alpha reaching the fragment IS the vertex alpha. A texture that
-	// contributes alpha rewrites it, and the coverage would be thrown away with it, so those
-	// draws decline and keep the un-antialiased pixels they get today.
+	// contributes alpha replaces it or mixes with it, so those lines do not carry their coverage. The
+	// vertex kick asks the same (LineCoverageLost), and leaves such a line out where it smooths triangles.
 	if (m_vt.m_primclass != GS_LINE_CLASS)
 		return false;
 
 	if (g_gs_device->Features().aa1)
 		return false; // the vertex-shader expansion owns AA1 wherever it is available
 
-	if (tme && tcc)
+	if (AA1LineCoverageLost(tme, tcc))
 		return false;
 
 	// Turning safe features off turns the whole pixel-run correction off, coverage included.

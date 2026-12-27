@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include <bit>
 #include <cstdint>
 #include <string>
 #include <unordered_map>
@@ -47,6 +48,34 @@ struct AirType {
     std::string name;
     std::vector<uint32_t> elems;  // struct fields, or function [ret, params...]
 };
+
+// A float constant is held as a double (AirValue::f_val). Its bits must come back as they were: Apple's shader converter keeps
+// whole numbers in floats, and the processor's own conversions change some. A tiny one (1 is 1.4e-45) becomes 0 on a thread that
+// flushes them (core/plain_float_mode.hpp), a signalling NaN another NaN on every thread. So both ways are gone by hand.
+inline double widen_float(uint32_t bits) {
+    const uint64_t sign = uint64_t{bits >> 31} << 63;
+    int e = static_cast<int>(bits >> 23 & 255);
+    uint32_t m = bits & 0x7FFFFF;
+    if (e == 255) return std::bit_cast<double>(sign | uint64_t{0x7FF} << 52 | uint64_t{m} << 29);
+    if (e == 0) {
+        if (m == 0) return std::bit_cast<double>(sign);
+        const int up = std::countl_zero(m) - 8;  // 2^-126 * 0.m: a double has room for the exponent
+        m = m << up & 0x7FFFFF;
+        e = 1 - up;
+    }
+    return std::bit_cast<double>(sign | static_cast<uint64_t>(e - 127 + 1023) << 52 | uint64_t{m} << 29);
+}
+inline uint32_t narrow_double(double d) {
+    const uint64_t b = std::bit_cast<uint64_t>(d), m = b & ((uint64_t{1} << 52) - 1);
+    const uint32_t sign = static_cast<uint32_t>(b >> 63) << 31;
+    const int e = static_cast<int>(b >> 52 & 0x7FF) - 1023;
+    if (e == 1024 && m) return sign | 0x7F800000u | (m >> 29 ? static_cast<uint32_t>(m >> 29) : 0x400000u);
+    if (e < -150) return sign;
+    if (e >= -126) return std::bit_cast<uint32_t>(static_cast<float>(d));
+    const uint64_t whole = m | uint64_t{1} << 52, half = uint64_t{1} << (-98 - e);  // half of 2^-149
+    const uint64_t rest = whole & (2 * half - 1), n = whole >> (-97 - e);
+    return sign | static_cast<uint32_t>(n + (rest > half || (rest == half && (n & 1)) ? 1 : 0));
+}
 
 struct AirValue {
     enum Kind { Const, Global, Param, Inst };
@@ -111,6 +140,10 @@ struct AirInst {
     // BINOP: LLVM's optional flags operand, low byte (add / sub / mul / shl: 1 = nuw, 2 = nsw; div / shr: 1 = exact;
     // float ops: fast-math bits). 0 when the record has none. lower_binop's (x * C) / C fold needs nsw / nuw here.
     uint8_t binop_flags = 0;
+    // CMP2, unsigned < or >= on i32, a loop's test (bound_loop_exits): the most the right side can be, the test is made against
+    // it too (0: none), and whether the driver's compiler must not see that it could write the test as "equal" again.
+    uint32_t exit_bound = 0;
+    bool exit_opaque = false;
     SmallVec<uint32_t, 4> args;
     SmallVec<uint32_t, 2> indices;  // extractval/insertval
     std::vector<std::pair<int64_t, uint32_t>> phi_incoming;  // (signed val/rel, bb)
@@ -208,6 +241,18 @@ struct AirMdNode {
 };
 
 struct AirModule {
+    // Alignment and size of the types asked about so far (air_layout.cpp), by type, 0 = not worked out. Only of a module that
+    // one translation has to itself, once it is read: keep_layouts. No pass changes a type that is there; new ones are added.
+    struct Layouts {
+        bool on = false;
+        std::vector<uint32_t> align, size;
+    };
+    mutable Layouts layouts;
+    void keep_layouts() const {
+        layouts.on = true;
+        layouts.align.clear();
+        layouts.size.clear();
+    }
     uint32_t version = 2;
     std::string strtab;
     std::vector<AirType> types;

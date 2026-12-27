@@ -6,6 +6,13 @@
 #include <android/hdr_metadata.h>
 #include <sys/syscall.h>
 #include <dlfcn.h>
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
+#ifdef __ANDROID__
+#include "native_displayx_effects.h"
+#include "zerofg/displayx_zerofg.hpp"
+#endif
 
 namespace ludashi::x11 {
 namespace {
@@ -93,6 +100,7 @@ class DisplayXNativeRenderer final : public NativeRenderer {
         sp<HardwareBuffer> image;
         u64 drawable{}, revision{}, seen{};
         std::weak_ptr<NativeExternalFrame> presentation;
+        std::weak_ptr<PresentTicket> ticket;
         bool attached{}, stateValid{}, visible{}, opaque{}, backPressure{};
         ARect source{}, destination{};
         u64 layoutRevision{};
@@ -101,6 +109,9 @@ class DisplayXNativeRenderer final : public NativeRenderer {
         u32 colorSpace{UINT32_MAX};
         std::array<float, 12> hdr{};
         bool hasHdr{};
+#ifdef __ANDROID__
+        u64 effectRevision{};
+#endif
     };
     struct Submission {
         bool completed{};
@@ -110,6 +121,9 @@ class DisplayXNativeRenderer final : public NativeRenderer {
         std::mutex mutex;
         std::condition_variable cv;
         std::deque<sp<Submission>> pending;
+        APerformanceHintSession *hint{};
+        SurfaceAPI::UpdateHint hintWork{};
+        std::chrono::steady_clock::time_point hintPrev{};
     };
     struct Callback {
         sp<Queue> queue;
@@ -126,14 +140,21 @@ class DisplayXNativeRenderer final : public NativeRenderer {
     ANativeWindow *window{};
     ASurfaceControl *root{};
     APerformanceHintSession *hint{};
+#ifdef __ANDROID__
+    DisplayXEffectProcessor effectProcessor;
+    ludashi::zerofg_host::DisplayXZeroFgSession zeroFgSession;
+    u64 effectRevision{1};
+#endif
     std::unordered_map<u64, Layer> layers;
     sp<Queue> queue = std::make_shared<Queue>();
     bool fullscreen{}, cursorVisible{true};
+    int stretchMode{}; // 0=normal (fit/stretch), 1=soft stretch, 2=integer scaling
     bool overlayBuffers[2]{true, true};
     float zoom{1}, refresh{60};
     NativeMagnifierPan pan;
     NativeBackendGeometry geometry;
     u64 layoutRevision{};
+    int64_t lastFrameTimeline{-1};
     std::chrono::steady_clock::time_point target{};
     static void OnComplete(void *value, ASurfaceTransactionStats *) {
         std::unique_ptr<Callback> callback(static_cast<Callback *>(value));
@@ -141,6 +162,16 @@ class DisplayXNativeRenderer final : public NativeRenderer {
             frame->Complete();
         {
             std::lock_guard lock(callback->queue->mutex);
+            if (callback->queue->hint && callback->queue->hintWork) {
+                const auto now = std::chrono::steady_clock::now();
+                if (callback->queue->hintPrev.time_since_epoch().count()) {
+                    const int64_t elapsed = std::max<int64_t>(
+                        1, std::chrono::duration_cast<std::chrono::nanoseconds>(
+                               now - callback->queue->hintPrev).count());
+                    callback->queue->hintWork(callback->queue->hint, elapsed);
+                }
+                callback->queue->hintPrev = now;
+            }
             callback->submission->completed = true;
         }
         callback->queue->cv.notify_all();
@@ -182,7 +213,17 @@ class DisplayXNativeRenderer final : public NativeRenderer {
             const auto *source =
                 reinterpret_cast<const u32 *>(pixels->data() + size_t(y) * drawable->GetStride());
             auto *destination = static_cast<u32 *>(address) + size_t(y) * description.stride;
-            for (u32 x = 0; x < drawable->GetWidth(); ++x) {
+            u32 x = 0;
+#if defined(__aarch64__)
+            for (const u32 width = drawable->GetWidth(); x + 16 <= width; x += 16) {
+                uint8x16x4_t px = vld4q_u8(reinterpret_cast<const uint8_t *>(source + x));
+                const uint8x16_t tmp = px.val[0];
+                px.val[0] = px.val[2];
+                px.val[2] = tmp;
+                vst4q_u8(reinterpret_cast<uint8_t *>(destination + x), px);
+            }
+#endif
+            for (; x < drawable->GetWidth(); ++x) {
                 const u32 pixel = source[x];
                 destination[x] = (pixel & 0xff00ff00u) | ((pixel & 0xffu) << 16) | ((pixel >> 16) & 0xffu);
             }
@@ -190,9 +231,11 @@ class DisplayXNativeRenderer final : public NativeRenderer {
         AHardwareBuffer_unlock(buffer, nullptr);
         return result;
     }
-    void SetLayer(ASurfaceTransaction *transaction, u64 key, const sp<NativeDrawable> &drawable,
+    bool SetLayer(ASurfaceTransaction *transaction, u64 key, const sp<NativeDrawable> &drawable,
                   const sp<const std::vector<u8>> &pixels, u64 revision, int x, int y, int w, int h,
-                  int order, bool opaque, bool cursor, const sp<NativeExternalFrame> &external = {}) {
+                  int order, bool opaque, bool cursor, const sp<NativeExternalFrame> &external = {},
+                  const sp<PresentTicket> &ticket = {}) {
+        bool deferredExternal = false;
         auto &layer = layers[key];
         layer.seen = sceneSerial;
         if (!layer.control) {
@@ -232,10 +275,11 @@ class DisplayXNativeRenderer final : public NativeRenderer {
             // scanout candidate. Do not allocate/copy offscreen pixel snapshots.
             if (layer.attached) api->buffer(transaction, layer.control, nullptr, -1);
             layer.attached = false;
-            return;
+            return false;
         }
+        const bool ticketChanged = ticket && layer.ticket.lock() != ticket;
         const bool changed = layer.drawable != drawable->ID() || layer.revision != revision ||
-                             layer.opaque != opaque;
+                             layer.opaque != opaque || (ticketChanged && !drawable->HardwareBuffer());
         if (changed) {
             // Imported AHBs are already retained by the selected NativeFrame and
             // by SurfaceControl after apply. Avoid a shared wrapper allocation
@@ -244,17 +288,104 @@ class DisplayXNativeRenderer final : public NativeRenderer {
             layer.drawable = drawable->ID();
             layer.revision = revision;
         }
-        if (changed || !layer.attached || (external && layer.presentation.lock() != external)) {
+#ifdef __ANDROID__
+        const bool fxChanged = !cursor && (layer.effectRevision != effectRevision || layoutChanged);
+        if (changed || fxChanged || !layer.attached || (external && layer.presentation.lock() != external) || ticketChanged) {
+            int fence = external && external->fence >= 0 ? dup(external->fence) : -1;
+            AHardwareBuffer *targetBuffer = drawable->HardwareBuffer()
+                                                ? drawable->HardwareBuffer()
+                                                : layer.image->value;
+            int targetW = imageWidth;
+            int targetH = imageHeight;
+            uint32_t cachedFormat = drawable->HardwareBuffer()
+                                                ? drawable->HardwareBufferFormat()
+                                                : AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM;
+            const int dstW = std::max(0, destination.right - destination.left);
+            const int dstH = std::max(0, destination.bottom - destination.top);
+            const bool zeroFgActive = !cursor && targetBuffer && zeroFgSession.IsActive();
+            const int zfgUpscaleMode = zeroFgActive ? effectProcessor.GetUpscalerMode() : 0;
+            const bool deferUpscaleToZeroFg = zeroFgActive && zfgUpscaleMode != 0 &&
+                                              dstW >= imageWidth && dstH >= imageHeight &&
+                                              (dstW > imageWidth || dstH > imageHeight);
+            if (!cursor && targetBuffer) {
+                bool consumed = false;
+                auto fx = effectProcessor.Process(drawable->ID(), targetBuffer, imageWidth, imageHeight,
+                                                  cachedFormat, fence, &consumed, true, dstW, dstH,
+                                                  deferUpscaleToZeroFg);
+                if (fx.buffer) {
+                    if (fence >= 0 && !consumed) close(fence);
+                    targetBuffer = fx.buffer;
+                    fence = fx.fence;
+                    cachedFormat = AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM;
+                    if (fx.width > 0 && fx.height > 0) {
+                        targetW = fx.width;
+                        targetH = fx.height;
+                    }
+                    if (fx.width > 0 && fx.height > 0 && (fx.width != imageWidth || fx.height != imageHeight)) {
+                        const float sx = float(fx.width) / float(std::max(1, imageWidth));
+                        const float sy = float(fx.height) / float(std::max(1, imageHeight));
+                        source = {
+                            std::clamp(int(std::floor(source.left * sx)), 0, fx.width),
+                            std::clamp(int(std::floor(source.top * sy)), 0, fx.height),
+                            std::clamp(int(std::ceil(source.right * sx)), 0, fx.width),
+                            std::clamp(int(std::ceil(source.bottom * sy)), 0, fx.height)};
+                    }
+                }
+            }
+            bool handledByZeroFg = false;
+            if (zeroFgActive) {
+                ludashi::zerofg_host::DisplayXZeroFgSubmitParams zparams{};
+                zparams.control = layer.control;
+                zparams.srcBuffer = targetBuffer;
+                zparams.srcWidth = targetW;
+                zparams.srcHeight = targetH;
+                zparams.srcAhbFormat = cachedFormat;
+                zparams.acquireFenceFd = fence;
+                zparams.sourceRect = source;
+                zparams.destinationRect = destination;
+                zparams.applyGeometry = true;
+                if (deferUpscaleToZeroFg && targetW == imageWidth && targetH == imageHeight) {
+                    zparams.upscalerMode = zfgUpscaleMode;
+                    zparams.upscalerSharpness = effectProcessor.GetUpscalerSharpness();
+                    zparams.upscaleOutWidth = dstW;
+                    zparams.upscaleOutHeight = dstH;
+                }
+                if (external) {
+                    auto extRef = external;
+                    zparams.onRealFrameComplete = [extRef]() { extRef->Complete(); };
+                }
+                handledByZeroFg = zeroFgSession.SubmitFrame(std::move(zparams));
+                if (handledByZeroFg) {
+                    deferredExternal = (external != nullptr);
+                }
+            }
+            if (!handledByZeroFg) {
+                api->buffer(transaction, layer.control, targetBuffer, fence);
+            }
+            layer.presentation = external;
+            layer.ticket = ticket;
+            layer.effectRevision = effectRevision;
+            layer.attached = true;
+        }
+#else
+        if (changed || !layer.attached || (external && layer.presentation.lock() != external) || ticketChanged) {
             int fence = external && external->fence >= 0 ? dup(external->fence) : -1;
             api->buffer(transaction, layer.control, drawable->HardwareBuffer()
                             ? drawable->HardwareBuffer() : layer.image->value, fence);
             layer.presentation = external;
+            layer.ticket = ticket;
             layer.attached = true;
         }
+#endif
         auto sameRect = [](const ARect &a, const ARect &b) {
             return a.left == b.left && a.top == b.top && a.right == b.right && a.bottom == b.bottom;
         };
-        if (layoutChanged && (!layer.stateValid || !sameRect(layer.source, source) ||
+        const bool needGeom = layoutChanged
+#ifdef __ANDROID__
+            || fxChanged
+#endif
+            ;
+        if (needGeom && (!layer.stateValid || !sameRect(layer.source, source) ||
             !sameRect(layer.destination, destination)))
             api->geometry(transaction, layer.control, source, destination, 0);
         if (!layer.stateValid || layer.order != order)
@@ -280,7 +411,7 @@ class DisplayXNativeRenderer final : public NativeRenderer {
             if (api->cta) api->cta(transaction, layer.control, &cta);
             layer.hdr = external->hdr; layer.hasHdr = true;
         }
-        const bool backPressure = !cursor && (external ? external->presentMode == 2 : config.presentMode == 2);
+        const bool backPressure = !cursor && external && external->presentMode == 2;
         if (api->backPressure && (!layer.stateValid || layer.backPressure != backPressure))
             api->backPressure(transaction, layer.control, backPressure);
         layer.source = source;
@@ -291,11 +422,16 @@ class DisplayXNativeRenderer final : public NativeRenderer {
         layer.opaque = opaque;
         layer.backPressure = backPressure;
         layer.stateValid = true;
+        return deferredExternal;
     }
 
   public:
     DisplayXNativeRenderer(int w, int h, const NativeRendererConfig &options)
-        : config(options), width(w), height(h) {}
+        : config(options), width(w), height(h) {
+#ifdef __ANDROID__
+        zeroFgSession.SetDriverInfo(config.driverPath, config.libraryName, config.nativeLibDir);
+#endif
+    }
     ~DisplayXNativeRenderer() override {
         try {
             PrepareSurfaceChange();
@@ -306,6 +442,9 @@ class DisplayXNativeRenderer final : public NativeRenderer {
         if (reusableTransaction) api->destroy(reusableTransaction);
     }
     void PrepareSurfaceChange() override {
+#ifdef __ANDROID__
+        zeroFgSession.Flush();
+#endif
         if (!root)
             return;
         auto *transaction = api->transaction();
@@ -320,6 +459,9 @@ class DisplayXNativeRenderer final : public NativeRenderer {
         api->destroy(transaction);
     }
     void Surface(ANativeWindow *next) override {
+#ifdef __ANDROID__
+        zeroFgSession.Flush();
+#endif
         if (root) {
             auto *transaction = api->transaction();
             for (auto &[key, layer] : layers) {
@@ -328,6 +470,10 @@ class DisplayXNativeRenderer final : public NativeRenderer {
                 api->release(layer.control);
             }
             layers.clear();
+#ifdef __ANDROID__
+            effectProcessor.Reset();
+            zeroFgSession.Reset();
+#endif
             api->visibility(transaction, root, ASURFACE_TRANSACTION_VISIBILITY_HIDE);
             api->reparent(transaction, root, nullptr);
             api->apply(transaction);
@@ -336,6 +482,12 @@ class DisplayXNativeRenderer final : public NativeRenderer {
             root = nullptr;
         }
         if (hint) {
+            {
+                std::lock_guard lock(queue->mutex);
+                queue->hint = nullptr;
+                queue->hintWork = nullptr;
+                queue->hintPrev = {};
+            }
             api->closeHint(hint);
             hint = nullptr;
         }
@@ -343,6 +495,7 @@ class DisplayXNativeRenderer final : public NativeRenderer {
             ANativeWindow_release(window);
         window = next;
         target = {};
+        lastFrameTimeline = -1;
         if (window) {
             if (!api) {
                 apiOwner = std::make_unique<SurfaceAPI>();
@@ -355,8 +508,15 @@ class DisplayXNativeRenderer final : public NativeRenderer {
             if (config.performanceMode && api->hintManager && api->createHint && api->hintWork &&
                 api->closeHint) {
                 const int32_t tid = syscall(SYS_gettid);
-                if (auto *manager = api->hintManager())
-                    hint = api->createHint(manager, &tid, 1, int64_t(1'000'000'000. / refresh));
+                if (auto *manager = api->hintManager()) {
+                    hint = api->createHint(manager, &tid, 1, int64_t(1'000'000'000. / (refresh * 100.)));
+                    if (hint) {
+                        std::lock_guard lock(queue->mutex);
+                        queue->hint = hint;
+                        queue->hintWork = api->hintWork;
+                        queue->hintPrev = {};
+                    }
+                }
             }
             root = api->root(window, "X++ DisplayX");
             if (!root)
@@ -370,8 +530,6 @@ class DisplayXNativeRenderer final : public NativeRenderer {
     bool Draw(NativeFrame &frame, const NativeFrameLatch &latch) override {
         if (!root)
             return false;
-        using Clock = std::chrono::steady_clock;
-        const auto workStart = hint ? Clock::now() : Clock::time_point{};
         if (latch)
             latch(frame);
         const int outerW = ANativeWindow_getWidth(window), outerH = ANativeWindow_getHeight(window);
@@ -391,7 +549,9 @@ class DisplayXNativeRenderer final : public NativeRenderer {
             }
         } failed{frame, published};
         NativeBackendGeometry adjusted;
-        adjusted.Update(outerW, outerH, width, height, fullscreen, zoom, frame.cursorX, frame.cursorY, pan);
+        const bool stretchGeo = fullscreen || stretchMode == 1;
+        const bool intScaleGeo = (stretchMode == 2);
+        adjusted.Update(outerW, outerH, width, height, stretchGeo, zoom, frame.cursorX, frame.cursorY, pan, intScaleGeo);
         if (adjusted != geometry) {
             geometry = adjusted;
             ++layoutRevision;
@@ -421,11 +581,11 @@ class DisplayXNativeRenderer final : public NativeRenderer {
         int order{};
         for (const auto &entry : frame.entries) {
             const u64 key = entry.window ? entry.window : entry.drawable->ID();
-            SetLayer(transaction, key, entry.drawable, entry.pixels, entry.revision, entry.x, entry.y,
+            const bool deferred = SetLayer(transaction, key, entry.drawable, entry.pixels, entry.revision, entry.x, entry.y,
                      entry.windowWidth ? entry.windowWidth : entry.drawable->GetWidth(),
                      entry.windowHeight ? entry.windowHeight : entry.drawable->GetHeight(), ++order, entry.opaque, false,
-                     entry.external);
-            if (entry.external)
+                     entry.external, entry.ticket);
+            if (entry.external && !deferred)
                 submission->external.push_back(entry.external);
         }
         constexpr u64 cursorKey = UINT64_MAX;
@@ -446,27 +606,46 @@ class DisplayXNativeRenderer final : public NativeRenderer {
                      frame.cursorX, frame.cursorY, frame.cursor->GetWidth(), frame.cursor->GetHeight(),
                      INT32_MAX, false, true);
         }
+        bool erasedLayer = false;
         for (auto i = layers.begin(); i != layers.end();) {
             if (i->second.seen == sceneSerial) {
                 ++i;
                 continue;
             }
+#ifdef __ANDROID__
+            if (!erasedLayer && zeroFgSession.IsActive()) zeroFgSession.Flush();
+#endif
             api->buffer(transaction, i->second.control, nullptr, -1);
             api->reparent(transaction, i->second.control, nullptr);
             api->release(i->second.control);
             i = layers.erase(i);
+            erasedLayer = true;
         }
+#ifdef __ANDROID__
+        if (erasedLayer) {
+            std::unordered_set<uint64_t> liveIds;
+            liveIds.reserve(layers.size());
+            for (const auto &[k, l] : layers) {
+                if (l.drawable) liveIds.insert(l.drawable);
+            }
+            effectProcessor.EvictUnused(liveIds);
+        }
+#else
+        (void)erasedLayer;
+#endif
         const bool wrapperFifo = std::ranges::any_of(frame.entries, [](const auto& entry) {
             return entry.external && entry.external->presentMode == 2;
         });
-        if (api->frameTimeline && frame.frameTimeline >= 0)
+        if (api->frameTimeline && frame.frameTimeline >= 0 && frame.frameTimeline != lastFrameTimeline) {
             api->frameTimeline(transaction, frame.frameTimeline);
+            lastFrameTimeline = frame.frameTimeline;
+        }
         if (api->presentTime && config.presentAtRefreshRate && !wrapperFifo &&
             (!api->frameTimeline || frame.frameTimeline < 0)) {
             const auto now = std::chrono::steady_clock::now();
             target = std::max(target, now);
             if (config.precisePresentation && target == now) {
-                const int64_t period = int64_t(1'000'000'000. / refresh);
+                const int64_t period = int64_t(1'000'000'000. / (refresh * 100.));
                 const auto ns =
                     std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count();
                 target = std::chrono::steady_clock::time_point(
@@ -475,7 +654,7 @@ class DisplayXNativeRenderer final : public NativeRenderer {
             const auto ns =
                 std::chrono::duration_cast<std::chrono::nanoseconds>(target.time_since_epoch()).count();
             api->presentTime(transaction, ns);
-            target += std::chrono::nanoseconds(int64_t(1'000'000'000. / refresh));
+            target += std::chrono::nanoseconds(int64_t(1'000'000'000. / (refresh * 100.)));
         }
         auto callback = std::make_unique<Callback>(Callback{queue, submission});
         api->complete(transaction, callback.get(), OnComplete);
@@ -488,15 +667,11 @@ class DisplayXNativeRenderer final : public NativeRenderer {
         reusableTransaction = transaction;
         guard.value = nullptr;
         published = true;
-        if (hint)
-            api->hintWork(hint, std::max<int64_t>(1, std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                                         std::chrono::steady_clock::now() - workStart)
-                                                         .count()));
         return true;
     }
     bool ReadyToDraw() const override {
         std::lock_guard lock(queue->mutex);
-        return queue->pending.size() < (config.performanceMode ? 3u : 1u);
+        return queue->pending.size() < (config.performanceMode ? 16u : 1u);
     }
     size_t PollCompleted(size_t limit) override {
         std::lock_guard lock(queue->mutex);
@@ -526,13 +701,50 @@ class DisplayXNativeRenderer final : public NativeRenderer {
         cursorVisible = visible;
         refresh = std::isfinite(hz) ? std::clamp(hz, 24.f, 1000.f) : 60.f;
         if (hint && api->hintTarget)
-            api->hintTarget(hint, int64_t(1'000'000'000. / refresh));
+            api->hintTarget(hint, int64_t(1'000'000'000. / (refresh * 100.)));
         if (zoom != value)
             pan.Reset();
         zoom = value;
     }
+    void VisualOptions(const NativeVisualOptions &options) override {
+        const int nextStretch = std::clamp(options.stretch, 0, 2);
+        if (stretchMode != nextStretch) {
+            stretchMode = nextStretch;
+#ifdef __ANDROID__
+            effectProcessor.SetSoftStretch(stretchMode == 1);
+            ++effectRevision;
+#endif
+            ++layoutRevision;
+        }
+#ifdef __ANDROID__
+        effectProcessor.SetUpscaler(options.filter, options.sharpness);
+        ++effectRevision;
+        ludashi::zerofg_host::DisplayXZeroFgConfig zcfg{};
+        zcfg.enabled = root != nullptr && options.frameGen && options.frameGenEngine == 2;
+        zcfg.multiplier = options.multiplier;
+        zcfg.targetRate = options.targetRate;
+        zcfg.flowScale = options.flowScale;
+        zcfg.refreshRate = options.refresh > 0.f ? options.refresh : refresh;
+        zeroFgSession.Configure(zcfg);
+#endif
+    }
+#ifdef __ANDROID__
+    void SetScreenEffects(const std::string &csv) override {
+        effectProcessor.SetEffects(csv);
+        ++effectRevision;
+    }
+    void SetTonemap(int curve, float brightness, float exposure, float contrast, float saturation, float gamma) override {
+        effectProcessor.SetTonemap({curve, brightness, exposure, contrast, saturation, gamma});
+        ++effectRevision;
+    }
+#endif
     NativeVisualState VisualState() const override {
+#ifdef __ANDROID__
+        return {root != nullptr, zeroFgSession.IsSupported(), zeroFgSession.IsActive(),
+                zeroFgSession.GetGeneratedFrameCount()};
+#else
         return {root != nullptr, false, false, 0};
+#endif
     }
 };
 } // namespace

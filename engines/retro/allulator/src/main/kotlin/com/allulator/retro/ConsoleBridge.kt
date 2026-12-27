@@ -14,6 +14,7 @@ import com.allulator.core.EngineId
 import com.allulator.core.Found
 import com.allulator.core.GameEnd
 import com.allulator.core.GameEngine
+import com.allulator.core.GameFolders
 import com.allulator.core.GameRef
 import com.allulator.core.GameStatus
 import com.allulator.core.GpuDrivers
@@ -24,6 +25,7 @@ import com.allulator.core.SettingsSection
 import com.allulator.core.TaskResult
 import com.allulator.core.Topic
 import java.io.File
+import java.io.IOException
 import java.util.zip.ZipInputStream
 
 /** The games of one console as Allulator sees them. The consoles share everything but what is in [Console], [Rows], [Bios] and [Saves]. */
@@ -82,6 +84,40 @@ open class ConsoleBridge internal constructor(protected val console: Console) : 
         note("adding ${found.path}: $e")
         AddResult.failed("The game could not be added. Check that its files can be read and try again.")
     }
+
+    // ---- the game's own folder ----
+
+    override val hasFolders get() = true
+
+    override fun filesOf(ctx: Context, found: Found): List<File> {
+        if (Library.all(ctx).any { found.path in it.files.map(File::getPath) || found.path == it.path }) return emptyList()
+        val hit = Finder.search(File(found.path), System.currentTimeMillis() + 10_000).firstOrNull() ?: return emptyList()
+        return together(all(Game("", console, hit.file.path, hit.title, discs = hit.discs.map(File::getPath))))
+    }
+
+    override fun filesOf(ctx: Context, game: GameRef): List<File> = Library.find(ctx, game.key)?.let { together(all(it)) }.orEmpty()
+
+    /** A list of tracks names them by where they are beside it: files of several folders stay. */
+    private fun together(files: List<File>) = files.takeIf { l -> l.distinctBy { it.absoluteFile.parentFile }.size == 1 }.orEmpty()
+
+    override fun moved(ctx: Context, game: GameRef, moved: GameFolders.Moved): GameRef? {
+        val g = Library.find(ctx, game.key) ?: return null
+        val new = g.copy(path = moved.now(File(g.path)).path, discs = g.discs.map { moved.now(File(it)).path })
+        if (!File(new.path).isFile) return null
+        Library.put(ctx, new)
+        return ref(ctx, new)
+    }
+
+    override fun settle(ctx: Context, game: GameRef, folder: File, progress: Progress): String? {
+        val g = Library.find(ctx, game.key) ?: return GONE
+        if (RetroEnd.running(ctx)) return "Quit the running game first."
+        return try { Home(ctx, g).settle(); null } catch (e: IOException) {
+            note("the folder of ${g.id}: $e")
+            "The saves could not be moved into the game's folder. They are where they were."
+        }
+    }
+
+    override fun importSave(ctx: Context, game: GameRef, folder: Boolean): Setting.Task? = Library.find(ctx, game.key)?.let { Saves(ctx, it).importing(folder) }
 
     /** Everything the game's image is made of. */
     private fun all(g: Game): List<File> = g.files.flatMap { listOf(it) + Lists.parts(it) }.distinctBy { it.absolutePath }.filter { it.isFile }

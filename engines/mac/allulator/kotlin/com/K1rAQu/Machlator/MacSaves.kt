@@ -2,12 +2,17 @@ package com.K1rAQu.Machlator
 
 import android.content.Context
 import com.allulator.core.FilePick
+import com.allulator.core.GameFolders
+import com.allulator.core.SaveMatch
+import com.allulator.core.SavePick
 import com.allulator.core.Setting
 import com.allulator.core.SettingsSection
 import com.allulator.core.TaskResult
 import com.allulator.core.Topic
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
+import java.util.zip.ZipFile
 
 /** Keeping, taking along and bringing back one game's saves ([SaveArchive]); what SavesUi does with windows of its own. */
 internal class MacSaves(private val ctx: Context, private val e: GameEntry) {
@@ -24,15 +29,50 @@ internal class MacSaves(private val ctx: Context, private val e: GameEntry) {
         return listOfNotNull(
             if (items.isEmpty()) null else Setting.Task("saves_export", "Save a copy", "", sizeText(items.sumOf { it.size }),
                 pick = FilePick("Pick a folder for the copy", true)) { _, input, _ -> input.path?.let { export(File(it)) } ?: TaskResult.failed("Pick a folder.") },
-            Setting.Task("saves_import", "Bring saves in", "From a copy made here. The saves of now are kept in Older saves.",
-                pick = FilePick("Pick a copy of the saves", false, listOf(".zip"))) { _, input, _ ->
-                input.path?.let { path -> replace("this file") { File(path).inputStream() } } ?: TaskResult.failed("Pick a file.")
-            },
+            importing(false), importing(true),
             Setting.Page("saves_search", "Search for game saves") { search() },
             if (old.isEmpty()) null else Setting.Page("saves_old", "Older saves", "", "${old.size}") {
                 listOf(SettingsSection(Topic.SAVES, "Older saves", SaveArchive.backups(backups).map { f -> oldRow(f) }))
             },
         )
+    }
+
+    /** Both rows, here and in the game's own sheet. */
+    fun importing(folder: Boolean): Setting.Task = Setting.Task(if (folder) "saves_import_dir" else "saves_import", if (folder) "Import save folder" else "Import save", "",
+        confirm = if (home.isDirectory && SaveArchive.collect(home).isNotEmpty()) "Put these saves into $shown? The saves of now are kept in Older saves." else null,
+        pick = if (folder) FilePick("Pick the folder with the saves", true) else FilePick("Pick the save", false)) { _, input, _ ->
+        val from = input.path?.let(::File)
+        if (from == null) TaskResult.failed(if (folder) "Pick a folder." else "Pick a file.")
+        else take(from).also { if (it.ok) GameFolders.putAway(ctx, MacHome.uid(e.id), listOf(from)) }
+    }
+
+    /** A copy made here says what belongs where. For others the game's own saves tell it. */
+    private fun take(from: File): TaskResult {
+        val what = if (from.isDirectory) "this folder" else "this file"
+        if (from.isFile && from.name.endsWith(".zip", true) && runCatching { ZipFile(from).use { it.getEntry(SaveArchive.MANIFEST) } }.getOrNull() != null)
+            return replace(what) { from.inputStream() }
+        MacSavesFound(e, home).look(from)?.let { c -> if (c.place != null) return bring(c.file, c.place) }
+        val temp = File(GameLibrary.dataDir(ctx, e.id), "saves_picked")
+        try {
+            SaveArchive.deleteTree(temp)
+            temp.mkdirs()
+            val picked = SavePick.read(from, temp).filterKeys { !SaveArchive.isExcluded(it) }
+            if (picked.isEmpty()) return TaskResult.failed("There are no saves in $what.")
+            val now = if (home.isDirectory) SaveArchive.collect(home) else emptyList()
+            val places = SaveMatch.place(picked.keys, now.map { it.rel }, MacSavesFound.ROOTS)?.filterValues { SaveArchive.safeRelative(SaveArchive.PREFIX + it) != null }
+            if (places.isNullOrEmpty()) return TaskResult.failed(if (now.isEmpty()) "Start the game and save in it once, so that Allulator knows where its saves belong. Then try again."
+                else "There are no saves of $shown in $what.")
+            return put(what) { staging ->
+                for (i in now) i.file.copyTo(File(staging, i.rel).also { it.parentFile?.mkdirs() }, true).setLastModified(i.file.lastModified())
+                for ((p, rel) in places) picked.getValue(p).let { f -> f.copyTo(File(staging, rel).also { it.parentFile?.mkdirs() }, true).setLastModified(f.lastModified()) }
+                null
+            }
+        } catch (x: IOException) {
+            StoreLog.i("MLR_STORE", "saves of ${e.id} from $from: $x")
+            return TaskResult.failed("The saves in $what can't be read. Nothing was changed.")
+        } finally {
+            SaveArchive.deleteTree(temp)
+        }
     }
 
     private fun oldRow(f: File): Setting {
@@ -89,7 +129,7 @@ internal class MacSaves(private val ctx: Context, private val e: GameEntry) {
     }
 
     /** Backs up the present saves and reads the backup again. The reason when there is none in the end; null also when nothing is saved yet. */
-    private fun keep(): String? {
+    fun keep(): String? {
         val items = SaveArchive.collect(home).size
         if (items == 0) return null
         return try {
@@ -130,6 +170,7 @@ internal class MacSaves(private val ctx: Context, private val e: GameEntry) {
             (stage(staging) ?: keep())?.let { return TaskResult.failed(it) }
             val n = SaveArchive.replaceSaves(home, staging)
             SavesDocumentsProvider.notifyRoots(ctx)
+            runCatching { MacHome(ctx, e).saves() }.onFailure { StoreLog.i("MLR_STORE", "folder of ${e.id}: $it") }
             return TaskResult.done("Brought back ${filesText(n)}")
         } catch (x: SaveArchive.BadArchive) {
             StoreLog.i("MLR_STORE", "saves of ${e.id}: ${x.message}")

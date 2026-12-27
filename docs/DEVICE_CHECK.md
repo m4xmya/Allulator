@@ -101,7 +101,7 @@ Copy the saves out first.
 | 58 | Start the PlayStation 2 game before any BIOS was added. | It asks for the BIOS. With a wrong file it says so; with your own it starts. |
 | 59 | Each game for five minutes, with a controller, then without one. | Picture, sound without gaps, every button, and the touch buttons go when a controller comes. |
 | 60 | The menu over each game: Save this moment, play on, Load. Then leave and start the game again. | The moment comes back. The next start offers "Go on from where you left". |
-| 61 | Save in the game itself, leave, start it from the beginning. | The save is there. "Save a copy" in its settings makes a file, "Bring saves in" takes it. |
+| 61 | Save in the game itself, leave, start it from the beginning. | The save is there. "Save a copy" in its settings makes a file, "Import save" in the game's sheet takes it. |
 | 62 | Sharpness 1x and the highest, the three filters, the whole screen, "Fast". | Each changes at once, or the row says that it counts at the next start. |
 | 63 | A driver from Settings, GPU drivers, for one game of each console. | It starts, and the panel names the driver. |
 | 64 | Switch to another app and back, lock the phone and unlock it, during each game. | The game waits and goes on. |
@@ -170,6 +170,28 @@ Leave the phone alone for ten minutes before each measurement, and compare two s
 | 105 | A Mac game for ten minutes, the first time after the installation. | "Preparing shaders: N left" is among the numbers and counts down. The game is not held at 30 by a short peak of heat. |
 | 106 | A Razer Kishi V3 Pro with Razer Nexus closed: Settings, Controllers, Try your controller. | Android asks for the USB device once. Both handles vibrate, also in a game. |
 | 107 | Turn the phone's performance mode off for Allulator, start a game, answer, start another. Then turn it on in the phone's game panel and look at Settings, Performance. | "Performance mode is off" comes before the first game only. The row in Performance is there while it is off and gone when it is on (`adb shell cmd game list-modes com.allulator.app`). |
+
+## A folder for each game, and the updates of 27 December 2026 (P71)
+
+Keep a copy of the saves of each game before these.
+
+| # | Do | Passes when |
+|---|---|---|
+| 108 | Add a game of each kind: Windows, Switch, Mac, one of the older consoles. | `Games/<its name>/game` on the phone has its files, and the place they came from does not. It starts. |
+| 109 | Save in each game, leave it, and look into `Games/<its name>/saves` with a file manager. | The save is there, with today's date. |
+| 110 | A game that was in the library before: "Move to its own folder" in its sheet, then start it. | Its files, saves and shaders are in the folder. It goes on where it was, and no shaders are made again. |
+| 111 | In a game's sheet: "Import save" with a file, then "Import save folder" with a folder. | The game loads what was brought in. The save that was there before is in `older`, and so is the file that was picked. |
+| 112 | A Switch game: Prepare, look for a folder, and choose prepared files. | They are in `Games/<its name>/shaders` afterwards, and the game starts without preparing. |
+| 113 | Remove a game from the library and leave its files, then add it again out of its folder. | Its saves are there at once. |
+| 114 | A Windows game that ran in 0.6.1, the first start after the update. | Windows is set up again once (its files are newer), then the game starts with its saves. |
+| 115 | Windows, Added frames: ZeroFG, WFG and Lossless Scaling in turns, in the menu over a game. | Each can be turned on and off while the game runs. A game that had Lossless Scaling before still has it. |
+| 116 | Windows, output DisplayX: Effects and Colours in the menu, then Vulkan again. | Each row changes the picture, and "Reset the colours" puts it back. |
+| 117 | Windows, an old OpenGL game with the driver Gladio. | It starts, or says why not. |
+| 118 | Windows: change the places of the touch buttons over a running game, and end it with the phone's back button. | The game goes on, and the buttons are where they were put. |
+| 119 | A Mac game that ran in 0.6.1, ten minutes. | As before. Its shaders may be made once more. |
+| 120 | A Switch 2 game that ran in 0.6.1. | It starts without preparing again. |
+| 121 | A Switch game with motion controls, docked, "The game sees your controller as": A pair of Joy-Con. | The game shows a pair, and takes the controller's motion. |
+| 122 | One game of PlayStation 2, PSP, PS Vita, GameCube and Game Boy, each with a save from 0.6.1. | The game's own save loads. A saved moment of a GameCube game says that it may be from an older version, and nothing breaks. |
 
 ## If something fails
 

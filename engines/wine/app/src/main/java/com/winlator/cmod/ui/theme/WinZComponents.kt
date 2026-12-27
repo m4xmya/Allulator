@@ -1,5 +1,6 @@
 package com.winlator.cmod.ui.theme
 
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
@@ -22,12 +23,38 @@ import androidx.compose.foundation.verticalScroll
 @Composable fun destructiveColor(): Color = MaterialTheme.colorScheme.error
 @Composable fun hairlineColor(): Color = MaterialTheme.colorScheme.outlineVariant
 @Composable fun dividerColor(): Color = hairlineColor().copy(alpha = 0.55f)
-@Composable fun sidebarCardFillColor(): Color = MaterialTheme.colorScheme.surfaceVariant
-@Composable fun sidebarRailHighlightColor(): Color = MaterialTheme.colorScheme.primaryContainer
-@Composable fun accentSwitchColors() = SwitchDefaults.colors()
+@Composable fun sidebarCardFillColor(): Color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.78f)
+@Composable fun sidebarRailHighlightColor(): Color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f)
+@Composable fun accentSwitchColors() = SwitchDefaults.colors(
+    checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+    checkedTrackColor = controlAccentColor(),
+    checkedBorderColor = controlAccentColor()
+)
+@Composable fun accentSliderColors() = SliderDefaults.colors(
+    thumbColor = controlAccentColor(),
+    activeTrackColor = controlAccentColor(),
+    inactiveTrackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+)
+@Composable fun sidebarPanelColor(): Color =
+    if (WinlatorThemeManager.currentTheme() == WinlatorThemeType.AMOLED)
+        MaterialTheme.colorScheme.background
+    else
+        MaterialTheme.colorScheme.surface
 @Composable fun WinZOverlayTheme(content: @Composable () -> Unit) {
     com.winlator.cmod.ui.UiStrings.install(androidx.compose.ui.platform.LocalContext.current)
-    MaterialTheme(colorScheme = winlatorColorScheme(WinlatorThemeManager.currentTheme()), typography = WinlatorTypography, shapes = WinlatorShapes, content = content)
+    val theme = WinlatorThemeManager.currentTheme()
+    val colors = rememberThemeColors(theme, LocalContext.current, LocalConfiguration.current.uiMode)
+    val view = androidx.compose.ui.platform.LocalView.current
+    val context = LocalContext.current
+    DisposableEffect(view) {
+        val window = (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+        val activity = (context as? android.app.Activity) ?: com.winlator.cmod.ui.toast.ForegroundActivityTracker.current
+        if (window != null && activity != null) {
+            com.winlator.cmod.ui.input.UiControllerWindowHook.attachWindow(activity, window)
+        }
+        onDispose { }
+    }
+    MaterialTheme(colorScheme = colors, typography = WinlatorTypography, shapes = activeThemeShapes(theme), content = content)
 }
 object WinZShapes {
     val ExtraSmall = androidx.compose.foundation.shape.RoundedCornerShape(4.dp)
@@ -44,12 +71,25 @@ val DialogScrimColor = Color.Black.copy(alpha = 0.5f)
 @Composable fun ThemedDialogSurface(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     var entered by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { entered = true }
+    val view = androidx.compose.ui.platform.LocalView.current
+    val context = LocalContext.current
+    DisposableEffect(view) {
+        val window = (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+        val activity = (context as? android.app.Activity) ?: com.winlator.cmod.ui.toast.ForegroundActivityTracker.current
+        if (window != null && activity != null) {
+            com.winlator.cmod.ui.input.UiControllerWindowHook.attachWindow(activity, window)
+        }
+        onDispose { }
+    }
     val alpha by animateFloatAsState(if (entered) 1f else 0f, WinZMotion.enter(160), label = "dialogAlpha")
     val scale by animateFloatAsState(if (entered) 1f else .96f, WinZMotion.enter(160), label = "dialogScale")
+    val opacity = if (WinlatorThemeManager.currentTheme() == WinlatorThemeType.CUSTOM)
+        WinlatorThemeManager.customAppearance().dialogOpacity / 100f else 1f
     Surface(modifier.widthIn(max = if (isCompactDialogHeight()) 560.dp else 420.dp).graphicsLayer { this.alpha = alpha; scaleX = scale; scaleY = scale },
-        shape = WinZShapes.Large, color = MaterialTheme.colorScheme.surface,
+        shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface.copy(alpha = opacity),
+        contentColor = MaterialTheme.colorScheme.onSurface,
         border = BorderStroke(1.dp, hairlineColor())) {
-        Column(Modifier.padding(20.dp), content = content)
+        Column(Modifier.padding(horizontal = 20.dp, vertical = if (isCompactDialogHeight()) 12.dp else 20.dp), content = content)
     }
 }
 

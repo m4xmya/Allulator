@@ -17,6 +17,7 @@ import android.widget.FrameLayout
 import com.allulator.ui.Glyph
 import com.allulator.ui.SideButton
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.Executors
 import kotlin.math.roundToInt
 
@@ -117,10 +118,17 @@ class RetroActivity : Activity(), SurfaceHolder.Callback, ConsoleHost.Listener {
         val c = game.console
         Cheats.write(this, game, values)
         val system = Dirs.system(this, c).apply { mkdirs() }
-        val saves = Dirs.saves(this, c).apply { mkdirs() }
+        val own = Saves(this, game)
+        try { Home(this, game).turn() } catch (e: IOException) {
+            note("the folder of ${game.id}: $e")
+            failed("The game's folder can't be used. Is its storage in the phone, and does it have free space?".toByteArray())
+            return
+        }
+        // These cores put a file of their own beside the save; the others have a whole tree there, with a way to the game's folder in it
+        val saves = (if (c in Saves.ONE_FILE) own.base else Dirs.saves(this, c)).apply { mkdirs() }
         val driver = Drivers.of(this, values[Values.DRIVER])
         val libraries = applicationInfo.nativeLibraryDir
-        ConsoleHost.nativeStart(this, arrayOf("$libraries/${c.library}", file.path, system.path, saves.path, Saves(this, game).card.path, driver?.first?.path.orEmpty(), driver?.second.orEmpty(),
+        ConsoleHost.nativeStart(this, arrayOf("$libraries/${c.library}", file.path, system.path, saves.path, own.card.path, driver?.first?.path.orEmpty(), driver?.second.orEmpty(),
             libraries, Dirs.log(this).path), values.forCore(), IntArray(c.players) { c.device }, surface)
         over.applyAll()
     }

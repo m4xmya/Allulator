@@ -21,6 +21,7 @@
 #include "view_transformation.hpp"
 #include "window.hpp"
 #include "effect_composer.hpp"
+#include "zerofg/displayx_zerofg.hpp"
 #include "cursor.hpp"
 #include "displayx_present_queue.hpp"
 #include "displayx_protocol.hpp"
@@ -93,6 +94,7 @@ class DisplayX {
         using PresentRequest = DisplayXPresentRequest;
         using PresentQueue = DisplayXPresentQueue;
         struct OnCompleteContext {
+            DisplayX* self{nullptr};
             std::vector<std::unique_ptr<PresentRequest>> requests;
         };
         JNIEnv *env;
@@ -101,8 +103,14 @@ class DisplayX {
         AChoreographer *choreographer;
         ViewTransformation viewTransformation;
         ANativeWindow *native_window;
+        std::mutex hintMutex;
         APerformanceHintManager *performanceHintManager = nullptr;
         APerformanceHintSession *performanceHintSession = nullptr;
+        int64_t hintTarget = 0;
+        int64_t hintPrevReport = 0;
+        std::mutex completeMutex;
+        std::condition_variable completeCv;
+        int pendingCompletions = 0;
         ASurfaceTransaction *windowTransaction;
         ASurfaceTransaction *cursorTransaction;
 
@@ -136,6 +144,7 @@ class DisplayX {
         bool requestUpdate = false;
         
         bool fullscreen = false;
+        int stretchMode = 0; // 0=normal (fit/stretch), 1=soft stretch, 2=integer scaling
         AVsyncId vsyncId = -1;
         
         void windowThreadLoop();
@@ -145,13 +154,15 @@ class DisplayX {
         static void onFrameCallback64(int64_t frameTimeNanos, void *data);
         static void onVsyncCallback(const AChoreographerFrameCallbackData* callbackData, void* data);
         static void onCompleteCallback(void *context, ASurfaceTransactionStats *stats);
+        static void onEmptyCompleteCallback(void *context, ASurfaceTransactionStats *stats);
         int64_t getCurrentTimeNanos();
         bool isPerformanceHintAPIAvailable();
         
         void createRootWindowControl();
-        void createWindowControlLocked(Window* window);
+        void createWindowControlLocked(Window* window, ASurfaceTransaction* transaction);
         void createRootCursorControl();
         void resizeRootWindow();
+        void applyRootWindowGeometry(ASurfaceTransaction* transaction);
         void destroyRootWindowControl();
         void destroyRootCursorControl();
         void restoreControlState();
@@ -162,6 +173,7 @@ class DisplayX {
         JNIXServer *xServer;
         JNICache *cache;
         EffectComposer *effectComposer;
+        std::unique_ptr<ludashi::zerofg_host::DisplayXZeroFgSession> zeroFgSession;
         
         bool cursorVisible = false;
         
@@ -190,7 +202,15 @@ class DisplayX {
         void updateCursor(Cursor *cursor);
         void showCursor();
         void toggleFullscreen();
+        void setStretchMode(int mode);
+        void redrawActiveWindows();
         void setPerformanceMode(bool perfMode);
         void setPresentRR(bool presentRR);
         void setPrecisePresentation(bool) {}
+
+        void setZeroFgDriver(const std::string& driverPath, const std::string& libraryName, const std::string& nativeLibDir);
+        bool configureZeroFg(bool enabled, int multiplier, int targetRate, int flowScale, float refreshRate);
+        bool isZeroFgSupported() const;
+        bool isZeroFgActive() const;
+        uint64_t getZeroFgGeneratedFrames() const;
 };

@@ -75,7 +75,7 @@ public class VulkanXServerView extends XServerRendererView implements SurfaceHol
     private volatile boolean pendingFrameGenEnabled = false;
     private volatile boolean effectiveFrameGenEnabled = false;
     private volatile Runnable frameGenerationStateListener = null;
-    private String pendingFrameGenEngine = "lsfg";
+    private String pendingFrameGenEngine = "zerofg";
     private String  pendingFrameGenCache = null;
     private int     pendingFrameGenMultiplier = 2;
     private int     pendingFrameGenTargetRate = -1;
@@ -249,7 +249,7 @@ public class VulkanXServerView extends XServerRendererView implements SurfaceHol
             }
             synchronized (lock) {
                 if (nativeHandle != 0) {
-                    nativeSetVerboseLog(nativeHandle, true);
+                    nativeSetVerboseLog(nativeHandle, false);
                     nativeDumpRendererInfo(nativeHandle);
                 }
             }
@@ -288,11 +288,18 @@ public class VulkanXServerView extends XServerRendererView implements SurfaceHol
         initComplete = false;
         frameGenerationStateListener = null;
         effectiveFrameGenEnabled = false;
+        if (xServer != null) {
+            xServer.windowManager.removeOnWindowModificationListener(this);
+            xServer.pointer.removeOnPointerMotionListener(this);
+        }
         if (initExecutor != null) {
             initExecutor.shutdownNow();
             try { initExecutor.awaitTermination(3, TimeUnit.SECONDS); }
             catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
             initExecutor = null;
+        }
+        if (eventExecutor != null && !eventExecutor.isShutdown()) {
+            eventExecutor.shutdownNow();
         }
         compositeRedirectedWindows.clear();
         synchronized (lock) {
@@ -303,7 +310,11 @@ public class VulkanXServerView extends XServerRendererView implements SurfaceHol
         }
     }
 
-    public void queueEvent(Runnable r) { eventExecutor.execute(r); }
+    public void queueEvent(Runnable r) {
+        if (eventExecutor != null && !eventExecutor.isShutdown()) {
+            eventExecutor.execute(r);
+        }
+    }
     @Override
     public void onPause()  {}
     @Override
@@ -490,11 +501,6 @@ public class VulkanXServerView extends XServerRendererView implements SurfaceHol
     }
 
     public void onUpdateWindowContentDirect(Window window, Drawable pixmap, short xOff, short yOff) {
-        if (window.id == fpsWindowId) {
-            notifyFrameRendered();
-            if (hudRef != null) hudRef.onFrame();
-            if (classicHudRef != null) classicHudRef.update();
-        }
         synchronized (lock) {
             if (nativeHandle == 0 || pixmap == null) return;
             if (isFrameGenerationSource(window)) {
@@ -694,12 +700,22 @@ public class VulkanXServerView extends XServerRendererView implements SurfaceHol
         synchronized (lock) { if (nativeHandle != 0) nativeSetPresentMode(nativeHandle, mode); }
     }
 
+    private static int frameGenEngineId(String engine) {
+        if ("zerofg".equals(engine)) return 2;
+        if ("wfg".equals(engine)) return 1;
+        return 0;
+    }
+
+    private static boolean frameGenEngineNeedsCache(String engine) {
+        return !"wfg".equals(engine) && !"zerofg".equals(engine);
+    }
+
     private void applyPendingFrameGeneration() {
         if (nativeHandle == 0) {
             effectiveFrameGenEnabled = false;
             return;
         }
-        nativeSetFrameGenerationEngine(nativeHandle, "wfg".equals(pendingFrameGenEngine) ? 1 : 0);
+        nativeSetFrameGenerationEngine(nativeHandle, frameGenEngineId(pendingFrameGenEngine));
         final boolean wasRequested = pendingFrameGenEnabled;
         final boolean supported = nativeIsFrameGenerationSupported(nativeHandle);
         final boolean shouldEnable = wasRequested && supported;
@@ -733,8 +749,10 @@ public class VulkanXServerView extends XServerRendererView implements SurfaceHol
 
     @Override public void setFrameGenerationEngine(String engine) {
         synchronized (lock) {
-            if (!pendingFrameGenEnabled && !effectiveFrameGenEnabled)
-                pendingFrameGenEngine = "wfg".equals(engine) ? "wfg" : "lsfg";
+            if (!pendingFrameGenEnabled && !effectiveFrameGenEnabled) {
+                pendingFrameGenEngine = "zerofg".equals(engine) ? "zerofg"
+                    : "wfg".equals(engine) ? "wfg" : "lsfg";
+            }
         }
     }
     @Override public String getFrameGenerationEngine() { return pendingFrameGenEngine; }
@@ -743,7 +761,7 @@ public class VulkanXServerView extends XServerRendererView implements SurfaceHol
                                          int multiplier, int targetRate,
                                          int flowScalePercent, float refreshRate) {
         synchronized (lock) {
-            pendingFrameGenEnabled = enabled && ("wfg".equals(pendingFrameGenEngine) ||
+            pendingFrameGenEnabled = enabled && (!frameGenEngineNeedsCache(pendingFrameGenEngine) ||
                 (cachePath != null && !cachePath.isEmpty()));
             if (nativeHandle == 0) effectiveFrameGenEnabled = false;
             pendingFrameGenCache = cachePath;
@@ -757,7 +775,8 @@ public class VulkanXServerView extends XServerRendererView implements SurfaceHol
 
     public boolean setFrameGenerationEnabled(boolean enabled) {
         synchronized (lock) {
-            if (enabled && !"wfg".equals(pendingFrameGenEngine) && (pendingFrameGenCache == null || pendingFrameGenCache.isEmpty() ||
+            if (enabled && frameGenEngineNeedsCache(pendingFrameGenEngine) &&
+                    (pendingFrameGenCache == null || pendingFrameGenCache.isEmpty() ||
                     !new java.io.File(pendingFrameGenCache).isFile())) {
                 // A disabled launch intentionally skips cache lookup. Resolve
                 // it here so the sidebar can enable LSFG later in the session.
@@ -765,11 +784,14 @@ public class VulkanXServerView extends XServerRendererView implements SurfaceHol
                 if (cache == null) return false;
                 pendingFrameGenCache = cache.getAbsolutePath();
             }
-            if (enabled && nativeHandle != 0 && !nativeIsFrameGenerationSupported(nativeHandle)) {
-                pendingFrameGenEnabled = false;
-                effectiveFrameGenEnabled = false;
-                notifyFrameGenerationStateChanged();
-                return false;
+            if (enabled && nativeHandle != 0) {
+                nativeSetFrameGenerationEngine(nativeHandle, frameGenEngineId(pendingFrameGenEngine));
+                if (!nativeIsFrameGenerationSupported(nativeHandle)) {
+                    pendingFrameGenEnabled = false;
+                    effectiveFrameGenEnabled = false;
+                    notifyFrameGenerationStateChanged();
+                    return false;
+                }
             }
             pendingFrameGenEnabled = enabled;
             applyPendingFrameGeneration();
@@ -877,4 +899,11 @@ public class VulkanXServerView extends XServerRendererView implements SurfaceHol
     public int getSurfaceWidth() { return surfaceWidth; }
     public int getSurfaceHeight() { return surfaceHeight; }
     public void requestRender() {}
+
+    @Override public void readFrameHistory(java.nio.ByteBuffer buffer, boolean enabled) {
+        synchronized (lock) {
+            if (nativeHandle != 0) nativeReadFrameHistory(nativeHandle, buffer, enabled);
+        }
+    }
+    private native void nativeReadFrameHistory(long handle, java.nio.ByteBuffer buffer, boolean enabled);
 }

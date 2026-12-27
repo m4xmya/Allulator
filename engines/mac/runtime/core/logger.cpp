@@ -27,7 +27,19 @@
 namespace machlator {
 namespace {
 
-std::mutex g_log_mutex;
+// The writer thread, and every other thread that logs, goes on while the process ends and its static destructors run. So
+// nothing they use here is ever destroyed: Bionic ends a program that locks a destroyed mutex ("pthread_mutex_lock called on a
+// destroyed mutex"), and a program that had ended itself in good order looked like a crash (about one end in a hundred).
+template <typename T>
+union Kept {
+    T v;
+    constexpr Kept() : v() {}
+    ~Kept() {}
+};
+constinit Kept<std::mutex> k_log_mutex, k_recent_mutex, k_q_mtx, k_write_mtx;
+Kept<std::string> k_early, k_q_file, k_q_logcat;
+
+std::mutex& g_log_mutex = k_log_mutex.v;
 LogSinkFn g_custom_sink = nullptr;
 std::atomic<LogLevel> g_min_level{LogLevel::Info};  // read by every log_msg call, without a lock
 std::atomic<int> g_log_fd{-1};
@@ -37,13 +49,13 @@ bool g_also_logcat = true;
 // Until 0.5.29 they reached logcat only, so how the previous game process ended was missing from the log of every game
 // whose start took longer than the launcher needed to find that out (all of Dead Island 2's). Guarded by g_log_mutex.
 constexpr size_t kEarlyBytes = 64 * 1024;
-std::string g_early;
+std::string& g_early = k_early.v;
 bool g_file_was_open = false;
 
 // Small ring of recent lines for the on-screen overlay (independent of the file sink).
 constexpr int kRecentLines = 16;
 constexpr size_t kRecentLineLen = 192;
-std::mutex g_recent_mutex;
+std::mutex& g_recent_mutex = k_recent_mutex.v;
 char g_recent[kRecentLines][kRecentLineLen];
 uint64_t g_recent_count = 0;
 
@@ -119,17 +131,17 @@ int logcat_prio(LogLevel level) {
 //
 // Queue layout: g_q_file holds the finished file lines; g_q_logcat holds logcat records
 // [level byte][tag]\0[message]\0. g_write_mtx serialises draining (batches reach the file in queue order).
-std::mutex g_q_mtx;
+std::mutex& g_q_mtx = k_q_mtx.v;
 // Never destroyed: the writer waits on it while the process ends. Made when first asked for: another file's static
 // initialiser may log before this file's own initialisers have run.
 std::condition_variable& queue_cv() {
     static auto& cv = *new std::condition_variable;
     return cv;
 }
-std::string g_q_file;    // guarded by g_q_mtx
-std::string g_q_logcat;  // guarded by g_q_mtx
+std::string& g_q_file = k_q_file.v;      // guarded by g_q_mtx
+std::string& g_q_logcat = k_q_logcat.v;  // guarded by g_q_mtx
 bool g_writer_idle = false;  // guarded by g_q_mtx: the writer sleeps until a line comes
-std::mutex g_write_mtx;
+std::mutex& g_write_mtx = k_write_mtx.v;
 std::atomic<bool> g_writing{false};  // a drained batch is being written (flush_log_from_crash waits for it)
 std::once_flag g_writer_once;
 constexpr size_t kQueueWakeBytes = 64 * 1024;          // wake the writer early above this
@@ -141,6 +153,19 @@ constexpr size_t kQueueSyncBytes = 4 * 1024 * 1024;    // producers drain themse
 // seconds after that; not without new lines.
 std::atomic<bool> g_unsynced{false};
 constexpr std::chrono::seconds kSyncEvery{1}, kSyncEveryLater{10}, kSyncOftenFor{180};
+std::atomic<bool> g_closely{false};  // keep_log_closely()
+
+// No lock of the logger is held meanwhile: the storage may take long, and the crash handler does not wait for one.
+void sync_file() {
+    int fd = -1;
+    {
+        std::lock_guard wlock(g_write_mtx);  // the file is not closed meanwhile
+        if (const int log = g_log_fd.load(std::memory_order_acquire); log >= 0) fd = ::fcntl(log, F_DUPFD_CLOEXEC, 0);
+    }
+    if (fd < 0) return;
+    ::fdatasync(fd);
+    ::close(fd);
+}
 
 void write_batch(const std::string& file, const std::string& logcat, int fd) {
     if (fd >= 0 && !file.empty()) {
@@ -186,31 +211,23 @@ void writer_main() {
     const auto queued = []() -> size_t { return g_q_file.size() + g_q_logcat.size(); };
     const Clock::time_point start = Clock::now();
     Clock::time_point next_sync = start;
-    // No lock of the logger is held meanwhile: the storage may take long, and the crash handler does not wait for one.
+    const auto closely = [&] { return g_closely.load(std::memory_order_relaxed) && Clock::now() - start < kSyncOftenFor; };
     const auto sync_if_due = [&] {
         const Clock::time_point now = Clock::now();
-        if (now < next_sync || !g_unsynced.exchange(false, std::memory_order_relaxed)) return;
-        int fd = -1;
-        {
-            std::lock_guard wlock(g_write_mtx);  // the file is not closed meanwhile
-            if (const int log = g_log_fd.load(std::memory_order_acquire); log >= 0) fd = ::fcntl(log, F_DUPFD_CLOEXEC, 0);
-        }
-        if (fd >= 0) {
-            ::fdatasync(fd);
-            ::close(fd);
-        }
+        if ((now < next_sync && !closely()) || !g_unsynced.exchange(false, std::memory_order_relaxed)) return;
+        sync_file();
         next_sync = Clock::now() + (now - start < kSyncOftenFor ? kSyncEvery : kSyncEveryLater);
     };
     for (;;) {
         {
             std::unique_lock lock(g_q_mtx);
-            cv.wait_for(lock, std::chrono::milliseconds(100), [&] { return queued() >= kQueueWakeBytes; });
+            cv.wait_for(lock, std::chrono::milliseconds(closely() ? 10 : 100), [&] { return queued() >= kQueueWakeBytes; });
             if (queued() == 0) {
                 g_writer_idle = true;
                 const auto woken = [] { return !g_writer_idle; };
                 if (!g_unsynced.load(std::memory_order_relaxed)) {
                     cv.wait(lock, woken);
-                } else if (!cv.wait_until(lock, next_sync, woken)) {
+                } else if (closely() || !cv.wait_until(lock, next_sync, woken)) {
                     g_writer_idle = false;
                     lock.unlock();
                     sync_if_due();
@@ -233,6 +250,16 @@ void start_writer() {
 }  // namespace
 
 void flush_log() { drain_queue(); }
+
+void keep_log_closely() { g_closely.store(true, std::memory_order_relaxed); }
+
+bool log_kept_closely() { return g_closely.load(std::memory_order_relaxed); }
+
+void store_log() {
+    drain_queue();
+    g_unsynced.store(false, std::memory_order_relaxed);
+    sync_file();
+}
 
 void flush_log_from_crash() {
     // The crashed thread may hold a logger lock (fault inside the logger): never block on one. A batch the writer
@@ -325,8 +352,8 @@ bool log_first_time(const char* key) {
     if (!key) return false;
     uint64_t h = 0xcbf29ce484222325ULL;
     for (const char* p = key; *p; ++p) h = (h ^ static_cast<uint8_t>(*p)) * 0x100000001b3ULL;
-    static std::mutex s_mtx;
-    static std::unordered_set<uint64_t> s_seen;
+    static auto& s_mtx = *new std::mutex;
+    static auto& s_seen = *new std::unordered_set<uint64_t>;
     std::lock_guard lock(s_mtx);
     if (s_seen.size() >= 65536) return false;
     return s_seen.insert(h).second;

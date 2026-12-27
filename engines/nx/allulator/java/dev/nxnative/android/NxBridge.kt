@@ -13,6 +13,7 @@ import com.allulator.core.EngineId
 import com.allulator.core.Found
 import com.allulator.core.GameEnd
 import com.allulator.core.GameEngine
+import com.allulator.core.GameFolders
 import com.allulator.core.GameRef
 import com.allulator.core.GpuDrivers
 import com.allulator.core.Launch
@@ -20,6 +21,7 @@ import com.allulator.core.LosslessFile
 import com.allulator.core.Pads
 import com.allulator.core.Preparing
 import com.allulator.core.Progress
+import com.allulator.core.Setting
 import com.allulator.core.SettingsSection
 import com.allulator.core.SharedDefaults
 import java.io.File
@@ -50,6 +52,19 @@ object NxBridge : GameEngine {
     override fun find(ctx: Context, picked: File): List<Found> = NxFind.find(ctx, picked)
 
     override fun add(ctx: Context, found: Found, progress: Progress): AddResult = NxAdd.add(ctx, found, progress)
+
+    override val hasFolders get() = true
+
+    override fun filesOf(ctx: Context, found: Found): List<File>? = NxHome.files(ctx, File(found.path))
+
+    override fun filesOf(ctx: Context, game: GameRef): List<File> = NxLibrary.of(ctx, game.key)?.let { NxHome.files(ctx, it) }.orEmpty()
+
+    override fun moved(ctx: Context, game: GameRef, moved: GameFolders.Moved): GameRef? = NxLibrary.of(ctx, game.key)?.let { NxHome.moved(ctx, it, moved) }
+
+    override fun settle(ctx: Context, game: GameRef, folder: File, progress: Progress): String? =
+        NxHome.settle(ctx, NxLibrary.of(ctx, game.key) ?: return NxPrepareRows.GONE, folder, progress)
+
+    override fun importSave(ctx: Context, game: GameRef, folder: Boolean): Setting.Task? = NxLibrary.of(ctx, game.key)?.let { NxSaves.importRow(ctx, game.key, folder) }
 
     override fun remove(ctx: Context, game: GameRef, deleteFiles: Boolean): String? =
         NxLibrary.of(ctx, game.key)?.let { NxLibrary.remove(ctx, it, deleteFiles) }   // gone already: nothing is left to do

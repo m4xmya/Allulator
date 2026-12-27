@@ -36,6 +36,23 @@ class Game:
     @property
     def title_id(self): return int(self.get('title_id'), 16)
 
+    def scan_builds(self):
+        """Registered versions whose Android shaders come from a full split of that build."""
+        if not self.values('shader_scan'): return {}
+        builds = self.builds()
+        out = {}
+        for row in self.values('shader_scan'):
+            if (len(row) not in (1, 2) or row[0] not in builds or row[0] in out or
+                    len(row) == 2 and not re.fullmatch('[1-9][0-9]*', row[1])):
+                raise ValueError(f'{self.id}: shader_scan needs a registered version and optional positive key count')
+            v = row[0]
+            if (v in self.words('shader_versions', '') or v in self.words('shader_covers', '') or
+                    self.table('shader_seen.tsv').is_file() or not builds[v].get('main') or
+                    sum(b.get('main') == builds[v]['main'] for b in builds.values()) != 1):
+                raise ValueError(f'{self.id}: shader_scan {v} needs a unique main outside the bundled shader builds and no selection')
+            out[v] = int(row[1]) if len(row) == 2 else None
+        return out
+
     def builds(self):
         """{version: {'display': display version, module name: build ID, ...}}"""
         out = {}
@@ -749,10 +766,11 @@ def header_one(g):
                 else:
                     sys.exit(f'{g.id}: option unknown attribute (expected restart|live|settings, implies=<ENV>, needs=<marker>): {tok}')
     depth_copy = g.values('vk_depth_copy')
-    if depth_copy and (len(depth_copy) != 1 or len(depth_copy[0]) != 2 or
-                       not all(re.fullmatch(r'[0-9a-f]{16}', key) for key in depth_copy[0])):
-        sys.exit(f'{g.id}: vk_depth_copy takes one vertex and one fragment shader key')
-    depth_vs, depth_fs = depth_copy[0] if depth_copy else ('0', '0')
+    if depth_copy and (len(depth_copy) != 1 or len(depth_copy[0]) not in (2, 3) or depth_copy[0][2:] not in ([], ['down']) or
+                       not all(re.fullmatch(r'[0-9a-f]{16}', key) for key in depth_copy[0][:2])):
+        sys.exit(f'{g.id}: vk_depth_copy takes one vertex and one fragment shader key, and optionally down')
+    depth_vs, depth_fs = depth_copy[0][:2] if depth_copy else ('0', '0')
+    depth_down = int(bool(depth_copy) and len(depth_copy[0]) == 3)
     # Shaders whose subgroup operations run as subgroups of one invocation on Qualcomm's own driver even where the device has them (vka_shader.c single_lane, one_lane_forced;
     # a workaround, Android): one key per row
     sol = []
@@ -769,6 +787,7 @@ def header_one(g):
     fgl = fg_rows(g)   # the motion-vector frame generator's rows (vka_fgprof.c), Android
     api = g.get('device_api', '55.15')   # the NVN API major.minor version nvnDeviceGetInteger reports (hle_nvn.c)
     if not re.fullmatch(r'\d+\.\d+', api): sys.exit(f'{g.id}: device_api must be major.minor: {api}')
+    g.scan_builds()  # validate version-specific Android splits before making the catalog
     scov = g.words('shader_covers', '')   # additional registered builds verified to be covered by shader_versions' committed tables (Hades II v655360, FIFA 23 v196608)
     if scov:
         builds, sv = g.builds(), set(g.words('shader_versions', ''))
@@ -867,6 +886,7 @@ def header_one(g):
          '#define DM_GAME_WINDOW_FN {' + (', '.join(wfn) or '{"", 0, 0, 0, 0}') + '}', f'#define DM_GAME_NWINDOW_FN {len(wfn)}',
          '#define DM_GAME_SHAPE_TABLE {' + (', '.join(shp) or '{"", "", {0}}') + '}', f'#define DM_GAME_NSHAPE_TABLE {len(shp)}',
          f'#define DM_GAME_DEPTH_COPY_VS 0x{depth_vs}ull', f'#define DM_GAME_DEPTH_COPY_FS 0x{depth_fs}ull',
+         f'#define DM_GAME_DEPTH_COPY_DOWN {depth_down}',
          '#define DM_GAME_SUBGROUP_ONE_LANE {' + (', '.join(sol) or '0') + '}', f'#define DM_GAME_NSUBGROUP_ONE_LANE {len(sol)}',
          '#define DM_GAME_FS_NAN_ZERO {' + (', '.join(fnz) or '0') + '}', f'#define DM_GAME_NFS_NAN_ZERO {len(fnz)}',
          '#define DM_GAME_MESH_VEGETATION_CUT {' + (', '.join(f'0x{k}ull' for k in vegetation) or '0') + '}',
@@ -1009,7 +1029,13 @@ def write_if_changed(out, text):   # written only when it changes: make runs thi
     out = Path(out); out.parent.mkdir(parents=True, exist_ok=True)
     data = text.encode('utf-8')
     if not (out.exists() and out.read_bytes() == data):
-        tmp = out.with_name(out.name + '.tmp'); tmp.write_bytes(data); tmp.replace(out)
+        # Host and graphics tests can generate the same header concurrently.
+        # Each writer owns its staging file until the atomic rename.
+        import tempfile
+        with tempfile.TemporaryDirectory(dir=out.parent) as stage:
+            tmp = Path(stage) / out.name
+            tmp.write_bytes(data)
+            tmp.replace(out)
 
 
 if __name__ == '__main__':

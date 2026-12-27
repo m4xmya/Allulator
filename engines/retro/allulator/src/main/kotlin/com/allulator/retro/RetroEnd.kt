@@ -33,6 +33,7 @@ internal object RetroEnd {
         val g = Starts.last(ctx)?.let { Library.find(ctx, it) }?.takeIf { it.console == console } ?: return null
         val start = Starts.played(ctx, g.id)
         if (start == 0L || Starts.seen(ctx) >= start || running(ctx)) return null
+        val log = Home(ctx, g).keepLog()
         val end = runCatching {
             (ctx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getHistoricalProcessExitReasons(ctx.packageName, 0, 32)
                 .filter { it.processName.endsWith(PROCESS) && it.timestamp >= start }.minByOrNull { it.timestamp }
@@ -40,7 +41,6 @@ internal object RetroEnd {
         Starts.setSeen(ctx, start)
         if (left(ctx) >= start) return null
         val text = why(end.reason, end.status, end.importance > ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND, console != Console.VITA) ?: return null
-        val log = Dirs.log(ctx, console).takeIf { it.length() > 0 }
         return GameEnd("${g.shown} closed by itself", text, log?.let { f -> ActivityAction { a ->
             val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, FileProvider.getUriForFile(a, a.packageName + ".retro.logs", f))
                 .putExtra(Intent.EXTRA_SUBJECT, "Log of ${g.shown}").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

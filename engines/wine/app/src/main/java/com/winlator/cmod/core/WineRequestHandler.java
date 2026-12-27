@@ -27,22 +27,25 @@ public class WineRequestHandler {
 
     private Context context;
     private ServerSocket serverSocket;
+    private ExecutorService executor;
 
     public WineRequestHandler(Context context) {
         this.context = context;
     }
 
     public void start() {
-        ExecutorService executor = Executors.newSingleThreadExecutor();
+        executor = Executors.newSingleThreadExecutor();
         executor.execute(() -> {
             try {
                 serverSocket = new ServerSocket(20000);
-                while (true) {
+                while (!Thread.currentThread().isInterrupted()) {
                     Socket socket = serverSocket.accept();
-                    DataInputStream inputStream = new DataInputStream(socket.getInputStream());
-                    DataOutputStream outputStream = new DataOutputStream(socket.getOutputStream());
-                    int requestCode = inputStream.readInt();
-                    handleRequest(inputStream, outputStream, requestCode);
+                    try (Socket s = socket) {
+                        DataInputStream inputStream = new DataInputStream(s.getInputStream());
+                        DataOutputStream outputStream = new DataOutputStream(s.getOutputStream());
+                        int requestCode = inputStream.readInt();
+                        handleRequest(inputStream, outputStream, requestCode);
+                    }
                 }
             } catch (IOException e) {
             }
@@ -55,6 +58,11 @@ public class WineRequestHandler {
                 serverSocket.close();
             } catch (IOException e) {
             }
+            serverSocket = null;
+        }
+        if (executor != null) {
+            executor.shutdownNow();
+            executor = null;
         }
     }
 
@@ -80,7 +88,12 @@ public class WineRequestHandler {
         String url = new String(data, "UTF-8");
         Log.d("WineRequestHandler", "Received request code OPEN_URL with url " + url);
         Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
-        context.startActivity(intent);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            context.startActivity(intent);
+        } catch (Exception e) {
+            Log.w("WineRequestHandler", "Failed to open URL in Android browser: " + url, e);
+        }
     }
 
     private void getWineClipboard(DataInputStream inputStream, DataOutputStream outputStream) throws IOException {

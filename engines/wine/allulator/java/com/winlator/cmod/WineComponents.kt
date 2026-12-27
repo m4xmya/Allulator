@@ -16,6 +16,7 @@ import com.winlator.cmod.contents.ContentProfile.ContentType
 import com.winlator.cmod.contents.ContentsManager
 import com.winlator.cmod.contents.Downloader
 import com.winlator.cmod.contents.DriverPackageInstaller
+import com.winlator.cmod.contents.GladioPackageManager
 import com.winlator.cmod.contents.OpenGLDriverManager
 import com.winlator.cmod.core.ContainerSessionGate
 import com.winlator.cmod.core.DefaultVersion
@@ -42,28 +43,36 @@ internal object WineComponents {
         Kind("fexcore", "PC processor (FEXCore)", "Runs the program code of PC games.", ContentType.CONTENT_TYPE_FEXCORE),
         Kind("box64", "PC processor (Box64)", "Another way to run the program code of PC games.", ContentType.CONTENT_TYPE_WOWBOX64, ContentType.CONTENT_TYPE_BOX64),
         Kind("freedreno", "OpenGL driver (Freedreno)", "For Adreno graphics.", ContentType.CONTENT_TYPE_FREEDRENO),
+        Kind("gladio", "OpenGL driver (Gladio)", "Draws with the phone's own OpenGL ES.", ContentType.CONTENT_TYPE_GLADIO),
     )
 
     private fun local(ctx: Context) = ContentsManager(ctx).apply { syncContents() }
 
     // ---- what can be downloaded ----
 
-    private class Lists(val at: Long, val contents: String?, val freedreno: String?)
+    /** The two OpenGL drivers have lists of their own. */
+    private val DRIVERS = setOf(ContentType.CONTENT_TYPE_FREEDRENO, ContentType.CONTENT_TYPE_GLADIO)
+
+    private class Lists(val at: Long, val contents: String?, val freedreno: String?, val gladio: String?) {
+        fun of(driver: ContentType?) = when (driver) { null -> contents; ContentType.CONTENT_TYPE_GLADIO -> gladio; else -> freedreno }
+    }
     @Volatile private var lists: Lists? = null
 
     /** The installed ones and, with a connection, those that can be downloaded. Only asked when the person opens a page for them. */
-    private fun withDownloads(ctx: Context, freedreno: Boolean): ContentsManager {
+    private fun withDownloads(ctx: Context, driver: ContentType?): ContentsManager {
         val old = lists?.takeIf { System.currentTimeMillis() - it.at < LIST_MILLIS }
         val url = PreferenceManager.getDefaultSharedPreferences(ctx).getString("downloadable_contents_url", null) ?: ContentsManager.REMOTE_PROFILES
         val now = Lists(
             old?.at ?: System.currentTimeMillis(),
-            old?.contents ?: if (freedreno) null else Downloader.downloadString(url),
-            old?.freedreno ?: if (freedreno) Downloader.downloadString(ContentsManager.FREEDRENO_RELEASES) else null,
+            old?.contents ?: if (driver != null) null else Downloader.downloadString(url),
+            old?.freedreno ?: if (driver == ContentType.CONTENT_TYPE_FREEDRENO) Downloader.downloadString(ContentsManager.FREEDRENO_RELEASES) else null,
+            old?.gladio ?: if (driver == ContentType.CONTENT_TYPE_GLADIO) Downloader.downloadString(ContentsManager.GLADIO_RELEASES) else null,
         )
         lists = now
         return ContentsManager(ctx).apply {
             now.contents?.let(::setRemoteProfiles)
             now.freedreno?.let(::setFreedrenoReleases)
+            now.gladio?.let(::setGladioReleases)
             syncContents()
         }
     }
@@ -126,8 +135,8 @@ internal object WineComponents {
     private fun result(problem: String?) = if (problem == null) TaskResult.done("Installed.") else TaskResult.failed(problem)
 
     private fun kindPage(ctx: Context, kind: Kind): List<SettingsSection> {
-        val freedreno = ContentType.CONTENT_TYPE_FREEDRENO in kind.types
-        val contents = withDownloads(ctx, freedreno)
+        val driver = kind.types.firstOrNull { it in DRIVERS }
+        val contents = withDownloads(ctx, driver)
         val here = ArrayList<Setting>()
         val there = ArrayList<Setting>()
         if (kind.key == "wine") {
@@ -148,14 +157,14 @@ internal object WineComponents {
             val order = orderSettingsVersions(type, profiles.map { it.verName }.distinct(), emptySet())
             for (p in profiles.sortedWith(compareBy({ order.indexOf(it.verName) }, { -it.verCode }))) {
                 val entry = ContentsManager.getEntryName(p)
-                val title = name + if (freedreno) contents.getFreedrenoDisplayName(p) else p.verName
+                val title = name + if (driver == ContentType.CONTENT_TYPE_FREEDRENO) contents.getFreedrenoDisplayName(p) else p.verName
                 if (p.remoteUrl == null) here += remove("win_have_$entry", title) { c -> removeProfile(c, entry) }
                 else there += Setting.Task("win_get_$entry", title, run = { c, _, progress -> result(installProfile(c, p, progress)) })
             }
         }
         if (there.isEmpty()) there += Setting.Info(
             "win_get_none", "Nothing to download",
-            if ((if (freedreno) lists?.freedreno else lists?.contents) == null) "The list could not be loaded. Check the connection and open this page again." else "Everything on the list is installed.",
+            if (lists?.of(driver) == null) "The list could not be loaded. Check the connection and open this page again." else "Everything on the list is installed.",
         )
         return listOf(
             SettingsSection(Topic.ADVANCED, "Installed", here.ifEmpty { listOf(Setting.Info("win_have_none", "Nothing yet", "")) }),
@@ -176,7 +185,7 @@ internal object WineComponents {
     fun installRuntime(ctx: Context, id: String, progress: Progress): String? {
         val known = ProtonPackageManager.getPackage(id)
         if (known == null) {
-            val profile = withDownloads(ctx, freedreno = false).getProfileByEntryName(id)
+            val profile = withDownloads(ctx, null).getProfileByEntryName(id)
             return if (profile?.remoteUrl == null) "It is not in the list of downloads any more, or there is no connection." else installProfile(ctx, profile, progress)
         }
         val archive = File(ctx.cacheDir, "wine-runtime-${System.nanoTime()}")
@@ -212,7 +221,7 @@ internal object WineComponents {
             try {
                 if (!Downloader.downloadFile(profile.remoteUrl, archive) { step(it) }) return@download if (ContainerSessionGate.anyBusy()) WineLibrary.BUSY else FAILED
                 progress.step("Unpacking", -1)
-                if (profile.type == ContentType.CONTENT_TYPE_FREEDRENO) try {
+                if (profile.type in DRIVERS) try {
                     DriverPackageInstaller.install(ctx, Uri.fromFile(archive))
                     null
                 } catch (e: Exception) {
@@ -226,7 +235,7 @@ internal object WineComponents {
     }
 
     private fun installZip(ctx: Context, file: File): String? = try {
-        if (OpenGLDriverManager.isFreedreno(ctx, Uri.fromFile(file))) {
+        if (OpenGLDriverManager.isFreedreno(ctx, Uri.fromFile(file)) || GladioPackageManager.isGladio(ctx, Uri.fromFile(file))) {
             DriverPackageInstaller.install(ctx, Uri.fromFile(file))
             null
         } else "This file is not an OpenGL driver. Other GPU drivers are added on the page for GPU drivers."
@@ -303,11 +312,12 @@ internal object WineComponents {
                 ContentType.CONTENT_TYPE_FEXCORE -> value("fexcoreVersion")
                 ContentType.CONTENT_TYPE_BOX64, ContentType.CONTENT_TYPE_WOWBOX64 -> value("box64Version")
                 ContentType.CONTENT_TYPE_FREEDRENO -> value("freedrenoVersion")
+                ContentType.CONTENT_TYPE_GLADIO -> value("gladioVersion")
                 else -> ""
             }.let { it.isNotEmpty() && (it.equals(profile.verName, true) || it.equals(entry, true) || it.equals("${profile.verName}-${profile.verCode}", true)) }
         }
         return WineLibrary.containers(ctx).flatMap { c ->
-            val own = mapOf("dxwrapperConfig" to c.dxWrapperConfig, "fexcoreVersion" to c.fexCoreVersion, "box64Version" to c.box64Version, "freedrenoVersion" to c.getExtra("freedrenoVersion"))
+            val own = mapOf("dxwrapperConfig" to c.dxWrapperConfig, "fexcoreVersion" to c.fexCoreVersion, "box64Version" to c.box64Version, "freedrenoVersion" to c.getExtra("freedrenoVersion"), "gladioVersion" to c.getExtra("gladioVersion"))
             listOfNotNull(c.name.takeIf { uses { own[it].orEmpty() } }) + WineLibrary.shortcuts(ctx, c).filter { s -> uses { s.getExtra(it) } }.map(WineLibrary::title)
         }
     }

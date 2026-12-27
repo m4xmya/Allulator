@@ -79,6 +79,8 @@ object LogStorage {
     fun getLogsDir(ctx: Context): File {
         val game = GameLibrary.current
         if (game != null && game.isNet) return netLogsDir(ctx, game).apply { mkdirs() }
+        // Allulator: a game with a folder of its own has them in there
+        if (game != null) com.allulator.core.GameFolders.of(ctx, MacHome.uid(game.id), com.allulator.core.GameFolders.LOGS)?.let { return it }
         val root = File(gameRoot(ctx))
         if (game != null && Environment.isExternalStorageManager() && File(game.appDir).isDirectory) {
             val chosen = File(root, LOG_SUBDIR)

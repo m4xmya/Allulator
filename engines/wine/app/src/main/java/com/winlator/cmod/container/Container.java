@@ -27,7 +27,7 @@ public class Container {
         THUMBSTICK_UP, THUMBSTICK_DOWN, THUMBSTICK_LEFT, THUMBSTICK_RIGHT
     }
     public static final String DEFAULT_DISPLAY_DRIVER = "egl";
-    public static final String DEFAULT_ENV_VARS = "WRAPPER_MAX_IMAGE_COUNT=0 ZINK_DESCRIPTORS=lazy ZINK_DEBUG=compact MESA_SHADER_CACHE_DISABLE=false MESA_SHADER_CACHE_MAX_SIZE=512MB mesa_glthread=true WINEESYNC=1 FD_MESA_DEBUG=hiprio,sysmem TU_DEBUG=noconform,sysmem VKD3D_SHADER_MODEL=6_6";
+    public static final String DEFAULT_ENV_VARS = "WRAPPER_MAX_IMAGE_COUNT=0 ZINK_DESCRIPTORS=lazy ZINK_DEBUG=compact MESA_SHADER_CACHE_DISABLE=false MESA_SHADER_CACHE_MAX_SIZE=512MB mesa_glthread=true WINEESYNC=1 WINE_FAST_YIELD=0 FD_MESA_DEBUG=hiprio,sysmem TU_DEBUG=noconform,sysmem VKD3D_SHADER_MODEL=6_6";
     public static final String DEFAULT_SCREEN_SIZE = "1280x720";
     public static final String DEFAULT_GRAPHICS_DRIVER = "wrapper";
     public static final String DEFAULT_AUDIO_DRIVER = "alsa-oboe";
@@ -148,13 +148,13 @@ public class Container {
     public void setRendererPresentMode(String v) { this.rendererPresentMode = v != null ? v : "mailbox"; }
     public String getRendererDriverId() { return rendererDriverId; }
     public void setRendererDriverId(String v) { this.rendererDriverId = v != null ? v : ""; }
-    public int getRendererFilterMode() { return rendererFilterMode; }
-    public void setRendererFilterMode(int v) { this.rendererFilterMode = v; }
+    public int getRendererFilterMode() { try { return Integer.parseInt(getExtra("graphicsFilterMode", String.valueOf(rendererFilterMode))); } catch (NumberFormatException e) { return rendererFilterMode; } }
+    public void setRendererFilterMode(int v) { putExtra("graphicsFilterMode", null); this.rendererFilterMode = v; }
     public boolean getRendererSwapRB() { return rendererSwapRB; }
     public void setRendererSwapRB(boolean v) { this.rendererSwapRB = v; }
 
     public boolean getUseDisplayX() {
-        return "1".equals(getExtra("useDisplayX", "0"));
+        return "1".equals(getExtra("useDisplayX", "0"));   // Allulator: Vulkan, as before 5.1
     }
     public void setUseDisplayX(boolean v) {
         putExtra("useDisplayX", v ? "1" : "0");
@@ -185,6 +185,13 @@ public class Container {
     }
     public void setDisplayXPerformanceMode(boolean v) {
         putExtra("displayXPerformanceMode", v ? "1" : "0");
+    }
+
+    public boolean getPerformanceBoost() {
+        return "1".equals(getExtra(com.winlator.cmod.core.GamePerformanceBooster.EXTRA_ENABLED, "1"));
+    }
+    public void setPerformanceBoost(boolean v) {
+        putExtra(com.winlator.cmod.core.GamePerformanceBooster.EXTRA_ENABLED, v ? "1" : "0");
     }
 
     public boolean getDisplayXPresentAtRefreshRate() {
@@ -564,6 +571,7 @@ public class Container {
             data.put("name", name);
             data.put("screenSize", screenSize);
             data.put("envVars", envVars);
+            data.put("fastYieldEnvMigrated", true);
             data.put("cpuList", cpuList);
             data.put("cpuListWoW64", cpuListWoW64);
             if (syncCpuTopology) data.put("syncCpuTopology", true);
@@ -723,6 +731,21 @@ public class Container {
                     break;
             }
         }
+    }
+
+    // Preserve the old launch-time default once, without restoring a variable
+    // that the user removes from an already migrated container.
+    static boolean migrateFastYieldEnvironment(JSONObject data) throws JSONException {
+        if (data.optBoolean("fastYieldEnvMigrated", false)) return false;
+
+        String values = data.optString("envVars", DEFAULT_ENV_VARS);
+        if (!(" " + values).contains(" WINE_FAST_YIELD=")) {
+            values = values.trim();
+            values += (values.isEmpty() ? "" : " ") + "WINE_FAST_YIELD=0";
+        }
+        data.put("envVars", values);
+        data.put("fastYieldEnvMigrated", true);
+        return true;
     }
 
     public static void checkObsoleteOrMissingProperties(JSONObject data) {

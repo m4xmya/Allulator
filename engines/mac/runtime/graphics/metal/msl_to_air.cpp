@@ -38,6 +38,7 @@
 #include <vector>
 
 #include "../../core/logger.hpp"
+#include "../../core/plain_float_mode.hpp"
 #include "constexpr_sampler.hpp"
 #include "msl_lexer.hpp"
 #include "msl_parser.hpp"
@@ -6503,21 +6504,22 @@ bool parse_source(const std::string& source, const MslOptions& opts, Program& pr
 // The parsed source, null with `err` when it does not parse. A library is compiled one entry point at a time, and then
 // asked for the argument buffer of each: the last few sources stay parsed (parsing is over half of the work for the
 // 70 KB sources SPIRV-Cross makes, with six entry points each). A Program is only read from then on.
+struct Kept {
+    std::string source;
+    std::vector<std::pair<std::string, std::string>> defines;
+    std::shared_ptr<const Program> prog;
+    std::chrono::steady_clock::time_point used;
+};
+std::mutex g_kept_mtx;
+Kept g_kept[8];  // guarded by g_kept_mtx; before a start every compile core has one of its own in work
+constexpr std::chrono::seconds kKeptFor{20};  // then forget_old_checked_functions frees it
+
 std::shared_ptr<const Program> front_end(const std::string& source, const MslOptions& opts, std::string& err) {
-    struct Kept {
-        std::string source;
-        std::vector<std::pair<std::string, std::string>> defines;
-        std::shared_ptr<const Program> prog;
-        uint64_t used = 0;
-    };
-    static std::mutex s_mtx;
-    static Kept s_kept[8];  // before a start every compile core has one of its own in work
-    static uint64_t s_clock = 0;
     {
-        std::lock_guard lock(s_mtx);
-        for (Kept& k : s_kept) {
+        std::lock_guard lock(g_kept_mtx);
+        for (Kept& k : g_kept) {
             if (k.prog && k.source == source && k.defines == opts.defines) {
-                k.used = ++s_clock;
+                k.used = std::chrono::steady_clock::now();
                 return k.prog;
             }
         }
@@ -6527,10 +6529,9 @@ std::shared_ptr<const Program> front_end(const std::string& source, const MslOpt
     on_deep_stack([&] { parsed = parse_source(source, opts, *prog, err); });
     if (!parsed) return nullptr;
     if (source.size() > 1024 * 1024) return prog;  // not worth the memory
-    Kept fresh{source, opts.defines, prog, 0};
-    std::lock_guard lock(s_mtx);
-    Kept& oldest = *std::min_element(std::begin(s_kept), std::end(s_kept), [](const Kept& x, const Kept& y) { return x.used < y.used; });
-    fresh.used = ++s_clock;
+    Kept fresh{source, opts.defines, prog, std::chrono::steady_clock::now()};
+    std::lock_guard lock(g_kept_mtx);
+    Kept& oldest = *std::min_element(std::begin(g_kept), std::end(g_kept), [](const Kept& x, const Kept& y) { return x.used < y.used; });
     std::swap(oldest, fresh);  // the one it replaces is freed after the lock
     return prog;
 }
@@ -6562,6 +6563,7 @@ bool list_msl_entry_points(const std::string& source, const MslOptions& opts, st
 bool compile_msl_to_air(const std::string& source, const std::string& entry, const MslOptions& opts,
                         air::AirModule& out, MetallibFunction& out_fn, std::string& err,
                         std::vector<FunctionConstantName>* constants_read) {
+    const PlainFloatMode plain;  // on_deep_stack's thread takes it over
     err.clear();
     out = air::AirModule{};
     const std::shared_ptr<const Program> prog = front_end(source, opts, err);
@@ -6743,8 +6745,17 @@ void keep_checked_function(const MetallibFunction& fn, air::AirModule&& mod, std
 
 void forget_old_checked_functions() {
     std::deque<Checked> gone;  // freed after the lock
-    std::lock_guard lock(g_checked_mtx);
     const auto now = std::chrono::steady_clock::now();
+    Kept source;  // one parsed source a time
+    {
+        std::lock_guard lock(g_kept_mtx);
+        for (Kept& k : g_kept) {
+            if (!k.prog || now - k.used <= kKeptFor) continue;
+            source = std::exchange(k, Kept{});
+            break;
+        }
+    }
+    std::lock_guard lock(g_checked_mtx);
     while (!g_checked.empty() && gone.size() < 2 && now - g_checked.front().at > kCheckedFor) {
         g_checked_bytes -= g_checked.front().bytes;
         gone.push_back(std::move(g_checked.front()));

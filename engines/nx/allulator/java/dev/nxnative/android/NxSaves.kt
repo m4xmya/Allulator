@@ -3,6 +3,7 @@ package dev.nxnative.android
 import android.content.Context
 import android.os.Environment
 import com.allulator.core.FilePick
+import com.allulator.core.GameFolders
 import com.allulator.core.Setting
 import com.allulator.core.SettingsSection
 import com.allulator.core.TaskResult
@@ -40,13 +41,15 @@ internal object NxSaves {
                 export(c, key, to)
             }
         }
-        rows += importRow(key, "nx.save.import", "Import a save", "A .zip with a save", FilePick("Pick the save", false, listOf(".zip")))
-        rows += importRow(key, "nx.save.import.dir", "Import a save folder", "For example from another emulator", FilePick("Pick the folder with the save", true))
-        if (Prefs.folder(ctx, "save_" + g.titleId) != null) rows += Setting.Task(
+        rows += importRow(ctx, key, false)
+        rows += importRow(ctx, key, true)
+        val home = NxHome.of(ctx, g.titleId)
+        if (Prefs.folder(ctx, "save_" + g.titleId).let { it != null && (home == null || !SaveStore.same(File(it), NxHome.save(home, g.titleId))) }) rows += Setting.Task(
             "nx.save.own", "Use Allulator's own save folder", "The save in the folder that was picked stays there", confirm = "${g.name} then starts with the save in Allulator's own folder. The other one is not changed.",
         ) { c, _, _ ->
             NxRows.alone(c, key) {
-                Prefs.folder(c, "save_" + NxLibrary.of(c, key).titleId, null)
+                val id = NxLibrary.of(c, key).titleId
+                Prefs.folder(c, "save_$id", NxHome.of(c, id)?.let { NxHome.save(it, id).path })
                 TaskResult.done("${g.name} uses Allulator's own save folder now.")
             }
         }
@@ -115,14 +118,17 @@ internal object NxSaves {
         }
     }
 
-    private fun importRow(key: String, row: String, title: String, note: String, pick: FilePick) = Setting.Task(
-        row, title, note, danger = true, confirm = "The save of this game is replaced by the one you picked. The save as it is now is backed up first.", pick = pick,
+    /** Both rows, here and in the game's own sheet. */
+    fun importRow(ctx: Context, key: String, folder: Boolean) = Setting.Task(
+        if (folder) "nx.save.import.dir" else "nx.save.import", if (folder) "Import save folder" else "Import save", "",
+        confirm = if (hasSave(NxLibrary.of(ctx, key)?.let { Folders.userSave(ctx, it) })) "The save of this game is replaced by the one you picked. The save as it is now is backed up first." else null,
+        pick = if (folder) FilePick("Pick the folder with the save", true) else FilePick("Pick the save", false, listOf(".zip")),
     ) { c, input, p ->
         val from = input.path?.let(::File) ?: return@Task TaskResult.failed("Nothing was picked.")
         if (!NxLibrary.mayRead(c, from)) return@Task TaskResult.failed(NxLibrary.NO_ACCESS)
         NxRows.alone(c, key) {
             p.step("Reading the save", -1)
-            importSave(c, key, from)
+            importSave(c, key, from).also { if (it.ok) GameFolders.putAway(c, NxHome.uid(key), listOf(from, SaveStore.device(from))) }
         }
     }
 

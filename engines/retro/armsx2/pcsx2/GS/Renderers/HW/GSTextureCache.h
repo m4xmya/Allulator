@@ -12,6 +12,7 @@
 
 #include <array>
 #include <deque>
+#include <optional>
 #include <unordered_set>
 #include <utility>
 #include <limits>
@@ -169,6 +170,9 @@ public:
 		/// The texture is an upscale the texture upscaler generated, not a texture pack's.
 		bool generated = false;
 
+		/// The level of the replacement that stands for this texture's first one, when it was made for a larger level.
+		u8 replacement_first_level = 0;
+
 		/// The guest's own texels, uploaded the first time a draw reads this texture as colours
 		/// (GetNativeTexture). Owned by the entry; null until then and for any other entry.
 		GSTexture* native = nullptr;
@@ -191,6 +195,7 @@ public:
 		u64 mismatches = 0; ///< Of those, how many differed.
 		u64 sweeps = 0; ///< Frame boundaries at which the pages of local memory were hashed.
 		u64 missed_writers = 0; ///< Pages whose bytes changed between two sweeps with no mark in between.
+		u64 wrong_fills = 0; ///< Pages that did not hold the word a fill was known to have left in them.
 	};
 
 	/// The block hash cache: a 64-bit hash for each 256-byte block of local memory. A window keyed by its blocks
@@ -985,6 +990,7 @@ protected:
 	/// Swizzles a completed asynchronous download into the EE-facing shadow of local memory.
 	void ApplyPendingDownload(PendingDownload& download);
 
+	std::optional<HashCacheKey> GetKeyOverOtherLevels(const GIFRegTEXA& TEXA, const u32* clut, const GSVector2i& lod, SourceRegion region);
 	HashCacheEntry* LookupHashCache(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, bool& paltex, const u32* clut, const GSVector2i* lod, SourceRegion region);
 	HashCacheMap::iterator RemoveFromHashCache(HashCacheMap::iterator it);
 	void AgeHashCache();
@@ -1065,8 +1071,9 @@ public:
 	static bool IsHashMemoVerify() { return s_hash_memo_verify; }
 	static HashMemoVerifyReport GetHashMemoVerifyReport();
 	/// Hashes every page of `mem` and reports each page whose bytes changed since the previous call while
-	/// its stamp did not, which is a store that was not marked. Call at a frame boundary, on the thread that
-	/// writes `mem`, with no writer in flight.
+	/// its stamp did not, which is a store that was not marked, and each page that does not hold the word
+	/// GSLocalMemory::KnownFill() says it does. Call at a frame boundary, on the thread that writes `mem`,
+	/// with no writer in flight.
 	void VerifyWriteStamps(const GSLocalMemory& mem);
 
 	/// Verify mode for the block hash cache (pcsx2-gsrunner -verify-block-hash), off by default. While on,
@@ -1398,7 +1405,8 @@ public:
 
 	/// Injects a texture into the hash cache, by using GSTexture::Swap(), transitively applying to all sources. Ownership of tex is transferred.
 	/// generated says it is an upscale made by the texture upscaler rather than a pack texture.
-	void InjectHashCacheTexture(const HashCacheKey& key, GSTexture* tex, const std::pair<u8, u8>& alpha_minmax, bool generated);
+	void InjectHashCacheTexture(const HashCacheKey& key, GSTexture* tex, const std::pair<u8, u8>& alpha_minmax, bool generated,
+		u8 first_level = 0);
 
 	/// The unscaled texture for a source whose hash cache texture is a generated upscale, for a draw
 	/// that reads texels as colours (GSTexelAddressedDraw.h). It is uploaded from guest memory on

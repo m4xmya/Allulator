@@ -38,6 +38,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowActivity
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter.from
 import java.io.File
@@ -55,8 +56,15 @@ class ShadowDrawable {
     }
 }
 
+/** The window of a game, with a say in what draws it. */
+@Implements(value = XServerDisplayActivity::class, isInAndroidSdk = false)
+class ShadowGameWindow : ShadowActivity() {
+    @Implementation fun isDisplayXEffectComposerActive() = direct
+    companion object { var direct = false }
+}
+
 /** The menu over a running Windows game: every switch of the engine's own side menu has its row, and the row works it. */
-@Config(shadows = [ShadowDrawable::class])
+@Config(shadows = [ShadowDrawable::class, ShadowGameWindow::class])
 class WineMenuTest : WineTest() {
     /** What draws the game, as far as its settings go. */
     private class Picture(activity: XServerDisplayActivity, server: XServer) : XServerRendererView(activity, server), VulkanRendererControls {
@@ -121,6 +129,7 @@ class WineMenuTest : WineTest() {
 
     /** The window of a running game, without the game: made the way onCreate and setupUI do it. */
     @Before fun window() {
+        ShadowGameWindow.direct = false
         val ref = add(exe(File(storage, "Games/Hollow/hollow.exe")), "Hollow").also { key = it.key }
         shortcut = WineLibrary.open(ctx, ref.key)!!
         game = Robolectric.buildActivity(XServerDisplayActivity::class.java).get()
@@ -167,7 +176,7 @@ class WineMenuTest : WineTest() {
 
     /** The row for each control of the old side menu. A control that is not here fails the test below. */
     private val rowOf = mapOf(
-        R.id.SPFrameGenEngine to "frameGenEngine", R.id.SWEnableFrameGen to "frameGen", R.id.SPFrameGenMode to "frameGenTargetRate",
+        R.id.SPFrameGenEngine to "frameGen", R.id.SWEnableFrameGen to "frameGen", R.id.SPFrameGenMode to "frameGenTargetRate",
         R.id.SPFrameGenMultiplier to "frameGenMultiplier", R.id.SPFrameGenQuality to "frameGenFlowScale",
         R.id.SWEnableFSR to "rendererFilterMode", R.id.SPUpscalerMode to "rendererFilterMode", R.id.SBSharpness to "graphicsSharpness",
         R.id.SPPostFXMode to "graphicsPostFXMode", R.id.SPReshadeEffect to "reshade", R.id.SBReshadeStrength to "reshadeStrength",
@@ -182,10 +191,42 @@ class WineMenuTest : WineTest() {
     /** One row, or one page, for all of them; or never shown by the engine either. */
     private val elsewhere = setOf(R.id.CBHudFps, R.id.CBHudGpu, R.id.CBHudCpuRam, R.id.CBHudRam, R.id.CBHudBattTemp, R.id.CBHudRenderer, R.id.SPColorMode, R.id.BTSaveGraphicsPreset)
 
+    /** Only for the engine's other way to draw, where they are rows of their own: theOtherWayToDrawHasItsOwnRows. */
+    private val direct = mapOf(R.id.CBEffectHDR to "effect_hdr", R.id.CBEffectVivid to "effect_vivid", R.id.CBEffectFilmic to "effect_filmic",
+        R.id.CBEffectGameClarity to "effect_gameclarity", R.id.CBEffectAnime to "effect_anime", R.id.CBEffectCRT to "effect_crt", R.id.SPTonemapCurve to "toneCurve",
+        R.id.SBTonemapExposure to "toneExposure", R.id.SBTonemapContrast to "toneContrast", R.id.SBTonemapSaturation to "toneSaturation", R.id.SBTonemapGamma to "toneGamma")
+
+    @Test fun theOtherWayToDrawHasItsOwnRows() {
+        assertFalse("colours" in rows())
+        ShadowGameWindow.direct = true
+        assertFalse("graphicsPostFXMode" in rows())
+        assertFalse("graphicsSharpness" in rows())
+        choose("rendererFilterMode", "3")
+        assertEquals("3", value("rendererFilterMode"))
+        slide("graphicsSharpness", 80)
+        assertEquals(80, (rows()["graphicsSharpness"] as Setting.Range).value)
+        assertEquals(3, Shortcut(shortcut.container, shortcut.file).rendererFilterMode)
+        val effects = page("screenEffects")
+        val colours = page("colours")
+        assertEquals(15, effects.size)
+        for ((id, row) in direct) assertTrue(game.resources.getResourceEntryName(id), row in effects || row in colours)
+        (effects["effect_crt"] as Setting.Toggle).set.set(true)
+        (page("screenEffects")["effect_hdr"] as Setting.Toggle).set.set(true)
+        assertEquals("hdr;crt", Shortcut(shortcut.container, shortcut.file).getExtra("screenEffects"))
+        assertEquals("2 on", (rows()["screenEffects"] as Setting.Page).value)
+        (colours["toneContrast"] as Setting.Range).set.set(120)
+        (page("colours")["toneSwap"] as Setting.Toggle).set.set(true)
+        assertEquals(1.2f, game.tonemapContrast)
+        assertTrue(game.tonemapInvertColors)
+        (page("colours")["toneReset"] as Setting.Action).run.run(game)
+        assertEquals(1f, game.tonemapContrast)
+        assertFalse(game.tonemapInvertColors)
+    }
+
     @Test fun everyOldControlHasItsRow() {
         ShadowLossless.status = com.winlator.cmod.lsfg.LosslessScaling.STATUS_OK
         choose("hudMode", "2")
-        turn("frameGen", true)
+        choose("frameGen", "lsfg")
         choose("frameGenTargetRate", "1")
         choose("rendererFilterMode", "3")
         choose("reshade", "2")
@@ -194,7 +235,7 @@ class WineMenuTest : WineTest() {
         val missing = ArrayList<String>()
         fun look(view: View) {
             val control = view is CompoundButton || view is Spinner || view is com.winlator.cmod.widget.SeekBar || view is android.widget.SeekBar || view.hasOnClickListeners()
-            if (control && view.id != View.NO_ID && view.id !in elsewhere) {
+            if (control && view.id != View.NO_ID && view.id !in elsewhere && view.id !in direct) {
                 val row = rowOf[view.id]
                 if (row == null || row !in rows) missing += game.resources.getResourceEntryName(view.id)
             } else if (view is ViewGroup) for (i in 0 until view.childCount) look(view.getChildAt(i))
@@ -219,11 +260,11 @@ class WineMenuTest : WineTest() {
         choose("rendererFilterMode", "3")
         assertEquals(3, picture.now["filter"])
         assertEquals("3", value("rendererFilterMode"))
-        assertEquals("3", shortcut.getExtra("graphicsFilterMode"))
+        assertEquals(3, Shortcut(shortcut.container, shortcut.file).rendererFilterMode)
         slide("graphicsSharpness", 80)
         assertEquals(.8f, picture.now["sharpness"])
         choose("rendererFilterMode", "0")
-        assertEquals("0", shortcut.getExtra("graphicsFilterMode"))
+        assertEquals(0, Shortcut(shortcut.container, shortcut.file).rendererFilterMode)
         choose("graphicsPostFXMode", "2")
         assertEquals(2, picture.now["effect"])
         choose("nativeFpsLimit", "45")
@@ -253,16 +294,56 @@ class WineMenuTest : WineTest() {
     }
 
     @Test fun addedFramesNeedTheirFile() {
-        val refused = runCatching { turn("frameGen", true) }.exceptionOrNull()
+        val refused = runCatching { choose("frameGen", "lsfg") }.exceptionOrNull()
         assertTrue(refused is IllegalArgumentException)
         assertFalse(picture.isFrameGenerationEnabled)
-        choose("frameGenEngine", "1")   // the built-in way
-        assertEquals("wfg", picture.frameGenerationEngine)
-        turn("frameGen", true)
-        assertTrue(picture.isFrameGenerationEnabled)
-        assertEquals("1", shortcut.getExtra("frameGen"))
+        assertEquals("0", value("frameGen"))
+        for (maker in listOf("wfg", "zerofg")) {   // these need no file
+            choose("frameGen", maker)
+            assertEquals(maker, picture.frameGenerationEngine)
+            assertTrue(picture.isFrameGenerationEnabled)
+            assertEquals(maker, value("frameGen"))
+            assertEquals(listOf("1", maker), listOf(shortcut.getExtra("frameGen"), shortcut.getExtra("frameGenEngine")))
+        }
         choose("frameGenFlowScale", "3")
         assertEquals("100", shortcut.getExtra("frameGenFlowScale"))
+    }
+
+    @Test fun addedFramesCanBeTurnedOffAgain() {
+        choose("frameGen", "zerofg")
+        choose("frameGen", "0")
+        assertFalse(picture.isFrameGenerationEnabled)
+        assertEquals("0", shortcut.getExtra("frameGen"))
+        assertFalse("frameGenFlowScale" in rows())
+    }
+
+    @Test fun everyEffectIsKept() {
+        for (effect in (rows()["graphicsPostFXMode"] as Setting.Choice).options.map { it.value }) {
+            choose("graphicsPostFXMode", effect)
+            assertEquals(effect.toInt(), picture.now["effect"] ?: 0)
+            assertEquals(effect, value("graphicsPostFXMode"))
+            assertEquals(effect, "graphicsSharpness" in rows(), WineMenu.hasStrength(effect.toInt()))
+            if ("graphicsSharpness" in rows()) slide("graphicsSharpness", 40)
+            assertEquals(effect, shortcut.getExtra("graphicsPostFXMode").ifEmpty { "0" })
+        }
+    }
+
+    @Test fun theFullNumbers() {
+        choose("hudMode", "3")
+        assertEquals("3", shortcut.getExtra("hudMode"))
+        assertEquals("0", value("hudLayout"))
+        assertEquals(18, page("hudShow").size)
+        val graph = "hud_full_5"
+        val was = (page("hudShow")[graph] as Setting.Toggle).value
+        (page("hudShow")[graph] as Setting.Toggle).set.set(!was)
+        assertEquals(!was, WinlatorHUD.isCompleteOptionEnabled(ctx, 0, 5))
+        assertEquals(!was, (page("hudShow")[graph] as Setting.Toggle).value)
+        choose("hudLayout", "2")
+        assertEquals("2", value("hudLayout"))
+        assertTrue(page("hudShow").isNotEmpty())
+        choose("hudMode", "2")
+        assertFalse("hudLayout" in rows())
+        assertEquals(11, page("hudShow").size)
     }
 
     @Test fun numbersOverTheGame() {

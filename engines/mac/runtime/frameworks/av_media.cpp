@@ -27,6 +27,7 @@
 #include "../media/game_recorder.hpp"
 #include "../objc/objc_runtime.hpp"
 #include "frameworks_core.hpp"
+#include "movie_planes.hpp"
 
 namespace machlator::frameworks::av {
 namespace {
@@ -131,6 +132,8 @@ struct Source {
     AMediaExtractor* ex = nullptr;
     AMediaDataSource* ds = nullptr;
     uintptr_t ds_key = 0;
+    std::shared_ptr<ByteSource> read_from;        // set while the extractor reads through the callbacks
+    std::shared_ptr<std::atomic<bool>> read_stop;
     ~Source() {
         if (ds_key) {
             std::lock_guard<std::mutex> lk(g_open_bytes_mu);
@@ -186,26 +189,34 @@ struct Source {
         });
         AMediaDataSource_setClose(ds, +[](void*) {});
         const media_status_t s = AMediaExtractor_setDataSourceCustom(ex, ds);
+        read_from = bytes;
+        read_stop = stop;
         if (s == AMEDIA_OK && AMediaExtractor_getTrackCount(ex) > 0) return true;
         // The platform's extractor found nothing through the callbacks although the bytes read here are a movie
         // (Paralives, 0.3.36: an H.264 + AAC MP4 of 80 MB, 0 tracks). What it asked for goes to the log, and the same
         // bytes are handed to it as a file descriptor: a sealed in-memory copy, made once per asset.
-        {
-            std::shared_ptr<ReadStats> st;
-            {
-                std::lock_guard<std::mutex> lk(g_open_bytes_mu);
-                st = g_open_bytes[ds_key]->stats;
-            }
-            const int64_t fn = st->first_fail_n.load();
-            MLR_LOGW(kTag, "movie: the extractor %s through the resource loader (status %d; %u reads up to byte %lld of %lld, "
-                     "%u size queries, %u short reads, first at %lld: %lld asked, %lld given); trying an in-memory copy",
-                     s == AMEDIA_OK ? "found no tracks" : "refused the data", int(s), st->reads.load(),
-                     static_cast<long long>(st->max_end.load()), static_cast<long long>(bytes->size(stop.get())),
-                     st->sizes.load(), st->fails.load(), static_cast<long long>(st->first_fail_at.load()),
-                     static_cast<long long>(fn / 1000000), static_cast<long long>(fn % 1000000 - 1));
-        }
+        log_callback_trouble(s == AMEDIA_OK ? "found no tracks" : "refused the data", s);
         const int copy = memory_copy_of(bytes, stop, err);
-        if (copy < 0) return false;
+        return copy >= 0 && open_copy(copy, err);
+    }
+    void log_callback_trouble(const char* what, media_status_t s) {
+        std::shared_ptr<ReadStats> st;
+        {
+            std::lock_guard<std::mutex> lk(g_open_bytes_mu);
+            st = g_open_bytes[ds_key]->stats;
+        }
+        const int64_t fn = st->first_fail_n.load();
+        MLR_LOGW(kTag, "movie: the extractor %s through the resource loader (status %d; %u reads up to byte %lld of %lld, "
+                 "%u size queries, %u short reads, first at %lld: %lld asked, %lld given); trying an in-memory copy",
+                 what, int(s), st->reads.load(), static_cast<long long>(st->max_end.load()),
+                 static_cast<long long>(read_from->size(read_stop.get())), st->sizes.load(), st->fails.load(),
+                 static_cast<long long>(st->first_fail_at.load()), static_cast<long long>(fn / 1000000),
+                 static_cast<long long>(fn % 1000000 - 1));
+    }
+    // The extractor again, on an in-memory copy of the bytes (a descriptor this takes over).
+    bool open_copy(int copy, std::string* err) {
+        read_from.reset();
+        read_stop.reset();
         AMediaExtractor_delete(ex);
         ex = AMediaExtractor_new();
         fd = copy;
@@ -238,6 +249,32 @@ struct Source {
     }
     // The first track whose MIME type starts with `prefix` ("video/", "audio/"), selected; -1 if none.
     int select(const char* prefix, AMediaFormat** fmt_out, std::string* mime_out) {
+        const int track = select_track(prefix, fmt_out, mime_out);
+        if (track < 0 || !read_from || AMediaExtractor_getSampleTrackIndex(ex) >= 0) return track;
+        if (read_stop && read_stop->load(std::memory_order_acquire)) return track;
+        // The track is known, and not even its first sample comes through the callbacks: the decoder would be told that
+        // the movie ended, and the game waits for its first picture for good (issue 123, SpongeBob: Patty Pursuit, Unity,
+        // a movie inside an asset bundle: "0 pictures, 0 lost", a black screen). The in-memory copy here too.
+        log_callback_trouble("gives no sample of a track it found", AMEDIA_OK);
+        std::string why;
+        const int copy = memory_copy_of(read_from, read_stop, &why);
+        if (copy < 0) {
+            MLR_LOGW(kTag, "movie: %s", why.c_str());
+            return track;
+        }
+        AMediaFormat_delete(*fmt_out);
+        *fmt_out = nullptr;
+        if (!open_copy(copy, &why)) {
+            MLR_LOGW(kTag, "movie: %s", why.c_str());
+            return -1;
+        }
+        const int again = select_track(prefix, fmt_out, mime_out);
+        if (again >= 0 && AMediaExtractor_getSampleTrackIndex(ex) < 0) {
+            MLR_LOGW(kTag, "movie: no sample of this track (%s) in the in-memory copy either", prefix);
+        }
+        return again;
+    }
+    int select_track(const char* prefix, AMediaFormat** fmt_out, std::string* mime_out) {
         const size_t n = AMediaExtractor_getTrackCount(ex);
         for (size_t i = 0; i < n; ++i) {
             AMediaFormat* f = AMediaExtractor_getTrackFormat(ex, i);
@@ -263,6 +300,11 @@ bool feed_decoder(AMediaCodec* codec, AMediaExtractor* ex, bool* input_eos) {
     uint8_t* buf = AMediaCodec_getInputBuffer(codec, static_cast<size_t>(ii), &cap);
     const ssize_t n = buf ? AMediaExtractor_readSampleData(ex, buf, cap) : -1;
     if (n < 0) {
+        // The end of the track, unless a sample is there and could not be read.
+        if (AMediaExtractor_getSampleTrackIndex(ex) >= 0) {
+            MLR_LOGW(kTag, "movie: the sample at %.3f s was not read (%lld bytes, the decoder's buffer takes %zu); the track ends here",
+                     AMediaExtractor_getSampleTime(ex) / 1e6, static_cast<long long>(AMediaExtractor_getSampleSize(ex)), cap);
+        }
         AMediaCodec_queueInputBuffer(codec, static_cast<size_t>(ii), 0, 0, 0, AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM);
         *input_eos = true;
         return false;
@@ -319,6 +361,16 @@ std::shared_ptr<VideoFrame> frame_from_image(AImage* img, int w, int h, int64_t 
         }
         AImage_getPlaneRowStride(img, i, &row[i]);
         AImage_getPlanePixelStride(img, i, &pix[i]);
+    }
+    const MoviePlane layout[3] = {{p[0], len[0], row[0], pix[0]}, {p[1], len[1], row[1], pix[1]}, {p[2], len[2], row[2], pix[2]}};
+    if (const char* bad = movie_planes_unreadable(layout, w & ~1, h & ~1)) {
+        if (why) {
+            char b[320];
+            std::snprintf(b, sizeof(b), "image %dx%d format 0x%x: %s (rows %d / %d / %d bytes, values %d / %d / %d apart, %d / %d / %d bytes)",
+                          iw, ih, ifmt, bad, row[0], row[1], row[2], pix[0], pix[1], pix[2], len[0], len[1], len[2]);
+            *why = b;
+        }
+        return nullptr;
     }
     auto f = new_frame(w & ~1, h & ~1, pts);
     w = f->width;
@@ -585,6 +637,7 @@ MediaInfo probe(const MediaLocation& where, const std::shared_ptr<std::atomic<bo
     info.video_fourcc = fourcc_for_mime(info.video_mime);
 
     // A decoder for it.
+    MLR_LOG_STEP(kTag, "movie: is there a decoder for %s?", info.video_mime.c_str());
     AMediaCodec* dec = AMediaCodec_createDecoderByType(info.video_mime.c_str());
     if (!dec) {
         info.error = "no decoder for " + info.video_mime;
@@ -867,6 +920,7 @@ void Playback::video_thread() {
         MLR_LOGE(kTag, "movie '%s': video track not opened (%s): no pictures", path_.c_str(), err.c_str());
         return idle();
     }
+    MLR_LOG_STEP(kTag, "movie: a decoder for %s is made and set up", info_.video_mime.c_str());
     AMediaCodec* codec = AMediaCodec_createDecoderByType(info_.video_mime.c_str());
     // To an AImageReader first (YUV_420_888 hands out any decoder's layout through its plane strides); decoders that
     // cannot draw into one decode to byte buffers.
@@ -888,6 +942,7 @@ void Playback::video_thread() {
             codec = nullptr;
         }
     }
+    MLR_LOG_STEP(kTag, "movie: the video decoder starts");
     if (!codec || AMediaCodec_start(codec) != AMEDIA_OK) {
         MLR_LOGE(kTag, "movie '%s': the %s decoder did not start: no pictures", path_.c_str(), info_.video_mime.c_str());
         if (codec) AMediaCodec_delete(codec);
@@ -1083,7 +1138,8 @@ void Playback::audio_thread() {
         AAudioStreamBuilder_setSharingMode(b, AAUDIO_SHARING_MODE_SHARED);
         AAudioStreamBuilder_setUsage(b, AAUDIO_USAGE_GAME);
         AAudioStreamBuilder_setContentType(b, AAUDIO_CONTENT_TYPE_MOVIE);
-        const aaudio_result_t r = AAudioStreamBuilder_openStream(b, &stream);
+        MLR_LOG_STEP(kTag, "movie: its sound stream is opened");
+    const aaudio_result_t r = AAudioStreamBuilder_openStream(b, &stream);
         AAudioStreamBuilder_delete(b);
         if (r != AAUDIO_OK) {
             MLR_LOGW(kTag, "movie: sound stream not opened (%s)", AAudio_convertResultToText(r));

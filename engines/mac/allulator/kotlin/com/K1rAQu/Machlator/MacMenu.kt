@@ -68,7 +68,8 @@ internal class MacMenu(private val activity: Activity, private val live: LiveSet
     private fun now(): MacRows {
         val run = Run(facts.warmupRun, facts.launchedAspect, enlarges(), facts.mfxNamed, MachlatorJni.nativeGameReadsControllers(), KeyboardMouse.mousePresent(),
             upscalerTrouble(), framesTrouble())
-        return MacRows(activity, rows, live, Found(facts.profileId, facts.mfxUpscaler, { facts.mfxFrameGen }, facts.frameGenLaunched, boost = true, run = run))
+        return MacRows(activity, rows, live, Found(facts.profileId, facts.mfxUpscaler, { facts.mfxFrameGen }, facts.frameGenLaunched, boost = true,
+            npu = facts.npu, nfru = facts.nfruReady, run = run))
     }
 
     // ---- the menu ----
@@ -136,6 +137,7 @@ internal class MacMenu(private val activity: Activity, private val live: LiveSet
                 MachlatorJni.nativeSetFrameGen(s.frameGen, s.fgFlow, s.fgPerformance)
                 MachlatorJni.nativeSetFsrUiFix(s.fsrUiHudless, s.fsrHudMask)
             }
+            "fg_repair" -> MachlatorJni.nativeSetFrameGenRepair(s.fgRepair)
             "game_fg_engine" -> MachlatorJni.nativeSetGameFg(s.gameFgEngine)
             "hdr_output" -> MachlatorJni.nativeSetHdrOutput(s.hdrOutput && !facts.warmupRun)
             "record_mic" -> if (s.recordMic) window.askForMicrophone()
@@ -217,15 +219,17 @@ internal class MacMenu(private val activity: Activity, private val live: LiveSet
 
     private fun framesTrouble(): String = when {
         settling -> ""
-        OverlayModel.frameGenChoice(live.frameGen, live.fgEngine == LiveSettings.FG_ENGINE_FSR, facts) != FrameGenChoice.FSR ->
+        !OverlayModel.frameGenChoice(live.frameGen, live.fgEngine, facts).fromVectors ->
             if (live.frameGen != 0 && MachlatorJni.nativeGetFrameGenStatus().startsWith("!")) "No frames are added at the moment. The reason is in Advanced, This run." else ""
         else -> when (MachlatorJni.nativeGetFsrFgHint()) {
             FsrFgHint.NONE -> ""
-            FsrFgHint.NO_VECTORS_LSFG -> "AMD FSR 3.1 needs MetalFX, in the game's own picture settings. Lossless Scaling does it meanwhile."
-            FsrFgHint.NO_VECTORS -> "AMD FSR 3.1 needs MetalFX, in the game's own picture settings. Until then no frames are added."
+            FsrFgHint.NO_VECTORS_LSFG -> "${vectorEngine()} needs MetalFX, in the game's own picture settings. Lossless Scaling does it meanwhile."
+            FsrFgHint.NO_VECTORS -> "${vectorEngine()} needs MetalFX, in the game's own picture settings. Until then no frames are added."
             else -> "No frames are added at the moment: something is wrong in Allulator."
         }
     }
+
+    private fun vectorEngine() = if (live.fgEngine == LiveSettings.FG_ENGINE_NFRU && facts.npu) "Arm NFRU" else "AMD FSR 3.1"
 
     private var seen: List<Any> = emptyList()
 

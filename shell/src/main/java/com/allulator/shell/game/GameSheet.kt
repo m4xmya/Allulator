@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.rounded.AddToHomeScreen
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
@@ -71,6 +72,7 @@ import com.allulator.shell.ui.statusLabel
 fun GameSheet(
     game: HomeGame, ownArt: Boolean, close: () -> Unit, play: () -> Unit, settings: () -> Unit, findArt: () -> Unit, pickArt: () -> Unit, clearArt: () -> Unit, remove: () -> Unit,
     rename: () -> Unit, pin: () -> Unit, prepares: Boolean = false, preparing: Preparing? = null, prepare: (Setting.Task) -> Unit = {},
+    importSave: ((folder: Boolean) -> Unit)? = null, moveIn: (() -> Unit)? = null,
 ) {
     Sheet(game.ref.title, close, Modifier.moreKey(close)) {   // Y opened it, and Y closes it
         Row(horizontalArrangement = Arrangement.spacedBy(Space.l), verticalAlignment = Alignment.CenterVertically) {
@@ -91,9 +93,11 @@ fun GameSheet(
                 Text("Play")
             }
         }
-        if (prepares) Halves(preparing, prepare)
+        if (prepares) Prepare(preparing, prepare)
+        if (importSave != null) Halves("Import save", { importSave(false) }, "Import save folder", { importSave(true) })
         Column {
             Line(Icons.Rounded.Tune, "Game settings", settings)
+            if (moveIn != null) Line(Icons.AutoMirrored.Rounded.DriveFileMove, "Move to its own folder", moveIn)
             Line(Icons.Rounded.Edit, "Rename", rename)
             Line(Icons.Rounded.ImageSearch, "Find a cover", findArt)
             Line(Icons.Rounded.Image, "Choose a picture as cover", pickArt)
@@ -104,13 +108,19 @@ fun GameSheet(
     }
 }
 
-/** One button in two halves: prepare the game, or take what was prepared before out of a folder. Its place is there before the engine has answered. */
+/** Prepare the game, or take what was prepared before out of a folder. Its place is there before the engine has answered. */
 @Composable
-private fun Halves(now: Preparing?, run: (Setting.Task) -> Unit) = Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), Arrangement.spacedBy(3.dp)) {
+private fun Prepare(now: Preparing?, run: (Setting.Task) -> Unit) {
     val make = now?.make
     val alone = now != null && make == null   // this phone cannot prepare it
-    if (!alone) Half(make?.title ?: "Prepare", RoundedCornerShape(ROUND, INNER, INNER, ROUND), make?.let { { run(it) } })
-    Half(now?.find?.title ?: "Find in a folder", if (alone) RoundedCornerShape(ROUND) else RoundedCornerShape(INNER, ROUND, ROUND, INNER), now?.let { { run(it.find) } })
+    Halves(if (alone) null else make?.title ?: "Prepare", make?.let { { run(it) } }, now?.find?.title ?: "Find in a folder", now?.let { { run(it.find) } })
+}
+
+/** One button in two halves. Without a click a half cannot be used yet. */
+@Composable
+private fun Halves(first: String?, onFirst: (() -> Unit)?, second: String, onSecond: (() -> Unit)?) = Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), Arrangement.spacedBy(3.dp)) {
+    if (first != null) Half(first, RoundedCornerShape(ROUND, INNER, INNER, ROUND), onFirst)
+    Half(second, if (first == null) RoundedCornerShape(ROUND) else RoundedCornerShape(INNER, ROUND, ROUND, INNER), onSecond)
 }
 
 private val ROUND = 26.dp

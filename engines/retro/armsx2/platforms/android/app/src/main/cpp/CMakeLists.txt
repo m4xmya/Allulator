@@ -30,9 +30,9 @@ list(APPEND PCSX2_DEFS ENABLE_LIBRETRO)
 include(SearchForStuff)
 
 # The version that is vendored, not a tag of Allulator's (get_git_version_info() asks git).
-set(PCSX2_GIT_TAG "3.0.6")
-set(PCSX2_GIT_REV "3.0.6")
-set(PCSX2_GIT_HASH "70413bf911e59142b5f8c7eeac3f0373c078f3fd")
+set(PCSX2_GIT_TAG "3.1")
+set(PCSX2_GIT_REV "3.1")
+set(PCSX2_GIT_HASH "68122704675408cfb032120f91aada0998003a91")
 set(PCSX2_GIT_DATE "")
 write_svnrev_h()
 

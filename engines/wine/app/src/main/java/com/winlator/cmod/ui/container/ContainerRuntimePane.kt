@@ -86,6 +86,7 @@ internal fun ContainerRuntimePane(
     var surfaceFormat by remember { mutableStateOf(container.getSurfaceFormat()) }
     var displayXBypass by remember { mutableStateOf(container.getTrueDisplayX()) }
     var displayXPerformance by remember { mutableStateOf(container.getDisplayXPerformanceMode()) }
+    var performanceBoost by remember { mutableStateOf(container.getPerformanceBoost()) }
     var displayXRefresh by remember { mutableStateOf(container.getDisplayXPresentAtRefreshRate()) }
     var displayXMode by remember { mutableStateOf(container.getDisplayXPresentMode()) }
     var displayXRange by remember { mutableStateOf(container.getDisplayXDynamicRange()) }
@@ -124,6 +125,7 @@ internal fun ContainerRuntimePane(
     var installing by remember { mutableStateOf<Set<String>>(emptySet()) }
     val scope = rememberCoroutineScope()
     val catalog by produceState<SettingsCatalog?>(null, arm64, revision) {
+        value = loadSettingsCatalog(context, arm64, dxvkVersion, vkd3dVersion, fexVersion, boxVersion, driverVersion, refreshRemote = false)
         value = loadSettingsCatalog(context, arm64, dxvkVersion, vkd3dVersion, fexVersion, boxVersion, driverVersion)
     }
 
@@ -184,13 +186,21 @@ internal fun ContainerRuntimePane(
                     renderer = it
                     container.setRendererNative(it == "EGL")
                     container.setUseDisplayX(it == "DisplayX")
-                    if (it == "EGL" && filterMode > 1) { filterMode = 0; container.setRendererFilterMode(0) }
+                    if (it == "EGL" && filterMode == 5) { filterMode = 0; container.setRendererFilterMode(0) }
                     container.saveData()
                 }
                 SettingsDivider()
                 SettingChoice(uiStr(R.string.ui_surface_format), if (surfaceFormat == "bgra8") "BGRA" else "RGBA", listOf("RGBA", "BGRA")) {
                     surfaceFormat = if (it == "BGRA") "bgra8" else "rgba8"
                     container.setSurfaceFormat(surfaceFormat); container.saveData()
+                }
+                if (renderer != "DisplayX") {
+                    SettingsDivider()
+                    SettingToggle(uiStr(R.string.ui_game_performance_mode), performanceBoost) {
+                        performanceBoost = it
+                        container.setPerformanceBoost(it)
+                        container.saveData()
+                    }
                 }
                 if (renderer == "DisplayX") {
                     SettingsDivider()
@@ -204,6 +214,24 @@ internal fun ContainerRuntimePane(
                     SettingsDivider()
                     if (displayXBypass) {
                     SettingChoice(uiStr(R.string.ui_dynamic_range), displayXRange.uppercase(), listOf("SDR", "HDR")) { displayXRange = it.lowercase(); container.setDisplayXDynamicRange(displayXRange); container.saveData() }
+                    }
+                    catalog?.let { c ->
+                        SettingsDivider()
+                        SettingMappedChoice(uiStr(R.string.ui_renderer_driver), rendererDriverId, c.rendererDrivers) {
+                            rendererDriverId = it; container.setRendererDriverId(it); container.saveData()
+                        }
+                    }
+                    SettingsDivider()
+                    val dxUpscalers = linkedMapOf(
+                        "0" to uiStr(R.string.ui_off),
+                        "2" to "Snapdragon Super Resolution",
+                        "3" to "AMD FidelityFX Super Resolution",
+                        "4" to "Lanczos 2 (16-tap)",
+                        "6" to "LSR"
+                    )
+                    val selectedDxUpscaler = filterMode.toString().takeIf { dxUpscalers.containsKey(it) } ?: "0"
+                    SettingMappedChoice(uiStr(R.string.ui_texture_filter), selectedDxUpscaler, dxUpscalers) {
+                        filterMode = it.toIntOrNull() ?: 0; container.setRendererFilterMode(filterMode); container.saveData()
                     }
                 } else {
                     if (renderer == "Vulkan") {
@@ -219,7 +247,7 @@ internal fun ContainerRuntimePane(
                         }
                     }
                     SettingsDivider()
-                    val filters = if (renderer == "EGL") listOf("Bilinear", "Nearest neighbor") else listOf("Bilinear", "Nearest neighbor", "Snapdragon Super Resolution", "AMD FidelityFX Super Resolution", "Lanczos 2 (16-tap)", "Color Boost")
+                    val filters = listOf("Bilinear", "Nearest neighbor", "Snapdragon Super Resolution", "AMD FidelityFX Super Resolution", "Lanczos 2 (16-tap)", "Color Boost", "LSR")
                     SettingChoice(uiStr(R.string.ui_texture_filter), filters.getOrElse(filterMode) { filters.first() }, filters) {
                         filterMode = filters.indexOf(it).coerceAtLeast(0); container.setRendererFilterMode(filterMode); container.saveData()
                     }

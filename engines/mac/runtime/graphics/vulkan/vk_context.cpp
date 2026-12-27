@@ -1,5 +1,6 @@
 #include "../vela/vela_fsr4.hpp"
 #include "vk_context.hpp"
+#include "format_blocks.hpp"
 
 #include <fcntl.h>
 #include <sys/mman.h>
@@ -31,6 +32,7 @@
 #include "../../core/device_info.hpp"
 #include "../../core/logger.hpp"
 #include "../../core/thread_annotations.hpp"
+#include "../../core/uncached_memory.hpp"
 #include "image_requirements.hpp"
 #include "gpu_addresses.hpp"
 #include "gpu_allocator.hpp"
@@ -607,6 +609,12 @@ bool VkContext::init(ANativeWindow* window, uint32_t width, uint32_t height, con
         MLR_LOGI(kTag, "Driver [%s]: driverVersion=0x%08x", driver_label_.c_str(), props.driverVersion);
     }
     profile_ = make_gpu_profile(facts);
+    if (const char* e = std::getenv("MACHLATOR_ARM_FIXES"); profile_.policy.arm.any()) {
+        if (e && e[0] == '0') profile_.policy.arm = {};
+        const std::string on = arm_fixes_text(profile_.policy.arm);
+        MLR_LOGI(kTag, "Mistakes of Arm's driver that are worked around: %s",
+                 on.empty() ? "none (MACHLATOR_ARM_FIXES=0)" : on.c_str());
+    }
     const GpuVerdict verdict = check_offers(query_offers(physical_device_));
     const GpuAdvice advice = advice_for(profile_);
     // A game that calls Vulkan itself brings shaders of its own: what the translator needs is no matter to it.
@@ -1207,6 +1215,7 @@ bool VkContext::init(ANativeWindow* window, uint32_t width, uint32_t height, con
     has_cache_control_ = vk13.pipelineCreationCacheControl == VK_TRUE;
     // OpSDot for INT8 inference (runtime/graphics/nn): enabled when offered; it changes nothing for other shaders.
     en13.shaderIntegerDotProduct = vk13.shaderIntegerDotProduct;
+    en13.textureCompressionASTC_HDR = vk13.textureCompressionASTC_HDR;  // MTLPixelFormatASTC_*_HDR
     has_int_dot_ = vk13.shaderIntegerDotProduct == VK_TRUE;
     MLR_LOGI(kTag, "shaderDemoteToHelperInvocation=%u", vk13.shaderDemoteToHelperInvocation);
     if (!vk13.shaderDemoteToHelperInvocation) {
@@ -1673,6 +1682,8 @@ bool VkContext::init(ANativeWindow* window, uint32_t width, uint32_t height, con
     // device-level entry points switch from the loader's trampolines to this device's table (R11; vk_dispatch.hpp).
     // One device per process (the game's), so the global pointers may belong to it.
     load_vulkan_device_functions(device_);
+    if (profile_.policy.arm.retry_waits) make_waits_patient();
+    guard_uncached_memory(props.vendorID);
     vkGetDeviceQueue(device_, graphics_qf_, 0, &graphics_queue_);
     if (has_mesh_shaders_) {
         draw_mesh_tasks_ = reinterpret_cast<PFN_vkCmdDrawMeshTasksEXT>(
@@ -1731,8 +1742,10 @@ bool VkContext::init(ANativeWindow* window, uint32_t width, uint32_t height, con
         game_vulkan_info_.v11.pNext = game_vulkan_info_.v12.pNext = game_vulkan_info_.v13.pNext = nullptr;
         game_vulkan_info_.extensions.assign(dev_exts.begin(), dev_exts.end());
     }
-    // ARM Mali: GPU load and clock from the GPU's hardware counters into the log (sysfs is closed on MediaTek phones).
-    if (profile_.mali()) mali::start();
+    // ARM Mali: GPU load and clock from the GPU's hardware counters into the log (sysfs is closed on MediaTek phones). Only when
+    // asked for: they need a second context of the kernel driver, and not one of 39 players' logs with a Mali had them (31 GPUs
+    // of the older kind, 6 kernels that refuse the reader with ENOTTY).
+    if (const char* const v = std::getenv("MACHLATOR_MALI_COUNTERS"); v && *v == '1' && profile_.mali()) mali::start();
     if (has_display_timing_) {
         get_refresh_cycle_ = reinterpret_cast<PFN_vkGetRefreshCycleDurationGOOGLE>(
             vkGetDeviceProcAddr(device_, "vkGetRefreshCycleDurationGOOGLE"));
@@ -2088,6 +2101,9 @@ bool VkContext::create_swapchain(ANativeWindow* /*window*/, uint32_t width, uint
     swci.clipped = VK_TRUE;
     swci.oldSwapchain = old_swapchain;
 
+    MLR_LOG_STEP(kTag, "a swapchain of %u images %ux%u, preTransform 0x%x, present mode %d is made next%s", img_cnt,
+                 image_extent.width, image_extent.height, static_cast<unsigned>(swci.preTransform), static_cast<int>(present_mode),
+                 replacing ? " in place of the one before" : "");
     const VkResult sc_res = vkCreateSwapchainKHR(device_, &swci, nullptr, &swapchain_);
     drop_old();  // retired by the call whatever it returned; the new one (if any) owns the window now
     if (sc_res != VK_SUCCESS) {
@@ -2194,7 +2210,7 @@ bool VkContext::create_swapchain(ANativeWindow* /*window*/, uint32_t width, uint
     MLR_LOGI(kTag, "Swapchain created: %ux%u, fmt=%d, images=%u, currentTransform=0x%x preTransform=0x%x, "
              "pre-rotation %s (images %ux%u)", extent.width, extent.height, static_cast<int>(swapchain_format_), sc_cnt,
              static_cast<unsigned>(caps.currentTransform), static_cast<unsigned>(swci.preTransform),
-             rotation == 0 ? (prerotate_ ? "not needed" : "off (marker)")
+             rotation == 0 ? (prerotate_ ? "not needed" : "off (by choice)")
                            : rotation == 1 ? "90" : rotation == 2 ? "180" : "270",
              image_extent.width, image_extent.height);
     return true;
@@ -2447,6 +2463,11 @@ bool VkContext::present(uint32_t image_idx, VkSemaphore wait_sem, VkResult* out_
         ptimes.pTimes = &ptime;
         pi.pNext = &ptimes;
         dt_calls_[ptime.presentID % kDtCalls] = {ptime.presentID, call_ns};
+    }
+    static std::atomic<uint32_t> s_steps{0};
+    if (log_kept_closely() && s_steps.fetch_add(1, std::memory_order_relaxed) < 200) {
+        MLR_LOG_STEP(kTag, "image %u goes to the display next (%ux%u, preTransform 0x%x)", image_idx, swapchain_image_extent_.width,
+                     swapchain_image_extent_.height, static_cast<unsigned>(swapchain_pre_transform_));
     }
     const VkResult r = vkQueuePresentKHR(graphics_queue_, &pi);  // caller holds queue_mtx_
     gpu_turbo_note_present();  // GPU Turbo MAX CLOCK holds the clock only while frames are shown
@@ -3466,6 +3487,26 @@ void* VkContext::map_block(VkDeviceMemory mem, VkDeviceSize size) {
     return p;
 }
 
+// Without memory that is both CPU-cached and coherent the game's buffers are uncached, and the CPU may have no atomic
+// instructions for them (core/uncached_memory.hpp). Samsung's Xclipse lists such memory, but a Galaxy A56 restarted at the
+// same place of the same game as the phones with Mali (issues 192 and 193: right after its 64 MiB buffer was made), so its
+// word is not taken; where it is true after all, a few atomics are only slower. Qualcomm's chips are left as they were: none
+// was seen to need it. MACHLATOR_UNCACHED_ATOMICS: 0 off, 1 on every chip.
+void VkContext::guard_uncached_memory(uint32_t vendor) {
+    constexpr VkMemoryPropertyFlags kCoherent = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    constexpr uint32_t kQualcomm = 0x5143, kSamsung = 0x144D;
+    const bool cached = find_memory_type(~0u, kCoherent | VK_MEMORY_PROPERTY_HOST_CACHED_BIT) != UINT32_MAX;
+    const char* const v = std::getenv("MACHLATOR_UNCACHED_ATOMICS");
+    if (!(v && *v ? *v != '0' : vendor == kSamsung || (!cached && vendor != kQualcomm))) return;
+    if (!core::uncached::enable()) {
+        MLR_LOGE(kTag, "No address space for the table of uncached memory: atomics of the game in GPU buffers may end it");
+        return;
+    }
+    note_uncached_maps(mem_props_);
+    MLR_LOGI(kTag, "%s: atomic instructions on GPU memory are done under a lock (MACHLATOR_UNCACHED_ATOMICS=0 turns that off)",
+             cached ? "The CPU may see GPU memory uncached here" : "The graphics driver has no memory that is both CPU-cached and coherent");
+}
+
 // Whether memory mapped at an address of ours is that memory, there and back again: init() decides by it which way is taken.
 bool VkContext::placed_maps_hold() {
     const VkDeviceSize size = std::max<VkDeviceSize>(64 << 10, placed_map_align_);
@@ -3539,6 +3580,7 @@ bool VkContext::move_block_to(VkDeviceMemory mem, VkDeviceSize size, void* addr)
         std::lock_guard lock(moved_mtx_);
         moved_[mem] = {addr, size, moved == MoveResult::kHole};
     }
+    note_map(mem, addr);
     mem_heaps_mapped_.fetch_add(size, std::memory_order_relaxed);
     return true;
 }
@@ -3559,12 +3601,14 @@ bool VkContext::map_block_at(VkDeviceMemory mem, VkDeviceSize size, void* addr) 
         if (r == VK_SUCCESS) vkUnmapMemory(device_, mem);
         return false;
     }
+    note_map(mem, addr);
     mem_heaps_mapped_.fetch_add(size, std::memory_order_relaxed);
     return true;
 }
 
 void VkContext::unmap_block_at(VkDeviceMemory mem, VkDeviceSize size) {
     if (device_ == VK_NULL_HANDLE || mem == VK_NULL_HANDLE) return;
+    note_map(mem, nullptr);
     if (placed_by_move_) {
         MovedMap m;
         {
@@ -3995,25 +4039,11 @@ bool VkContext::create_image(
     // of srgb_to_unorm / srgb_twin in metal_runtime.cpp.
     VkFormat view_formats[2] = {format, format};
     switch (format) {
-        case VK_FORMAT_R8G8B8A8_SRGB: view_formats[1] = VK_FORMAT_R8G8B8A8_UNORM; break;
-        case VK_FORMAT_R8G8B8A8_UNORM: view_formats[1] = VK_FORMAT_R8G8B8A8_SRGB; break;
-        case VK_FORMAT_B8G8R8A8_SRGB: view_formats[1] = VK_FORMAT_B8G8R8A8_UNORM; break;
-        case VK_FORMAT_B8G8R8A8_UNORM: view_formats[1] = VK_FORMAT_B8G8R8A8_SRGB; break;
-        case VK_FORMAT_BC1_RGBA_SRGB_BLOCK: view_formats[1] = VK_FORMAT_BC1_RGBA_UNORM_BLOCK; break;
-        case VK_FORMAT_BC1_RGBA_UNORM_BLOCK: view_formats[1] = VK_FORMAT_BC1_RGBA_SRGB_BLOCK; break;
-        case VK_FORMAT_BC2_SRGB_BLOCK: view_formats[1] = VK_FORMAT_BC2_UNORM_BLOCK; break;
-        case VK_FORMAT_BC2_UNORM_BLOCK: view_formats[1] = VK_FORMAT_BC2_SRGB_BLOCK; break;
-        case VK_FORMAT_BC3_SRGB_BLOCK: view_formats[1] = VK_FORMAT_BC3_UNORM_BLOCK; break;
-        case VK_FORMAT_BC3_UNORM_BLOCK: view_formats[1] = VK_FORMAT_BC3_SRGB_BLOCK; break;
-        case VK_FORMAT_BC7_SRGB_BLOCK: view_formats[1] = VK_FORMAT_BC7_UNORM_BLOCK; break;
-        case VK_FORMAT_BC7_UNORM_BLOCK: view_formats[1] = VK_FORMAT_BC7_SRGB_BLOCK; break;
-        case VK_FORMAT_ASTC_4x4_SRGB_BLOCK: view_formats[1] = VK_FORMAT_ASTC_4x4_UNORM_BLOCK; break;
-        case VK_FORMAT_ASTC_4x4_UNORM_BLOCK: view_formats[1] = VK_FORMAT_ASTC_4x4_SRGB_BLOCK; break;
         // One-way pairs (srgb_to_unorm only): the UNORM image gets its sRGB format as extra_view_format, where it may be
         // viewed so (new_texture_plain), and is plain otherwise.
         case VK_FORMAT_R8_SRGB: view_formats[1] = VK_FORMAT_R8_UNORM; break;
         case VK_FORMAT_R8G8_SRGB: view_formats[1] = VK_FORMAT_R8G8_UNORM; break;
-        default: break;
+        default: view_formats[1] = format_blocks::srgb_pair(format); break;
     }
     VkImageFormatListCreateInfo fmt_list{VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO};
     std::vector<VkFormat> class_formats =

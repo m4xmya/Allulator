@@ -1,0 +1,191 @@
+#version 450
+#extension GL_EXT_samplerless_texture_functions : require
+
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform texture2D uTexture;
+layout(set = 0, binding = 1) uniform writeonly image2D dstImage;
+
+layout(constant_id = 0) const int EFFECT_ID = 0;
+
+layout(push_constant) uniform Registers {
+    int srcWidth;
+    int srcHeight;
+    int dstWidth;
+    int dstHeight;
+    int effectId;
+    float strength;
+} registers;
+
+vec3 fetchTexel(ivec2 p, ivec2 maxCoord) {
+    return texelFetch(uTexture, clamp(p, ivec2(0), maxCoord), 0).rgb;
+}
+
+float luma(vec3 c) {
+    return dot(c, vec3(0.2126, 0.7152, 0.0722));
+}
+
+vec3 adjustSaturation(vec3 c, float amount) {
+    float y = luma(c);
+    return clamp(mix(vec3(y), c, amount), 0.0, 1.0);
+}
+
+vec3 adjustContrast(vec3 c, float amount) {
+    return clamp((c - 0.5) * amount + 0.5, 0.0, 1.0);
+}
+
+vec3 acesTonemap(vec3 c) {
+    c = max(c, vec3(0.0));
+    const float a = 2.51;
+    const float b = 0.03;
+    const float d = 0.59;
+    const float e = 0.14;
+    const float f = 2.43;
+    return clamp((c * (a * c + b)) / (c * (f * c + d) + e), 0.0, 1.0);
+}
+
+vec3 blurCross(ivec2 coord, ivec2 maxCoord) {
+    return (fetchTexel(coord + ivec2( 0, -1), maxCoord)
+          + fetchTexel(coord + ivec2( 0,  1), maxCoord)
+          + fetchTexel(coord + ivec2(-1,  0), maxCoord)
+          + fetchTexel(coord + ivec2( 1,  0), maxCoord)) * 0.25;
+}
+
+vec3 adaptiveSharpen(vec3 c, ivec2 coord, ivec2 maxCoord, float amount) {
+    vec3 n = fetchTexel(coord + ivec2( 0, -1), maxCoord);
+    vec3 s = fetchTexel(coord + ivec2( 0,  1), maxCoord);
+    vec3 w = fetchTexel(coord + ivec2(-1,  0), maxCoord);
+    vec3 e = fetchTexel(coord + ivec2( 1,  0), maxCoord);
+    vec3 localMin = min(c, min(min(n, s), min(w, e)));
+    vec3 localMax = max(c, max(max(n, s), max(w, e)));
+    vec3 range = localMax - localMin;
+    vec3 blur = (n + s + w + e) * 0.25;
+    float edge = clamp(luma(range) * 2.4, 0.0, 1.0);
+    float adaptive = mix(1.0, 0.38, edge);
+    return clamp(c + (c - blur) * amount * adaptive, 0.0, 1.0);
+}
+
+vec3 applyDLS(vec3 orig, ivec2 coord, ivec2 maxCoord, float sharp) {
+    float SAT = 1.0 + sharp * 0.20;
+    float CON = 1.0 + sharp * 0.12;
+    float SHARP = sharp * 1.2;
+    vec3 c = clamp((orig - 0.5) * CON + 0.5, 0.0, 1.0);
+    float gray = dot(c, vec3(0.299, 0.587, 0.114));
+    c = mix(vec3(gray), c, SAT);
+    vec3 blur = blurCross(coord, maxCoord);
+    return clamp(c + (orig - blur) * SHARP, 0.0, 1.0);
+}
+
+// Exact algebraic equivalent of RGB -> YIQ -> (pow(Y, 1.12), I*1.2, Q*1.2) -> RGB:
+// column 0 of YIQ->RGB is (1,1,1) and scaling I/Q uniformly by 1.2 is chroma scaling around Y.
+vec3 applyNatural(vec3 c) {
+    float y = dot(c, vec3(0.299, 0.587, 0.114));
+    float yGamma = pow(max(y, 0.0), 1.12);
+    return clamp(vec3(yGamma) + (c - vec3(y)) * 1.2, 0.0, 1.0);
+}
+
+vec3 applyVibrance(vec3 c, float strength) {
+    float hi = max(c.r, max(c.g, c.b));
+    float lo = min(c.r, min(c.g, c.b));
+    float saturation = hi - lo;
+    float amount = mix(0.08, 0.42, clamp(strength, 0.0, 1.0));
+    float gain = 1.0 + amount * (1.0 - saturation);
+    return adjustSaturation(c, gain);
+}
+
+vec3 applyCurves(vec3 c, float strength) {
+    vec3 sCurve = c * c * (3.0 - 2.0 * c);
+    float amount = mix(0.18, 0.78, clamp(strength, 0.0, 1.0));
+    return clamp(mix(c, sCurve, amount), 0.0, 1.0);
+}
+
+vec3 applyCASLite(vec3 c, ivec2 coord, ivec2 maxCoord, float strength) {
+    return adaptiveSharpen(c, coord, maxCoord, mix(0.22, 0.90, clamp(strength, 0.0, 1.0)));
+}
+
+vec3 applyTechnicolor(vec3 c, float strength) {
+    vec3 warm = vec3(
+        c.r * 1.10 + c.g * 0.04 - c.b * 0.03,
+        c.g * 1.04 + c.r * 0.02,
+        c.b * 0.92 + c.g * 0.05
+    );
+    warm = clamp((warm - 0.5) * 1.06 + 0.5, 0.0, 1.0);
+    float amount = mix(0.20, 0.72, clamp(strength, 0.0, 1.0));
+    return mix(c, warm, amount);
+}
+
+vec3 applyLevels(vec3 c, float strength) {
+    float s = clamp(strength, 0.0, 1.0);
+    float blackPoint = mix(0.012, 0.055, s);
+    float whitePoint = mix(0.992, 0.955, s);
+    vec3 leveled = clamp((c - blackPoint) / max(whitePoint - blackPoint, 1e-3), 0.0, 1.0);
+    float gamma = mix(1.0, 0.94, s);
+    return pow(leveled, vec3(gamma));
+}
+
+vec3 applyCinematicProfile(vec3 base, float strength) {
+    float s = clamp(strength, 0.0, 1.0);
+    vec3 film = acesTonemap(base * mix(1.03, 1.22, s));
+    vec3 c = mix(base, film, mix(0.40, 0.78, s));
+    float y = luma(c);
+    float shadows = 1.0 - smoothstep(0.12, 0.55, y);
+    float highlights = smoothstep(0.45, 0.90, y);
+    c += vec3(-0.018, 0.007, 0.025) * shadows * s;
+    c += vec3(0.028, 0.010, -0.014) * highlights * s;
+    c = adjustSaturation(c, mix(0.98, 1.10, s));
+    c = adjustContrast(c, mix(1.02, 1.09, s));
+    return clamp(c, 0.0, 1.0);
+}
+
+vec3 applyCompetitiveProfile(vec3 base, ivec2 coord, ivec2 maxCoord, float strength) {
+    float s = clamp(strength, 0.0, 1.0);
+    vec3 lifted = pow(max(base, vec3(0.0)), vec3(mix(0.94, 0.82, s)));
+    lifted = mix(lifted, acesTonemap(lifted * 1.08), 0.25 + 0.20 * s);
+    vec3 sharp = adaptiveSharpen(base, coord, maxCoord, mix(0.38, 1.05, s));
+    vec3 c = mix(lifted, sharp, mix(0.42, 0.70, s));
+    c = adjustSaturation(c, mix(1.03, 1.13, s));
+    c = adjustContrast(c, mix(1.01, 1.06, s));
+    return clamp(c, 0.0, 1.0);
+}
+
+vec3 applyAdaptiveSharpenProfile(vec3 base, ivec2 coord, ivec2 maxCoord, float strength) {
+    float s = clamp(strength, 0.0, 1.0);
+    return adaptiveSharpen(base, coord, maxCoord, mix(0.42, 1.40, s));
+}
+
+vec3 applyArcadeProfile(vec3 base, ivec2 coord, ivec2 maxCoord, float strength) {
+    float s = clamp(strength, 0.0, 1.0);
+    vec3 c = pow(max(base, vec3(0.0)), vec3(mix(0.97, 0.88, s)));
+    c = adjustContrast(c, mix(1.06, 1.18, s));
+    c = adjustSaturation(c, mix(1.18, 1.42, s));
+    c.r *= mix(1.01, 1.055, s);
+    c.b *= mix(1.00, 0.965, s);
+    vec3 sharp = adaptiveSharpen(base, coord, maxCoord, mix(0.22, 0.65, s));
+    c = mix(c, sharp, mix(0.18, 0.42, s));
+    return clamp(c, 0.0, 1.0);
+}
+
+void main() {
+    ivec2 coord = ivec2(gl_WorkGroupID.xy * 16u + gl_LocalInvocationID.xy);
+    if (any(greaterThanEqual(coord, ivec2(registers.srcWidth, registers.srcHeight))))
+        return;
+
+    ivec2 maxCoord = ivec2(registers.srcWidth - 1, registers.srcHeight - 1);
+    vec4 src = texelFetch(uTexture, coord, 0);
+    float s = registers.strength;
+    vec3 rgb;
+    if      (EFFECT_ID == 1)  rgb = applyDLS(src.rgb, coord, maxCoord, s);
+    else if (EFFECT_ID == 4)  rgb = applyNatural(src.rgb);
+    else if (EFFECT_ID == 5)  rgb = applyVibrance(src.rgb, s);
+    else if (EFFECT_ID == 6)  rgb = applyCurves(src.rgb, s);
+    else if (EFFECT_ID == 7)  rgb = applyCASLite(src.rgb, coord, maxCoord, s);
+    else if (EFFECT_ID == 8)  rgb = applyTechnicolor(src.rgb, s);
+    else if (EFFECT_ID == 9)  rgb = applyLevels(src.rgb, s);
+    else if (EFFECT_ID == 11) rgb = applyCinematicProfile(src.rgb, s);
+    else if (EFFECT_ID == 13) rgb = applyCompetitiveProfile(src.rgb, coord, maxCoord, s);
+    else if (EFFECT_ID == 14) rgb = applyAdaptiveSharpenProfile(src.rgb, coord, maxCoord, s);
+    else if (EFFECT_ID == 16) rgb = applyArcadeProfile(src.rgb, coord, maxCoord, s);
+    else                      rgb = src.rgb;
+
+    imageStore(dstImage, coord, vec4(rgb, src.a));
+}

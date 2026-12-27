@@ -12,7 +12,7 @@ import java.nio.channels.FileChannel;
 public class FakeInputWriter {
     private static final String TAG = "FakeInputWriter";
     private static final int EVENT_SIZE = 24;
-    private static final int MAX_EVENTS_PER_UPDATE = 20; // Buttons + axes + sync
+    private static final int MAX_EVENTS_PER_UPDATE = 32; // Up to 10 buttons * 2 + 8 axes + sync
     private static final int BUFFER_SIZE = EVENT_SIZE * MAX_EVENTS_PER_UPDATE;
 
     // Event types
@@ -65,6 +65,8 @@ public class FakeInputWriter {
     private int prevTriggerL, prevTriggerR;
     private int prevHatX, prevHatY;
     private boolean hasChanges = false;
+    private long batchSec;
+    private long batchUsec;
 
     public FakeInputWriter(String fakeInputPath, int slot) {
         this.eventFile = new File(fakeInputPath, "event" + slot);
@@ -114,6 +116,12 @@ public class FakeInputWriter {
         isOpen = false;
     }
 
+    private void captureBatchTimestamp() {
+        long timeMs = System.currentTimeMillis();
+        batchSec = timeMs / 1000;
+        batchUsec = (timeMs % 1000) * 1000;
+    }
+
     /**
      * Reset all input state to neutral (all buttons released, axes zeroed).
      * This keeps the file open so games that cache the file descriptor can still
@@ -125,6 +133,7 @@ public class FakeInputWriter {
 
         buffer.clear();
         hasChanges = false;
+        captureBatchTimestamp();
 
         // Release all buttons
         for (int i = 0; i < BUTTON_MAP.length; i++) {
@@ -197,9 +206,10 @@ public class FakeInputWriter {
     }
 
     private void writeEvent(short type, short code, int value) {
-        long timeMs = System.currentTimeMillis();
-        buffer.putLong(timeMs / 1000);
-        buffer.putLong((timeMs % 1000) * 1000);
+        if (buffer.remaining() < EVENT_SIZE)
+            return;
+        buffer.putLong(batchSec);
+        buffer.putLong(batchUsec);
         buffer.putShort(type);
         buffer.putShort(code);
         buffer.putInt(value);
@@ -223,12 +233,13 @@ public class FakeInputWriter {
         writeEvent(EV_ABS, code, value);
     }
 
-    public void writeGamepadState(GamepadState state) {
+    public synchronized void writeGamepadState(GamepadState state) {
         if (!isOpen && !open())
             return;
 
         buffer.clear();
         hasChanges = false;
+        captureBatchTimestamp();
 
         // Buttons
         for (int i = 0; i < 10; i++) {

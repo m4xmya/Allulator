@@ -1037,8 +1037,11 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
                 checkThermalGuard()
             }
             // LSFG stands in for FSR 3.1 while the game gives no motion vectors (fsrHint 1).
-            val fgName = if (LiveSettings.effectiveFgEngine(live.fgEngine, mfxRan) == LiveSettings.FG_ENGINE_FSR &&
-                fsrHint != FsrFgHint.NO_VECTORS_LSFG) "FSR" else "LSFG"
+            val fgName = when (if (fsrHint == FsrFgHint.NO_VECTORS_LSFG) LiveSettings.FG_ENGINE_LSFG else LiveSettings.effectiveFgEngine(live.fgEngine, mfxRan)) {
+                LiveSettings.FG_ENGINE_FSR -> "FSR"
+                LiveSettings.FG_ENGINE_NFRU -> "NFRU"
+                else -> "LSFG"
+            }
             val fgStr = if (fgRate > 0.5) String.format(Locale.US, str(R.string.t_1f_with, fgName), fpsX10 / 10.0 + fgRate) else ""
             // Temperatures (every 2 s, every 1 s for the Right + Stats dock) also when the HUD is off: their thermal-status log line keeps working.
             // The sensors and /proc are read on a thread of their own (up to 0.3.7 here: hundreds of small files on the
@@ -1145,7 +1148,7 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
      * display really runs at reaches frame pacing through checkDisplayRate. Not on the PSO compile screen.
      */
     private fun updatePreferredDisplayMode() {
-        if (psoWarmupOnly || gameReturned || !live.asksFastScreen) return
+        if (psoWarmupOnly || gameReturned || keepsRefreshRate || !live.asksFastScreen) return
         val d = display ?: return
         val cur = d.mode
         val sameSize = d.supportedModes.filter {
@@ -1169,6 +1172,13 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
             )
         }
         voteSurfaceFrameRate(fastest.refreshRate)
+    }
+
+    /** A test switch: neither the mode nor the vote is asked for (a phone that restarts at the first picture, issue 178). */
+    private val keepsRefreshRate by lazy {
+        val off = intent.getStringArrayExtra(EXTRA_ENV_VARS).orEmpty().any { it == "${RuntimeVars.FAST_DISPLAY}=0" }
+        if (off) MachlatorJni.nativeLogLine("Display mode: left as it is (${RuntimeVars.FAST_DISPLAY}=0)")
+        off
     }
 
     /** Frame-rate vote of the game's surface (see updatePreferredDisplayMode); again for every new surface. */
@@ -1477,6 +1487,8 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
             // LSFG can be switched on in a run that shows the game and got a Lossless.dll from the launcher. (The
             // built-in FSR 3.1 engine needs nothing from the launch: the frame generation card offers it in any run.)
             frameGenLaunched = !psoWarmupOnly && !intent.getStringExtra(EXTRA_LSFG_DLL).isNullOrEmpty(),
+            npu = Components.npuPossible(),
+            nfruReady = Components.npuPack(this) != null && NfruFile.installed(macFilesDir),
             warmupRun = psoWarmupOnly,
             renderWidth = gameWidth,
             renderHeight = gameHeight,
@@ -1749,9 +1761,10 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
         controlsView.baseAlpha = live.padOpacity / 100f
         controlsView.scale = live.padScale / 100f
         controlsView.hapticLevel = live.padHaptics
-        controlsView.setGyro(live.gyroMode, live.gyroSens, live.gyroInvertX, live.gyroInvertY)
+        controlsView.setGyro(live.gyroMode, live.gyroSens, live.gyroSensY, live.gyroInvertX, live.gyroInvertY)
         gyroStick.mode = live.gyroMode
         gyroStick.sens = live.gyroSens
+        gyroStick.sensY = live.gyroSensY
         gyroStick.invertX = live.gyroInvertX
         gyroStick.invertY = live.gyroInvertY
         applyGyro()
@@ -2123,6 +2136,7 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
         MachlatorJni.nativeSetGameFg(live.gameFgEngine)
         // The engine of frame generation at present, before the run: with the built-in FSR 3.1 chosen the swapchain is
         // made with the two extra images its generated frames need (LSFG gets them through its DLL).
+        MachlatorJni.nativeSetFrameGenRepair(live.fgRepair)
         MachlatorJni.nativeSetFrameGenEngine(if (psoWarmupOnly) LiveSettings.FG_ENGINE_LSFG else LiveSettings.effectiveFgEngine(live.fgEngine, mfxRan))
         MachlatorJni.nativeSetFsrUiFix(!psoWarmupOnly && live.fsrUiHudless, !psoWarmupOnly && live.fsrHudMask)
         MachlatorJni.nativeSetFsr3Options(live.fsrSharpness, live.fsrDeviceFilter, live.fsrHalfFlow, live.fsrQuality)
@@ -2133,6 +2147,8 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
         // FSR 4 Lite's way to the NPU: the set of Qualcomm's files in use, if the player installed any (Components).
         val npu = Components.npuPack(this)
         MachlatorJni.nativeSetNpuFiles(npu?.dir?.path ?: "", npu?.arch ?: "")
+        MachlatorJni.nativeSetNfruFile(NfruFile.path(macFilesDir))
+        MachlatorJni.nativeSetSwiftLibraries(File(macFilesDir, "swift/macosx").path)
         MachlatorJni.nativeSetAdpf(if (psoWarmupOnly) LiveSettings.ADPF_OFF else live.adpf)
         // Before the game reads hw.memsize: how much memory it is told the machine has (its pools scale with it).
         MachlatorJni.nativeSetReportedMemoryMb(intent.getIntExtra(EXTRA_GAME_RAM_MB, 0))
@@ -2180,6 +2196,7 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
             val heldSince = SystemClock.elapsedRealtime()
             runCatching { screenSettled.await(SCREEN_SETTLE_TIMEOUT_MS + 1000L, java.util.concurrent.TimeUnit.MILLISECONDS) }
             android.util.Log.i("MLR_START", "the start waited ${SystemClock.elapsedRealtime() - heldSince} ms for the screen ($screenSettledBy)")
+            if (!psoWarmupOnly) PhoneRestart.check(this)
             // A game started through a launch script (launcher.sh / Launch.sh): what the library read from it, as data.
             GameLibrary.current?.takeIf { it.launchArgs.isNotEmpty() || it.launchEnv.isNotEmpty() || it.launchCwd.isNotEmpty() }?.let {
                 if (!psoWarmupOnly) MachlatorJni.nativeSetLaunchScript(it.launchArgs.toTypedArray(), it.launchEnv.toTypedArray(), it.launchCwd)
@@ -2601,6 +2618,9 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
                 val lib = SteamRuntime.libDir(this)?.absolutePath
                 if (lib != null) {
                     setSteamEnv(lib, app)
+                    // A game whose saves go through ISteamRemoteStorage: after the sync writes the Steam client's copy,
+                    // the host is started anew so Valve's client reads those files instead of its in-memory list.
+                    MachlatorJni.attachCloudHostRefresh { restartSteamHostForCloud(app, hostLog) }
                     val held = SteamHost.holdForGame(this) {
                         MachlatorJni.nativeLogLine("Steam host process is gone while the game runs: Valve's client in the game ends the game on this")
                     }
@@ -2634,6 +2654,55 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
         }
     }
 
+    /**
+     * The runtime wrote files into Valve's Remote Storage copy (steam_cloud.cpp, on the game's thread before its main()): the
+     * host reads its list of them only as it starts, so it is started anew. The game's own libsteam_api is in place by now,
+     * so it cannot go on without Steam: when the host does not come back, the player chooses to try again or to close.
+     * False: closed, the process ends.
+     */
+    private fun restartSteamHostForCloud(app: Int, hostLog: String?): Boolean {
+        val title = LoadingView.signInTitle("Steam")
+        startNote("Steam Cloud: the Steam client is started anew to read the changed Remote Storage files")
+        runOnUiThread {
+            front?.let { a ->
+                a.storeSigningIn = true
+                if (!a.isDestroyed) a.loadingView.translationZ = 1000f
+            }
+        }
+        SteamHost.letGo(this)
+        while (true) {
+            showSignIn(title, str(R.string.starting_the_steam_client), str(R.string.the_steam_account_of_the_stores))
+            val t0 = SystemClock.elapsedRealtime()
+            SteamHost.stop(this)
+            while (SteamHost.alive(this) && SystemClock.elapsedRealtime() - t0 < 10_000) Thread.sleep(100)
+            val why = if (SteamHost.alive(this)) SteamHost.describe(this)
+                else runCatching { SteamHost.start(this, app, hostLog) ?: SteamHost.waitReady(applicationContext, 60_000) }
+                    .getOrElse { it.toString() }
+            val s = (SystemClock.elapsedRealtime() - t0) / 1000
+            if (why == null) {
+                val held = SteamHost.holdForGame(this) {
+                    MachlatorJni.nativeLogLine("Steam host process is gone while the game runs: Valve's client in the game ends the game on this")
+                }
+                startNote("Steam Cloud: the Steam client is ready again after $s s (held at the game's priority: $held)")
+                runOnUiThread {
+                    val a = front ?: return@runOnUiThread
+                    a.storeSigningIn = false
+                    if (a.isDestroyed || a.quitting) return@runOnUiThread
+                    a.loadingView.translationZ = 0f
+                    a.loadingView.signedIn()
+                }
+                return true
+            }
+            startNote("Steam Cloud: the Steam client did not come back in $s s: $why")
+            if (askOnStartScreen(str(R.string.could_not_sign_in_to_steam), why, "",
+                    listOf(str(R.string.try_again) to StoreAnswer.RETRY, str(R.string.close) to StoreAnswer.CLOSE)) == StoreAnswer.RETRY) continue
+            GameKeepAliveService.stop(this)
+            runOnUiThread { finish(); Process.killProcess(Process.myPid()) }
+            Thread.sleep(10_000)  // the game must not begin in the moment that takes
+            return false
+        }
+    }
+
     /** What the runtime needs to give the game Valve's client; set before the runtime starts. */
     private fun setSteamEnv(lib: String, appId: Int) {
         val app = appId.toString()
@@ -2644,6 +2713,7 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
             android.system.Os.setenv("Steam3Master", SteamHost.MASTER, true)
             android.system.Os.setenv("SteamClientService", SteamHost.SERVICE, true)
             android.system.Os.setenv("STEAM_SSL_CERT_FILE", File(SteamRuntime.root(this), "home/cacert.pem").path, true)
+            android.system.Os.setenv("MACHLATOR_STEAM_HOME", File(SteamRuntime.root(this), "home").path, true)
             // The game's Steam Cloud saves, brought together before it starts and uploaded when it ends (steam_cloud.cpp;
             // the debug variables may still turn it off: they are set later, in the runtime). "off" puts a line in the log.
             val syncs = intent.getBooleanExtra(EXTRA_STEAM_CLOUD_SAVES, false)

@@ -19,22 +19,37 @@ if(ANDROID)
         endif()
     endforeach()
     add_library(ludashix11 SHARED ${CORE_SOURCES} ${NATIVE_SOURCES} ${ABS_RENDERER_SOURCES}
-        src/native_renderer.cpp src/native_egl_renderer.cpp src/native_displayx_renderer.cpp src/native_jni.cpp)
+        src/native_renderer.cpp src/native_egl_renderer.cpp src/native_displayx_renderer.cpp src/native_displayx_effects.cpp src/native_jni.cpp)
     target_compile_definitions(ludashix11 PRIVATE LUDASHI_NATIVE_X11=1)
-    add_dependencies(ludashix11 vulkan_renderer)
+    file(GLOB pipeline_inputs CONFIGURE_DEPENDS "${VULKAN_RENDERER_DIR}/window*.frag" "${VULKAN_RENDERER_DIR}/window.vert"
+        "${VULKAN_RENDERER_DIR}/VulkanRenderer*.cpp" "${VULKAN_RENDERER_DIR}/VulkanRendererContext.h"
+        "${VULKAN_RENDERER_DIR}/native_pipeline_store.h")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${pipeline_inputs})
+    set(pipeline_hashes "")
+    foreach(input IN LISTS pipeline_inputs)
+        file(SHA256 "${input}" digest)
+        string(APPEND pipeline_hashes "${digest}")
+    endforeach()
+    string(SHA256 digest "${pipeline_hashes}")
+    string(SUBSTRING "${digest}" 0 8 pipeline_build)
+    set_property(SOURCE "${VULKAN_CONTEXT_LEGACY}" APPEND PROPERTY
+        COMPILE_DEFINITIONS XPP_PIPELINE_BUILD=0x${pipeline_build}u)
+    add_dependencies(ludashix11 vulkan_renderer effectcomposer_shaders)
     target_include_directories(ludashix11 PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../winlator/renderer
         ${CMAKE_CURRENT_SOURCE_DIR}/../winlator/renderer/vulkan
+        ${CMAKE_CURRENT_SOURCE_DIR}/../vulkan_pacer
         ${CMAKE_CURRENT_BINARY_DIR}/..)
-    target_link_libraries(ludashix11 PRIVATE android log vulkan EGL GLESv2 adrenotools dl atomic wfg)
+    target_link_libraries(ludashix11 PRIVATE android log vulkan EGL GLESv2 adrenotools dl atomic wfg zerofg_host)
 else()
     add_executable(ludashix11_host ${CORE_SOURCES} ${NATIVE_SOURCES} tests/host_backend.cpp)
     set(LUDASHI_TARGET ludashix11_host)
-    target_include_directories(ludashix11_host PRIVATE tests/stubs)
+    target_include_directories(ludashix11_host PRIVATE tests/stubs ${CMAKE_CURRENT_SOURCE_DIR}/../vulkan_pacer)
     target_link_libraries(ludashix11_host PRIVATE pthread)
     target_compile_definitions(ludashix11_host PRIVATE LUDASHI_HOST_TEST=1)
     add_executable(ludashix11_renderer_test tests/test_renderer.cpp src/native_renderer.cpp
         src/native_drawable.cpp)
-    target_include_directories(ludashix11_renderer_test PRIVATE tests/renderer_stubs tests/stubs . include third_party)
+    target_include_directories(ludashix11_renderer_test PRIVATE tests/renderer_stubs tests/stubs ${CMAKE_CURRENT_SOURCE_DIR}/../vulkan_pacer . include third_party)
     target_compile_features(ludashix11_renderer_test PRIVATE cxx_std_20)
     target_compile_options(ludashix11_renderer_test PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/include/common.h)
     target_link_libraries(ludashix11_renderer_test PRIVATE pthread)

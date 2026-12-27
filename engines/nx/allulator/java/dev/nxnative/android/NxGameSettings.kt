@@ -457,6 +457,7 @@ internal object NxGameSettings {
             NxAppSettings.buttons("nx.xbox", "", map, shared, if (Prefs.ownXboxButtons(ctx, id)) Prefs.xboxButtons(ctx, id) else null) { Prefs.xboxButtons(ctx, id, it) },
             Setting.Action("nx.padmap", "Your own button map", "", if (Prefs.ownPadMap(ctx, id)) PadMap.summary(map) else NxRows.SHARED) { PadMapUi.forGame(it, g) {} },
             if (map.isEmpty()) null else NxAppSettings.clearMap("nx.padmap.clear") { PadButtons.clearMap(it, id) },
+            styleRow(ctx, id),
             NxRows.switch("nx.rumble", "Vibration", "", NxRows.shared(NxRows.onOff(Prefs.rumble(ctx))), if (Prefs.ownRumble(ctx, id)) Prefs.rumble(ctx, id) else null) { Prefs.rumbleOwn(ctx, id, it) },
         ))
     }
@@ -521,6 +522,17 @@ internal object NxGameSettings {
     }
 
     private val LINK = listOf(Option("off", "Off"), Option("visit", "Join a world"), Option("host", "Open my world"))
+
+    private const val STYLE = "DM_PAD_STYLE"
+    private val STYLES = listOf(Option("", "Decided by the game"), Option("pro", "Pro Controller"), Option("dual", "A pair of Joy-Con", "For games with motion controls, while docked"),
+        Option("left", "The left Joy-Con"), Option("right", "The right Joy-Con"))
+
+    /** What a controller is for the game. A rule of the person's own, for one player or device, stays as it is among the switches for experts. */
+    private fun styleRow(ctx: Context, id: String): Setting? {
+        val now = AdvancedSettings.own(ctx, STYLE, id).orEmpty()
+        if (STYLES.none { it.value == now }) return null
+        return Setting.Choice("nx.padstyle", "The game sees your controller as", "", STYLES, now) { AdvancedSettings.set(ctx, STYLE, id, it.ifEmpty { null }) }
+    }
 
     /** LinkPlay.dialog's three pages over its keys. A start with something missing plays without it (LinkPlayConfig.env) */
     private fun link(ctx: Context, id: String): List<SettingsSection> {

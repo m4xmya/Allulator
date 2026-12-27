@@ -333,9 +333,9 @@ final class NxLibrary {
 
     private static final class Files {
         final List<StorageScan.Item> items;
-        final File copy, work;
-        Files(List<StorageScan.Item> items, File copy, File work) { this.items = items; this.copy = copy; this.work = work; }
-        boolean none() { return items.isEmpty() && copy == null && work == null; }
+        final File copy, work, own;   // own: its prepared data in the game's own folder (NxHome)
+        Files(List<StorageScan.Item> items, File copy, File work, File own) { this.items = items; this.copy = copy; this.work = work; this.own = own; }
+        boolean none() { return items.isEmpty() && copy == null && work == null && own == null; }
     }
 
     /** Only what the app made for this one game. Its saves and the person's own game files are never in it */
@@ -350,7 +350,8 @@ final class NxLibrary {
             copy = new File(g.gameDir);
             for (File s : r.saves) if (inside(s, copy)) { copy = null; break; }
         }
-        return new Files(items, copy, NxPrepare.workFiles(c, g));
+        File own = twin ? null : NxHome.shaders(c, g.titleId);
+        return new Files(items, copy, NxPrepare.workFiles(c, g), own != null && own.isDirectory() && GameList.samePath(own.getPath(), g.packDir) ? own : null);
     }
 
     static String removable(Context c, Game g) {
@@ -363,6 +364,7 @@ final class NxLibrary {
             String what = inside(i.file, packs) ? "Its prepared data" : inside(i.file, temp) ? "Its shader cache and temporary files" : "Its logs and links";
             parts.merge(what, i.bytes, Long::sum);
         }
+        if (f.own != null) parts.merge("Its prepared data", StorageScan.size(f.own), Long::sum);
         if (f.work != null) parts.merge("Files left by preparing it", StorageScan.size(f.work), Long::sum);
         if (f.copy != null) parts.put("Allulator's own copy of the game", StorageScan.size(f.copy));
         StringBuilder s = new StringBuilder();
@@ -394,6 +396,7 @@ final class NxLibrary {
         Covers.delete(c, g.orderId());
         PickedNup.forget(c, dump);
         NxIcons.forget(c, g);
+        NxHome.set(c, g.titleId, null);   // the save folder in there stays the game's
         if (f == null) return null;
 
         List<String> left = new ArrayList<>(StorageScan.delete(StorageUi.roots(c, before), f.items).problems);
@@ -403,6 +406,7 @@ final class NxLibrary {
             else f.work.getParentFile().delete();   // only when nothing else is in it
         }
         if (f.copy != null && !GameCopy.deleteCopy(c, f.copy)) left.add(f.copy.getPath());
+        if (f.own != null && !com.allulator.core.GameFolders.INSTANCE.wipe(f.own)) left.add(f.own.getPath());
         if (left.isEmpty()) return null;
         Log.w(TAG, "remove " + g.titleId + ": " + left);
         return g.name + " left the library, but some of its files could not be deleted.";

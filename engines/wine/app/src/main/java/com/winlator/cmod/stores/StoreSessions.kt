@@ -35,7 +35,7 @@ object StoreSessions {
     internal fun cancelled(store: LudashiStore) = cancellations.getValue(store).get()
     internal fun fresh(store: LudashiStore) { cancellations.getValue(store).set(false) }
     fun cancel(store: LudashiStore) {
-        ItchCatalog.cancel()
+        if (store == LudashiStore.ITCH) ItchCatalog.cancel()
         generations.getValue(store).incrementAndGet()
         cancellations.getValue(store).set(true)
         tasks.remove(store)?.cancel()
@@ -46,6 +46,7 @@ object StoreSessions {
     }
     @JvmStatic fun pauseForGame() {
         paused = true
+        com.winlator.cmod.bigpicture.steamgrid.LocalArtworkLookup.cancelPending()
         com.winlator.cmod.steam.SteamLibrary.pauseArtwork()
         LudashiStore.entries.forEach(::cancel)
         processes.values.forEach { it.destroy() }
@@ -135,7 +136,10 @@ object StoreSessions {
     internal suspend fun refreshNow(context: Context, store: LudashiStore) {
         StoreNetwork.check(context, store)
         state(store).update { it.copy(loading = true, error = "") }
-        val loaded = ItchConnector.library(context)
+        val loaded = when (store) {
+            LudashiStore.ITCH -> ItchConnector.library(context)
+            LudashiStore.EPIC -> EgsCatalog.fetchLibrary(context)
+        }
         currentCoroutineContext().ensureActive()
         StoreNetwork.check(context, store)
         val games = libraryResult(loaded, state(store).value.games)
@@ -152,14 +156,19 @@ object StoreSessions {
         cancel(store)
         scope.launch {
             StoreVault.clear(context, store)
-            val domain = "itch.io"
+            val domains = when (store) {
+                LudashiStore.ITCH -> listOf("itch.io")
+                LudashiStore.EPIC -> listOf("epicgames.com", "unrealengine.com")
+            }
             val cookies = android.webkit.CookieManager.getInstance()
-            for (host in listOf(domain, "www.$domain")) {
-                val address = "https://$host"
-                cookies.getCookie(address)?.split(';')?.forEach {
-                    val name = it.substringBefore('=').trim()
-                    cookies.setCookie(address, "$name=; Domain=.$domain; Path=/; Max-Age=0")
-                    cookies.setCookie(address, "$name=; Path=/; Max-Age=0")
+            for (domain in domains) {
+                for (host in listOf(domain, "www.$domain")) {
+                    val address = "https://$host"
+                    cookies.getCookie(address)?.split(';')?.forEach {
+                        val name = it.substringBefore('=').trim()
+                        cookies.setCookie(address, "$name=; Domain=.$domain; Path=/; Max-Age=0")
+                        cookies.setCookie(address, "$name=; Path=/; Max-Age=0")
+                    }
                 }
             }
             cookies.flush()
@@ -195,59 +204,99 @@ object StoreSessions {
     }
     internal fun allGames(snapshot: StoreSnapshot): List<StoreGame> =
         (snapshot.games + snapshot.installed.values.mapNotNull { runCatching { StoreGame.parse(it.getJSONObject("game")) }.getOrNull() }).distinctBy { it.id }
-    private val badges = ConcurrentHashMap<LudashiStore, android.graphics.Bitmap>()
     internal fun items(context: Context, store: LudashiStore, snapshot: StoreSnapshot, mainLibraryOnly: Boolean = false): List<LibraryItem> {
         if (!store.enabled(context)) return emptyList()
-        val fallback = badges.computeIfAbsent(store) {
-            android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888).also { bitmap ->
-                context.getDrawable(store.icon)?.apply { setBounds(0, 0, 64, 64); draw(android.graphics.Canvas(bitmap)) }
-            }
-        }
         val prefs = context.getSharedPreferences("ludashi-store-games", 0)
         val artNames = File(context.cacheDir, "${store.id}-art").list()?.toSet().orEmpty()
         return allGames(snapshot).filter { game ->
             val visibility = libraryVisibilityKey(store, game.id)
+            val isDownloading = snapshot.activeGame?.key == game.key
+            val hasTransfer = snapshot.transfers[game.key]?.optString("status")?.let { it != "completed" } == true
             prefs.getBoolean(visibility, true) && (!mainLibraryOnly || game.key in snapshot.installed ||
-                prefs.contains(visibility) || game.metadata.optBoolean("custom"))
+                isDownloading || hasTransfer || prefs.contains(visibility) || game.metadata.optBoolean("custom"))
         }.map { game ->
             val record = snapshot.installed[game.key]
+            val isDownloading = snapshot.activeGame?.key == game.key
+            val transfer = snapshot.transfers[game.key]
+            val statusText = when {
+                isDownloading -> {
+                    val pct = if (snapshot.total > 0) ((snapshot.done * 100) / snapshot.total).toInt().coerceIn(0, 100) else -1
+                    if (pct >= 0) "${store.title} · ${snapshot.stage.ifBlank { "Downloading" }} $pct%"
+                    else "${store.title} · ${snapshot.stage.ifBlank { "Downloading…" }}"
+                }
+                record != null -> "${store.title} · Installed"
+                transfer != null && transfer.optString("status") != "completed" -> {
+                    val done = transfer.optLong("done", 0L)
+                    val total = transfer.optLong("total", 0L)
+                    val pct = if (total > 0) ((done * 100) / total).toInt().coerceIn(0, 100) else -1
+                    if (pct >= 0) "${store.title} · Paused $pct%" else "${store.title} · Paused"
+                }
+                else -> "${store.title} · Not installed"
+            }
             val art = File(context.cacheDir, "${store.id}-art/${game.key}.jpg").takeIf { "${game.key}.jpg" in artNames }
-            LibraryItem("${store.id}-${game.key}", game.uri, game.title, "${store.title} · " + if (record != null) "Installed" else "Not installed",
-                art?.path, art?.path, null, fallback, prefs.getBoolean("${store.id}-${game.key}-favorite", false), prefs.getLong("${store.id}-${game.key}-last", 0))
+            LibraryItem("${store.id}-${game.key}", game.uri, game.title, statusText,
+                art?.path, art?.path, null, null, prefs.getBoolean("${store.id}-${game.key}-favorite", false), prefs.getLong("${store.id}-${game.key}-last", 0))
         }
     }
     fun openGame(context: Context, path: String) {
         val store = LudashiStore.fromPath(path) ?: return
         val id = Uri.decode(path.substringAfter("://"))
-        StoreDetailActivity.open(context, store.id, id)
+        val key = storeHash(id).take(32)
+        if (StoreInstalls.installedRecord(context, store, key) != null) {
+            StoreDetailActivity.open(context, store.id, id)
+        } else {
+            StoreSheets.game(context, store.id, id)
+        }
     }
     private val artwork = ConcurrentHashMap.newKeySet<String>()
     private val artworkTasks = ConcurrentHashMap<String, Job>()
     private val artworkSlots = kotlinx.coroutines.sync.Semaphore(2)
+    private val artRetry = android.util.LruCache<String, Long>(256)
     fun requestArt(context: Context, path: String) {
         val store = LudashiStore.fromPath(path) ?: return
         if (paused || !store.enabled(context)) return
         val game = allGames(state(store).value).find { it.id == Uri.decode(path.substringAfter("://")) } ?: ItchCatalog.game(Uri.decode(path.substringAfter("://"))) ?: return
         val target = File(context.cacheDir, "${store.id}-art/${game.key}.jpg")
-        if (target.isFile || game.image.isBlank() || !artwork.add(path)) return
+        if (target.isFile || (artRetry.get(path) ?: 0L) > android.os.SystemClock.elapsedRealtime() || !artwork.add(path)) return
         val job = scope.launch(operation(store), start = CoroutineStart.LAZY) {
             artworkSlots.withPermit {
                 try {
                     StoreNetwork.check(context, store)
                     target.parentFile?.mkdirs()
                     val temporary = File(target.parentFile, target.name + ".pending")
-                    val data = StoreNetwork.bytes(context, store, game.image, 20 * 1024 * 1024)
+                    try {
+                        if (game.image.isNotBlank()) {
+                            val data = StoreNetwork.bytes(context, store, game.image, 20 * 1024 * 1024)
+                            StoreNetwork.check(context, store)
+                            temporary.writeBytes(data)
+                            StoreNetwork.check(context, store)
+                            check(temporary.renameTo(target))
+                        }
+                    } catch (cancel: CancellationException) { throw cancel }
+                    catch (_: Exception) { StoreNetwork.check(context, store) }
+                    finally { temporary.delete() }
+                    if (!target.isFile) {
+                        val key = com.winlator.cmod.ShortcutsFragment.artworkKey(context, false)
+                        val activeJob = currentCoroutineContext()[Job]
+                        val allowed = java.util.function.BooleanSupplier {
+                            activeJob?.isActive == true && !paused && live(store) && store.enabled(context)
+                        }
+                        runInterruptible {
+                            com.winlator.cmod.bigpicture.steamgrid.LocalArtworkLookup.storeFallback(context, key, game.title, 0, target, true, allowed) ||
+                                com.winlator.cmod.bigpicture.steamgrid.LocalArtworkLookup.storeFallback(context, key, game.title, 0, target, false, allowed)
+                        }
+                    }
                     StoreNetwork.check(context, store)
-                    temporary.writeBytes(data)
-                    StoreNetwork.check(context, store)
-                    check(temporary.renameTo(target))
-                    state(store).value.installed[game.key]?.let { StoreInstalls.icon(context, game, it.getInt("container")) }
-                    state(store).update { it.copy(revision = it.revision + 1) }
+                    if (target.isFile) {
+                        state(store).value.installed[game.key]?.let { StoreInstalls.icon(context, game, it.getInt("container")) }
+                        state(store).update { it.copy(revision = it.revision + 1) }
+                    }
                 } catch (_: Exception) { }
             }
         }
         artworkTasks[path] = job
         job.invokeOnCompletion {
+            if (!target.isFile && !paused && !job.isCancelled) artRetry.put(path, android.os.SystemClock.elapsedRealtime() + 120_000)
             artwork.remove(path); artworkTasks.remove(path, job); StoreNetwork.stopIfIdle(store)
         }
         if (paused || !live(store)) job.cancel() else job.start()

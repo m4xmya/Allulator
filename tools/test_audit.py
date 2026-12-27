@@ -90,7 +90,7 @@ class AuditTest(unittest.TestCase):
         # C11, fixed in P15: what is left is the app's own icon and name winning (meant), and two files nothing uses
         res = sorted(k for k in self.found if k.startswith("resource "))
         self.assertEqual(["resource mipmap/ic_launcher", "resource mipmap/ic_launcher_foreground", "resource mipmap/ic_launcher_round",
-                          "resource string/app_name", "resource xml/locales_config"], res)
+                          "resource string/app_name", "resource xml/game_mode_config", "resource xml/locales_config"], res)
         # the app's icon must have the engines' qualifier, or their -anydpi-v26 icon wins on every phone
         self.assertTrue((audit.ROOT / "app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml").is_file())
         self.assertFalse((audit.ROOT / "app/src/main/res/mipmap-anydpi").exists())

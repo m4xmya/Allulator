@@ -4,5 +4,6 @@
   "resource mipmap/ic_launcher_foreground": "P15: wine's and mac's, used only by their own launcher icons, which the app's replace",
   "resource mipmap/ic_launcher_round": "P15, meant: as ic_launcher",
   "resource string/app_name": "P15, meant: the app's app_name (Allulator) wins, so every engine's text that names the app names Allulator. It wins only over a copy with the same qualifiers: test_audit.py checks that no engine has one for a language",
+  "resource xml/game_mode_config": "P71, meant: the app's own file wins over Winlator's and Machlator's",
   "resource xml/locales_config": "P15: wine's and nx's, named only by their manifests' localeConfig, which the app's manifest removes"
 }

@@ -16,6 +16,7 @@ internal class MacPresets(private val rows: SettingRows, private val groups: Lis
 
     fun rows(population: Boolean): List<Setting> {
         if (groups.isEmpty()) return emptyList()
+        if (groups.size == 1) return page(population).single().items
         val now = PRESETS.indices.lastOrNull { p -> groups.all { s.gfxLevel(it) == level(it, p) } }
         return listOfNotNull(
             Setting.Choice("gfx_preset", "Graphics preset", "Lower is faster.",
@@ -58,6 +59,8 @@ internal class MacPresets(private val rows: SettingRows, private val groups: Lis
             "poe2_shadows" to Words("Shadows", levels("Off", "Low|Only from heroes and monsters", "Medium|Not from plants", "High|Thinner from plants", GAME)),
             "poe2_plants" to Words("Leaves on plants", levels("25%", "50%", "75%", GAME)),
             "poe2_weather" to Words("Weather", levels("Off", GAME)),
+            "acs_ground" to Words("Ground", levels("Simpler|Faster, thin cracks are possible", GAME)),
+            "ds_aniso" to Words("Anisotropic filtering", levels("Off|Ground and roads far away are blurry", "2×", GAME)),
         )
 
         /** One that a later version of the engine adds or changes shows in its own words. */

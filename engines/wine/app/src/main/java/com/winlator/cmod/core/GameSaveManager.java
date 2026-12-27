@@ -429,7 +429,8 @@ public final class GameSaveManager {
     }
 
     private static List<String> loadMap(Shortcut shortcut) {
-        File mapFile = new File(defaultGameDir(shortcut), MAP_FILE);
+        File mapFile = new File(getGameDir(shortcut), MAP_FILE);   // Allulator: with the copies, where they were chosen to be
+        if (!mapFile.isFile()) mapFile = new File(defaultGameDir(shortcut), MAP_FILE);
         if (!mapFile.isFile()) return Collections.emptyList();
         try {
             JSONObject json = new JSONObject(FileUtils.readString(mapFile));
@@ -449,7 +450,7 @@ public final class GameSaveManager {
 
     private static void saveMap(Shortcut shortcut, List<String> roots) {
         try {
-            File dir = defaultGameDir(shortcut);
+            File dir = getGameDir(shortcut);   // Allulator
             dir.mkdirs();
             JSONObject json = new JSONObject();
             json.put("game", shortcut.name);

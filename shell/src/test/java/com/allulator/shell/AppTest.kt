@@ -22,7 +22,10 @@ import androidx.compose.ui.test.hasScrollAction
 import com.allulator.core.AiFiles
 import com.allulator.core.EngineId
 import com.allulator.core.FilePick
+import com.allulator.core.Found
 import com.allulator.core.GameEnd
+import com.allulator.core.GameFolders
+import com.allulator.core.GameRef
 import com.allulator.core.GameStatus
 import com.allulator.core.Launch
 import com.allulator.core.Preparing
@@ -37,6 +40,8 @@ import com.allulator.shell.settings.driverFolder
 import com.allulator.shell.settings.losslessRow
 import com.allulator.shell.settings.topicPage
 import com.allulator.shell.start.AGREEMENT_VERSION
+import com.allulator.shell.art.ArtKind
+import com.allulator.shell.art.ArtStore
 import com.allulator.shell.start.SetupState
 import java.io.File
 import java.util.concurrent.Executor
@@ -185,6 +190,84 @@ class AppTest : ScreenTest() {
         assertEquals("remove Hollow Harbor true", win.log.last())
         assertNull(model.game("win:Hollow Harbor"))
     }
+
+    /** Saves are brought in from the game's own sheet, not from its settings. */
+    @Test fun savesAreBroughtInFromTheSheet() {
+        val storage = android.os.Environment.getExternalStorageDirectory()
+        File(storage, "My saves").mkdirs()
+        File(storage, "slot1.sav").writeText("x")
+        win.hasFolders = true
+        val model = start()
+        fun sheet() { compose.onNodeWithContentDescription("Hollow Harbor").performTouchInput { longClick() }; compose.waitForIdle() }
+        sheet()
+        picture("game_sheet_saves")
+        tap("Import save")
+        tap("Phone storage")
+        waitFor("slot1.sav")
+        tap("slot1.sav")
+        assertEquals("save slot1.sav", win.log.last())
+        assertTrue(model.screens.isEmpty())
+        sheet()
+        tap("Import save folder")
+        waitFor("My saves")
+        tap("My saves")
+        tap("Use this folder")
+        assertEquals("save My saves", win.log.last())
+        // the Mac engine here has no folders: its games have neither button
+        compose.onNodeWithContentDescription("Glass Garden").performTouchInput { longClick() }
+        compose.waitForIdle()
+        compose.onAllNodesWithText("Import save").fetchSemanticsNodes().let { assertEquals(0, it.size) }
+        compose.onAllNodesWithText("Move to its own folder").fetchSemanticsNodes().let { assertEquals(0, it.size) }
+    }
+
+    /** A new game gets its folder by itself, one of the library only when it is asked for. */
+    @Test fun aGameGetsAFolderOfItsOwn() {
+        val storage = android.os.Environment.getExternalStorageDirectory()
+        win.hasFolders = true
+        win.byPlace = true
+        val old = File(storage, "Download/Old Mill.exe").apply { parentFile!!.mkdirs(); writeText("old") }
+        win.games += GameRef(EngineId.WINDOWS, old.path, "Old Mill", "Phone storage", 0, GameStatus.READY)
+        val model = start()
+        assertTrue("nothing moves by itself", old.isFile)
+        val uid = "win:${old.path}"
+        assertTrue(ArtStore(File(app.filesDir, "art")).keepOwn(uid, ArtKind.COVER, png()))
+        val fresh = File(storage, "Download/New Mill.exe").apply { writeText("new") }
+        model.add(Found(EngineId.WINDOWS, fresh.path, "New Mill"))
+        compose.waitForIdle()
+        val home = File(storage, "Games/New Mill")
+        assertEquals("new", File(home, "game/New Mill.exe").readText())
+        assertFalse(fresh.exists())
+        assertEquals("settle New Mill", win.log.last())
+
+        model.prefs.lastFocused = uid
+        compose.onNodeWithContentDescription("Old Mill").performTouchInput { longClick() }
+        compose.waitForIdle()
+        tap("Move to its own folder")
+        picture("game_move_question")
+        assertTrue(old.isFile)
+        tap("Move")
+        val now = File(storage, "Games/Old Mill/game/Old Mill.exe")
+        assertEquals("old", now.readText())
+        assertEquals("settle Old Mill", win.log.last())
+        val moved = "win:${now.path}"
+        assertEquals(moved, model.prefs.lastFocused)
+        assertTrue("its cover goes with it", model.hasOwnArt(moved))
+        assertFalse(model.hasOwnArt(uid))
+        assertEquals("Old Mill has its folder now: Games/Old Mill.", model.message)
+        // It is not offered twice
+        compose.onNodeWithContentDescription("Old Mill").performTouchInput { longClick() }
+        compose.waitForIdle()
+        compose.onAllNodesWithText("Move to its own folder").fetchSemanticsNodes().let { assertEquals(0, it.size) }
+        compose.runOnUiThread { model.over = null }
+
+        // Out of the library: the folder is forgotten, what is in it stays
+        model.remove(model.game(moved)!!, false)
+        compose.waitForIdle()
+        assertNull(GameFolders.of(app, moved))
+        assertTrue(now.isFile)
+    }
+
+    private fun png() = java.io.ByteArrayOutputStream().also { android.graphics.Bitmap.createBitmap(60, 90, android.graphics.Bitmap.Config.ARGB_8888).compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
 
     /** One button in two halves on the game's sheet: make it here, or take it out of a folder. */
     @Test fun aGameIsPreparedFromItsSheet() {

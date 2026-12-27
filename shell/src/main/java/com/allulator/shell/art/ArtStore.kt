@@ -31,6 +31,12 @@ class ArtStore(private val dir: File) {
         searched(uid).delete()
     }
 
+    /** The game has another uid now. */
+    fun move(from: String, to: String) {
+        for (kind in ArtKind.entries) { own(from, kind).renameTo(own(to, kind)); found(from, kind).renameTo(found(to, kind)) }
+        searched(from).renameTo(searched(to))
+    }
+
     /** Whether this game was looked up under this title already, so a game that has no art is not asked for at every start. */
     fun wasSearched(uid: String, title: String): Boolean = try { searched(uid).readText() == title } catch (e: IOException) { false }
 

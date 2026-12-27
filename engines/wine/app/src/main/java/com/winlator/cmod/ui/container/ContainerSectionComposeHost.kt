@@ -253,6 +253,7 @@ private fun ContainerSectionScreen(
     var surfaceFormat by remember { mutableStateOf(settingsContainer.getSurfaceFormat()) }
     var displayXBypass by remember { mutableStateOf(settingsContainer.getTrueDisplayX()) }
     var displayXPerformance by remember { mutableStateOf(settingsContainer.getDisplayXPerformanceMode()) }
+    var performanceBoost by remember { mutableStateOf(settingsContainer.getPerformanceBoost()) }
     var displayXRefresh by remember { mutableStateOf(settingsContainer.getDisplayXPresentAtRefreshRate()) }
     var displayXMode by remember { mutableStateOf(settingsContainer.getDisplayXPresentMode()) }
     var displayXRange by remember { mutableStateOf(settingsContainer.getDisplayXDynamicRange()) }
@@ -321,6 +322,7 @@ private fun ContainerSectionScreen(
                             settingsContainer.setSurfaceFormat(surfaceFormat)
                             settingsContainer.setTrueDisplayX(displayXBypass)
                             settingsContainer.setDisplayXPerformanceMode(displayXPerformance)
+                            settingsContainer.setPerformanceBoost(performanceBoost)
                             settingsContainer.setDisplayXPresentAtRefreshRate(displayXRefresh)
                             settingsContainer.setDisplayXPresentMode(displayXMode)
                             settingsContainer.setDisplayXDynamicRange(displayXRange)
@@ -433,12 +435,18 @@ private fun ContainerSectionScreen(
                             ) {
                                 renderer = it
                                 surfaceFormat = if (it == "DisplayX") "rgba8" else "bgra8"
-                                if (it == "EGL" && filterMode > 1) filterMode = 0
+                                if (it == "EGL" && filterMode == 5) filterMode = 0
                             }
                             GroupDivider()
                             ChoiceSetting(Icons.Outlined.Tune, uiStr(R.string.ui_surface_format),
                                 if (surfaceFormat == "bgra8") "BGRA" else "RGBA", arrayOf("RGBA", "BGRA")) {
                                 surfaceFormat = if (it == "BGRA") "bgra8" else "rgba8"
+                            }
+                            if (renderer != "DisplayX") {
+                                GroupDivider()
+                                ToggleSetting(uiStr(R.string.ui_game_performance_mode), performanceBoost) {
+                                    performanceBoost = it
+                                }
                             }
                             GroupDivider()
                             ActionSetting(
@@ -455,6 +463,26 @@ private fun ContainerSectionScreen(
                                     InlineChoice(uiStr(R.string.ui_present_mode), displayXMode, arrayOf("auto", "mailbox", "fifo")) { displayXMode = it }
                                     if (displayXBypass) {
                                     InlineChoice(uiStr(R.string.ui_dynamic_range), displayXRange.uppercase(), arrayOf("SDR", "HDR")) { displayXRange = it.lowercase() }
+                                    }
+                                    if (rendererDriverEntries.isNotEmpty() && rendererDriverIds.size == rendererDriverEntries.size) {
+                                        val selectedIdx = rendererDriverIds.indexOf(rendererDriverId).coerceAtLeast(0)
+                                        InlineChoice(uiStr(R.string.ui_renderer_driver), rendererDriverEntries[selectedIdx], rendererDriverEntries) { label ->
+                                            val idx = rendererDriverEntries.indexOf(label)
+                                            if (idx >= 0) rendererDriverId = rendererDriverIds[idx]
+                                        }
+                                    }
+                                    val dxUpscalerIds = intArrayOf(0, 2, 3, 4, 6)
+                                    val dxUpscalerEntries = arrayOf(
+                                        uiStr(R.string.ui_off),
+                                        "Snapdragon Super Resolution",
+                                        "AMD FidelityFX Super Resolution",
+                                        "Lanczos 2 (16-tap)",
+                                        "LSR"
+                                    )
+                                    val selectedDxIdx = dxUpscalerIds.indexOf(filterMode).coerceAtLeast(0)
+                                    InlineChoice(uiStr(R.string.ui_texture_filter), dxUpscalerEntries[selectedDxIdx], dxUpscalerEntries) { label ->
+                                        val idx = dxUpscalerEntries.indexOf(label)
+                                        if (idx >= 0) filterMode = dxUpscalerIds[idx]
                                     }
                                 }
                             } else if (rendererOptionsExpanded) {
@@ -861,7 +889,7 @@ private fun RendererOptionsPanel(
             "Bilinear",
             "Nearest neighbor",
             "Snapdragon Super Resolution",
-            "AMD FidelityFX Super Resolution"
+            "AMD FidelityFX Super Resolution", "Lanczos 2", "Color Boost", "LSR"
         )
     }
     Surface(

@@ -5,7 +5,6 @@ import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.os.Bundle;
-import android.os.Environment;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -19,9 +18,6 @@ import androidx.fragment.app.Fragment;
 import com.winlator.cmod.container.ContainerManager;
 import com.winlator.cmod.container.Shortcut;
 import com.winlator.cmod.contentdialog.ContentDialog;
-import com.winlator.cmod.contents.ContentsManager;
-import com.winlator.cmod.core.FileUtils;
-import com.winlator.cmod.core.WineInfo;
 import com.winlator.cmod.ui.library.GameDetailCallbacks;
 import com.winlator.cmod.ui.library.GameDetailComposeHost;
 import com.winlator.cmod.ui.library.GameSavesComposeDialog;
@@ -30,30 +26,91 @@ import com.winlator.cmod.ui.shortcut.ShortcutSettingsComposeDialog;
 import java.io.File;
 
 public class GameDetailFragment extends Fragment {
-    private final String shortcutPath;
+    private static final String ARG_SHORTCUT_PATH = "shortcut_path";
+    private static final String ARG_SHORTCUT_PATHS = "shortcut_paths";
     private Shortcut shortcut;
+    private java.util.ArrayList<String> shortcutPaths = new java.util.ArrayList<>();
+    private FrameLayout hostContainer;
+    private Runnable closeEditor;
 
-    public GameDetailFragment() {
-        this("");
+    public void setEditorCloseAction(@Nullable Runnable action) { closeEditor = action; }
+
+    public boolean closeEditorIfOpen() {
+        if (closeEditor == null) return false;
+        closeEditor.run();
+        return true;
     }
 
+    public GameDetailFragment() {}
+
     public GameDetailFragment(String shortcutPath) {
-        this.shortcutPath = shortcutPath;
+        Bundle args = new Bundle();
+        args.putString(ARG_SHORTCUT_PATH, shortcutPath);
+        setArguments(args);
+    }
+
+    public static GameDetailFragment forShortcut(Shortcut shortcut) {
+        return forShortcut(shortcut, null);
+    }
+
+    public static GameDetailFragment forShortcut(Shortcut shortcut, @Nullable java.util.ArrayList<String> paths) {
+        GameDetailFragment fragment = new GameDetailFragment(shortcut.file.getPath());
+        fragment.shortcut = shortcut;
+        if (paths != null && fragment.getArguments() != null) {
+            fragment.getArguments().putStringArrayList(ARG_SHORTCUT_PATHS, new java.util.ArrayList<>(paths));
+        }
+        return fragment;
+    }
+
+    @Nullable
+    private Shortcut loadShortcutFromPath(String path) {
+        File requestedShortcut = new File(path);
+        if (!requestedShortcut.isFile()) return null;
+        ContainerManager manager = new ContainerManager(requireContext());
+        for (com.winlator.cmod.container.Container container : manager.getContainers()) {
+            if (container.getDesktopDir().equals(requestedShortcut.getParentFile())) {
+                return new Shortcut(container, requestedShortcut);
+            }
+        }
+        return null;
+    }
+
+    private boolean navigateToAdjacent(int delta) {
+        if (shortcut == null || shortcutPaths.size() < 2 || closeEditor != null) return false;
+        int idx = shortcutPaths.indexOf(shortcut.file.getPath());
+        if (idx < 0) return false;
+        int nextIdx = (idx + delta + shortcutPaths.size()) % shortcutPaths.size();
+        if (nextIdx == idx) return false;
+        Shortcut next = loadShortcutFromPath(shortcutPaths.get(nextIdx));
+        if (next == null) return false;
+        shortcut = next;
+        if (getArguments() != null) {
+            getArguments().putString(ARG_SHORTCUT_PATH, next.file.getPath());
+        }
+        if (hostContainer != null) {
+            hostContainer.removeAllViews();
+            hostContainer.addView(buildDetailView());
+        }
+        return true;
     }
 
     @Nullable
     @Override
     public View onCreateView(@NonNull LayoutInflater inflater, @Nullable ViewGroup parent,
                              @Nullable Bundle savedInstanceState) {
-        ContainerManager manager = new ContainerManager(requireContext());
-        File requestedShortcut = new File(shortcutPath);
-        if (requestedShortcut.isFile()) {
-            for (com.winlator.cmod.container.Container container : manager.getContainers()) {
-                if (container.getDesktopDir().equals(requestedShortcut.getParentFile())) {
-                    shortcut = new Shortcut(container, requestedShortcut);
-                    break;
-                }
-            }
+        Bundle args = getArguments();
+        String path = args == null ? "" : args.getString(ARG_SHORTCUT_PATH, "");
+        java.util.ArrayList<String> argPaths = args == null ? null : args.getStringArrayList(ARG_SHORTCUT_PATHS);
+        shortcutPaths = argPaths != null ? new java.util.ArrayList<>(argPaths) : new java.util.ArrayList<>();
+
+        File requestedShortcut = new File(path);
+        if (shortcut != null && (!requestedShortcut.isFile() || !shortcut.file.equals(requestedShortcut))) {
+            shortcut = null;
+        }
+        // Normal entry already has the authoritative loaded shortcut. Restore from disk only
+        // for process recreation or callers that supplied just a path.
+        if (shortcut == null) {
+            shortcut = loadShortcutFromPath(path);
         }
 
         if (shortcut == null) {
@@ -61,28 +118,28 @@ public class GameDetailFragment extends Fragment {
             return new FrameLayout(requireContext());
         }
 
-        ((AppCompatActivity) requireActivity()).getSupportActionBar().setTitle(shortcut.name);
-        String baseName = FileUtils.getBasename(shortcut.file.getPath());
-        File userArtwork = new File(Environment.getExternalStorageDirectory(),
-                "Winlator/icons/" + baseName + ".user.png");
-        File banner = new File(Environment.getExternalStorageDirectory(),
-                "Winlator/banners/" + baseName + ".png");
-        File cover = new File(Environment.getExternalStorageDirectory(),
-                "Winlator/covers/" + baseName + ".png");
-        String artworkPath = userArtwork.isFile() ? userArtwork.getPath()
-                : banner.isFile() ? banner.getPath()
-                : cover.isFile() ? cover.getPath() : null;
-        Bitmap fallback = shortcut.icon;
+        applyDetailChrome();
+        hostContainer = new FrameLayout(requireContext());
+        hostContainer.addView(buildDetailView());
+        return hostContainer;
+    }
 
-        View content = GameDetailComposeHost.create(
+    private View buildDetailView() {
+        Bitmap fallback = shortcut.icon;
+        return GameDetailComposeHost.create(
                 requireContext(),
                 shortcut.name,
                 buildEnvironmentSubtitle(),
-                artworkPath,
                 fallback,
                 "1".equals(shortcut.getExtra("favorite", "0")),
                 shortcut,
-                new GameDetailCallbacks() {
+                this,
+                new com.winlator.cmod.ui.library.NavigableGameDetailCallbacks() {
+                    @Override
+                    public boolean onNavigateGame(int delta) {
+                        return navigateToAdjacent(delta);
+                    }
+
                     @Override
                     public void onPlay() {
                         runShortcut();
@@ -122,20 +179,10 @@ public class GameDetailFragment extends Fragment {
                     }
                 }
         );
-        content.post(this::applyDetailChrome);
-        return content;
     }
 
     private String buildEnvironmentSubtitle() {
         String runtime = shortcut.container.getWineVersion();
-        try {
-            ContentsManager contents = new ContentsManager(requireContext());
-            contents.syncContents();
-            WineInfo info = WineInfo.fromIdentifier(requireContext(), contents, runtime);
-            String version = info.fullVersion();
-            if (version.endsWith(".0")) version = version.substring(0, version.length() - 2);
-            runtime = ("proton".equalsIgnoreCase(info.type) ? "Proton " : "Wine ") + version + " " + info.getArch();
-        } catch (Exception ignored) {}
         String renderer = shortcut.getUseDisplayX() ? "DisplayX" : shortcut.getRendererNative() ? "EGL" : "Vulkan";
         return runtime + "  •  " + renderer;
     }
@@ -184,14 +231,7 @@ public class GameDetailFragment extends Fragment {
         applyDetailChrome();
     }
 
-    @Override
-    public void onPause() {
-        if (!isLandscape() && getActivity() instanceof MainActivity) {
-            ((MainActivity) getActivity()).setDetailMode(false);
-            ((MainActivity) getActivity()).setBottomNavigationVisible(true);
-            ((MainActivity) getActivity()).setMainToolbarVisible(true);
-        }
-        super.onPause();
-    }
+    // The activity derives root visibility from the committed navigation destination.
+    // Pausing for a dialog, rotation or backgrounding must not restore root chrome.
 }
 

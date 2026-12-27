@@ -19,7 +19,14 @@ internal data class GogState(
     val signedIn: Boolean = false, val loading: Boolean = false, val error: String = "",
     val activeId: String = "", val stage: String = "", val done: Long = 0, val total: Long = 0, val speed: Long = 0,
     val busy: Boolean = false, val cancellable: Boolean = true, val revision: Int = 0
-)
+) {
+    fun incompleteTransfers(): List<JSONObject> = transfers.values
+        .filter {
+            val s = it.optString("status")
+            s != "completed" && s != "cancelled"
+        }
+        .sortedByDescending { it.optLong("updated") }
+}
 
 object GogLibrary {
     internal val mutable = MutableStateFlow(GogState())
@@ -156,9 +163,12 @@ object GogLibrary {
     }
     fun id(path: String): String? = path.removePrefix("gog://").takeIf { path.startsWith("gog://") && it.toLongOrNull()?.let { n -> n > 0 } == true }
     fun openGame(context: Context, path: String) { id(path)?.let { gameId ->
-        com.winlator.cmod.stores.StoreDetailActivity.open(context, "gog", gameId)
+        if (File(records(context), "$gameId.json").isFile) {
+            com.winlator.cmod.stores.StoreDetailActivity.open(context, "gog", gameId)
+        } else {
+            com.winlator.cmod.stores.StoreSheets.game(context, "gog", gameId)
+        }
     } }
-    private var icon: android.graphics.Bitmap? = null
     internal fun added(context: Context, id: String) = context.getSharedPreferences("gog-settings", 0).getBoolean("library-added-$id", false)
     internal fun setAdded(context: Context, id: String, value: Boolean) {
         require(id.toLongOrNull()?.let { it > 0 } == true)
@@ -171,21 +181,17 @@ object GogLibrary {
     }
     internal fun items(context: Context, snapshot: GogState, mainLibraryOnly: Boolean = false): List<LibraryItem> {
         if (!GogSettings.enabled(context)) return emptyList()
-        if (icon == null) {
-            val drawable = context.getDrawable(com.winlator.cmod.R.drawable.ic_gog)
-            icon = android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888).also {
-                drawable?.setBounds(0, 0, 64, 64); drawable?.draw(android.graphics.Canvas(it))
-            }
-        }
         val games = libraryGames(context, snapshot, mainLibraryOnly)
         val prefs = context.getSharedPreferences("gog-settings", 0)
         val artNames = File(context.cacheDir, "gog-art").list()?.toSet().orEmpty()
         return games.map { game ->
             val record = snapshot.installed[game.id]
             val art = File(context.cacheDir, "gog-art/${game.id}.jpg").takeIf { "${game.id}.jpg" in artNames }
+            val cover = File(context.cacheDir, "gog-art/${game.id}-cover-v2.jpg")
+                .takeIf { "${game.id}-cover-v2.jpg" in artNames }
             LibraryItem("gog-${game.id}", "gog://${game.id}", game.title,
                 "GOG · " + if (record != null) "Installed" else "Not installed",
-                art?.path, art?.path, null, icon,
+                cover?.path, art?.path, null, null,
                 prefs.getBoolean("favorite-${game.id}", false), prefs.getLong("last-run-${game.id}", 0))
         }
     }
@@ -220,6 +226,14 @@ object GogLibrary {
             .putExtra("shortcut_path", shortcut.file.path).putExtra("shortcut_name", shortcut.name))
     }
     internal fun art(context: Context, game: GogGame, ticket: Int = backgroundTicket()) {
+        try {
+            bannerArt(context, game, ticket)
+        } finally {
+            if (backgroundAllowed(context, ticket)) coverArt(context, game, ticket)
+        }
+    }
+
+    private fun bannerArt(context: Context, game: GogGame, ticket: Int) {
         checkBackground(context, ticket)
         val target = File(context.cacheDir, "gog-art/${game.id}.jpg")
         if (target.isFile) return
@@ -247,10 +261,53 @@ object GogLibrary {
         if (save(GogGame.imageUrl(game.image))) return
         checkBackground(context, ticket)
         runCatching {
-            val images = GogApi.product(game.id).optJSONObject("images") ?: return
-            for (key in listOf("background", "logo2x", "icon")) if (save(GogGame.imageUrl(images.optString(key)))) return
+            val images = GogApi.product(game.id).optJSONObject("images")
+            if (images != null) for (key in listOf("background", "logo2x", "icon"))
+                if (save(GogGame.imageUrl(images.optString(key)))) return
+        }
+        checkBackground(context, ticket)
+        val key = com.winlator.cmod.ShortcutsFragment.artworkKey(context, false)
+        val allowed = java.util.function.BooleanSupplier { backgroundAllowed(context, ticket) }
+        if (com.winlator.cmod.bigpicture.steamgrid.LocalArtworkLookup.storeFallback(context, key, game.title, 0, target, true, allowed) ||
+            com.winlator.cmod.bigpicture.steamgrid.LocalArtworkLookup.storeFallback(context, key, game.title, 0, target, false, allowed)) {
+            checkBackground(context, ticket)
+            mutable.value.installed[game.id]?.let { GogDownloadService.ensureIcon(context, game.id, it) }
+            artworkUpdateGeneration = ticket
+            artworkChanged.removeCallbacks(artworkUpdate); artworkChanged.postDelayed(artworkUpdate, 150)
         }
     }
+    private val coverFailures = android.util.LruCache<String, Long>(256)
+    private fun coverArt(context: Context, game: GogGame, ticket: Int) {
+        val dir = File(context.cacheDir, "gog-art")
+        val cover = File(dir, "${game.id}-cover-v2.jpg")
+        if (cover.isFile || (coverFailures.get(game.id) ?: 0L) > android.os.SystemClock.elapsedRealtime()) return
+        dir.mkdirs()
+        val pending = File.createTempFile("cover-", ".pending", dir)
+        try {
+            val source = File(dir, "${game.id}.jpg")
+            val allowed = java.util.function.BooleanSupplier { backgroundAllowed(context, ticket) }
+            val saved = if (source.isFile && com.winlator.cmod.steam.SteamArtwork.matchesKind(source, "cover")) {
+                source.copyTo(pending, overwrite = true)
+                true
+            } else {
+                // The fallback treats an existing destination as a cache hit.
+                check(pending.delete())
+                val key = com.winlator.cmod.ShortcutsFragment.artworkKey(context, false)
+                com.winlator.cmod.bigpicture.steamgrid.LocalArtworkLookup.storeFallback(
+                    context, key, game.title, 0, pending, false, allowed)
+            }
+            checkBackground(context, ticket)
+            if (saved && com.winlator.cmod.steam.SteamArtwork.matchesKind(pending, "cover")) {
+                check(pending.renameTo(cover))
+                artworkUpdateGeneration = ticket
+                artworkChanged.removeCallbacks(artworkUpdate); artworkChanged.postDelayed(artworkUpdate, 150)
+            }
+        } finally {
+            pending.delete()
+            if (!cover.isFile) coverFailures.put(game.id, android.os.SystemClock.elapsedRealtime() + 60_000)
+        }
+    }
+
     private val artworkChanged = android.os.Handler(android.os.Looper.getMainLooper())
     @Volatile private var artworkUpdateGeneration = -1
     private val artworkUpdate = Runnable {
@@ -263,7 +320,9 @@ object GogLibrary {
         val app = context.applicationContext; val ticket = backgroundTicket()
         if (!backgroundAllowed(app, ticket)) return
         val gameId = id(path) ?: return
-        if (File(app.cacheDir, "gog-art/$gameId.jpg").isFile) return
+        val hasBanner = File(app.cacheDir, "gog-art/$gameId.jpg").isFile
+        val hasCover = File(app.cacheDir, "gog-art/$gameId-cover-v2.jpg").isFile
+        if (hasBanner && (hasCover || (coverFailures.get(gameId) ?: 0L) > android.os.SystemClock.elapsedRealtime())) return
         val game = mutable.value.games.find { it.id == gameId }
             ?: mutable.value.installed[gameId]?.let { runCatching { GogGame.parse(it) }.getOrNull() } ?: return
         val task = object : FutureTask<Unit>(Callable {

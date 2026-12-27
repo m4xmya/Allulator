@@ -44,6 +44,8 @@ public class WindowManager extends XResourceManager {
         
         default void onUpdateWindowContentDirect(Window window, Drawable drawable) {}
 
+        default void onPresentWindow(Window window) {}
+
         default void onUpdateWindowGeometry(Window window, boolean resized) {}
 
         default void onUpdateWindowAttributes(Window window, Bitmask mask) {}
@@ -74,6 +76,34 @@ public class WindowManager extends XResourceManager {
         return null;
     }
 
+    public android.graphics.Bitmap findWindowIcon(int pid, String exeName, PixmapManager pixmapManager) {
+        if (pixmapManager == null) return null;
+        if (pid > 0) {
+            for (int i = 0; i < windows.size(); i++) {
+                Window window = windows.valueAt(i);
+                if (window == null || window.getProcessId() != pid) continue;
+                android.graphics.Bitmap icon = pixmapManager.getWindowIcon(window);
+                if (icon != null) return icon;
+            }
+        }
+        if (exeName != null && !exeName.isEmpty()) {
+            String exeBase = exeName.toLowerCase(java.util.Locale.ROOT);
+            if (exeBase.endsWith(".exe")) exeBase = exeBase.substring(0, exeBase.length() - 4);
+            if (!exeBase.isEmpty()) {
+                for (int i = 0; i < windows.size(); i++) {
+                    Window window = windows.valueAt(i);
+                    if (window == null) continue;
+                    String className = window.getClassName().toLowerCase(java.util.Locale.ROOT);
+                    if (!className.isEmpty() && className.contains(exeBase)) {
+                        android.graphics.Bitmap icon = pixmapManager.getWindowIcon(window);
+                        if (icon != null) return icon;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
     public Window findWindowByProcessName(String exeName) {
         if (exeName == null) return null;
         String exeBase = exeName.toLowerCase().replace(".exe", "");
@@ -90,8 +120,8 @@ public class WindowManager extends XResourceManager {
         Window window = getWindow(id);
         if (window != null && rootWindow.id != id) {
             unmapWindow(window);
-            removeAllSubwindowsAndWindow(window);
             triggerOnDestroyWindow(window);
+            removeAllSubwindowsAndWindow(window);
         }
     }
 
@@ -103,7 +133,7 @@ public class WindowManager extends XResourceManager {
         window.sendEvent(Event.STRUCTURE_NOTIFY, new DestroyNotify(window, window));
         parent.sendEvent(Event.SUBSTRUCTURE_NOTIFY, new DestroyNotify(parent, window));
         windows.remove(window.id);
-        if (window.isInputOutput()) drawableManager.removeDrawable(window.getContent().id);
+        if (window.isInputOutput() && window.getContent() != null) drawableManager.removeDrawable(window.getContent().id);
         triggerOnFreeResourceListener(window);
         if (window == focusedWindow) revertFocus();
         parent.removeChild(window);
@@ -213,12 +243,16 @@ public class WindowManager extends XResourceManager {
 
         if (resized && window.isInputOutput()) {
             Drawable oldContent = window.getContent();
-            boolean wasOffscreen = oldContent.isOffscreen();
-            drawableManager.removeDrawable(oldContent.id);
-            Drawable newContent = drawableManager.createDrawable(oldContent.id, width, height, oldContent.visual);
-            if (wasOffscreen) newContent.setOffscreen(wasOffscreen);
-            newContent.setOnDrawListener(() -> triggerOnUpdateWindowContent(window));
-            window.setContent(newContent);
+            if (oldContent != null) {
+                boolean wasOffscreen = oldContent.isOffscreen();
+                drawableManager.removeDrawable(oldContent.id);
+                Drawable newContent = drawableManager.createDrawable(oldContent.id, width, height, oldContent.visual);
+                if (newContent != null) {
+                    if (wasOffscreen) newContent.setOffscreen(wasOffscreen);
+                    newContent.setOnDrawListener(() -> triggerOnUpdateWindowContent(window));
+                    window.setContent(newContent);
+                }
+            }
         }
 
         if (resized || window.getX() != x || window.getY() != y) {
@@ -365,6 +399,12 @@ public class WindowManager extends XResourceManager {
         }
     }
     
+    public void triggerOnPresentWindow(Window window) {
+        for (int i = onWindowModificationListeners.size()-1; i >= 0; i--) {
+            onWindowModificationListeners.get(i).onPresentWindow(window);
+        }
+    }
+
     public void triggerOnUpdateWindowContentDirect(Window window, Drawable drawable) {
         for (int i = onWindowModificationListeners.size()-1; i >= 0; i--) {
             onWindowModificationListeners.get(i).onUpdateWindowContentDirect(window, drawable);

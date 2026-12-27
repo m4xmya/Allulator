@@ -21,6 +21,9 @@ internal class Found(
     val lossless: Boolean,
     /** The GPU takes a request for a higher clock. */
     val boost: Boolean = File("/dev/kgsl-3d0").exists(),
+    /** The phone has an AI processor NFRU may run on, and its files are there; for a run: they were there when the game started. */
+    val npu: Boolean = false,
+    val nfru: Boolean = false,
     val run: Run? = null,
 )
 
@@ -103,28 +106,42 @@ internal class MacRows(private val ctx: Context, private val rows: SettingRows, 
         )
     }
 
+    /** Who makes the added frames here: a phone without an AI processor cannot take NFRU, and the engine then takes AMD FSR 3.1. */
+    private fun framesBy(): Int = LiveSettings.effectiveFgEngine(s.fgEngine, has.metalFx)
+        .let { if (it == LiveSettings.FG_ENGINE_NFRU && !has.npu) LiveSettings.FG_ENGINE_FSR else it }
+
     fun frameGeneration(): List<Setting> {
         val title = "Added frames"
-        val lsfg = LiveSettings.effectiveFgEngine(s.fgEngine, has.metalFx) == LiveSettings.FG_ENGINE_LSFG
+        val engine = framesBy()
+        val lsfg = engine == LiveSettings.FG_ENGINE_LSFG
+        val warning = when {
+            lsfg && !has.lossless -> NEEDS_LOSSLESS
+            engine == LiveSettings.FG_ENGINE_NFRU && !has.nfru -> "$NEEDS_NFRU AMD FSR 3.1 does it until then."
+            else -> run?.framesTrouble.orEmpty()
+        }
         return (if (run?.warmup == true) listOf(Setting.Info("frame_gen", title, PREPARING)) else listOfNotNull(
             rows.choice("frame_gen", title, "Smoother, with a little more delay.",
                 if (lsfg) listOf(Option("0", "Off"), Option("2", "×2"), Option("3", "×3")) else listOf(Option("0", "Off"), Option("2", "On")),
-                if (!lsfg && s.frameGen != 0) 2 else s.frameGen, if (lsfg && !has.lossless) NEEDS_LOSSLESS else run?.framesTrouble.orEmpty()) {
+                if (!lsfg && s.frameGen != 0) 2 else s.frameGen, warning) {
                 if (it != 0 && lsfg) needsLossless()
                 frameGen = it
                 if (it != 0 && lsfg) lsfgMultiplier = it
             },
-            if (has.metalFx) rows.choice("fg_engine", "Made by", "", listOf(Option("${LiveSettings.FG_ENGINE_LSFG}", "Lossless Scaling", "Needs your own Lossless.dll"),
-                Option("${LiveSettings.FG_ENGINE_FSR}", "AMD FSR 3.1", "Built in. Works while the game uses MetalFX")), s.fgEngine) {
+            if (has.metalFx) rows.choice("fg_engine", "Made by", "", listOfNotNull(Option("${LiveSettings.FG_ENGINE_LSFG}", "Lossless Scaling", "Needs your own Lossless.dll"),
+                Option("${LiveSettings.FG_ENGINE_FSR}", "AMD FSR 3.1", "Built in. Works while the game uses MetalFX"),
+                if (has.npu) Option("${LiveSettings.FG_ENGINE_NFRU}", "Arm NFRU", "A test, on the phone's AI processor. Works while the game uses MetalFX") else null), engine) {
                 if (it == LiveSettings.FG_ENGINE_LSFG && frameGen != 0) needsLossless()
+                if (it == LiveSettings.FG_ENGINE_NFRU && run != null) require(has.nfru) { "$NEEDS_NFRU Then start the game again." }
                 fgEngine = it
-                if (frameGen != 0) frameGen = if (it == LiveSettings.FG_ENGINE_FSR) 2 else lsfgMultiplier
+                if (frameGen != 0) frameGen = if (it == LiveSettings.FG_ENGINE_LSFG) lsfgMultiplier else 2
             } else null,
             if (lsfg && s.frameGen != 0) rows.choice("fg_flow", "Accuracy of the added frames", "Lower is faster.",
                 LiveSettings.FG_FLOW_VALUES.map { Option("$it", "$it%") }, s.fgFlow) { fgFlow = it } else null,
             if (lsfg && s.frameGen != 0) rows.toggle("fg_performance", "Fast mode", "Less work, a little less exact.", s.fgPerformance) { fgPerformance = it }
             else null,
-        )) + if (!has.ownFrames()) emptyList() else listOf(rows.choice("game_fg_engine", "The game's own frame generation is done by",
+        )) + (if (s.frameGen != 0 && engine != LiveSettings.FG_ENGINE_NFRU || has.ownFrames()) listOf(rows.toggle("fg_repair", "Repair the added frames",
+            "Fewer torn edges and trails, for a little more work.", s.fgRepair) { fgRepair = it }) else emptyList()) +
+            if (!has.ownFrames()) emptyList() else listOf(rows.choice("game_fg_engine", "The game's own frame generation is done by",
             "Counts while frame generation is on in the game's own settings.",
             LiveSettings.GAME_FG_CHOICES.zip(listOf("MetalFX", "Camera movement only", "Lossless Scaling", "AMD FSR 3.1")) { v, l -> Option("$v", l) },
             LiveSettings.GAME_FG_CHOICES[LiveSettings.gameFgIndex(s.gameFgEngine)]) {
@@ -243,6 +260,8 @@ internal class MacRows(private val ctx: Context, private val rows: SettingRows, 
         Option("1", "While a button is held", "A touch button marked for it, or the left trigger of a controller"), Option("2", "Always")), s.gyroMode) { gyroMode = it }) +
         if (s.gyroMode == 0) emptyList() else listOf(
             rows.range("gyro_sens", "Speed", "", LiveSettings.LOOK_SENS_MIN, LiveSettings.LOOK_SENS_MAX, 10, s.gyroSens, "%") { gyroSens = it },
+            rows.range("gyro_sens_y", "Up and down, of that speed", "Many games turn more slowly up and down than to the sides.",
+                LiveSettings.LOOK_SENS_MIN, LiveSettings.LOOK_SENS_MAX, 10, s.gyroSensY, "%") { gyroSensY = it },
             rows.toggle("gyro_invert_x", "Turn left and right around", "", s.gyroInvertX) { gyroInvertX = it },
             rows.toggle("gyro_invert_y", "Turn up and down around", "", s.gyroInvertY) { gyroInvertY = it },
         )
@@ -289,7 +308,7 @@ internal class MacRows(private val ctx: Context, private val rows: SettingRows, 
 
     private fun fsrPage(): List<SettingsSection> {
         val upscales = run == null || has.metalFx && MtlfxUpscaler.inUse(s.mtlfxUpscaler) == MtlfxUpscaler.FSR3
-        val adds = run == null || !run.warmup && has.metalFx && s.frameGen != 0 && s.fgEngine == LiveSettings.FG_ENGINE_FSR
+        val adds = run == null || !run.warmup && has.metalFx && s.frameGen != 0 && s.fgEngine != LiveSettings.FG_ENGINE_LSFG
         return listOfNotNull(
             if (upscales) SettingsSection(Topic.ADVANCED, "Upscaler", listOf(
                 rows.toggle("fsr_device_filter", "Use the GPU's own filter", "Faster. Turn it off if the picture shimmers.",
@@ -314,6 +333,7 @@ internal class MacRows(private val ctx: Context, private val rows: SettingRows, 
 
     companion object {
         const val NEEDS_LOSSLESS = "Needs the file Lossless.dll: add it in Allulator's settings, under Performance."
+        const val NEEDS_NFRU = "Needs its files: add them in Allulator's settings, under Performance, Files for the AI processor."
         const val OWN_PAD_REFUSED = "This version of the game does not allow it. A controller works as a mouse and keyboard."
         private const val PREPARING = "Not while the shaders are being prepared."
         val SIDE_BARS = listOf(Option("0", "Black"), Option("1", "Pattern"), Option("2", "Button guide"), Option("3", "Live numbers", "Speed, heat and battery"))

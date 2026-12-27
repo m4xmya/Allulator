@@ -3,6 +3,7 @@ package com.K1rAQu.Machlator
 import android.os.Environment
 import com.allulator.core.GameRef
 import com.allulator.core.GpuDrivers
+import com.allulator.core.Launch
 import com.allulator.core.Progress
 import com.allulator.core.Setting
 import com.allulator.core.SettingsSection
@@ -146,11 +147,12 @@ class MacSettingsTest : MacTest() {
         // A switch that upstream adds or takes away: MacSwitches needs the same.
         val source = File("../android-app/src/main/kotlin/com/K1rAQu/Machlator/DebugWindows.kt").readText()
         val known = mapOf("RuntimeVars.TURNIP_NOLRZ" to RuntimeVars.TURNIP_NOLRZ, "RuntimeVars.DRIVER_HEAP" to RuntimeVars.DRIVER_HEAP,
-            "RuntimeVars.SPARSE_HEAPS" to RuntimeVars.SPARSE_HEAPS, "RuntimeVars.PAD_XINPUT_ORDER" to RuntimeVars.PAD_XINPUT_ORDER)
+            "RuntimeVars.SPARSE_HEAPS" to RuntimeVars.SPARSE_HEAPS, "RuntimeVars.PAD_XINPUT_ORDER" to RuntimeVars.PAD_XINPUT_ORDER,
+            "RuntimeVars.TURNIP_NOPREAMBLE" to RuntimeVars.TURNIP_NOPREAMBLE, "RuntimeVars.FAST_DISPLAY" to RuntimeVars.FAST_DISPLAY)
         val theirs = Regex("(?:RuntimeSwitch|forCronos)\\((\"[A-Z0-9_]+\"|RuntimeVars\\.[A-Z_0-9]+),").findAll(source)
             .map { m -> m.groupValues[1].let { known[it] ?: it.trim('"') } }.toSet()
         assertTrue(theirs.size > 60)
-        val games = listOf("", "com.cdprojektred.cyberpunk2077", "com.ubisoft.assassinscreed.Red", "com.bloober.Cronos")
+        val games = listOf("", "com.cdprojektred.cyberpunk2077", "com.ubisoft.assassinscreed.Red", "com.larian.bg3", "com.505games.deathstranding", "com.bloober.Cronos")
         // One that upstream has given up and still works.
         assertEquals(theirs + "MACHLATOR_AIR_STATIC_INIT_TRACE", games.flatMap { MacSwitches.of(it) }.flatMap { it.second }.map { it.name }.toSet())
         // What a game or a driver has on by itself is shown as on, under the same names.
@@ -218,6 +220,45 @@ class MacSettingsTest : MacTest() {
             // Our words fit the engine's levels, and none of its own are left.
             for (g in groups) assertFalse(g.id, MacPresets.words(g).title == g.title && g.id !in setOf("shadows", "fog", "lighting", "reflections", "poe2_shadows", "poe2_weather"))
         }
+    }
+
+    @Test fun aGameWithOneChoiceShowsItAtOnce() {
+        for ((profile, last) in listOf(GameProfiles.ACSHADOWS to 1, GameProfiles.DEATHSTRANDING to 2)) {
+            val g = GameGraphics.groupsFor(profile).single()
+            fun row() = MacBridge.withGame(ctx, moon.key) { MacPresets(SettingRows(ctx, moon.key), listOf(g), LiveSettings.load(ctx)) }!!.rows(false).single() as Setting.Choice
+            assertFalse(MacPresets.words(g).title == g.title && g.id !in setOf("ds_aniso", "acs_ground"))
+            assertEquals("As the game sets it", row().label)
+            row().set.set("0")
+            assertEquals(0, live().gfxLevel(g))
+            row().set.set("$last")
+            assertEquals("As the game sets it", row().label)
+        }
+    }
+
+    // ---- a console's game packed on the phone ----
+
+    @Test fun aPackedGameOffersWhatItsPackerWrites() {
+        assertNull(row("packed_game"))
+        val build = File(tmp.root, "NxNative Games/0100_build").apply { mkdirs() }
+        File(build, "nxnative-game.txt").writeText("name=Star\nstate=ready\napp=nxnative-game.app\n")
+        val star = app(build, "nxnative-game", title = "Star")
+        val dm = File(star, "Contents/Resources/dm").apply { mkdirs() }
+        val g = MacBridge.add(ctx, MacBridge.find(ctx, star).single(), Progress.None).game!!
+        assertTrue(MacBridge.withGame(ctx, g.key) { NxNativeGames.isOne(it) }!!)
+        assertNotNull(row("packed_none", g))
+        File(dm, "nxnative-settings.en.tsv").writeText("# list\nDM_RES\tchoice\tPicture\t720\t\t\tResolution\tLower is faster\t720=720p\t1080=1080p\n" +
+            "DM_FOG\ttoggle\tPicture\t1\tDM_RES=1080\t\tFog\t\t1=On\t0=Off\nDM_MINE\ttoggle\tOther\t1\t\t\tMine\t\t1=On\t0=Off\n")
+        val env = File(dm, "env.txt").apply { writeText("DM_MINE=0\n") }
+        assertNull(row("packed_DM_FOG", g))
+        choose("packed_DM_RES", "1080", g)
+        assertEquals("1080", chosen("packed_DM_RES", g))
+        assertTrue((row("packed_DM_FOG", g) as Setting.Toggle).value)
+        (row("packed_DM_FOG", g) as Setting.Toggle).set.set(false)
+        assertTrue(row("packed_DM_MINE", g) is Setting.Info)
+        assertEquals(setOf("DM_RES=1080", "DM_FOG=0", "DM_MINE=0"), env.readLines().filter { "=" in it }.toSet())
+        // Without its packer it cannot start, and the reason is a sentence.
+        val no = MacBridge.play(ctx, g) as Launch.Blocked
+        assertTrue(no.reason, "not installed" in no.reason)
     }
 
     // ---- videos ----

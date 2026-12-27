@@ -5,6 +5,7 @@ import android.util.Log;
 
 import com.allulator.core.AddResult;
 import com.allulator.core.Found;
+import com.allulator.core.GameFolders;
 import com.allulator.core.GameStatus;
 import com.allulator.core.Progress;
 
@@ -23,6 +24,15 @@ final class NxAdd {
     static AddResult card(Context c, Found found) { return add(c, found, Progress.None.INSTANCE, false); }
 
     private static AddResult add(Context c, Found found, Progress progress, boolean prepare) {
+        File home = GameFolders.INSTANCE.around(new File(found.getPath()));
+        String[] entered = new String[1];
+        AddResult r = add(c, found, progress, prepare, entered);
+        if (r.getGame() == null) { if (entered[0] != null) NxHome.set(c, entered[0], null); }
+        else if (home != null && !prepare) GameFolders.INSTANCE.settle(c, NxBridge.INSTANCE, r.getGame(), home, Progress.None.INSTANCE);   // found in a folder: nobody else does it
+        return r;
+    }
+
+    private static AddResult add(Context c, Found found, Progress progress, boolean prepare, String[] entered) {
         File f = new File(found.getPath());
         if (!NxLibrary.mayRead(c, f)) return AddResult.failed(NxLibrary.NO_ACCESS);
         if (!f.exists()) return AddResult.failed("The game's files are not there any more.");
@@ -54,6 +64,7 @@ final class NxAdd {
             replace.add(x.gameDir);
         }
         if (progress.cancelled()) return AddResult.cancelled();
+        if (NxHome.enter(c, id, f)) entered[0] = id;
 
         File pack;
         if (own && Pack.isDump(f) && !prepare) {

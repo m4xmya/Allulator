@@ -160,6 +160,20 @@ object MachlatorJni {
     @JvmStatic
     external fun nativeSetCloudUploadSink(present: Boolean)
 
+    /** The runtime restarts the Steam host so Valve's client reads the Remote Storage files it just wrote. */
+    @Volatile private var cloudHostRefresher: (() -> Boolean)? = null
+
+    fun attachCloudHostRefresh(refresher: () -> Boolean) {
+        cloudHostRefresher = refresher
+        nativeSetCloudHostRefreshSink(true)
+    }
+
+    @JvmStatic
+    fun cloudRefreshHost(): Boolean = runCatching { cloudHostRefresher?.invoke() ?: false }.getOrDefault(false)
+
+    @JvmStatic
+    external fun nativeSetCloudHostRefreshSink(present: Boolean)
+
     /** The player quit: the saves go to Steam Cloud. [done]: the game said it is over (nativeQuitState). Blocks; off the UI thread. */
     @JvmStatic
     external fun nativeCloudUpload(done: Boolean)
@@ -456,6 +470,14 @@ object MachlatorJni {
     @JvmStatic
     external fun nativeSetNpuFiles(dir: String, arch: String)
 
+    /** The network of the frame generator NFRU ([NfruFile.path]), "" = none. Before the game starts. */
+    @JvmStatic
+    external fun nativeSetNfruFile(path: String)
+
+    /** The folder with Swift's libraries for macOS, for Mac programs written in Swift. Before the game starts. */
+    @JvmStatic
+    external fun nativeSetSwiftLibraries(dir: String)
+
     // FSR 4 Lite: out (3): [0] MtlfxUpscaler.LITE_*, [1] / [2] its GPU / NPU time in µs (0 = not measured yet). Returns why it
     // cannot run, or what the NPU does.
     @JvmStatic
@@ -631,6 +653,8 @@ object MachlatorJni {
     // 1 = the game's own value multiplied by `value`. Set / Get return false while the variable is not available.
     /** One line into the runtime's log file (results of on-screen measurements). */
     external fun nativeLogLine(text: String)
+    /** The phone restarted during the last game ([PhoneRestart]): this game's log goes to the storage line by line. */
+    external fun nativePhoneRestarted(text: String)
     external fun nativeGameVarsReady(): Boolean
     external fun nativeGameVarSet(group: String, name: String, type: Int, mode: Int, value: Float): Boolean
     external fun nativeGameVarReset(group: String, name: String): Boolean
@@ -640,6 +664,11 @@ object MachlatorJni {
     // resolution in percent (25..100); the mode (performance or quality chain).
     @JvmStatic
     external fun nativeSetFrameGen(multiplier: Int, flowPercent: Int, performance: Boolean)
+
+    // Whether the runtime repairs the frames LSFG and FSR 3.1 make: fewer artifacts for more GPU load. Before the game starts
+    // or while it runs.
+    @JvmStatic
+    external fun nativeSetFrameGenRepair(on: Boolean)
 
     // Which engine makes those frames: 0 = LSFG, 1 = AMD FSR 3.1 (built in, no Lossless.dll; it works while the game
     // runs its MetalFX upscaler, makes one frame per game frame and treats x3 as x2). Before the game starts (the

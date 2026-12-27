@@ -13,6 +13,7 @@ import com.allulator.core.Topic
 import com.allulator.core.oneForEachTopic
 import com.winlator.cmod.container.Container
 import com.winlator.cmod.core.ContainerSessionGate
+import com.winlator.cmod.core.CursorTintStore
 import com.winlator.cmod.core.GameProcess
 import com.winlator.cmod.core.GameSaveManager
 import com.winlator.cmod.inputcontrols.ControlsProfile
@@ -38,6 +39,9 @@ import kotlin.math.roundToInt
 /** The Windows games' part of Allulator's settings. */
 internal object WineSettings {
     private const val LAYOUT = ".icp"
+    /** The inside and the edge, as CursorTintStore.get has them. */
+    private val POINTERS = listOf("White" to 0xffffff, "Yellow" to 0xffff00, "Green" to 0x00e040, "Blue" to 0x40a0ff, "Red" to 0xff3030).map { (name, colour) -> Option("$colour,0", name) } +
+        Option("0,${0xffffff}", "Black")
     const val HIDE_TITLE = "Hide the buttons when they are not used"
     const val HIDE_NOTE = "After 5 seconds. A touch brings them back."
 
@@ -299,6 +303,12 @@ internal object WineSettings {
                 Setting.Choice("win_env_size", "Resolution for new games", "Games that are in the library keep theirs.", WineGameSettings.sizes(ctx), normalizeResolution(e.screenSize)) { v ->
                     WineLibrary.shortcuts(ctx, e)   // reading a game's file gives it its own copy of the old value
                     change { screenSize = v }
+                },
+                CursorTintStore.get(e).joinToString(",").let { now ->
+                    Setting.Choice("win_env_pointer", "Mouse pointer", "", POINTERS + listOfNotNull(Option(now, "Colours of its own").takeIf { POINTERS.none { p -> p.value == now } }), now) { v ->
+                        val (inside, outline) = v.split(',').map(String::toInt)
+                        change { CursorTintStore.set(this, inside, outline) }
+                    }
                 },
             )),
             SettingsSection(Topic.SYSTEM, "Inside", listOf(

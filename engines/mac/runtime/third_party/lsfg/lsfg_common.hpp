@@ -321,6 +321,8 @@ public:
     LsfgPass() = default;
     LsfgPass(const Device& device, const LsfgShaders& shaders, uint32_t shader_id,
              LsfgBindings bindings);
+    // Machlator: a pass of our own, from SPIR-V in the library (LsfgSettle).
+    LsfgPass(const Device& device, const uint32_t* spirv, size_t bytes, LsfgBindings bindings);
     ~LsfgPass();
 
     LsfgPass(const LsfgPass&) = delete;
@@ -337,20 +339,23 @@ public:
     }
 
     [[nodiscard]] bool Valid() const {
-        return pipeline != VK_NULL_HANDLE;
+        return !pipelines.empty();
     }
 
-    void Bind(VkCommandBuffer cmdbuf, VkDescriptorSet set) const;
-    void BindPipeline(VkCommandBuffer cmdbuf) const;
+    // The whole pass over one set of descriptors: every part of a wide shader, else the one there is (LsfgShaders::Get).
+    void Dispatch(VkCommandBuffer cmdbuf, VkDescriptorSet set, uint32_t groups_x, uint32_t groups_y) const;
+    [[nodiscard]] size_t Parts() const { return pipelines.size(); }
+    void BindPipeline(VkCommandBuffer cmdbuf, size_t part) const;
     void BindSet(VkCommandBuffer cmdbuf, VkDescriptorSet set) const;
 
 private:
+    void Build(const std::vector<VkShaderModule>& modules, LsfgBindings bindings);
     void Release();
 
     VkDevice device{VK_NULL_HANDLE};
     VkDescriptorSetLayout descriptor_set_layout{VK_NULL_HANDLE};
     VkPipelineLayout pipeline_layout{VK_NULL_HANDLE};
-    VkPipeline pipeline{VK_NULL_HANDLE};
+    std::vector<VkPipeline> pipelines;
     uint32_t descriptor_count{};
 };
 

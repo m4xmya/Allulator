@@ -22,6 +22,7 @@
 #include <renderer/vulkan/state.h>
 
 #include <gxm/functions.h>
+#include <renderer/color_store.h>
 #include <renderer/functions.h>
 #include <shader/spirv_recompiler.h>
 
@@ -29,12 +30,12 @@
 
 namespace renderer::vulkan {
 
-void VKState::end_scene(renderer::Context &scene_context, MemState &mem, const ColorSurfaceDesc &surface, bool store, bool watch_reads) {
+void VKState::end_scene(renderer::Context &scene_context, MemState &mem, const SurfaceDesc &surface, bool store, bool watch_reads) {
     VKContext &context = static_cast<VKContext &>(scene_context);
     if (!context.is_recording)
         return;
 
-    std::optional<ColorStore> color_store;
+    std::optional<SurfaceStore> color_store;
     if (store)
         color_store = surface_cache.prepare_color_store(surface);
     context.stop_recording(true, color_store ? &*color_store : nullptr);
@@ -44,15 +45,29 @@ void VKState::end_scene(renderer::Context &scene_context, MemState &mem, const C
     }
 }
 
-void VKState::store_surface(const ColorSurfaceDesc &surface) {
-    std::optional<ColorStore> store = surface_cache.prepare_color_store(surface);
+bool VKState::can_store_samples(bool depth) const {
+    // Another format would round the depth before the store does, and D16 has no stencil
+    const bool has_samples = depth ? deep_stencil_use == vk::Format::eD32SfloatS8Uint : deep_stencil_use != vk::Format::eD16Unorm;
+    return has_samples && (res_multiplier == 1.0f || can_scale_depth);
+}
+
+void VKState::load_samples(MemState &mem, const DepthStencilDesc &loaded, const SceGxmDepthStencilSurface &surface) {
+    surface_cache.load_samples(mem, loaded, surface);
+}
+
+void VKState::store_surface(const SurfaceDesc &surface) {
+    std::optional<SurfaceStore> store = surface.samples ? surface_cache.prepare_samples_store(surface) : surface_cache.prepare_color_store(surface);
     if (!store)
         return;
+    store->watch_reads = disable_surface_sync;
 
     // the scenes that drew to it are submitted, so a command buffer of its own comes after them
     FrameObject &current = frame();
     const vk::CommandBuffer cmd_buffer = vkutil::create_single_time_command(device, current.render_pool);
-    surface_cache.start_color_store(cmd_buffer, *store);
+    if (surface.samples)
+        surface_cache.start_samples_store(cmd_buffer, *store);
+    else
+        surface_cache.start_color_store(cmd_buffer, *store);
     cmd_buffer.end();
 
     vk::Fence fence = device.createFence({});
@@ -93,9 +108,9 @@ void set_context(VKContext &context, MemState &mem, VKRenderTarget *rt, const Fe
 
     SceGxmColorSurface *color_surface_fin = &context.record.color_surface;
     // set these values for the pipeline cache
-    context.record.color_base_format = gxm::get_base_format(color_surface_fin->colorFormat);
+    context.record.color_base_format = get_image_format(color_surface_fin->colorFormat);
     context.record.is_gamma_corrected = static_cast<bool>(color_surface_fin->gamma);
-    vk::Format vk_format = color::translate_surface_format(context.record.color_base_format,
+    vk::Format vk_format = color::translate_surface_format(color_surface_fin->colorFormat,
         context.state.support_native_rgba4_surface, features.support_shader_interlock);
 
     if (color_surface_fin->gamma && vk_format == vk::Format::eR8G8B8A8Unorm) {
@@ -145,8 +160,6 @@ void set_context(VKContext &context, MemState &mem, VKRenderTarget *rt, const Fe
         // no memory backing the depth stencil
         force_load = false;
         force_store = false;
-    } else {
-        force_load = state.surface_cache.begin_depth_stencil_scene(*ds_surface_fin);
     }
     if (context.state.features.support_shader_interlock || features.use_mask_bit)
         // Preserve depth/stencil when a mask update splits the scene.
@@ -334,11 +347,15 @@ void VKContext::start_render_pass(bool create_descriptor_set, bool maskupdate) {
     } else {
         // the framebuffer is smaller than the render target when its surfaces are
         const bool own_framebuffer = !maskupdate && current_framebuffer_extent.width;
+        // and a smaller scene leaves the rest of its images as it is
+        const auto [drawn_width, drawn_height] = get_drawn_size();
+        const uint32_t width = std::min<uint32_t>(render_target->width, static_cast<uint32_t>(drawn_width * state.res_multiplier));
+        const uint32_t height = std::min<uint32_t>(render_target->height, static_cast<uint32_t>(drawn_height * state.res_multiplier));
         curr_renderpass_info.renderArea = vk::Rect2D{
             .offset = { 0, 0 },
             .extent = {
-                own_framebuffer ? std::min<uint32_t>(render_target->width, current_framebuffer_extent.width) : render_target->width,
-                own_framebuffer ? std::min<uint32_t>(render_target->height, current_framebuffer_extent.height) : render_target->height }
+                own_framebuffer ? std::min<uint32_t>(width, current_framebuffer_extent.width) : width,
+                own_framebuffer ? std::min<uint32_t>(height, current_framebuffer_extent.height) : height }
         };
     }
 
@@ -599,7 +616,7 @@ void VKContext::resolve_visibility_queries() {
     visibility_queries.clear();
 }
 
-void VKContext::stop_recording(bool submit, ColorStore *store) {
+void VKContext::stop_recording(bool submit, SurfaceStore *store) {
     if (!is_recording) {
         LOG_ERROR("Stopping recording while not recording");
         return;
@@ -608,8 +625,9 @@ void VKContext::stop_recording(bool submit, ColorStore *store) {
     // a mask update pass cannot clear the depth stencil
     if (is_first_scene_draw && initial_depth_stencil_clear && in_maskupdate_pass)
         stop_render_pass();
-    if (is_first_scene_draw && initial_depth_stencil_clear && !in_renderpass) {
-        // a scene without draws has no macroblock selected, clear the whole target
+    // Without draws the scene leaves the depth stencil as it was
+    if (scene_has_draws && is_first_scene_draw && initial_depth_stencil_clear && !in_renderpass) {
+        // no macroblock may be selected, clear the whole target then
         const bool previous_ignore_macroblock = ignore_macroblock;
         if (last_macroblock_x == static_cast<uint16_t>(~0))
             ignore_macroblock = true;

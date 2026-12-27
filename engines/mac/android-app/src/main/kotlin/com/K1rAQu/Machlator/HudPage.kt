@@ -11,7 +11,8 @@ class HudPage(private val activity: Activity, private val ui: UiKit, private val
     fun summary(): String {
         val hud = load()
         if (!hud.on) return str(R.string.off_2)
-        return HudItem.values().filter { it in hud.items }.joinToString(", ") { it.title() }
+        val separator = if (L10n.language == L10n.ZH_CN) "、" else ", "
+        return HudItem.values().filter { it in hud.items }.joinToString(separator) { it.title() }
     }
 
     fun fill(col: LinearLayout) {
@@ -23,7 +24,7 @@ class HudPage(private val activity: Activity, private val ui: UiKit, private val
             return
         }
         col.addView(ui.rows(on,
-            ui.choice(str(R.string.hud_layout), "", HUD_LAYOUTS, if (hud.line) 0 else 1, usual = 0) { hud.line = it == 0; save() }.first,
+            ui.choice(str(R.string.mac_hud_layout), "", HUD_LAYOUTS, if (hud.line) 0 else 1, usual = 0) { hud.line = it == 0; save() }.first,
             ui.slider(str(R.string.hud_size), HudPlace.SCALE_MIN, HudPlace.SCALE_MAX, hud.scale, { "$it %" },
                 onChange = { hud.scale = it }, onDone = { save() }, step = 5).first,
             ui.slider(str(R.string.hud_opacity), HudSettings.OPACITY_MIN, 100, hud.opacity, { "$it %" },

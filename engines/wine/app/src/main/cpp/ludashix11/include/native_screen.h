@@ -10,6 +10,7 @@
 #include <android/native_window.h>
 #include "core/protocol_object.h"
 #include "native_drawable.h"
+#include "pacer_state.h"
 
 namespace ludashi::x11 {
 class ClientSession;
@@ -130,6 +131,8 @@ public:
     virtual NativeAHBMetrics TakeAHBMetrics() { return {}; }
     virtual void Options(bool fullscreen, bool cursor, int fps, float refresh, float zoom) = 0;
     virtual void VisualOptions(const NativeVisualOptions&) {}
+    virtual void SetScreenEffects(const std::string&) {}
+    virtual void SetTonemap(int curve, float brightness, float exposure, float contrast, float saturation, float gamma) {}
     virtual NativeVisualState VisualState() const { return {}; }
 };
 std::unique_ptr<NativeRenderer> CreateNativeRenderer(u16 width, u16 height, bool validation = false, const NativeRendererConfig& config = {});
@@ -167,8 +170,12 @@ public:
     bool FenceTriggered(u32 id) const;
     void FenceSignaled();
     void SetOptions(bool fullscreen, bool cursor, int fps, float refresh);
+    bool EnableVulkanPacer(const char* path, int requestedLimit, int dxvkLimit);
+    int GetProducerFpsLimit() const;
     void SetMagnifierZoom(float zoom);
     u64 SetVisualOptions(NativeVisualOptions options);
+    void SetScreenEffects(std::string effectsCsv);
+    void SetTonemap(int curve, float brightness, float exposure, float contrast, float saturation, float gamma);
     std::array<u64, 3> VisualState();
     u64 MSC() const;
     float RefreshRate() const { return refresh; }
@@ -203,23 +210,30 @@ public:
     std::string LastError();
     std::atomic<u64> presentedCount{0};
     // Accessed only under DisplayRuntime::Lock; disabled HUD adds one branch per update.
-    void SetHudEnabled(bool enabled) { hudEnabled = enabled; hudWindow = 0; hudFrames = 0; }
+    void SetHudEnabled(bool enabled) { hudEnabled = enabled; hudWindow = 0; hudFrames = 0; hudLastFrame = {}; }
+    // Cursor requests and startup preferences are serialized by DisplayRuntime::Lock.
+    void SetCursorColors(int32_t inside, int32_t outline) { cursorColors = {inside, outline}; }
+    std::array<int32_t, 2> CursorColors() const { return cursorColors; }
     void HudFrame(u32 drawable);
     void StartupWindowUpdated(u32 window);
     void StartupDrawableUpdated(NativeDrawable* drawable);
     u32 HudWindow() const { return hudWindow; }
     u64 HudFrames() const { return hudFrames; }
+    u64 PresentedFrames() const { return presentedFrames.load(std::memory_order_relaxed); }
     bool HasStartupContent() const { return startupContent.load(std::memory_order_relaxed); }
 private:
+    std::array<int32_t, 2> cursorColors{-1, -1};
     DisplayRuntime& server;
     std::atomic<bool> startupContent{false};
 public:
 private:
     void MutateDrawable(NativeDrawable*, const void*, void (*)(const void*));
     std::atomic<int64_t> displayXFrameTimeline{-1};
+    std::atomic<u64> presentedFrames{0};
     bool hudEnabled{};
     u32 hudWindow{};
     u64 hudFrames{};
+    std::chrono::steady_clock::time_point hudLastFrame{};
     s32 hudEngineAtom{-1}, hudGpuAtom{-1};
     u32 hudAtomCount{};
     // Keep the index with the pending scene. In-flight frames retain their images
@@ -251,7 +265,8 @@ private:
     void FinishIdle(const sp<PresentTicket>&);
     void SendIdleEvent(const sp<PresentTicket>&);
     void FlushDeferredIdles();
-    void Complete(const sp<PresentTicket>&, bool idleFirst = false);
+    void UpdateFpsLimit(int requestedLimit);
+    void Complete(const sp<PresentTicket>&, bool idleFirst = false, u8 mode = 0 /* COPY */);
     std::mutex state;
     std::condition_variable cv;
     bool stop{}, dirty{}, surfaceDirty{}, optionsDirty{true}, drawing{}, sceneCurrent{};
@@ -259,6 +274,13 @@ private:
     NativeVisualOptions visualOptions;
     NativeVisualState visualState;
     u64 visualRevision{}, appliedVisualRevision{};
+    bool screenEffectsDirty{};
+    std::string screenEffects;
+    bool tonemapDirty{};
+    struct NativeTonemapParams {
+        int curve{};
+        float brightness{}, exposure{}, contrast{1.f}, saturation{1.f}, gamma{1.f};
+    } tonemapParams;
     std::atomic<bool> frameGenRequested{false};
     std::atomic<u64> frameGenSources{0};
     size_t gpuPending{};
@@ -266,6 +288,9 @@ private:
     int fps{};
     float magnifierZoom{1.f};
     std::atomic<int> producerLimit{0};
+    vulkan_pacer::Mapping pacerMapping;
+    std::atomic<vulkan_pacer::State*> pacerState{nullptr};
+    int pacerDxvkLimit{};
     std::atomic<float> refresh{60};
     std::vector<u16> randrRates{60};
     std::atomic<u16> randrRate{60};

@@ -131,6 +131,7 @@ public class AdrenotoolsManager {
             // files does not change the user's driver selections.
             if (!isFromResources(adrenoToolsDriverId)) reloadContainers(adrenoToolsDriverId);
             FileUtils.delete(driverPath);
+            GPUInformation.invalidateStartupDriverCache();
         }
     }
 
@@ -143,6 +144,7 @@ public class AdrenotoolsManager {
                 try {
                     JSONObject meta = new JSONObject(FileUtils.readString(new File(f, "meta.json")));
                     if (!"freedreno".equalsIgnoreCase(meta.optString("type"))
+                            && !"gladio".equalsIgnoreCase(meta.optString("type"))
                             && !meta.optString("libraryName").startsWith("libGL.so")) driversList.add(f.getName());
                 } catch (Exception error) {
                     Log.w("AdrenotoolsManager", "Ignoring invalid driver metadata: " + f.getName(), error);
@@ -197,6 +199,7 @@ public class AdrenotoolsManager {
 
         if (!hasExtracted)
             dst.delete();
+        else GPUInformation.invalidateStartupDriverCache();
 
         return hasExtracted;
     }
@@ -215,6 +218,7 @@ public class AdrenotoolsManager {
 
         if (!hasExtracted)
             dst.delete();
+        else GPUInformation.invalidateStartupDriverCache();
 
         return hasExtracted;
     }
@@ -289,8 +293,9 @@ public class AdrenotoolsManager {
             if (!manifest.isFile()) throw new IOException("Missing AdrenoTools meta.json");
             JSONObject metadata = new JSONObject(FileUtils.readString(manifest));
             if ("freedreno".equalsIgnoreCase(metadata.optString("type"))
+                    || "gladio".equalsIgnoreCase(metadata.optString("type"))
                     || metadata.optString("libraryName").startsWith("libGL.so"))
-                throw new IOException("Freedreno OpenGL packages must be imported through Components");
+                throw new IOException("OpenGL packages must be imported through Components");
             String name = metadata.optString("name", "").trim();
             String libName = metadata.optString("libraryName", "").trim();
             if (name.isEmpty() || libName.isEmpty() || name.equals(".")
@@ -307,6 +312,7 @@ public class AdrenotoolsManager {
             File destination = new File(adrenotoolsContentDir, name);
             if (destination.exists()) throw new IOException("Driver is already installed");
             if (!base.renameTo(destination)) throw new IOException("Cannot finalize driver installation");
+            GPUInformation.invalidateStartupDriverCache();
             return name;
         } catch (Exception e) {
             Log.e("AdrenotoolsManager", "Local driver import failed", e);
@@ -321,11 +327,12 @@ public class AdrenotoolsManager {
 
         if (isFromResources || enumarateInstalledDrivers().contains(adrenotoolsDriverId)) {
             String driverPath = getDriverPath(adrenotoolsDriverId);
+            String libraryName = getLibraryName(adrenotoolsDriverId);
 
-            if (!getLibraryName(adrenotoolsDriverId).equals("")) {
+            if (!libraryName.isEmpty()) {
                 envVars.put("ADRENOTOOLS_DRIVER_PATH", driverPath);
                 envVars.put("ADRENOTOOLS_HOOKS_PATH", imagefs.getLibDir());
-                envVars.put("ADRENOTOOLS_DRIVER_NAME", getLibraryName(adrenotoolsDriverId));
+                envVars.put("ADRENOTOOLS_DRIVER_NAME", libraryName);
 
                 File winlatorDir = new File(SettingsFragment.DEFAULT_WINLATOR_PATH);
                 File qglConfig = new File(winlatorDir, "qgl_config.txt");

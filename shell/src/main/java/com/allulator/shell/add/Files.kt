@@ -6,6 +6,9 @@ import android.os.storage.StorageManager
 import java.io.File
 import java.text.Collator
 
+/** For a file that may be called anything, such as a save. */
+val ANY_FILE = listOf("")
+
 /** The endings of files that can be a game. Which engine takes one is found out from the file itself. */
 val GAME_FILES = listOf(".exe", ".msi", ".bat", ".nup", ".nsp", ".nx", ".dmg",
     // the consoles': disc images, their lists, and programs

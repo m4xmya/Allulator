@@ -11,6 +11,7 @@ import com.allulator.core.GameEnd
 import com.allulator.core.GameEngine
 import com.allulator.core.GameRef
 import com.allulator.core.GameStatus
+import com.allulator.core.GameFolders
 import com.allulator.core.GpuDrivers
 import com.allulator.core.Launch
 import com.allulator.core.LosslessFile
@@ -19,6 +20,7 @@ import com.allulator.core.Setting
 import com.allulator.core.SettingsSection
 import com.allulator.core.Topic
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /**
@@ -50,6 +52,7 @@ object MacBridge : GameEngine {
     override fun started(ctx: Context) {
         fun step(name: String, work: () -> Unit) = runCatching(work).onFailure { StoreLog.i("MLR_STORE", "start: $name failed: $it") }
         step("log") { StoreLog.init(ctx) }
+        Https.log = { StoreLog.i("MLR_STORE", it) }
         step("language") { L10n.english(ctx) }
         step("old library") { GameLibrary.migrateLegacy(ctx) }
         step("settings") { GameLibrary.load(ctx).forEach { MacPrefs.migrate(ctx, it) } }
@@ -90,6 +93,56 @@ object MacBridge : GameEngine {
     } catch (e: Exception) {
         StoreLog.i("MLR_STORE", "adding ${found.path} failed: $e")
         AddResult.failed("The game could not be added. Check that its files can be read and try again.")
+    }
+
+    // ---- the game's own folder ----
+
+    override val hasFolders get() = true
+
+    /** A disk image is no game yet: [MacInstall] makes the folder and unpacks the game into it. */
+    override fun filesOf(ctx: Context, found: Found): List<File>? {
+        val app = File(found.path)
+        if (app.isFile || !app.exists()) return null
+        if (GameLibrary.load(ctx).any { File(it.appDir).absoluteFile == app.absoluteFile }) return emptyList()
+        return if (alone(app)) listOf(app) else emptyList()
+    }
+
+    /** A game that starts further programs finds them beside itself. */
+    private fun alone(app: File): Boolean = app.absoluteFile.parentFile?.let { dir -> MacBundles.scan(dir) { false }.all { it.appDir.absoluteFile == app.absoluteFile } } ?: false
+
+    override fun filesOf(ctx: Context, game: GameRef): List<File> {
+        val e = entry(ctx, game) ?: return emptyList()
+        if (GameRemoval.gameRunning(ctx)) throw IOException("Quit the running game first.")
+        if (MacInstall.job != null) throw IOException("Another game is being installed. Wait until it is done.")
+        if (e.isNet) return emptyList()
+        val app = File(e.appDir)
+        val dir = target(ctx, e) ?: return emptyList()
+        // Of a folder with several programs only the whole can move
+        return if (dir.absoluteFile != app.absoluteFile || family(ctx, e).size == 1 && alone(app)) listOf(dir) else emptyList()
+    }
+
+    override fun moved(ctx: Context, game: GameRef, moved: GameFolders.Moved): GameRef? = synchronized(lock) {
+        val e = entry(ctx, game) ?: return null
+        val new = family(ctx, e).sortedBy { it != e.id }.map { id ->
+            val old = GameLibrary.find(ctx, id) ?: return null
+            val b = MacBundles.inspect(moved.now(File(old.appDir))) ?: return null
+            GameLibrary.moved(ctx, old, b, if (old.installDir.isEmpty()) "" else moved.now(File(old.installDir)).path)
+        }
+        ref(ctx, new.first())
+    }
+
+    override fun settle(ctx: Context, game: GameRef, folder: File, progress: Progress): String? {
+        val e = entry(ctx, game) ?: return GONE
+        if (GameRemoval.gameRunning(ctx)) return "Quit the running game first."
+        return try { MacHome(ctx, e).turn(); null } catch (x: IOException) {
+            StoreLog.i("MLR_STORE", "folder of ${e.id}: $x")
+            "The saves could not be moved into the game's folder. They are where they were."
+        }
+    }
+
+    override fun importSave(ctx: Context, game: GameRef, folder: Boolean): Setting.Task? {
+        if (MacInstall.at(game.key) != null) return null
+        return entry(ctx, game)?.let { MacSaves(ctx.applicationContext, it).importing(folder) }
     }
 
     override fun removableFiles(ctx: Context, game: GameRef): String? = entry(ctx, game)?.let { target(ctx, it) }?.path

@@ -221,9 +221,21 @@ object SteamSession {
                             library = current.put("owned_apps", fresh).toString()
                         }
                     }
-                } finally { polling.set(false) }
+                } finally {
+                    polling.set(false)
+                    if (!closing && !gameActive && app?.let { SteamSettings.enabled(it) } != false) {
+                        val nextDelay = when {
+                            signedIn && licensesReceived && libraryLoading && libraryError.isEmpty() -> 50L
+                            signedIn && !licensesReceived && libraryLoading && libraryError.isEmpty() -> 250L
+                            else -> 3000L
+                        }
+                        main.removeCallbacks(this)
+                        main.postDelayed(this, nextDelay)
+                    }
+                }
+            } else {
+                main.postDelayed(this, 3000)
             }
-            main.postDelayed(this, 3000)
         }
     }
     private fun returnedIds(text: String, key: String): Set<Int> {
@@ -250,6 +262,7 @@ object SteamSession {
         if (!restoreSaved) recoveryBlocked = false
         val saved = if (restoreSaved) SteamCredentials.load(context) else null
         savedAccount = saved != null; restoring = savedAccount
+        saved?.optLong("id", 0L)?.takeIf { it > 0L }?.let { showCachedLibrary(context, it) }
         restoreStage = "Closing previous Steam connection"
         if (restoring && (restoreDeadline == 0L || recoveryBlocked)) startRestoreDeadline()
         val previous = session
@@ -523,7 +536,13 @@ object SteamSession {
         downloading = true
         downloadId = id; downloadName = name; downloadDone = 0; downloadTotal = 0
         status = "Downloading $name…"
-        com.winlator.cmod.stores.DownloadNotifications.update(context, SteamService.NOTIFICATION_ID, "steam", "Steam", name, 0, 0, com.winlator.cmod.ui.uiStr(R.string.gog_downloading), true)
+        val gameNotifId = com.winlator.cmod.stores.DownloadNotifications.gameNotificationId("Steam", id.toString())
+        val gameCoverPath = com.winlator.cmod.stores.DownloadNotifications.resolveSteamCover(context, id)
+        com.winlator.cmod.stores.DownloadNotifications.update(
+            context, gameNotifId, "steam", "Steam", name, 0, 0,
+            com.winlator.cmod.ui.uiStr(R.string.gog_downloading), true,
+            coverPath = gameCoverPath, storageDir = dir, gameKey = id.toString()
+        )
         try {
             s.downloadApp(id, depots.map { it.id }.toIntArray(), depots.map { it.manifest }.toLongArray(),
                 depots.map { if (freeToDownload || it.manifestAppId == 0) id else it.manifestAppId }.toIntArray(),
@@ -538,15 +557,20 @@ object SteamSession {
                         downloadMeter?.update(depotId, depotDone, depotTotal, depotsDone, verifying, SystemClock.elapsedRealtime())
                         val reading = downloadReading()
                         downloadDone = reading?.done ?: depotDone; downloadTotal = reading?.total ?: depotTotal
-                        if (!closing && downloading && !gameActive && downloadId == id) com.winlator.cmod.stores.DownloadNotifications.update(context, SteamService.NOTIFICATION_ID, "steam", "Steam", name, downloadDone, downloadTotal,
+                        if (!closing && downloading && !gameActive && downloadId == id) com.winlator.cmod.stores.DownloadNotifications.update(
+                            context, gameNotifId, "steam", "Steam", name, downloadDone, downloadTotal,
                             com.winlator.cmod.ui.uiStr(if (verifying) R.string.steam_download_verifying else R.string.gog_downloading),
-                            speed = if (verifying) null else reading?.bytesPerSecond ?: 0L)
+                            speed = if (verifying) null else reading?.bytesPerSecond ?: 0L,
+                            coverPath = gameCoverPath, storageDir = dir, gameKey = id.toString()
+                        )
                         status = "$name: depot ${depotsDone + 1}/$depotsTotal — ${if (depotTotal > 0) depotDone * 100 / depotTotal else 0}%" + if (verifying) " (verifying)" else ""
                     }
                     override fun onComplete(success: Boolean, error: String, bytesWritten: Long, depotsCompleted: Int, depotsSkipped: Int) {
                         android.util.Log.i("SteamDownload", "app=$id complete=$success bytes=$bytesWritten depots=$depotsCompleted skipped=$depotsSkipped error=$error")
                         work {
                             var finalized = false
+                            val savedDone = downloadDone
+                            val savedTotal = downloadTotal
                             try {
                                 if (success) {
                                     val record = SteamStorage.record(info, dir, branch, language)
@@ -582,7 +606,29 @@ object SteamSession {
                                 downloadMeter = null
                                 if (!closing) {
                                     SteamService.updateSessionNotification(context, if (finalized) null else status)
-                                    if (finalized) com.winlator.cmod.stores.DownloadNotifications.completed(context, SteamService.NOTIFICATION_ID, "steam", "Steam", name)
+                                    when {
+                                        finalized -> {
+                                            com.winlator.cmod.stores.DownloadNotifications.cancel(context, gameNotifId)
+                                            com.winlator.cmod.stores.DownloadNotifications.completed(
+                                                context, gameNotifId, "steam", "Steam", name,
+                                                coverPath = gameCoverPath, storageDir = dir
+                                            )
+                                        }
+                                        gameActive || error == "cancelled" -> {
+                                            com.winlator.cmod.stores.DownloadNotifications.paused(
+                                                context, gameNotifId, "steam", "Steam", name, id.toString(),
+                                                savedDone, savedTotal, coverPath = gameCoverPath, storageDir = dir
+                                            )
+                                        }
+                                        else -> {
+                                            com.winlator.cmod.stores.DownloadNotifications.failed(
+                                                context, gameNotifId, "steam", "Steam", name, id.toString(),
+                                                savedDone, savedTotal, status, coverPath = gameCoverPath, storageDir = dir
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    com.winlator.cmod.stores.DownloadNotifications.cancel(context, gameNotifId)
                                 }
                             }
                             if (finalized) {
@@ -598,6 +644,7 @@ object SteamSession {
                 }, SteamDownloadSettings.processing(SteamDownloadSettings.tier(context)), SteamDownloadSettings.bytesPerSecond(context))
         } catch (e: Exception) {
             downloading = false; downloadMeter = null
+            com.winlator.cmod.stores.DownloadNotifications.cancel(context, gameNotifId)
             if (!closing) SteamService.updateSessionNotification(context, e.message)
             throw e
         }

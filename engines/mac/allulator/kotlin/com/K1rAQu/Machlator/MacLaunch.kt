@@ -5,6 +5,7 @@ import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.provider.Settings
 import android.widget.Toast
@@ -42,12 +43,15 @@ internal object MacLaunch {
             return Launch.Blocked("Another game is still running. Go back to it from its notification and quit it, then try again.")
         }
         MacPrefs.migrate(ctx, e)
+        if (!e.isNet && asked == null) MacHome.turn(ctx, e)
         fileAccess(ctx)?.let { return it }
         problem(ctx, e)?.let { return Launch.Blocked(it) }
         if (e.isNet) MacPc.check(ctx, e, anyway)?.let { (reason, mayTry) ->
             return if (!mayTry) Launch.Blocked(reason)
                 else Launch.Ask(reason, "Try anyway") { a -> later(a, e.id) { play(a.applicationContext, it, warmup, asked, anyway = true) } }
         }
+        // A console's game that was packed on the phone runs with its packer's engine, which may be newer by now.
+        if (asked == null && NxNativeGames.isOne(e)) NxNativeGames.ready(ctx, e)?.let { why -> return Launch.Blocked(why.replaceFirstChar { it.uppercase() }) }
         val main = File(e.exePath)
         val saved = MacPrefs.game(ctx, e.id).getString(MacPrefs.LAUNCH_TARGET, null)
         val targets = if (asked != null) emptyList()
@@ -120,6 +124,7 @@ internal object MacLaunch {
     /** MacBundles' reasons in plain words. */
     fun plain(problem: String): String = when {
         "Apple Silicon" in problem -> MacInstall.INTEL_ONLY
+        "SwiftUI" in problem -> "This is a Mac program with windows of its own, not a game. Only a Mac can show them."
         "Windows game" in problem -> "This is a Windows game packed for the Mac. Add its Windows version instead."
         else -> "The game's program is missing or damaged. Copy the whole .app from the Mac again."
     }
@@ -216,6 +221,7 @@ internal object MacLaunch {
             if (MacPrefs.sparseHeaps(p, e)) "${RuntimeVars.SPARSE_HEAPS}=1" else null,
             if (MacPrefs.coldMemory(p, e)) "${RuntimeVars.COLD_MEMORY}=1" else null,
             if (GameProfiles.hangsWithLrz(e.bundleId)) "${RuntimeVars.TURNIP_NOLRZ}=1" else null,
+            if (GameProfiles.flickersWithPreamble(e.bundleId, Build.SOC_MODEL)) "${RuntimeVars.TURNIP_NOPREAMBLE}=1" else null,
         ) + launchOptions + listOfNotNull(if (java.isEmpty()) null else "_JAVA_OPTIONS=$java") +
             (if (dbg) LogStorage.parseEnvVars(p.getString(LogStorage.KEY_ENV_VARS, "") ?: "") else emptyList())
     }

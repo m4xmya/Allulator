@@ -10,6 +10,8 @@ object GameProfiles {
     const val PALWORLD = "palworld"
     const val POE = "pathofexile"
     const val POE2 = "pathofexile2"
+    const val ACSHADOWS = "acshadows"
+    const val DEATHSTRANDING = "deathstranding"
 
     /**
      * When memory is saved: the longest side of a texture, whether the game's heaps are backed only where used (up to
@@ -42,8 +44,8 @@ object GameProfiles {
     fun hasOwnKeyboardLayout(id: String?): Boolean = id == CP2077
 
     /** Groups of switches in "Game graphics" (GameGraphics; Cyberpunk 2077's presets, Palworld's view distance, the shadows
-     *  and plants of Path of Exile 2). */
-    fun hasGraphicsGroups(id: String?): Boolean = id == CP2077 || id == PALWORLD || id == POE2
+     *  and plants of Path of Exile 2, the ground of Assassin's Creed Shadows, the texture filtering of Death Stranding). */
+    fun hasGraphicsGroups(id: String?): Boolean = id == CP2077 || id == PALWORLD || id == POE2 || id == ACSHADOWS || id == DEATHSTRANDING
 
     /** Settings of its own at all: the game's page has a section for them, the same as the panel's page in the game. */
     fun hasSettings(id: String?): Boolean = hasGraphicsGroups(id) || hasPopulation(id) || hasOwnGamepadSwitch(id)
@@ -58,7 +60,7 @@ object GameProfiles {
     fun hasOwnGamepadSwitch(id: String?): Boolean = id == POE || id == POE2
 
     /** The in-game "Game graphics" page holds this profile's own settings and is named "Game profile" / "Profile". */
-    fun graphicsPageIsProfile(id: String?): Boolean = id == POE || id == POE2
+    fun graphicsPageIsProfile(id: String?): Boolean = id == POE || id == POE2 || id == ACSHADOWS || id == DEATHSTRANDING
 
     /** Its "Memory for the game" setting, with its own text; up to 0.4.12 it was the only game with one (a global one). */
     fun hasOwnMemoryText(id: String?): Boolean = id == CP2077
@@ -101,6 +103,19 @@ object GameProfiles {
     fun hangsWithLrz(bundleId: String): Boolean = bundleId.startsWith("com.plaion.DeadIsland2", ignoreCase = true)
 
     /**
+     * Games whose picture flickers with the preamble of Turnip's compiler (what a shader works out once for a whole draw) on
+     * this chip: they start without it (MACHLATOR_TURNIP_NOPREAMBLE, turnip_options.hpp) unless the player unticks the switch.
+     * Baldur's Gate 3 on an Adreno 740 (issue 107, 2026-12-25): the ground flickered in every run, with the changes to the
+     * game's code and without them, and not in the one run without the preamble. The chips are those with an Adreno 7xx,
+     * by [android.os.Build.SOC_MODEL]; it has not been seen on the 8xx, and without the preamble a draw costs more.
+     */
+    fun flickersWithPreamble(bundleId: String, socModel: String): Boolean =
+        isBaldursGate3(bundleId) && socModel.uppercase().let { soc -> ADRENO_7XX.any { soc.startsWith(it) } }
+
+    private val ADRENO_7XX = listOf("SM8450", "SM8475", "SM8550", "QCS8550", "QCM8550", "SG8275", "SM8635", "SM8650",
+        "SM7475", "SM7550", "SM7675")
+
+    /**
      * Games that ask for Apple's 8th GPU family (M2) and take another way without it: they get the switch that answers yes
      * (MACHLATOR_APPLE8). Assassin's Creed Shadows, 2026-12-23: whether that way is faster here is not known.
      */
@@ -127,6 +142,12 @@ object GameProfiles {
 
     /** Cyberpunk 2077 from any store (by bundle id): its profile's own Debug switches are offered. */
     fun isCyberpunk(bundleId: String): Boolean = bundleId.startsWith("com.cdprojektred.cyberpunk", ignoreCase = true)
+
+    /** Baldur's Gate 3: the changes its profile (runtime/profiles/bg3) makes to the game's code can be turned off. */
+    fun isBaldursGate3(bundleId: String): Boolean = bundleId.startsWith("com.larian.bg3", ignoreCase = true)
+
+    /** Death Stranding: its main thread waits for work in a command queue of its own (MACHLATOR_QUEUE_AHEAD, on by its profile). */
+    fun isDeathStranding(bundleId: String): Boolean = bundleId.startsWith("com.505games.deathstranding", ignoreCase = true)
 
     /** Cronos: The New Dawn: with Turnip its profile (runtime/profiles/cronos) turns some of the Debug switches on. */
     fun isCronos(bundleId: String): Boolean = bundleId.equals("com.bloober.Cronos", ignoreCase = true)

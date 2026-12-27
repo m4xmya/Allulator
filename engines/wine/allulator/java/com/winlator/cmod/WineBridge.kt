@@ -10,11 +10,13 @@ import com.allulator.core.EngineId
 import com.allulator.core.Found
 import com.allulator.core.GameEnd
 import com.allulator.core.GameEngine
+import com.allulator.core.GameFolders
 import com.allulator.core.GameRef
 import com.allulator.core.GpuDrivers
 import com.allulator.core.Launch
 import com.allulator.core.LosslessFile
 import com.allulator.core.Progress
+import com.allulator.core.Setting
 import com.allulator.core.SettingsSection
 import java.io.File
 
@@ -51,7 +53,19 @@ object WineBridge : GameEngine {
     /** The app's icon and the game's notification lead back to a running game. */
     override fun homeShown(home: Activity, opened: Intent?): Boolean = opened != null && WineLaunch.showRunning(home)
 
-    override fun ended(ctx: Context): GameEnd? = WineEnded.take(ctx)
+    override fun ended(ctx: Context): GameEnd? {
+        WineLaunch.afterGame(ctx)
+        return WineEnded.take(ctx)
+    }
+
+    override val hasFolders get() = true
+    override fun filesOf(ctx: Context, found: Found): List<File>? = WineHome.files(ctx, File(found.path))
+    override fun filesOf(ctx: Context, game: GameRef): List<File> = WineLibrary.open(ctx, game.key)?.let { WineHome.files(ctx, it) }.orEmpty()
+    override fun moved(ctx: Context, game: GameRef, moved: GameFolders.Moved): GameRef? =
+        WineHome.moved(ctx, game.key, moved)?.let { WineLibrary.ref(it, WineLibrary.containers(ctx).size > 1) }
+    override fun settle(ctx: Context, game: GameRef, folder: File, progress: Progress): String? = WineHome.settle(ctx, game.key, progress)
+    override fun importSave(ctx: Context, game: GameRef, folder: Boolean): Setting.Task? =
+        WineSaves.importing(ctx, game.key, folder) { c, work -> WineLibrary.work(c, game.key, work) }
 
     override fun gameSettings(ctx: Context, game: GameRef): List<SettingsSection> = WineGameSettings.read(ctx, game)
     override fun settings(ctx: Context): List<SettingsSection> = WineSettings.read(ctx)

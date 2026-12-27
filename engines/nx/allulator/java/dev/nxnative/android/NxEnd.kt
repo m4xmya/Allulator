@@ -23,6 +23,7 @@ internal object NxEnd {
         val end = ExitWatch.end(ctx, rec, false)
         val log = ExitWatch.logOf(ctx, rec)
         val verdict = end?.let { ExitWatch.digest(ctx, log, rec, it) ?: LogDigest(emptyList(), emptyList()).verdict(rec, it.reason, it.status, it.desc, it.background) }
+        log?.let { NxHome.keepLog(ctx, rec["title"].orEmpty().uppercase(), listOf(it, ExitWatch.digestOf(it))) }
         ExitWatch.shown(ctx)
         if (end == null || verdict == null) return null   // stopped by the person, an update, or the game's own end
         val text = if (restarted && end.reason == ExitNotice.NONE && verdict.kind == "cut_short") RESTARTED else words(end, verdict) ?: return null

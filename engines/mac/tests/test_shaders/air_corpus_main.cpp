@@ -16,6 +16,9 @@
 #include <string>
 #include <unordered_set>
 #include <vector>
+#if defined(__x86_64__)
+#include <xmmintrin.h>
+#endif
 
 #include "graphics/metal/air_module.hpp"
 #include "graphics/metal/metal_shaders.hpp"
@@ -316,10 +319,21 @@ int main(int argc, char** argv) {
     if (std::getenv("MLR_CORPUS_ALIGNED_LOADS")) machlator::gfx::metal::set_aligned_word_loads(true);
     // MLR_CORPUS_NO_HOIST=1: constant loads stay where they are used (set_const_hoist, PanVK).
     if (std::getenv("MLR_CORPUS_NO_HOIST")) machlator::gfx::metal::set_const_hoist(false);
+    // MLR_CORPUS_LOOP_EXITS=1: counted loops end when the count is reached or passed (Mali).
+    if (std::getenv("MLR_CORPUS_LOOP_EXITS")) machlator::gfx::metal::set_loop_exit_bounds(true);
     // MLR_CORPUS_AB=<mask>: translator A/B bits (kTranslatorAb*, marker machlator_translator_ab), e.g. 16 =
     // legacy_root_load.
     if (const char* ab = std::getenv("MLR_CORPUS_AB")) {
         machlator::gfx::metal::set_translator_ab(static_cast<uint32_t>(std::strtoul(ab, nullptr, 0)));
+    }
+    // MLR_CORPUS_FLUSH=1: translate on a thread that rounds every way but the usual one and takes tiny numbers for 0, as the
+    // threads of some games do (core/plain_float_mode.hpp).
+    if (std::getenv("MLR_CORPUS_FLUSH")) {
+#if defined(__x86_64__)
+        _mm_setcsr(_mm_getcsr() | 0x8040u | 0x2000u);  // flush to zero, denormals are zero, round down
+#elif defined(__aarch64__)
+        __asm__ volatile("msr fpcr, %0" : : "r"(uint64_t{0x1800000}));  // the same two
+#endif
     }
     fs::path in_dir = argv[1];
     fs::path out_dir = argv[2];

@@ -175,7 +175,9 @@ struct BufferTrapping {
     VKState &state;
 
     BufferTrapping(VKState &state);
-    TrappedBuffer *access_buffer(Address addr, uint32_t size, MemState &mem, bool always_trap = false, bool cover_everything = false);
+    // A clean trap reuses every byte and the cached maximum index. A write to
+    // just the first or last partial page must invalidate both.
+    TrappedBuffer *access_buffer(Address addr, uint32_t size, MemState &mem, bool always_trap = false, bool cover_everything = true);
     void remove_range(Address start, Address end);
 };
 
@@ -372,7 +374,7 @@ struct VKContext : public renderer::Context {
     void refresh_scene_framebuffers();
     void write_rendertarget_descriptors();
     // Ends the command buffers and submits them. The color surface of the scene is copied for the guest if store is not null.
-    void stop_recording(bool submit = true, ColorStore *store = nullptr);
+    void stop_recording(bool submit = true, SurfaceStore *store = nullptr);
 
     // check (when the render target has macroblock set) if we are drawing to another block
     void check_for_macroblock_change(bool is_draw);

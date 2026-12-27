@@ -10,6 +10,7 @@ import com.allulator.core.Found
 import com.allulator.core.GameRef
 import com.allulator.core.GameStatus
 import com.allulator.core.Progress
+import com.allulator.core.TaskResult
 import com.winlator.cmod.container.Container
 import com.winlator.cmod.container.ContainerManager
 import com.winlator.cmod.container.Shortcut
@@ -234,6 +235,13 @@ internal object WineLibrary {
         val shortcut = checkNotNull(open(ctx, key)) { "This game is not in the library any more." }
         shortcut.change()
         shortcut.saveData()
+    }
+
+    /** [work] with a game while it cannot be started. */
+    fun work(ctx: Context, key: String, work: (Shortcut) -> TaskResult): TaskResult {
+        if (WineLaunch.isRunning(key)) return TaskResult.failed("Close the game first.")
+        val game = open(ctx, key) ?: return TaskResult.failed("This game is not in the library any more.")
+        return editing(game.container.id) { work(game) } ?: TaskResult.failed(BUSY)
     }
 
     /** Another title. The entry's own name stays: saves and play time are kept under it. Empty: that name again. */

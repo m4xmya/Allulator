@@ -37,7 +37,8 @@ final class AppStorage {
 
     /** A game's pack folder in app storage; a swap that stopped part way (PackZip.swapIn) is put back first */
     static File pack(Context c, String titleId) {
-        File p = new File(packs(c), titleId);
+        File own = NxHome.shaders(c, titleId);   // Allulator: a game with a folder of its own has it in there
+        File p = own != null ? own : new File(packs(c), titleId);
         PackZip.recover(p);
         return p;
     }

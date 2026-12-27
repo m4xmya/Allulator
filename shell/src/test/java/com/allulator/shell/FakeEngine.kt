@@ -5,9 +5,11 @@ import com.allulator.core.AddResult
 import com.allulator.core.AiFiles
 import com.allulator.core.DriverOffer
 import com.allulator.core.EngineId
+import com.allulator.core.FilePick
 import com.allulator.core.Found
 import com.allulator.core.GameEnd
 import com.allulator.core.GameEngine
+import com.allulator.core.GameFolders
 import com.allulator.core.GameRef
 import com.allulator.core.GameStatus
 import com.allulator.core.GpuDriver
@@ -39,6 +41,22 @@ class FakeEngine(override val id: EngineId, private val ending: String, vararg t
     override var prepares = false
     var halves: Preparing? = null
     override fun preparing(ctx: Context, game: GameRef) = halves
+    override var hasFolders = false
+    /** With this an engine knows its games by their place, as the one for Switch 2 does. */
+    var byPlace = false
+    override fun filesOf(ctx: Context, found: Found): List<File> = listOf(File(found.path))
+    override fun filesOf(ctx: Context, game: GameRef): List<File> = listOf(File(game.key)).filter { it.exists() }
+    override fun moved(ctx: Context, game: GameRef, moved: GameFolders.Moved): GameRef {
+        val now = game.copy(key = if (byPlace) moved.now(File(game.key)).path else game.key)
+        games.replaceAll { if (it.uid == game.uid) now else it }
+        return now
+    }
+    override fun settle(ctx: Context, game: GameRef, folder: File, progress: Progress): String? { log += "settle ${folder.name}"; return null }
+    override fun importSave(ctx: Context, game: GameRef, folder: Boolean) =
+        if (game.title == "No saves") null else Setting.Task("save", if (folder) "Import save folder" else "Import save", pick = FilePick(if (folder) "Pick the folder" else "Pick the save", folder)) { _, input, _ ->
+            log += "save ${File(input.path!!).name}"
+            TaskResult.done("The save is in place.")
+        }
 
     override fun needsSetup(ctx: Context) = !ready
     override fun setUp(ctx: Context, progress: Progress): String? {

@@ -206,7 +206,8 @@ public class ExternalController {
     private void processTriggerButton(MotionEvent event) {
         float l = event.getAxisValue(MotionEvent.AXIS_LTRIGGER) == 0f ? event.getAxisValue(MotionEvent.AXIS_BRAKE) : event.getAxisValue(MotionEvent.AXIS_LTRIGGER);
         float r = event.getAxisValue(MotionEvent.AXIS_RTRIGGER) == 0f ? event.getAxisValue(MotionEvent.AXIS_GAS) : event.getAxisValue(MotionEvent.AXIS_RTRIGGER);
-        if (keyL) l = 1f;   // Allulator: a button that was made a trigger
+        // Allulator: a button that was made a trigger holds it, whatever the axis says
+        if (keyL) l = 1f;
         if (keyR) r = 1f;
         state.triggerL = l;
         state.triggerR = r;
@@ -378,6 +379,14 @@ public class ExternalController {
         return false;
     }
 
+
+    private static boolean hasAnalogTriggerAxis(InputDevice device, int primaryAxis, int fallbackAxis) {
+        if (device == null) return false;
+        InputDevice.MotionRange primary = device.getMotionRange(primaryAxis);
+        if (primary != null && primary.getRange() > 0f) return true;
+        InputDevice.MotionRange fallback = device.getMotionRange(fallbackAxis);
+        return fallback != null && fallback.getRange() > 0f;
+    }
 
     public boolean updateStateFromKeyEvent(KeyEvent event) {
         boolean pressed = event.getAction() == KeyEvent.ACTION_DOWN;
@@ -564,6 +573,7 @@ public class ExternalController {
         }
 
         InputDevice device = event.getDevice();
+        if (device == null) return 0.0f;
         InputDevice.MotionRange range = device.getMotionRange(axis, event.getSource());
         if (range == null) return 0.0f;
 

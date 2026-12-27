@@ -63,6 +63,7 @@ android {
         assets.srcDir(upstreamApp.resolve("src/main/assets"))
     }
     sourceSets["test"].kotlin.srcDir(file("test"))
+    sourceSets["test"].java.srcDir(rootProject.file("core/src/testLinks"))
 
     buildFeatures { buildConfig = true }
 

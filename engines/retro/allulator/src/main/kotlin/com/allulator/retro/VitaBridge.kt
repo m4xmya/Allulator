@@ -4,6 +4,7 @@ import android.content.Context
 import com.allulator.core.AddResult
 import com.allulator.core.FilePick
 import com.allulator.core.Found
+import com.allulator.core.GameFolders
 import com.allulator.core.GameRef
 import com.allulator.core.Launch
 import com.allulator.core.Progress
@@ -40,6 +41,23 @@ internal class VitaBridge : ConsoleBridge(Console.VITA) {
         AddResult.failed("The game could not be added. Check that its files can be read and try again.")
     }
 
+    /** The console wants its games installed: the file that was picked is what goes into the game's folder. An update of a game that is here goes along with it ([install]). */
+    override fun filesOf(ctx: Context, found: Found): List<File> {
+        val from = File(found.path)
+        val all = VitaFiles.of(from)
+        return if (all.isEmpty() || Library.all(ctx).any { g -> g.console == console && all.any { it.id == g.serial } }) emptyList() else listOf(from)
+    }
+    override fun filesOf(ctx: Context, game: GameRef): List<File> = emptyList()
+
+    /** The file of an update or of extra content goes to the game it is for. */
+    private fun keep(ctx: Context, from: File, game: String) {
+        val dir = GameFolders.of(ctx, Home.uid(game), GameFolders.GAME) ?: return
+        if (from.absoluteFile.toPath().startsWith(dir.absoluteFile.toPath()) || File(dir, from.name).exists()) return
+        runCatching { GameFolders.move(from, File(dir, from.name)) }.onFailure { note("$from stays where it is: $it") }
+    }
+
+    private fun full(dir: File) = !dir.list().isNullOrEmpty()
+
     private fun install(ctx: Context, from: File, progress: Progress): AddResult {
         val all = VitaFiles.of(from)
         val main = all.firstOrNull() ?: return AddResult.failed("${from.name} could not be read. The file may be damaged.")
@@ -64,7 +82,9 @@ internal class VitaBridge : ConsoleBridge(Console.VITA) {
             return if (progress.cancelled()) AddResult.cancelled() else AddResult.failed("${main.title.ifEmpty { from.name }} could not be installed. The file may be damaged, or it is a kind that the PS Vita engine can't read.")
         }
         done(ctx)
-        return AddResult.added(ref(ctx, list(ctx, main.id)))
+        val game = list(ctx, main.id)
+        keep(ctx, from, game.id)
+        return AddResult.added(ref(ctx, game))
     }
 
     /** What a new version takes the place of is kept until that one is complete. One that broke off, even with the app, gives it back. */
@@ -164,9 +184,9 @@ internal class VitaBridge : ConsoleBridge(Console.VITA) {
         val out = Dirs.vitaTextures(ctx, "export", g.serial)
         val own = Dirs.vitaTextures(ctx, "import", g.serial)
         return listOfNotNull(
-            Setting.Task("vita_textures_in", "Add your own textures", "Turn on Your own textures too.", if (own.isDirectory) size(listOf(own)) else "", pick = FilePick("Pick the folder with the textures", true)) { _, input, p ->
+            Setting.Task("vita_textures_in", "Add your own textures", "Turn on Your own textures too.", if (full(own)) size(listOf(own)) else "", pick = FilePick("Pick the folder with the textures", true)) { _, input, p ->
                 copy(input.path?.let(::File) ?: return@Task TaskResult.failed("Pick a folder."), own, "Copying the textures", p, "Added") },
-            if (!own.isDirectory) null else Setting.Task("vita_textures_delete", "Delete your own textures", "", danger = true, confirm = "Delete the textures that were brought in for this game? The folder you picked stays.") { _, _, _ ->
+            if (!full(own)) null else Setting.Task("vita_textures_delete", "Delete your own textures", "", danger = true, confirm = "Delete the textures that were brought in for this game? The folder you picked stays.") { _, _, _ ->
                 if (own.deleteRecursively()) TaskResult.done("Deleted") else TaskResult.failed("Some could not be deleted.") },
             if (out.list().isNullOrEmpty()) null else Setting.Task("vita_textures_out", "Save the game's textures", "What was kept while Export Textures was on.", size(listOf(out)), pick = FilePick("Pick a folder for them", true)) { _, input, p ->
                 copy(out, File(input.path ?: return@Task TaskResult.failed("Pick a folder."), "${g.serial} textures"), "Copying the textures", p, "Saved as ${g.serial} textures") },

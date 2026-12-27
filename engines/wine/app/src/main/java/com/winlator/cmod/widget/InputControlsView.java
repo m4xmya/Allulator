@@ -52,6 +52,13 @@ public class InputControlsView extends View {
     private static final byte MOUSE_WHEEL_DELTA = 120;
     private static final boolean AUTO_HIDE_CONTROLS = true;   // Allulator: the switch for it (off by default) does something again
     private boolean editMode = false;
+    private boolean translucentEditBackground = false;
+    private static final int[] JOYSTICK_AXES = {
+            MotionEvent.AXIS_X, MotionEvent.AXIS_Y,
+            MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ,
+            MotionEvent.AXIS_HAT_X, MotionEvent.AXIS_HAT_Y
+    };
+    private final float[] joystickValues = new float[6];
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Path path = new Path();
     private final Rect drawClip = new Rect();
@@ -77,6 +84,9 @@ public class InputControlsView extends View {
     private Runnable hideControlsRunnable; // Runnable to hide the controls
 
     private SharedPreferences preferences;
+    private Vibrator cachedVibrator;
+    private boolean vibratorInitialized = false;
+    private VibrationEffect cachedButtonVibration;
 
     private ControlElement stickElement;
 
@@ -147,6 +157,14 @@ public class InputControlsView extends View {
 
     public boolean isEditMode() {
         return editMode;
+    }
+
+    public void setTranslucentEditBackground(boolean translucent) {
+        this.translucentEditBackground = translucent;
+    }
+
+    public boolean isTranslucentEditBackground() {
+        return translucentEditBackground;
     }
 
     private Runnable onEditBackgroundTapListener;
@@ -285,11 +303,15 @@ public class InputControlsView extends View {
     private void drawGrid(Canvas canvas) {
         paint.setStyle(Paint.Style.FILL);
         paint.setStrokeWidth(snappingSize * 0.0625f);
-        paint.setColor(0xff000000);
-        canvas.drawColor(Color.BLACK);
+        if (translucentEditBackground) {
+            canvas.drawColor(0x44000000);
+        } else {
+            paint.setColor(0xff000000);
+            canvas.drawColor(Color.BLACK);
+        }
 
         paint.setAntiAlias(false);
-        paint.setColor(0xff303030);
+        paint.setColor(translucentEditBackground ? 0x28ffffff : 0xff303030);
 
         int width = getMaxWidth();
         int height = getMaxHeight();
@@ -301,7 +323,7 @@ public class InputControlsView extends View {
 
         float cx = Mathf.roundTo(width * 0.5f, snappingSize);
         float cy = Mathf.roundTo(height * 0.5f, snappingSize);
-        paint.setColor(0xff424242);
+        paint.setColor(translucentEditBackground ? 0x55ffffff : 0xff424242);
 
         for (int i = 0; i < width; i += snappingSize * 2) {
             canvas.drawLine(cx, i, cx, i + snappingSize, paint);
@@ -490,22 +512,18 @@ public class InputControlsView extends View {
 
 
     private void processJoystickInput(ExternalController controller) {
-        final int[] axes = {
-                MotionEvent.AXIS_X, MotionEvent.AXIS_Y,
-                MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ,
-                MotionEvent.AXIS_HAT_X, MotionEvent.AXIS_HAT_Y
-        };
-        final float[] values = {
-                controller.state.thumbLX, controller.state.thumbLY,
-                controller.state.thumbRX, controller.state.thumbRY,
-                controller.state.getDPadX(), controller.state.getDPadY()
-        };
+        joystickValues[0] = controller.state.thumbLX;
+        joystickValues[1] = controller.state.thumbLY;
+        joystickValues[2] = controller.state.thumbRX;
+        joystickValues[3] = controller.state.thumbRY;
+        joystickValues[4] = controller.state.getDPadX();
+        joystickValues[5] = controller.state.getDPadY();
 
-        for (int i = 0; i < axes.length; i++) {
-            float value = values[i];
+        for (int i = 0; i < JOYSTICK_AXES.length; i++) {
+            float value = joystickValues[i];
             if (Math.abs(value) > ControlElement.STICK_DEAD_ZONE) {
                 byte sign = Mathf.sign(value);
-                int keyCode = ExternalControllerBinding.getKeyCodeForAxis(axes[i], sign);
+                int keyCode = ExternalControllerBinding.getKeyCodeForAxis(JOYSTICK_AXES[i], sign);
                 ExternalControllerBinding controllerBinding = controller.getControllerBinding(keyCode);
                 if (controllerBinding != null) {
                     handleInputEvent(controller, controllerBinding.getBinding(), true, value, false);
@@ -513,7 +531,7 @@ public class InputControlsView extends View {
             } else {
                 // Handle releasing the bindings when the axis returns to deadzone
                 for (byte sign = -1; sign <= 1; sign += 2) {
-                    int keyCode = ExternalControllerBinding.getKeyCodeForAxis(axes[i], sign);
+                    int keyCode = ExternalControllerBinding.getKeyCodeForAxis(JOYSTICK_AXES[i], sign);
                     ExternalControllerBinding controllerBinding = controller.getControllerBinding(keyCode);
                     if (controllerBinding != null) {
                         handleInputEvent(controller, controllerBinding.getBinding(), false, value, false);
@@ -601,6 +619,26 @@ public class InputControlsView extends View {
     }
 
 
+    private void vibrateButtonPress() {
+        if (!vibratorInitialized) {
+            vibratorInitialized = true;
+            Vibrator vibrator = (Vibrator) getContext().getSystemService(Context.VIBRATOR_SERVICE);
+            if (vibrator != null && vibrator.hasVibrator()) {
+                cachedVibrator = vibrator;
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                    cachedButtonVibration = VibrationEffect.createOneShot(50, VibrationEffect.DEFAULT_AMPLITUDE);
+                }
+            }
+        }
+        if (cachedVibrator != null) {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O && cachedButtonVibration != null) {
+                cachedVibrator.vibrate(cachedButtonVibration);
+            } else {
+                cachedVibrator.vibrate(50);
+            }
+        }
+    }
+
     @Override
     public boolean onTouchEvent(MotionEvent event) {
 
@@ -670,16 +708,7 @@ public class InputControlsView extends View {
 
                             // Trigger haptic feedback for input controls
                             if (hapticsEnabled) {
-                                Vibrator vibrator = (Vibrator) getContext().getSystemService(Context.VIBRATOR_SERVICE);
-                                if (vibrator != null && vibrator.hasVibrator()) {
-                                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-                                        vibrator.vibrate(VibrationEffect.createOneShot(50, VibrationEffect.DEFAULT_AMPLITUDE));
-                                    } else {
-                                        vibrator.vibrate(50); // Legacy method for older Android versions
-                                    }
-
-                                }
-
+                                vibrateButtonPress();
                             }
                         }
                         if (element.getBindingAt(0) == Binding.MOUSE_LEFT_BUTTON) {
@@ -700,16 +729,38 @@ public class InputControlsView extends View {
                     break;
                 }
                 case MotionEvent.ACTION_MOVE: {
+                    boolean forwardedToTouchpad = false;
                     for (byte i = 0, count = (byte)event.getPointerCount(); i < count; i++) {
                         float x = event.getX(i);
                         float y = event.getY(i);
                         int pid = event.getPointerId(i);
 
                         handled = false;
+                        ControlElement heldSwipe = null;
                         for (ControlElement element : profile.getElements()) {
+                            if (element.isSwipeEnabled() && element.isHoldingPointer(pid)) {
+                                heldSwipe = element;
+                            }
                             if (element.handleTouchMove(pid, x, y)) handled = true;
                         }
-                        if (!handled) touchpadView.onTouchEvent(event);
+                        if (heldSwipe != null && !heldSwipe.containsPoint(x, y)) {
+                            for (ControlElement target : profile.getElements()) {
+                                if (target != heldSwipe && target.isSwipeEnabled() && target.containsPoint(x, y)) {
+                                    heldSwipe.handleTouchUp(pid);
+                                    if (target.handleTouchDown(pid, x, y)) {
+                                        handled = true;
+                                        if (hapticsEnabled) {
+                                            performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+                                        }
+                                    }
+                                    break;
+                                }
+                            }
+                        }
+                        if (!handled && !forwardedToTouchpad) {
+                            forwardedToTouchpad = true;
+                            touchpadView.onTouchEvent(event);
+                        }
                     }
                     break;
                 }
@@ -902,26 +953,22 @@ public class InputControlsView extends View {
                 }
             }
             else if (binding == Binding.GAMEPAD_LEFT_THUMB_UP || binding == Binding.GAMEPAD_LEFT_THUMB_DOWN) {
-                float val = (isActionDown && offset == 0) ? 1.0f : Math.abs(offset);
-                float value = isActionDown ? (binding == Binding.GAMEPAD_LEFT_THUMB_UP ? -val : val) : 0;
+                float value = isActionDown ? (offset != 0 ? offset : (binding == Binding.GAMEPAD_LEFT_THUMB_UP ? -1.0f : 1.0f)) : 0;
                 stateChanged = Float.compare(state.thumbLY, value) != 0;
                 state.thumbLY = value;
             }
             else if (binding == Binding.GAMEPAD_LEFT_THUMB_LEFT || binding == Binding.GAMEPAD_LEFT_THUMB_RIGHT) {
-                float val = (isActionDown && offset == 0) ? 1.0f : Math.abs(offset);
-                float value = isActionDown ? (binding == Binding.GAMEPAD_LEFT_THUMB_LEFT ? -val : val) : 0;
+                float value = isActionDown ? (offset != 0 ? offset : (binding == Binding.GAMEPAD_LEFT_THUMB_LEFT ? -1.0f : 1.0f)) : 0;
                 stateChanged = Float.compare(state.thumbLX, value) != 0;
                 state.thumbLX = value;
             }
             else if (binding == Binding.GAMEPAD_RIGHT_THUMB_UP || binding == Binding.GAMEPAD_RIGHT_THUMB_DOWN) {
-                float val = (isActionDown && offset == 0) ? 1.0f : Math.abs(offset);
-                float value = isActionDown ? (binding == Binding.GAMEPAD_RIGHT_THUMB_UP ? -val : val) : 0;
+                float value = isActionDown ? (offset != 0 ? offset : (binding == Binding.GAMEPAD_RIGHT_THUMB_UP ? -1.0f : 1.0f)) : 0;
                 stateChanged = Float.compare(state.thumbRY, value) != 0;
                 state.thumbRY = value;
             }
             else if (binding == Binding.GAMEPAD_RIGHT_THUMB_LEFT || binding == Binding.GAMEPAD_RIGHT_THUMB_RIGHT) {
-                float val = (isActionDown && offset == 0) ? 1.0f : Math.abs(offset);
-                float value = isActionDown ? (binding == Binding.GAMEPAD_RIGHT_THUMB_LEFT ? -val : val) : 0;
+                float value = isActionDown ? (offset != 0 ? offset : (binding == Binding.GAMEPAD_RIGHT_THUMB_LEFT ? -1.0f : 1.0f)) : 0;
                 stateChanged = Float.compare(state.thumbRX, value) != 0;
                 state.thumbRX = value;
             }
@@ -980,7 +1027,7 @@ public class InputControlsView extends View {
     }
 
     public Bitmap getIcon(byte id) {
-        if (id < 0) return null;
+        if (id <= 0) return null;
         Bitmap cached = icons.get(id);
         if (cached == null) {
             File overrideFile = new File(

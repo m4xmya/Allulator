@@ -25,6 +25,7 @@ import com.allulator.core.Found
 import com.allulator.core.GameEnd
 import com.allulator.core.EngineId
 import com.allulator.core.GameEngine
+import com.allulator.core.GameFolders
 import com.allulator.core.GameRef
 import com.allulator.core.GameStatus
 import com.allulator.core.Launch
@@ -457,7 +458,7 @@ class Model(
     fun add(found: Found) {
         val engine = running.firstOrNull { it.id == found.engine } ?: return
         over = null
-        run("Adding ${found.title}", engine, { engine.add(app, found, it) }) { result: AddResult ->
+        run("Adding ${found.title}", engine, { GameFolders.add(app, engine, found, it) }) { result: AddResult ->
             val game = result.game
             when {
                 game != null -> {
@@ -494,14 +495,61 @@ class Model(
         over = null
         run("Removing ${game.ref.title}", engine, {
             it.step(if (files) "Deleting its files" else "", -1)
-            engine.remove(app, game.ref, files)
+            engine.remove(app, game.ref, files).also { problem ->
+                val folder = GameFolders.of(app, game.ref.uid)
+                if (problem == null && folder != null) {
+                    GameFolders.forget(app, game.ref.uid)
+                    if (files) GameFolders.unmake(folder)   // saves in it stay, and the folder with them
+                }
+            }
         }) { problem ->
             if (problem == null) on(null, {
                 art.remove(game.ref.uid)
-                app.getSystemService(ShortcutManager::class.java)?.disableShortcuts(listOf(game.ref.uid), "This game is not in Allulator any more.")
+                app.getSystemService(ShortcutManager::class.java)?.let { s -> s.disableShortcuts(pinned(s, game.ref.uid).map { it.id }, "This game is not in Allulator any more.") }
             }) { refresh() }
             else { failed(game.ref.title, problem); refresh() }
         }
+    }
+
+    /** The game's shortcuts on the home screen. The id of one is the uid the game had when it was made. */
+    private fun pinned(all: ShortcutManager, uid: String) = all.pinnedShortcuts.filter { (it.intent?.getStringExtra(EXTRA_GAME) ?: it.id) == uid }
+
+    /** Whether the game's sheet can bring saves in, and can put the game into a folder of its own. */
+    fun keepsFolders(game: HomeGame): Boolean = engineOf(game.ref)?.hasFolders == true
+    fun canMoveIn(game: HomeGame): Boolean = engineOf(game.ref)?.let { GameFolders.offers(app, it, game.ref) } == true
+
+    /** Asks for a save, or for a folder of them, and puts it where the game reads it. */
+    fun importSave(game: HomeGame, folder: Boolean) {
+        val engine = engineOf(game.ref) ?: return
+        on(engine, { engine.importSave(app, game.ref, folder) }) { r ->
+            val task = r.getOrNull()
+            if (task != null) task(engine, task, null) else failed(game.ref.title, r.exceptionOrNull()?.let(::words) ?: "Saves can't be brought into this game.")
+        }
+    }
+
+    /** Puts a game of the library into a folder of its own, with its saves and shaders. Never without being asked. */
+    fun moveIn(game: HomeGame) {
+        val engine = engineOf(game.ref) ?: return
+        show(Over.Ask("Move to its own folder", "The files, saves and shaders of ${game.ref.title} go into one folder, in Games on your phone.", "Move", false) {
+            run("Moving ${game.ref.title}", engine, { GameFolders.moveIn(app, engine, game.ref, it).also { (now, _) -> if (now != null) follow(game.ref, now) } }) { (now, problem) ->
+                val folder = now?.let { GameFolders.of(app, it.uid) }
+                if (problem != null) failed(game.ref.title, problem)
+                else if (folder != null) { message = "${game.ref.title} has its folder now: ${folder.parentFile?.name}/${folder.name}."; sounds.play(Cue.DONE) }
+                refresh()
+            }
+        })
+    }
+
+    /** An engine may know a game by its place: what the app keeps under the old uid goes with it. */
+    private fun follow(old: GameRef, now: GameRef) {
+        if (old.uid == now.uid) return
+        art.move(old.uid, now.uid)
+        if (prefs.lastFocused == old.uid) prefs.lastFocused = now.uid
+        val shortcuts = app.getSystemService(ShortcutManager::class.java) ?: return
+        val changed = pinned(shortcuts, old.uid).mapNotNull { s ->
+            s.intent?.let { ShortcutInfo.Builder(app, s.id).setIntent(Intent(it).putExtra(EXTRA_GAME, now.uid)).build() }
+        }
+        if (changed.isNotEmpty()) runCatching { shortcuts.updateShortcuts(changed) }.onFailure { Log.w(TAG, "shortcuts", it) }
     }
 
     /** What the open game's sheet offers about its preparation. null: not known yet, or nothing. */

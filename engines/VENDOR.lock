@@ -19,7 +19,19 @@
         }
       },
       "files": 2531,
-      "digest": "5ce953cd06e67505475832ed0410270b999a3cf44578c511fb855ec5e955e611"
+      "digest": "5ce953cd06e67505475832ed0410270b999a3cf44578c511fb855ec5e955e611",
+      "merged": [
+        {
+          "name": "Winlator-Ludashi 5.1",
+          "url": "https://github.com/StevenMXZ/Winlator-Ludashi.git",
+          "commit": "99a1bc0806f9f55ded755ffb972348840e12ad37",
+          "license": "GPL-3.0",
+          "into": ".",
+          "base": "88d076dbd3c8353d7282472670b3eef088b26368",
+          "files": 2707,
+          "digest": "70b987b04ed2b4947870fe19229d285f3dc67984230cb8983da0528e009308f8"
+        }
+      ]
     },
     "nx": {
       "name": "Elden Native (contains Banana Native v0.3.54)",
@@ -49,6 +61,16 @@
           "base": "3b3805f29b14a73b9a6439ebe146bc70f9886d0b",
           "files": 6223,
           "digest": "9f3e451539a8bac6db6c37d696331f32f8ae99c5617ce4fed997d4e3771a7615"
+        },
+        {
+          "name": "Banana Native, branch android of 27 December 2026",
+          "url": "https://git.eden-emu.dev/Wick3dPhant0m/BananaNative.git",
+          "commit": "77f8aae713a80259a0fcd1df1ccf42acc40ef469",
+          "license": "MIT (GPL-3.0 parts: LSFG, dmsh_xlate)",
+          "into": "runtime",
+          "base": "ae54055ab0e00faf9df69fc11f8548a0e49dca57",
+          "files": 6269,
+          "digest": "11540ffee986ceb59595424e273db9616c4fbf53226f0eef280a6a6a62ffdc4c"
         }
       ]
     },
@@ -70,6 +92,16 @@
           "base": "9bcc0bdd8352c08da1ed72db61d84aaa396318fb",
           "files": 1444,
           "digest": "9517ec7392edf3bc79e62315f44e4e162b6cc219ad1b89d2bde4cc7f02cce1e7"
+        },
+        {
+          "name": "Machlator 0.6.43",
+          "url": "https://github.com/K1rAQu/Machlator.git",
+          "commit": "9510956117fadbbd5190c8187f993fb7275bfe41",
+          "license": "MIT",
+          "into": ".",
+          "base": "9f7dcd161c02a3b0a3b872488460b0c3c268a810",
+          "files": 1569,
+          "digest": "dd0c1dd82e05a42a42628794e7d3185dd5c3ab641240a4fb0828cdda4af4b007"
         }
       ]
     }
@@ -88,9 +120,9 @@
       }
     },
     "armsx2": {
-      "name": "ARMSX2 3.0.6",
+      "name": "ARMSX2 3.1",
       "url": "https://github.com/ARMSX2/ARMSX2.git",
-      "commit": "70413bf911e59142b5f8c7eeac3f0373c078f3fd",
+      "commit": "68122704675408cfb032120f91aada0998003a91",
       "license": "GPL-3.0",
       "submodules": {
         "platforms/android/app/src/main/cpp/3rdparty/shaderc/third_party/glslang": {
@@ -106,19 +138,19 @@
           "commit": "e4bceacf59fdfe742047e94e41ef65a48999a0dd"
         }
       },
-      "files": 4400,
-      "digest": "c6f678577fb5c3240d1d3a852a11f35e3adf8939665440d6e5ba4ca17f37a554",
+      "files": 4502,
+      "digest": "8524294919d48f96ec81eab0716595d80b43398a61cb79867dbd39b9ad46de57",
       "changed": {
-        "pcsx2-libretro/Main.cpp": "325e5aff21615da83e42d454af7901cf9fec6d90",
+        "pcsx2-libretro/Main.cpp": "ea303bd10bdd55f29f961331b6475088b45566a4",
         "pcsx2/GS/Renderers/Vulkan/VKLibretro.cpp": "27df10daa943ee5e724d382369696e89d8b664fd",
         "pcsx2/GS/Renderers/Vulkan/VKLibretro.h": "6262efdff58ffe6c0e626faf19690ce3ec76cba0",
-        "platforms/android/app/src/main/cpp/CMakeLists.txt": "c867cca12a86879d7f2e110e18c23460b651ce1a"
+        "platforms/android/app/src/main/cpp/CMakeLists.txt": "5de707e075fa87311823003530485933f33d6c6f"
       }
     },
     "ppsspp": {
       "name": "PPSSPP 2.0.2",
       "url": "https://github.com/hrydgard/ppsspp.git",
-      "commit": "facf1f401c5fe1cf56c66463352c80ec1f2f7419",
+      "commit": "29f0a23d470b160606fe0c25f0f663baa3b8d226",
       "license": "GPL-2.0-or-later",
       "submodules": {
         "ext/OpenXR-SDK": {
@@ -187,12 +219,12 @@
         }
       },
       "files": 2693,
-      "digest": "a8202e8856b4a909fb6409560f20ee3f710e4dd958d8058896bf54d61e448645"
+      "digest": "0407e045768d39c7168eb24446a136b01ba69c9e3ba7502fed9ac48e10774a1e"
     },
     "vita3k": {
       "name": "Vita3K",
       "url": "https://github.com/Vita3K/Vita3K.git",
-      "commit": "97b44e28ae42419b902ecaa067fdb1a81d9e50b2",
+      "commit": "28e62908b3f19c0b62533480067766b9a8028d97",
       "license": "GPL-2.0-or-later",
       "submodules": {
         "external/7zip": {
@@ -305,7 +337,7 @@
         }
       },
       "files": 3506,
-      "digest": "d9f90856ca0bf59f8803d3c592a7a40021d366b7e4436797fab53f6ca733d9eb",
+      "digest": "25d8869d6df490e816f6f4ef58d689ed64acd0b221e8224574198c2b31c62c86",
       "changed": {
         "CMakeLists.txt": "5a3611f5844e25c586a0af14c661f7ddd6f58853",
         "external/CMakeLists.txt": "fc2886111e6f8b016a8a744a313dc04ae8f27db4",
@@ -313,18 +345,18 @@
         "vita3k/CMakeLists.txt": "a364b3c120a61ba4c76fdaa2779a1fe8afcceaf4",
         "vita3k/android/jni/native_bootstrap.cpp": "e110834caa0dbeb59bd43d9e8d507c8472905abc",
         "vita3k/android/jni/native_drivers.cpp": "15fc6003ada34add19609fbbeedf4b58560b989a",
-        "vita3k/app/src/app_init.cpp": "07850a72ac9af0333d6293f8ec65446c4c3634d7",
-        "vita3k/renderer/src/renderer.cpp": "d53c921eb84530f8c5e355845b219a41e2aceceb",
+        "vita3k/app/src/app_init.cpp": "ba167ed503161060e4b0bb48a83a29d79a662933",
+        "vita3k/renderer/src/renderer.cpp": "d9618b5b18211bbeb8fefba93af90ab91f290570",
         "vita3k/util/src/android_driver.cpp": "1f95111b27ee4601d723fa7f9c881f5afee0ed53"
       }
     },
     "mgba": {
       "name": "mGBA 0.11.0",
       "url": "https://github.com/mgba-emu/mgba.git",
-      "commit": "d93e4449b8b2ed334e70bd1eb629d3a4484851cb",
+      "commit": "bb030d631f60b0cfbc53e11573ae27916a7c6edf",
       "license": "MPL-2.0",
       "files": 268,
-      "digest": "639928e3a296a46226b7380ea3892d072dde6b3f0d2833920c3478cb74a1a5aa",
+      "digest": "5d9a85e641353c083526ee62e70d7b4568ed4e6efcb848c5b8e64f14cb63fbc2",
       "changed": {
         "CMakeLists.txt": "cd2128209f62afd2869d7a3f7423e7f5f08362ac",
         "src/platform/libretro/libretro.c": "0fe9557a70e0c6d9e2b56c01de8f760690cabde3"
@@ -523,11 +555,15 @@
       }
     },
     "dolphin": {
-      "name": "Dolphin 2609.2",
+      "name": "Dolphin 2612",
       "url": "https://github.com/libretro/dolphin.git",
-      "commit": "5bd5ebed8074283a58ea0af1f9b0de376086382d",
+      "commit": "d53ba41be239378f32b449d3afb28ce0bd1baf8b",
       "license": "GPL-2.0-or-later",
       "submodules": {
+        ".FetchContent/mgba": {
+          "url": "https://github.com/mgba-emu/mgba.git",
+          "commit": "0b40863f64d0940f333fa1c638e75f86f8a26a33"
+        },
         "Externals/SFML/SFML": {
           "url": "https://github.com/SFML/SFML.git",
           "commit": "0fa201c969e48ecc253581c5841ce73f44d42f49"
@@ -584,10 +620,6 @@
           "url": "https://github.com/lz4/lz4.git",
           "commit": "5fc0630a0ed55e9755b0fe3990cd021ae1c3edc1"
         },
-        "Externals/mGBA/mgba": {
-          "url": "https://github.com/mgba-emu/mgba.git",
-          "commit": "0b40863f64d0940f333fa1c638e75f86f8a26a33"
-        },
         "Externals/minizip-ng/minizip-ng": {
           "url": "https://github.com/zlib-ng/minizip-ng.git",
           "commit": "55db144e03027b43263e5ebcb599bf0878ba58de"
@@ -617,15 +649,16 @@
           "commit": "711e17da98510a3567bf47f85a08a76f64811474"
         }
       },
-      "files": 5806,
-      "digest": "3c6cbd14539fb04d472dab8486a03c2d4815dfb52a76312763a0105d0dea965b",
+      "files": 5830,
+      "digest": "bac29b92ea93d10726fa406b145d493bbef135c880e893d9313cb51546722f0d",
       "changed": {
-        "CMakeLists.txt": "ec6cac9c22fe877f390bfca27eb1ae6f9f8d305b",
-        "Source/Android/jni/CMakeLists.txt": "0ce0636997aaa59ae49b8f94d8fbeb2402e304ab",
+        "CMakeLists.txt": "06c3f5b45862f4c3d06eaa306bf3b7d778d4b68a",
+        "Externals/mGBA/CMakeLists.txt": "46806f53ab6bd9ed625f7e55bc13459ce02d96a3",
+        "Source/Android/jni/CMakeLists.txt": "35b625183104c2a82307ec30def2f4dd84093164",
         "Source/Core/Core/DSP/DSPCaptureLogger.h": "cfa66f26d3b2377e0e7e8d051ca3ed623adce1aa",
         "Source/Core/Core/IOS/IOSC.cpp": "09eeeaa36355a8ec7919df13d1124b673663ef7c",
         "Source/Core/DiscIO/VolumeWad.h": "88a0847f80f6a318525d2dde70b3d3d82bf82076",
-        "Source/Core/DolphinLibretro/Boot.cpp": "5eedd5775e56f719cbeb36e39c3932d179626b4a"
+        "Source/Core/DolphinLibretro/Boot.cpp": "1940d4a576062645c59fde931b0e9092b6b8beaf"
       }
     }
   }

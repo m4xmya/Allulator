@@ -279,6 +279,13 @@ private:
         bool (AirLowering::*lower)(const AirInst& inst, const std::string& cname);
     };
     static const Builtin kBuiltins[];
+    // By called function: the entry of kBuiltins that took its last call, plus one (lower_call).
+    std::vector<uint8_t> taken_by;
+    // Where a call's result goes. In a damaged file a function whose result is wanted may return nothing: that goes nowhere.
+    AirValue no_result;
+    AirValue& result_of(const AirInst& inst) {
+        return inst.val_idx < mod.values.size() ? mod.values[inst.val_idx] : no_result;
+    }
 
     // Nested types (function-local types until 0.1.231).
 
@@ -680,6 +687,10 @@ private:
     bool zext_by_join{};
     uint32_t zext_u64(uint32_t v32);
     uint32_t null_lo{}, null_hi{};
+    // A u32 that is 0 at run time and that the driver's compiler cannot know (air_loop_exits.hpp); 0: the shader has no loop
+    // that needs it.
+    uint32_t loop_zero{};
+    bool loop_zero_wanted{};
     // Dynamic offsets from a guarded root (GEP with a runtime index) are added as a 32-bit word index masked by the
     // root's guard_mask instead of a second full guard on the 64-bit sum: a redirected root keeps at most
     // 4 * kDynNullWordMask bytes of dynamic offset, so root + dyn + const stays below kWriteSinkOffset.
@@ -883,6 +894,8 @@ private:
 
     // --- air_lower.cpp: Driver, types and values.
     uint32_t map_type(uint32_t tid);
+    uint32_t make_type(uint32_t tid);
+    std::vector<uint32_t> type_ids;  // map_type's answers by AIR type, 0 = not asked yet
     uint32_t const_from_data_words(uint32_t type_id, const std::vector<uint64_t>& words);
     uint32_t const_from_scalar_words(uint32_t type_id, const std::vector<uint64_t>& words);
     bool is_const_zero(uint32_t v_idx);
@@ -1004,6 +1017,11 @@ private:
 
     // --- air_lower_ops.cpp: Arithmetic, comparisons, casts, vector and aggregate operations.
     void lower_binop(const AirInst& inst);
+    // Integers of widths no machine has (air_lower_ops.cpp).
+    uint32_t odd_width(uint32_t air_type) const;
+    uint32_t int_const(uint32_t air_type, uint64_t v);
+    uint32_t clear_above(uint32_t v, uint32_t air_type);
+    uint32_t extend_sign(uint32_t v, uint32_t air_type);
     void lower_unop(const AirInst& inst);
     void lower_freeze(const AirInst& inst);
     void lower_shufflevector(const AirInst& inst);
@@ -1128,6 +1146,9 @@ private:
     bool call_simd_is_first(const AirInst& inst, const std::string& cname);
     bool call_llvm_abs(const AirInst& inst, const std::string& cname);
     bool call_llvm_usat(const AirInst& inst, const std::string& cname);
+    bool call_llvm_ssat(const AirInst& inst, const std::string& cname);
+    bool call_llvm_bswap(const AirInst& inst, const std::string& cname);
+    bool call_with_overflow(const AirInst& inst, const std::string& cname);
     bool call_popcount(const AirInst& inst, const std::string& cname);
     void lower_bit_op(const AirInst& inst, const std::string& cname, bool reverse);
     bool call_llvm_bitreverse(const AirInst& inst, const std::string& cname);
@@ -1142,6 +1163,7 @@ private:
     bool call_store_coherent(const AirInst& inst, const std::string& cname);
     bool call_load_coherent(const AirInst& inst, const std::string& cname);
     bool call_render_command(const AirInst& inst, const std::string& cname);
+    uint32_t constant_lane(uint32_t vid);
     bool call_simd_shuffle(const AirInst& inst, const std::string& cname);
     bool call_quad_broadcast(const AirInst& inst, const std::string& cname);
     void lower_call(const AirInst& inst);

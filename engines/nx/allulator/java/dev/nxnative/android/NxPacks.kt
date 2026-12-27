@@ -3,6 +3,7 @@ package dev.nxnative.android
 import android.content.Context
 import android.util.Log
 import com.allulator.core.FilePick
+import com.allulator.core.GameFolders
 import com.allulator.core.Setting
 import com.allulator.core.TaskResult
 import java.io.File
@@ -55,8 +56,8 @@ internal object NxPacks {
             return TaskResult.failed("This file holds no prepared data, or it is damaged.")
         }
         if (theirs != id) return TaskResult.failed("This data is for ${Profile.of(theirs)?.name ?: "another game"}, not for ${g.name}.")
-        val packs = AppStorage.packs(ctx)
         val target = AppStorage.pack(ctx, id)
+        val packs = target.parentFile!!
         NxRows.noRoom(packs, (if (from.isDirectory) StorageScan.size(from) else from.length()) + 256 * MB)?.let { return it }
         if (preparing(ctx, key)) return TaskResult.failed("The game is being prepared. Pause that first.")
         step("Importing. This can take some minutes")
@@ -77,6 +78,7 @@ internal object NxPacks {
         Folders.pickedPack(ctx, id, null)
         if (old != null && old == Prefs.folder(ctx, "pack")) Prefs.folder(ctx, "pack", null)
         NxLibrary.usePack(ctx, File(g.gameDir), target)
+        GameFolders.putAway(ctx, NxHome.uid(key), listOf(from), "shaders brought in")
         return TaskResult.done(
             if (NxLibrary.hasShaders(ctx, target, id)) "${g.name} has its prepared data." else "The data is in place, but its shaders are for another version of Allulator.",
         )
@@ -122,6 +124,7 @@ internal object NxPacks {
         } finally {
             tmp.delete()
         }
+        GameFolders.putAway(ctx, NxHome.uid(key), listOf(from), "shaders brought in")
         return TaskResult.done("The shaders are in place.")
     }
 

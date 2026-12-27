@@ -131,7 +131,7 @@ class MacFinderTest : MacTest() {
         val steps = ArrayList<String>()
         val r = add(read(dmg).single(), object : Progress { override fun step(text: String, percent: Int) { steps += text } override fun cancelled() = false })
         assertNull(r.error)
-        val home = File(DmgInstallUi.builtInInstallDir(), "Moon")
+        val home = File(DmgInstallUi.builtInInstallDir(), "Moon/game")
         assertEquals(home.absolutePath, r.game!!.source)
         assertTrue(File(home, "Moon.app/Contents/Resources/data.bin").readBytes().contentEquals(ByteArray(20_000) { (it * 7).toByte() }))
         assertEquals(size, dmg.length())
@@ -278,7 +278,7 @@ class MacFinderTest : MacTest() {
     @Test fun aFolderOfThatNameIsNotTouched() {
         val other = File(DmgInstallUi.builtInInstallDir(), "Moon/notes.txt").apply { parentFile!!.mkdirs(); writeText("mine") }
         val r = add(read(image("Moon.dmg", "Moon" to MachO.CPU_ARM64)).single())
-        assertEquals("Moon 2", File(r.game!!.source).name)
+        assertEquals("Moon (Mac)", File(r.game!!.source).parentFile!!.name)
         assertEquals("mine", other.readText())
     }
 }

@@ -9,6 +9,8 @@ using VkCommandBuffer = uint64_t;
 using VkImage = uint64_t;
 using VkBuffer = uint64_t;
 using VkPipeline = uint64_t;
+using VkPipelineLayout = uint64_t;
+using VkDescriptorSet = uint64_t;
 using VkResult = int;
 constexpr uint32_t MAX_FRAMES_IN_FLIGHT=2;
 #define vkr_lsfg_process(...) ((void)0)
@@ -20,10 +22,11 @@ enum {
     VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO, VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT,
     VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS, VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, VK_IMAGE_LAYOUT_UNDEFINED,
     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
+    VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
     VK_IMAGE_ASPECT_COLOR_BIT, VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
     VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
     VK_PIPELINE_BIND_POINT_GRAPHICS, VK_SUBPASS_CONTENTS_INLINE,
-    VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT=256, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT=512,
+    VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT=256, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT=16384, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT=512,
     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT=8192, VK_PIPELINE_STAGE_TRANSFER_BIT=1024, VK_SHADER_STAGE_VERTEX_BIT=2048, VK_SHADER_STAGE_FRAGMENT_BIT=4096
 };
 constexpr uint32_t VK_QUEUE_FAMILY_IGNORED=~0u;
@@ -79,10 +82,12 @@ public:
     RecordingDispatch vk_;
     uint64_t renderPass{1}, nativeNoClearPass{2}, pipeline{3}, opaquePipeline{4}, pipeLayout{5};
     uint64_t sgsrPipeline{6},fsr1Pipeline{7},postfxPipeline{8},stretchPipeline{9};
+    uint64_t lsrPipeline{16};
     uint64_t lanczosPipeline{15},frameGenRenderPass{13};
     uint64_t cursorImg{10},cursorDS{11};
     int filterMode{},postFXMode{},stretchMode{},stretchProfile{};
     float stretchStrength{},sharpness{};
+    int containerWidth=1280;
     VkExtent2D swapchainExt{1280,720};
     std::vector<uint64_t> swapchainFBs{12};
     std::vector<uint64_t> swapchainImages{30},swapchainViews{31};

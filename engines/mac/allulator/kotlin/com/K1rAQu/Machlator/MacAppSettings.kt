@@ -29,7 +29,7 @@ internal object MacAppSettings {
     object Ai : AiFiles {
         override fun page(ctx: Context): Setting.Page? =
             if (Components.npuPacks(ctx).isEmpty() && !Components.npuPossible()) null
-            else Setting.Page("npu", "Files for the AI processor", "For AMD FSR 4 Lite, in Mac games", Components.npuPack(ctx)?.let { packName(it) } ?: "None") { c -> npuPage(c) }
+            else Setting.Page("npu", "Files for the AI processor", if (Components.npuPossible()) "For AMD FSR 4 Lite and Arm NFRU, in Mac games" else "For AMD FSR 4 Lite, in Mac games", Components.npuPack(ctx)?.let { packName(it) } ?: "None") { c -> npuPage(c) }
 
         override fun install(ctx: Context, file: File, progress: Progress): TaskResult = addPack(ctx, file, progress)
     }
@@ -41,6 +41,7 @@ internal object MacAppSettings {
         val now = Components.npuPack(ctx)
         val chip = Components.npuArch()
         val arch = chip?.takeIf { NpuFiles.known(it) }
+        val nfru = NfruFile.installed(ctx.macFilesDir)
         fun origin(p: NpuPacks.Pack) = if (p.downloaded) "Downloaded" else p.source
         fun fits(p: NpuPacks.Pack) = if (chip == null || chip == p.arch) "" else "For another chip: it will most likely not start"
         return listOf(
@@ -58,6 +59,14 @@ internal object MacAppSettings {
                     confirm = "Download ${sizeText(NpuFiles.downloadBytes(arch))} from the internet? It takes ${sizeText(NpuFiles.diskBytes(arch))} on the phone. " +
                         "By downloading you accept the ${NpuFiles.LICENSE_NAME}.") { c, _, progress -> download(c, arch, progress) },
             )),
+            SettingsSection(Topic.PICTURE, "Arm NFRU", if (!nfru && !Components.npuPossible()) emptyList() else listOf(
+                if (nfru) Setting.Task("nfru_delete", "Delete NFRU", "", sizeText(NfruFile.BYTES), danger = true, confirm = "Delete this file?") { c, _, _ ->
+                    if (GameRemoval.gameRunning(c)) TaskResult.failed("Quit the running game first.")
+                    else { NfruFile.delete(c.macFilesDir); TaskResult.done("Deleted") }
+                }
+                else Setting.Task("nfru_download", "Download NFRU", "Arm's neural network that adds frames to a game. It needs Qualcomm's files too.",
+                    confirm = "Download ${sizeText(NfruFile.BYTES)} from Arm's page on huggingface.co? By downloading you accept the ${NfruFile.LICENSE_NAME}, which is on that page.") {
+                    c, _, progress -> downloadNfru(c, progress) })),
             SettingsSection(Topic.PICTURE, "Delete", packs.map { pack ->
                 Setting.Task("npu_delete ${pack.id}", "Delete ${packName(pack)}", origin(pack), sizeText(pack.size), danger = true, confirm = "Delete these files?") { c, _, _ ->
                     if (GameRemoval.gameRunning(c)) TaskResult.failed("Quit the running game first.")
@@ -98,6 +107,15 @@ internal object MacAppSettings {
         TaskResult.done("Downloaded")
     } catch (e: IOException) {
         StoreLog.i("MLR_STORE", "npu download: $e")
+        if (progress.cancelled()) TaskResult.done() else TaskResult.failed("The download did not finish. Check the connection and the free space, then try again.")
+    }
+
+    private fun downloadNfru(ctx: Context, progress: Progress): TaskResult = try {
+        progress.step("Downloading", 0)
+        NfruFile.install(ctx.macFilesDir, cancelled = { progress.cancelled() }) { share -> progress.step("Downloading", (share * 100).toInt().coerceIn(0, 100)) }
+        TaskResult.done("Downloaded")
+    } catch (e: IOException) {
+        StoreLog.i("MLR_STORE", "nfru download: ${Https.reason(e)}")
         if (progress.cancelled()) TaskResult.done() else TaskResult.failed("The download did not finish. Check the connection and the free space, then try again.")
     }
 
@@ -150,8 +168,8 @@ internal object MacAppSettings {
 
     private fun language(ctx: Context): Setting {
         val p = ctx.getSharedPreferences(LogStorage.PREFS_NAME, Context.MODE_PRIVATE)
-        return Setting.Choice("language", "Language of the start screen and messages in games", "", listOf(Option("", "Same as the phone")) + L10n.LANGUAGES.map { (code, name) -> Option(code, name) },
-            p.getString(L10n.KEY_LANGUAGE, "") ?: "") { v ->
+        return Setting.Choice("language", "Language of the start screen and messages in games", "", listOf(Option("", "Same as the phone")) +
+            L10n.LANGUAGES.filter { it.first != L10n.AUTO }.map { (code, name) -> Option(code, name) }, p.getString(L10n.KEY_LANGUAGE, "").takeIf { it != L10n.AUTO } ?: "") { v ->
             p.edit().apply { if (v.isEmpty()) remove(L10n.KEY_LANGUAGE) else putString(L10n.KEY_LANGUAGE, v) }.apply()
         }
     }

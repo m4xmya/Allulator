@@ -6,14 +6,18 @@
 // lower_air_bitcode_to_spirv function in 0.1.231 (docs/runtime-audit.md, phase 5, S16).
 
 #include "air_lower.hpp"
+#include "air_loop_exits.hpp"
 
+#include <exception>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <mutex>
 #include "../../core/logger.hpp"
+#include "../../core/plain_float_mode.hpp"
 #include "constexpr_sampler.hpp"
 #include "spirv_helpers.hpp"
 #include "spirv_relaxed.hpp"
@@ -100,6 +104,15 @@ bool AirLowering::run() {
 // Map AIR type ID -> SPIR-V type ID (pointers map to u64 for PhysicalStorageBuffer unless alloca)
 uint32_t AirLowering::map_type(uint32_t tid) {
     if (tid >= mod.types.size()) return t_u32;
+    if (type_ids.size() != mod.types.size()) type_ids.assign(mod.types.size(), 0);
+    if (type_ids[tid] == 0) {
+        const uint32_t made = make_type(tid);
+        type_ids[tid] = made;
+    }
+    return type_ids[tid];
+}
+
+uint32_t AirLowering::make_type(uint32_t tid) {
     const auto& t = mod.types[tid];
     switch (t.kind) {
         case AirType::Void: return t_void;
@@ -254,6 +267,8 @@ uint32_t AirLowering::get_val(uint32_t vid) {
             const auto& at = mod.types[v.type_id];
             if (at.kind == AirType::Bool || (at.kind == AirType::Int && at.bits == 1)) {
                 v.spv_id = spv.const_bool(v.u_val != 0);
+            } else if (at.kind == AirType::Int && odd_width(v.type_id) != 0) {
+                v.spv_id = int_const(v.type_id, v.u_val);
             } else if (at.kind == AirType::Int) {
                 if (at.bits <= 8) v.spv_id = spv.const_u8(static_cast<uint8_t>(v.u_val));
                 else if (at.bits <= 16) v.spv_id = spv.const_u16(static_cast<uint16_t>(v.u_val));
@@ -262,7 +277,7 @@ uint32_t AirLowering::get_val(uint32_t vid) {
             } else if (at.kind == AirType::Half) {
                 v.spv_id = spv.const_f16_bits(static_cast<uint16_t>(v.u_val));
             } else if (at.kind == AirType::Float) {
-                v.spv_id = spv.const_f32(static_cast<float>(v.f_val));
+                v.spv_id = spv.const_f32(std::bit_cast<float>(narrow_double(v.f_val)));
             } else if (at.kind == AirType::Vector && !v.elems.empty()) {
                 std::vector<uint32_t> cs;
                 for (uint32_t e : v.elems) cs.push_back(get_val(e));
@@ -310,7 +325,7 @@ bool AirLowering::const_is_zero(uint32_t vid) {
     if (v.is_null || v.is_undef) return true;
     if (!v.elems.empty()) {
         for (uint32_t e : v.elems) {
-            if (e == vid) return false;
+            if (e == vid || e >= mod.values.size()) return false;
             const auto& ev = mod.values[e];
             if (ev.kind != AirValue::Const || !(ev.is_null || (ev.u_val == 0 && ev.i_val == 0 && ev.f_val == 0.0))) {
                 return false;
@@ -363,6 +378,7 @@ bool AirLowering::begin() {
         split_resource_array_params(mod);
         if (!inline_module_functions(mod, fn, out_error)) return false;
     }
+    mod.keep_layouts();
     if (fn.stage == ShaderStage::Compute) {
         static const std::vector<const MetallibFunction*> kNoLinked;
         if (!rt_link(mod, linked ? *linked : kNoLinked, out_error, linked_uses)) return false;
@@ -376,6 +392,7 @@ bool AirLowering::begin() {
     retype_scratch_allocas(mod);
     promote_const_buffer_allocas(mod, fn.name);
     hoist_uniform_constant_loads(mod, fn.name, fn.stage == ShaderStage::Compute);
+    if (loop_exit_bounds()) loop_zero_wanted = bound_loop_exits(mod) != 0;
     // MLR_MESH_BEGIN
     if (mesh_kind != MeshKind::None && !mesh_plan()) return false;
     if (mesh_kind != MeshKind::None) lp_inst_of_val.clear();  // def_of: the plan moved the instructions
@@ -1169,9 +1186,8 @@ bool AirLowering::finish() {
 
 namespace machlator::gfx::metal {
 
-bool lower_air_bitcode_to_spirv(const MetallibFunction& fn, std::vector<uint32_t>& out_spirv,
-                                std::string& out_error, const std::vector<const MetallibFunction*>* linked,
-                                std::vector<uint32_t>* linked_uses) {
+static bool lower_bitcode(const MetallibFunction& fn, std::vector<uint32_t>& out_spirv, std::string& out_error,
+                          const std::vector<const MetallibFunction*>* linked, std::vector<uint32_t>* linked_uses) {
     // MLR_MESH_BEGIN
     if (fn.stage == ShaderStage::Mesh || fn.stage == ShaderStage::Object) {
         if (!lower_mesh_function_to_spirv(fn, out_spirv, out_error, linked, linked_uses)) return false;
@@ -1187,8 +1203,28 @@ bool lower_air_bitcode_to_spirv(const MetallibFunction& fn, std::vector<uint32_t
     return true;
 }
 
+// A damaged file may ask for more memory than there is: that shader is refused, the game goes on.
+bool lower_air_bitcode_to_spirv(const MetallibFunction& fn, std::vector<uint32_t>& out_spirv,
+                                std::string& out_error, const std::vector<const MetallibFunction*>* linked,
+                                std::vector<uint32_t>* linked_uses) {
+    const PlainFloatMode plain;
+    static std::atomic<bool> s_told{false};
+    if (plain.other() && !s_told.exchange(true, std::memory_order_relaxed)) {
+        MLR_LOGI("AIR2SPV", "A thread of the game asks for shaders in a floating-point mode of its own (register %#x): they are "
+                 "translated in the ordinary one", plain.was());
+    }
+    try {
+        return lower_bitcode(fn, out_spirv, out_error, linked, linked_uses);
+    } catch (const std::exception& e) {
+        out_spirv.clear();
+        out_error = std::string("The translation gave up: ") + e.what();
+        return false;
+    }
+}
+
 bool lower_air_module_to_spirv(const MetallibFunction& fn, const air::AirModule& mod, std::vector<uint32_t>& out_spirv,
                                std::string& out_error) {
+    const PlainFloatMode plain;
     // MLR_MESH_BEGIN
     if (fn.stage == ShaderStage::Mesh || fn.stage == ShaderStage::Object) {
         MetallibFunction as_compute;  // as in lower_mesh_function_to_spirv

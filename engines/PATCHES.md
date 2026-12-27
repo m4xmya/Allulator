@@ -117,7 +117,7 @@ and are not listed.
 | P61 | `nx/runtime/dm/host/loader.c` | `elden_pools`: Elden Ring gets its own split of the graphics memory back at launch (2176 and 512 MiB). The prepared data keeps Elden Native's cut (896 and 1792). `DM_ER_TEXTURE_CLASS=0` keeps the cut, for a test. | Since P59 textures report their real class and go to the pool that cut makes small. It ran full while a save loaded, and the game crashed. |
 | P61 | `nx/.../TouchControls.java`, `nx/runtime/dm/tools/tests/test_android_touch_hidden.py` | In the editor every button is moved and sized by itself, in the controller layout too (`own@<screen>`); "Groups" moves them together as before. A tap chooses a button, then Smaller, Bigger or Hide. What was dragged past the edge comes back at once, and a button under the editor's own can be dragged away. | Only groups could be moved there, a tap hid the button, and nothing said that a pinch changes the size. |
 | P61 | `nx/runtime/dm/gfx/vk_android/vka_dev.c`, `vka_pace.h`, `nx/runtime/dm/host/tests/t_android_pace.c` | Heat relief (P45): the CPU clock limit counts as heat only where the chip's temperature cannot be read. | A OnePlus 15 limits its cores at 50 degrees too. The GPU clock was let go, and one frame in five was late at a limit of 30. |
-| P62 | `retro/armsx2/platforms/android/app/src/main/cpp/CMakeLists.txt` | Allulator's own: it builds the libretro core (`pcsx2-libretro`) as `libps2core.so`. Upstream's builds its app (`libemucore.so`), asks git for the version and downloads librashader. The version is written in it: 3.0.6. | The app has one window for all consoles. Allulator's git tags are not ARMSX2's versions, and saved states carry the version. |
+| P62 | `retro/armsx2/platforms/android/app/src/main/cpp/CMakeLists.txt` | Allulator's own: it builds the libretro core (`pcsx2-libretro`) as `libps2core.so`. Upstream's builds its app (`libemucore.so`), asks git for the version and downloads librashader. The version is written in it: 3.1. | The app has one window for all consoles. Allulator's git tags are not ARMSX2's versions, and saved states carry the version. |
 | P62 | `retro/armsx2/pcsx2/GS/Renderers/Vulkan/VKLibretro.cpp`, `VKLibretro.h`, `retro/armsx2/pcsx2-libretro/Main.cpp` | `UseFrontendLoader`: Vulkan's functions come from the loader that the libretro front hands over. It opened the phone's `libvulkan.so` by itself. | A GPU driver that was added in the app counts in PlayStation 2 games too. |
 | P62 | `retro/swanstation/src/common/cd_image.cpp`, `cd_image_bin.cpp` | An `.iso` with plain sectors of 2048 bytes is read as such a disc. | It was taken for one with raw sectors, and nothing in it was found. |
 | P62 | `retro/vita3k/CMakeLists.txt`, `external/CMakeLists.txt`, `external/ffmpeg/CMakeLists.txt`, `vita3k/CMakeLists.txt` | Only the library for Android is built, as `libvitacore.so`, from what is here: no desktop app, no tests, no question to git. OpenSSL, curl and zlib come from `allulator/cores/vita/libs.py`, FFmpeg's archive is checked against its SHA-256. `allulator/cores/vita/packages` stands in for `psvpfstools` and `zrif` and says "failed". `allulator/cores/vita/native/allulator.cpp` is in the place of `input_overlay.cpp`. | One app, and a build that gives the same each time. The two left out have no licence, so they may not be shipped: encrypted packages cannot be installed. |
@@ -129,6 +129,7 @@ and are not listed.
 | P63 | `retro/azahar/src/common/error.cpp` | Android's own `strerror_r` is used. | It was taken for the one of another system, and did not compile. |
 | P63 | `retro/dolphin/Source/Core/Core/IOS/IOSC.cpp` | The Wii's keys are zeros. | They are Nintendo's, and nobody may ship them. GameCube games need none. |
 | P63 | `retro/dolphin/Source/Core/Core/DSP/DSPCaptureLogger.h`, `Source/Core/DiscIO/VolumeWad.h` | Each includes the header whose class it holds. | They did not compile with the C++ library of the NDK. |
+| P71 | `retro/dolphin/Externals/mGBA/CMakeLists.txt` | mGBA is taken from `.FetchContent/mgba` in the repository. | Since 2612 Dolphin downloads it with git while it builds. The lock pins its commit. |
 | P63 | `retro/dolphin/Source/Android/jni/CMakeLists.txt` | It no longer copies `Data/Sys` into `Source/Android/app`. | The app packs that folder itself, and the copy of 2,172 files lay among the sources. |
 | P63 | `retro/melonds-ds/src/libretro/message/error.cpp` | The screen that says why a game could not start has no name of an engine on it. | The person sees Allulator, not its engines. |
 | P63 | `retro/mupen64plus-next/libretro/libretro.c` | A game that could not begin, or ended by itself, is told to the host. With the exact way to draw it says what the phone lacks. | The core went on with a thread that was gone, and Allulator closed. |
@@ -144,7 +145,7 @@ For a new version of a core: check out its commit with the submodules, carry the
 
 `engines/VENDOR.lock` names it under nx's `merged`. It is a three-way merge of `nx/runtime`: base Banana Native v0.3.54 (`41b24b4`), ours (Elden Native 0.30 on
 that base, with the rows above), theirs r0.4.0-preview (`3b3805f`). To see what is ours after it: `git diff --no-index <a checkout of r0.4.0-preview> engines/nx/runtime`.
-P69 has merged what came after it.
+P69 and P71 have merged what came after it.
 
 | File | Ours stays | Theirs replaces ours |
 |---|---|---|
@@ -236,3 +237,70 @@ What was found, changed and measured, point by point, is in [`docs/AUDIT_2026-12
 | `wine/.../contents/RemoteDriverCatalog.java` | `download(url, file)`: the package alone. | A driver is installed once, for every engine. |
 | `retro/dolphin/Source/Core/DolphinLibretro/Boot.cpp` | Dolphin compiles shaders on as many threads as the phone has to spare. | It had one, and the GameCube now draws with ubershaders until a shader is there. |
 | `retro/vita3k/vita3k/CMakeLists.txt` | Takes `retro/allulator/host/pace.cpp`: performance hints and the fast cores. | Retro had neither. |
+
+## The updates of 27 December 2026 (P71)
+
+Three-way merges on top of the ones above. `engines/VENDOR.lock` has the new versions under "merged", and what is ours after them is seen with
+`git diff --no-index <a checkout of that commit> engines/<name>`. For the next one, merge again with these commits as the base.
+
+### Winlator-Ludashi 5.1 in `wine`
+
+Base `88d076d` (the import), theirs `99a1bc0`. Where both sides had changed the same place:
+
+| File | Ours stayed | Theirs was taken |
+|---|---|---|
+| `app/build.gradle` | A library, minSdk 33, no version (P07). The tests see `core/src/testLinks`. | The Windows files and Proton come from `stevenmx2/winlator-imagefs-v2`, with checksums |
+| `AndroidManifest.xml` | `${applicationId}.wine.*` (P13) | The game mode file. The app has its own of that name, which wins. |
+| `XServerDisplayActivity.java` | The app's menu (P50), side bars (P16b), cool mode: with it their performance booster stays off | Everything else. The editor for touch buttons opens over the game, and the back button of the phone ends it. The window it fell back to is not part of the app. |
+| `inputcontrols/ExternalController.java` | A button that was made a trigger holds it, whatever the axis says (P51) | How triggers are read |
+| `widget/NativeX11View.java` | Side bars, the highest refresh rate (P45) | The rest. Style 3 of the numbers is drawn here too. |
+| `contents/RemoteDriverCatalog.java` | `download(url, file)` (P70) | One HTTP client for all requests |
+| `MainActivity.java` | if / else for `R.id` (P07) | New pages are made when they are opened |
+| `ui/ModernSidebarHost.kt` | | Whole. Nobody sees it: `WineMenu` (`wine/allulator`) shows what is new in it. |
+| `ui/settings/SettingsComposeHost.kt` | No updates of the engine's own (P13b) | The rest |
+| `ContentsFragment.java`, `core/ProcessHelper.java`, `widget/VulkanXServerView.java`, `widget/XServerView.java`, `xenvironment/components/SysVSharedMemoryComponent.java` | | Theirs. They do what ours did. In `ProcessHelper` that is the closing of files; the two things of P46 stay ours. |
+
+And after the merge:
+
+| File | Change | Why |
+|---|---|---|
+| `container/Container.java` | `getUseDisplayX` is off where nothing was chosen, theirs is on. | Vulkan stays what games start with. DisplayX can be chosen. |
+| `core/GameSaveManager.java` | The list of where saves came from (`save.json`) is read and written beside the copies (`getGameDir`). | The copies are in the game's folder now, and the list stayed behind. |
+
+`WineMenu`, `WineGameSettings`, `WineSettings` and `WineComponents` have rows for what is new: ZeroFG and WFG beside Lossless Scaling, 19 effects, the filters, effects and colours of DisplayX,
+18 numbers over the game, the performance booster, the pointer's colour, even spacing of frames, and Gladio as an OpenGL driver. A game that had added frames on keeps Lossless Scaling, though theirs starts with ZeroFG now.
+
+### Machlator 0.6.43 in `mac`
+
+Base `9f7dcd1`, theirs `9510956`, 38 commits later. The rules of P67 hold. Theirs has a Chinese launcher now: its texts have the `mac_*` names too (P15), and do not name Machlator (P40). Four more texts
+got such a name because Winlator 5.1 has the same: `hud_battery_temp`, `hud_cpu_temp`, `hud_layout`, `hud_power`. In `GameActivity.kt` a game keeps its refresh rate when it asks for one, and otherwise only
+gets the fast screen when `asksFastScreen` says so (P45). `MacRows` shows Arm NFRU, "Repair the added frames", the gyroscope's speed up and down, and the settings of a game that was packed on the phone.
+
+### Banana Native of 27 December 2026 in `nx/runtime`
+
+Base `ae54055`, theirs `77f8aae` of the branch `android`. The rules of P59 and P69 hold.
+
+| File | Ours stayed | Theirs was taken |
+|---|---|---|
+| `dm/gfx/vk_android/vka_draw.c` | Elden Ring's passes | Quad strips as triangle lists |
+| `dm/gfx/vk_android/vka_pso.c` | A draw takes its pipeline out of the queue | Pipelines are prepared while the game loads, on four threads at most |
+| `dm/gfx/tools/vk_android_same.tsv` | One row more: the tools for shaders of P69 and of this version make the same. All 21,260 files of a game were made with both and compared. Only the version in them differs, so shaders that were made before stay. | |
+
+`NxGameSettings` has a row for what the game sees a controller as (`DM_PAD_STYLE`).
+
+### The console cores
+
+ARMSX2 3.1, Dolphin 2612, and PPSSPP, mGBA and Vita3K as of these days. The rows of P62 and P63 were carried over. Dolphin does not open saved states of the version before.
+Vita3K takes another rate of the screen only from a game's own settings now, so `VitaActivity` writes them for a game that has one.
+
+Held back: SwanStation (its core was written anew in C between the 25th and the 27th, 107 commits without a release), and Azahar 2128 (an alpha so far).
+
+### A folder for each game
+
+| File | Change | Why |
+|---|---|---|
+| `mac/.../GameLibrary.kt` | `moved`: a game is known under its new place, with everything it had. | The game goes into its folder. |
+| `mac/.../LogStorage.kt` | The logs of a game with a folder are in there. | Same |
+| `nx/.../AppStorage.java` | `pack()`: the prepared data of a game with a folder is in there. | Same |
+
+`GameFolders` in `:core` says what goes where; `NxHome`, `WineHome`, `MacHome` and `Home` (`retro/allulator`) do it for each engine.

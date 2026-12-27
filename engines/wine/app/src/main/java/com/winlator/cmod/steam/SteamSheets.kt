@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.unit.dp
+import com.winlator.cmod.ui.bindOverlayOwners
 import com.winlator.cmod.ui.theme.WinZOverlayTheme
 
 object SteamSheets {
@@ -25,7 +26,7 @@ object SteamSheets {
     private fun show(context: Context, content: @Composable (() -> Unit) -> Unit) {
         val activity = context as? AppCompatActivity ?: return
         val root = activity.findViewById<ViewGroup>(android.R.id.content)
-        val view = ComposeView(activity)
+        val view = ComposeView(activity).apply { bindOverlayOwners(activity) }
         val dismiss = { root.removeView(view); Unit }
         view.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
         root.addView(view, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -43,7 +44,7 @@ object SteamSheets {
         val coordinates = IntArray(2); anchor.getLocationInWindow(coordinates)
         val bounds = androidx.compose.ui.unit.IntRect(coordinates[0], coordinates[1], coordinates[0] + anchor.width, coordinates[1] + anchor.height)
         val root = activity.findViewById<ViewGroup>(android.R.id.content)
-        val view = ComposeView(activity)
+        val view = ComposeView(activity).apply { bindOverlayOwners(activity) }
         val dismiss = { root.removeView(view); Unit }
         view.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
         root.addView(view, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -99,7 +100,7 @@ object SteamSheets {
             if (SteamSession.installErrorAppId == id && SteamSession.installError.isNotBlank()) Text(SteamSession.installError,
                 Modifier.padding(horizontal = 16.dp, vertical = 4.dp), color = MaterialTheme.colorScheme.error)
             SteamStoreDetails(id, installed, state)
-            if (state.downloading && state.id == id) SteamDownloadPanel(state)
+            if (state.id == id && (state.downloading || (!installed && state.name.isNotBlank()))) SteamDownloadPanel(state)
             else if (!state.signedIn) {
                 Text(steamStatusText(state.status), Modifier.padding(horizontal = 16.dp, vertical = 4.dp).heightIn(max = 48.dp), style = MaterialTheme.typography.bodySmall)
                 if (!state.restoring && !state.gameActive) TextButton(modifier = Modifier.padding(horizontal = 16.dp), onClick = {

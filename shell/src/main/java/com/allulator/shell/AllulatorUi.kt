@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import com.allulator.core.ActivityAction
 import com.allulator.core.GameEngine
 import com.allulator.core.Setting
+import com.allulator.shell.add.ANY_FILE
 import com.allulator.shell.add.BrowseScreen
 import com.allulator.shell.add.Files
 import com.allulator.shell.add.FoundSheet
@@ -224,7 +225,7 @@ private fun Above(model: Model, app: Application, screen: Screen) {
                 hint = if (pick == null) "Pick a game file, or open its folder and add that." else "",
                 places = places,
                 start = model.prefs.lastFolder.takeIf { it.isNotEmpty() }?.let(::File),
-                endings = pick?.extensions ?: GAME_FILES,
+                endings = if (pick == null) GAME_FILES else if (!pick.folder && pick.extensions.isEmpty()) ANY_FILE else pick.extensions,
                 folderButton = if (pick == null) "Add this folder" else if (pick.folder) "Use this folder" else null,
                 close = { model.back() }, moved = { model.prefs.lastFolder = it?.path.orEmpty() }, pick = screen.then,
             )
@@ -295,6 +296,8 @@ private fun OverSheet(model: Model, over: Over) {
                 findArt = { model.openArtSearch(game) }, pickArt = { picker.launch("image/*"); model.sounds.play(Cue.SELECT) }, clearArt = { model.clearOwnArt(over.uid); chosen() }, remove = { model.askRemove(game) },
                 rename = { model.rename(game) }, pin = { close(); model.pin(game) },
                 prepares = model.prepares(game), preparing = model.preparing, prepare = { model.prepare(game, it) },
+                importSave = if (model.keepsFolders(game)) ({ folder -> close(); model.importSave(game, folder) }) else null,
+                moveIn = if (remember(game) { model.canMoveIn(game) }) ({ model.moveIn(game) }) else null,
             )
         }
         is Over.ConfirmRemove -> RemoveSheet(over.game, over.files, leave) { chosen(); model.remove(over.game, it) }

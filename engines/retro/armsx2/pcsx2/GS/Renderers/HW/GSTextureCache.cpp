@@ -123,6 +123,15 @@ void GSTextureCache::VerifyWriteStamps(const GSLocalMemory& mem)
 
 		sweep.hash[page] = hash;
 		sweep.stamp[page] = stamp;
+
+		// A fill's word is taken for the page's bytes without reading them (GSLocalMemory::PageHolds).
+		const auto [bits, word] = mem.KnownFill(page);
+		const u32* const words = reinterpret_cast<const u32*>(mem.m_vm8 + page * GS_PAGE_SIZE);
+		if (std::any_of(words, words + GS_PAGE_SIZE / sizeof(u32), [bits, word](u32 w) { return ((w ^ word) & bits) != 0; }))
+		{
+			if (++s_hash_memo_verify_report.wrong_fills <= HASH_MEMO_VERIFY_PRINT_LIMIT)
+				Console.Error("TC: page %u does not hold the word it was filled with (frame %u, word %08x, bits %08x)", page, static_cast<u32>(g_perfmon.GetFrame()), word, bits);
+		}
 	}
 	sweep.primed = true;
 }
@@ -4855,7 +4864,9 @@ bool GSTextureCache::CopyRGBFromDepthToColor(Target* dst, Target* depth_src)
 		}, dst->m_TEX0.PSM, dst->m_TEX0.TBW);
 	}
 
-	if (depth_src->m_texture->GetState() == GSTexture::State::Cleared)
+	// A clear writes all of the texture and its alpha too, so it can stand in for the copy only in a new texture, which gets
+	// its alpha below.
+	if (needs_new_tex && depth_src->m_texture->GetState() == GSTexture::State::Cleared)
 	{
 		g_gs_device->ClearRenderTarget(tex, ConvertDepthToColor(depth_src->m_texture->GetClearDepth(), 32));
 	}
@@ -6564,6 +6575,16 @@ void GSTextureCache::RebuildHeldPages()
 		m_held_block_lo = std::min(m_held_block_lo, GSLocalMemory::GetStartBlockAddress(h.bp, h.bw, PSMZ24, h.rect));
 		m_held_block_hi = std::max(m_held_block_hi, GSLocalMemory::GetUnwrappedEndBlockAddress(h.bp, h.bw, PSMZ24, h.rect));
 	}
+
+	// The renderer is gone already when the texture cache goes with it.
+	if (!g_gs_renderer)
+		return;
+	g_gs_renderer->m_mem.m_write_held = m_held.empty() ? nullptr : +[](u32 bp, u32 bw, u32 psm, const GSVector4i& r) {
+		if (GSLocalMemory::HasPageSet(r))
+			g_texture_cache->MaterialiseHeldPages(bp, bw, psm, r);
+		else if (!r.rempty())
+			g_texture_cache->MaterialiseAllHeld();
+	};
 }
 
 const GSTextureCache::HeldWords* GSTextureCache::HeldBy(const Target* t) const
@@ -8001,6 +8022,8 @@ GSTextureCache::Source* GSTextureCache::CreateMergedSource(GIFRegTEX0 TEX0, GIFR
 				return;
 			}
 
+			// For every page that is read below: no download of held words while the texture is mapped.
+			g_gs_renderer->m_mem.BeforeAccess(lm_off, GSVector4i(0, 0, tex_width, tex_height));
 			lmtex_mapped = lmtex->Map(lmtex_map);
 		}
 
@@ -8243,6 +8266,23 @@ GSTextureCache::Source* GSTextureCache::CreateMergedSource(GIFRegTEX0 TEX0, GIFR
 // This really needs a better home...
 extern bool FMVstarted;
 
+// A texture's name covers the levels its draw can reach: the first alone up close, all of them once a part is far
+// enough away for the second, only the small ones in the distance. This is another name a pack may have it under.
+std::optional<GSTextureCache::HashCacheKey> GSTextureCache::GetKeyOverOtherLevels(const GIFRegTEXA& TEXA, const u32* clut,
+	const GSVector2i& lod, SourceRegion region)
+{
+	const GIFRegTEX1& TEX1 = g_gs_renderer->m_context->TEX1;
+	const int last = std::min<int>(static_cast<int>(TEX1.MXL), 6);
+	if (last == 0 || TEX1.MMIN < 2 || TEX1.MMIN > 5 || (lod.x != 0 && region.HasEither()))
+		return std::nullopt;
+
+	// Not the first level alone for the small ones: its memory may hold another texture by then.
+	const GIFRegTEX0 TEX0 = g_gs_renderer->GetTex0Layer(0);
+	const GSVector2i other(0, (lod.x == 0 && lod.y != 0) ? 0 : last);
+	MaterialiseHeldTexture(TEX0, &other);
+	return HashCacheKey::Create(TEX0, TEXA, clut, &other, region, false);
+}
+
 GSTextureCache::HashCacheEntry* GSTextureCache::LookupHashCache(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, bool& paltex, const u32* clut, const GSVector2i* lod, SourceRegion region)
 {
 	const int tw = region.HasX() ? region.GetWidth() : (1 << TEX0.TW);
@@ -8315,8 +8355,13 @@ GSTextureCache::HashCacheEntry* GSTextureCache::LookupHashCache(const GIFRegTEX0
 
 	// check for a replacement texture with the full clut key
 	bool replacement_texture_pending = false;
+	u8 replacement_first_level = 0;
 	if (replace)
 	{
+		const std::optional<HashCacheKey> other = lod ? GetKeyOverOtherLevels(TEXA, clut, *lod, region) : std::nullopt;
+		if (other && GSTextureReplacements::ShareReplacementTexture(key, *other, static_cast<u8>(lod->x)))
+			replacement_first_level = static_cast<u8>(lod->x);
+
 		std::pair<u8, u8> alpha_minmax;
 		GSTexture* replacement_tex = GSTextureReplacements::LookupReplacementTexture(key, lod != nullptr,
 			&replacement_texture_pending, &alpha_minmax);
@@ -8324,7 +8369,7 @@ GSTextureCache::HashCacheEntry* GSTextureCache::LookupHashCache(const GIFRegTEX0
 		{
 			// found a replacement texture! insert it into the hash cache, and clear paltex (since it's not indexed)
 			paltex = false;
-			const HashCacheEntry entry{replacement_tex, 1u, 0u, alpha_minmax, true, true};
+			const HashCacheEntry entry{replacement_tex, 1u, 0u, alpha_minmax, true, true, false, replacement_first_level};
 			m_hash_cache_replacement_memory_usage += entry.texture->GetMemUsage();
 			return &m_hash_cache.emplace(key, entry).first->second;
 		}
@@ -8335,7 +8380,8 @@ GSTextureCache::HashCacheEntry* GSTextureCache::LookupHashCache(const GIFRegTEX0
 			// palettes, if we don't replace all of them, the first one to get loaded in will prevent any of the
 			// others from getting tested for replacement. So, disable paltex for the textures when any of the
 			// palette variants have replacements.
-			(paltex && GSTextureReplacements::HasReplacementTextureWithOtherPalette(key)))
+			(paltex && (GSTextureReplacements::HasReplacementTextureWithOtherPalette(key) ||
+						   (other && GSTextureReplacements::HasReplacementTextureWithOtherPalette(*other)))))
 		{
 			// We didn't have a texture immediately, but there is a replacement available (and being loaded).
 			// so clear paltex, since when it gets injected back, it's not going to be indexed.
@@ -8449,7 +8495,8 @@ GSTextureCache::HashCacheEntry* GSTextureCache::LookupHashCache(const GIFRegTEX0
 		key.RemoveCLUTHash();
 
 	// insert into the cache cache, and we're done
-	const HashCacheEntry entry{tex, 1u, 0u, alpha_minmax, compute_alpha_minmax, false};
+	const HashCacheEntry entry{tex, 1u, 0u, alpha_minmax, compute_alpha_minmax, false, false,
+		replacement_texture_pending ? replacement_first_level : u8(0)};
 	m_hash_cache_memory_usage += tex->GetMemUsage();
 	return &m_hash_cache.emplace(key, entry).first->second;
 }
@@ -9383,6 +9430,7 @@ void GSTextureCache::Source::Flush(u32 count, int layer, const GSOffset& off)
 	for (u32 i = 0; i < count; i++)
 	{
 		const GSVector4i r(m_write.rect[i]);
+		mem.BeforeAccess(off, r); // no download of held words while the texture is mapped
 
 		// if update rect lies to the left/above of the region rectangle, or extends past the texture bounds, we can't use a direct map
 		if (((r > tex_r).mask() & 0xff00) == 0 && ((tex_r > r).mask() & 0x00ff) == 0)
@@ -9569,16 +9617,28 @@ bool GSTextureCache::Target::Update(bool cannot_scale)
 	const GSVector4i t_size(total_rect - t_offset);
 	const GSVector4 t_sizef(t_size.zwzw());
 
+	const bool is_depth = m_type == DepthStencil;
+
+	// There are cases where the alpha gets populated with font data, and the target has previously been PSMCT32 (or will be) so we need to make sure it gets filled in.
+	const u32 psm = (m_TEX0.PSM == PSMCT24) ? PSMCT32 : m_TEX0.PSM;
+	const GSOffset off(g_gs_renderer->m_mem.GetOffset(m_TEX0.TBP0, m_TEX0.TBW, psm));
+	const u32 bpp = GSLocalMemory::m_psm[m_TEX0.PSM].bpp;
+
+	// Local memory that still holds zero from a clear, loaded into a depth target that is still clear itself, changes no
+	// pixel, so it is neither read nor drawn. The marks a load leaves on the target are set below all the same.
+	const bool zero_over_zero = is_depth && m_texture->GetState() == GSTexture::State::Cleared && m_texture->GetClearDepth() == 0.0f &&
+		g_gs_renderer->m_mem.PagesHold(off, total_rect, 0, (bpp == 16) ? 0xFFFFFFFFu : GSLocalMemory::m_psm[psm].fmsk);
+
 	// This'll leave undefined data in pixels that we're not reading from... shouldn't hurt anything.
-	GSTexture* const t = g_gs_device->CreateTexture(t_size.z, t_size.w, 1, GSTexture::Format::Color);
-	if (!t) [[unlikely]]
+	GSTexture* const t = zero_over_zero ? nullptr : g_gs_device->CreateTexture(t_size.z, t_size.w, 1, GSTexture::Format::Color);
+	if (!t && !zero_over_zero) [[unlikely]]
 	{
 		Console.Error("Failed to allocate %dx%d for update source", t_size.z, t_size.w);
 		return false;
 	}
 
 	// FetchSurface can clamp a request to the device limit.
-	if (t->GetWidth() != t_size.z || t->GetHeight() != t_size.w) [[unlikely]]
+	if (t && (t->GetWidth() != t_size.z || t->GetHeight() != t_size.w)) [[unlikely]]
 	{
 		g_gs_device->Recycle(t);
 		return false;
@@ -9592,18 +9652,12 @@ bool GSTextureCache::Target::Update(bool cannot_scale)
 	// Bilinear filtering this is probably not a good thing, at least in native, but upscaling Nearest can be gross and messy.
 	// It's needed for depth, though.. filtering depth doesn't make much sense, but SMT3 needs it..
 	const bool upscaled = (m_scale != 1.0f);
-	const bool is_depth = m_type == DepthStencil;
 	const bool override_linear = (upscaled && GSConfig.UserHacks_BilinearHack == GSBilinearDirtyMode::ForceBilinear);
 	const bool linear = (upscaled && ((!is_depth && GSConfig.UserHacks_BilinearHack != GSBilinearDirtyMode::ForceNearest) || is_depth));
 
 	GSDevice::MultiStretchRect* drects = static_cast<GSDevice::MultiStretchRect*>(
 		alloca(sizeof(GSDevice::MultiStretchRect) * static_cast<u32>(m_dirty.size())));
 	u32 ndrects = 0;
-
-	// There are cases where the alpha gets populated with font data, and the target has previously been PSMCT32 (or will be) so we need to make sure it gets filled in.
-	const u32 psm = (m_TEX0.PSM == PSMCT24) ? PSMCT32 : m_TEX0.PSM;
-	const GSOffset off(g_gs_renderer->m_mem.GetOffset(m_TEX0.TBP0, m_TEX0.TBW, psm));
-	const u32 bpp = GSLocalMemory::m_psm[m_TEX0.PSM].bpp;
 
 	std::pair<u8, u8> alpha_minmax = {255, 0};
 	bool transferring_alpha = false;
@@ -9620,6 +9674,15 @@ bool GSTextureCache::Target::Update(bool cannot_scale)
 			continue;
 
 		transferring_alpha |= m_dirty[i].rgba.c.a;
+		const bool read_alpha = ((m_TEX0.PSM & 0xf) != PSMCT24 || m_valid_alpha_high || m_valid_alpha_low) &&
+			m_dirty[i].rgba.c.a && bpp >= 16;
+		if (zero_over_zero)
+		{
+			// The range of zeros. alpha_minmax starts as (255, 0).
+			if (read_alpha)
+				alpha_minmax.first = 0;
+			continue;
+		}
 
 		const GSVector4i read_r = m_dirty.GetDirtyRect(i, m_TEX0, total_rect, true);
 
@@ -9639,8 +9702,6 @@ bool GSTextureCache::Target::Update(bool cannot_scale)
 			}
 		}
 
-		const bool read_alpha = ((m_TEX0.PSM & 0xf) != PSMCT24 || m_valid_alpha_high || m_valid_alpha_low) &&
-			m_dirty[i].rgba.c.a && bpp >= 16;
 		s_unswizzled_level.valid = false;
 		for (int y = read_r.top; y < read_r.bottom; y += rows)
 		{
@@ -10449,7 +10510,8 @@ void GSTextureCache::InvalidateTemporaryZ()
 	m_temporary_z = nullptr;
 }
 
-void GSTextureCache::InjectHashCacheTexture(const HashCacheKey& key, GSTexture* tex, const std::pair<u8, u8>& alpha_minmax, bool generated)
+void GSTextureCache::InjectHashCacheTexture(const HashCacheKey& key, GSTexture* tex, const std::pair<u8, u8>& alpha_minmax, bool generated,
+	u8 first_level)
 {
 	// When we insert we update memory usage. Old texture gets removed below.
 	m_hash_cache_replacement_memory_usage += tex->GetMemUsage();
@@ -10460,7 +10522,7 @@ void GSTextureCache::InjectHashCacheTexture(const HashCacheKey& key, GSTexture* 
 		// We must've got evicted before we finished loading. No matter, add it in there anyway;
 		// if it's not used again, it'll get tossed out later. No source holds it, so it starts
 		// unreferenced: AgeHashCache never ages an entry with a reference.
-		const HashCacheEntry entry{tex, 0u, 0u, alpha_minmax, true, true, generated};
+		const HashCacheEntry entry{tex, 0u, 0u, alpha_minmax, true, true, generated, first_level};
 		m_hash_cache.emplace(key, entry);
 		return;
 	}
@@ -11036,6 +11098,7 @@ static u32 HashTextureLevel(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, GSTe
 	// The blocks' bytes, whole. Only a texel level of a format whose words are all its own comes here: one of any other
 	// format is expanded above, and a raw level fits the gather, since it is at most 1024 texels each way.
 	pxAssert(!raw);
+	mem.BeforeAccess(off, block_rect);
 	GSOffset::BNHelper bn = off.bnMulti(block_rect.left, block_rect.top);
 	for (; bn.blkY() < bottom; bn.nextBlockY())
 	{
@@ -11079,6 +11142,7 @@ void GSTextureCache::PreloadTexture(const GIFRegTEX0& TEX0, const GIFRegTEXA& TE
 	// If we can stream it directly to GPU memory, do so, otherwise go through a temp buffer.
 	const GSVector4i unoffset_rect(0, 0, tw, th);
 	GSTexture::GSMap map;
+	mem.BeforeAccess(off, block_rect); // no download of held words while the texture is mapped
 	if (rect.eq(block_rect) && !alpha_minmax && tex->Map(map, &unoffset_rect, level))
 	{
 		rtx(mem, off, block_rect, map.bits, map.pitch, TEXA);
@@ -11192,6 +11256,17 @@ GSTextureCache::HashCacheKey GSTextureCache::HashCacheKey::Create(const GIFRegTE
 	level_tex0[0] = TEX0;
 	for (u32 i = 1; i < std::min(levels, HASH_MEMO_MAX_LEVELS); i++)
 		level_tex0[i] = g_gs_renderer->GetTex0Layer(basemip + i);
+
+	// Before anything looks at a level: what a write that is still due would leave there is in no stamp and in no kept hash.
+	if (g_gs_renderer->m_mem.IsBehind())
+	{
+		for (u32 i = 0; i < levels; i++)
+		{
+			const GIFRegTEX0 LEVEL_TEX0 = (i < HASH_MEMO_MAX_LEVELS) ? level_tex0[i] : g_gs_renderer->GetTex0Layer(basemip + i);
+			g_gs_renderer->m_mem.BeforeAccess(LEVEL_TEX0.TBP0, LEVEL_TEX0.TBW, LEVEL_TEX0.PSM,
+				i ? GetHashLevelGeometry(LEVEL_TEX0, region.AdjustForMipmap(i)).block_rect : base_geometry.block_rect);
+		}
+	}
 
 	// The raw levels of a lookup are keyed through the block hash cache.
 	GSTextureCache* const tc = g_texture_cache.get();

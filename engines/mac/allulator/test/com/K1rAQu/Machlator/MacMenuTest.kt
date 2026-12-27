@@ -69,6 +69,7 @@ class ShadowGame {
         @JvmStatic @Implementation fun nativeGetPictureState(out: IntArray) { intArrayOf(0, 1280, 720, 2560, 1440, 0, 0).copyInto(out) }
         @JvmStatic @Implementation fun nativeGetFrameGenStatus(): String = ""
         @JvmStatic @Implementation fun nativeGetFsrFgHint(): Int = 0
+        @JvmStatic @Implementation fun nativeSetFrameGenRepair(on: Boolean) = tell("repair $on")
         @JvmStatic @Implementation fun nativeGetGameFgStatus(): String = ""
         @JvmStatic @Implementation fun nativeGetRecentLog(n: Int): String = "one\ntwo"
     }
@@ -125,9 +126,9 @@ class MacMenuTest : MacTest() {
         menu = MacMenu(activity, live, facts, window)
     }
 
-    private fun facts(profile: String = "", metalFx: Boolean = false, ownFrames: Boolean = false, lossless: Boolean = true, warmup: Boolean = false, debug: Boolean = false,
+    private fun facts(profile: String = "", npu: Boolean = false, nfru: Boolean = false, metalFx: Boolean = false, ownFrames: Boolean = false, lossless: Boolean = true, warmup: Boolean = false, debug: Boolean = false,
         width: Int = 160, height: Int = 90) = OverlayFacts(profileId = profile, frameGenLaunched = lossless, warmupRun = warmup, renderWidth = width, renderHeight = height,
-        debugMode = debug, mfxUpscaler = metalFx, mfxFrameGen = ownFrames, gameName = "Moon", logPath = "/log/moon.txt")
+        debugMode = debug, mfxUpscaler = metalFx, mfxFrameGen = ownFrames, gameName = "Moon", logPath = "/log/moon.txt", npu = npu, nfruReady = nfru)
 
     private fun all(sections: List<SettingsSection>): List<Setting> =
         sections.flatMap { s -> s.items.flatMap { listOf(it) + if (it is Setting.Page) all(it.sections.read(activity)) else emptyList() } }
@@ -280,13 +281,36 @@ class MacMenuTest : MacTest() {
         start(facts(debug = true)) { it.frameGen = 2 }
         val here = rows().associate { it.key to it.title }
         for ((key, title) in here) there[key]?.let { assertEquals(key, it, title) }
-        assertEquals(setOf("record", "gpu_turbo", "frame_probe", "log_tail", "log_again", "log_file", "run_info", "run_again", "fg_flow", "fg_performance"),
+        assertEquals(setOf("record", "gpu_turbo", "frame_probe", "log_tail", "log_again", "log_file", "run_info", "run_again", "fg_flow", "fg_performance", "fg_repair"),
             (here.keys - there.keys - shared).filterNot { it.startsWith("run ") }.toSet())
         assertEquals(listOf("Picture on the screen", "Side bars", "Numbers over the game", "Frames per second, at most", "Added frames", "Accuracy of the added frames",
             "Enlarge the picture with", "Buttons on the screen", "Vibrate when a button is touched", "How visible the buttons are"),
             listOf("aspect_mode", "side_bars", "hud_mode", "fps_limit", "frame_gen", "fg_flow", "spatial", "pad_enabled", "pad_haptics", "pad_opacity").map { here[it] })
         start(facts(metalFx = true))
         assertEquals("Made by", row("fg_engine")!!.title)
+    }
+
+    @Test fun framesByTheAiProcessor() {
+        val nfru = "${LiveSettings.FG_ENGINE_NFRU}"
+        fun engines() = (row("fg_engine") as Setting.Choice).options.map { it.value }
+        start(facts(metalFx = true))
+        assertFalse(nfru in engines())
+        // Chosen on another phone: AMD FSR 3.1 takes its place here.
+        start(facts(metalFx = true)) { it.fgEngine = LiveSettings.FG_ENGINE_NFRU; it.frameGen = 2 }
+        assertEquals("${LiveSettings.FG_ENGINE_FSR}", (row("fg_engine") as Setting.Choice).value)
+        start(facts(metalFx = true, npu = true))
+        assertThrows(IllegalArgumentException::class.java) { choose("fg_engine", nfru) }
+        assertEquals(LiveSettings.FG_ENGINE_LSFG, live.fgEngine)
+        start(facts(metalFx = true, npu = true, nfru = true))
+        choose("fg_engine", nfru)
+        assertNull(row("fg_repair"))
+        choose("frame_gen", "2")
+        assertTrue(ShadowGame.told.containsAll(listOf("frames by $nfru", "frames 2 ${live.fgFlow} ${live.fgPerformance}")))
+        assertNull(row("fg_repair"))  // it has no such work
+        choose("fg_engine", "${LiveSettings.FG_ENGINE_FSR}")
+        switch("fg_repair", false)
+        assertEquals("repair false", ShadowGame.told.last())
+        assertFalse(saved().fgRepair)
     }
 
     @Test fun whatTheGameIsTold() {

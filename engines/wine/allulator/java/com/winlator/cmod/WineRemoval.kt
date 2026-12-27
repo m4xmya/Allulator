@@ -62,20 +62,22 @@ internal object WineRemoval {
     }
 
     /** The folder that is this game's and nothing else's, or null when that is not certain. */
-    fun folder(ctx: Context, shortcut: Shortcut): File? {
+    fun folder(ctx: Context, shortcut: Shortcut): File? = WineFiles.program(shortcut)?.takeIf { it.isFile }?.let { folder(ctx, it, shortcut) }
+
+    /** @param shortcut the game's entry, or null for one that is not in the library yet */
+    fun folder(ctx: Context, program: File, shortcut: Shortcut?): File? {
         val all = WineLibrary.containers(ctx)
-        val program = WineFiles.program(shortcut)?.takeIf { it.isFile } ?: return null
         val folder = canonical(WineFiles.gameFolder(canonical(program), all) ?: return null)
         if (!folder.isDirectory || WineFiles.isPart(folder) || WineFiles.isBroad(folder, all)) return null
 
-        val c = canonical(WineFiles.driveC(shortcut.container))
-        if (WineFiles.within(folder, c)) {
+        val c = shortcut?.let { canonical(WineFiles.driveC(it.container)) }
+        if (c != null && WineFiles.within(folder, c)) {
             val top = lower(c.toPath().relativize(folder.toPath()).getName(0).toString())
             if (top in setOf("windows", "users", "programdata")) return null
         } else if (WineFiles.storageRoots().none { WineFiles.within(folder, it) }) return null
 
         for (container in all) for (other in WineLibrary.shortcuts(ctx, container)) {
-            if (other.file == shortcut.file) continue
+            if (other.file == shortcut?.file) continue
             if (WineFiles.program(other)?.let { WineFiles.within(it, folder) } == true) return null
         }
         if (folder.listFiles().orEmpty().any { lower(it.extension) in PERSONAL }) return null

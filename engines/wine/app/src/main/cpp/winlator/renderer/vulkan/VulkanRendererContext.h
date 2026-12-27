@@ -1,8 +1,10 @@
 #pragma once
 #include <vulkan/vulkan.h>
+#include "frame_history.h"
 #include <array>
 #include <list>
 #ifdef LUDASHI_NATIVE_X11
+#include "native_pipeline_store.h"
 #include "native_composition.h"
 #include "native_command_cache.h"
 #endif
@@ -109,6 +111,8 @@ struct VkTable {
     PFN_vkCmdWriteTimestamp CmdWriteTimestamp;
 #endif
     PFN_vkGetAndroidHardwareBufferPropertiesANDROID GetAndroidHardwareBufferPropertiesANDROID;
+    PFN_vkGetRefreshCycleDurationGOOGLE GetRefreshCycleDurationGOOGLE;
+    PFN_vkGetPastPresentationTimingGOOGLE GetPastPresentationTimingGOOGLE;
 };
 
 #include <android/log.h>
@@ -132,6 +136,9 @@ struct VkTable {
 #include <shared_mutex>
 #include <condition_variable>
 
+#include "zerofg/backend_capabilities.h"
+#include "../zerofg/zerofg_engine.hpp"
+
 static constexpr uint32_t MAX_FRAMES_IN_FLIGHT = 2;
 static constexpr uint32_t MAX_FRAMEGEN_GENERATIONS = 3;
 static constexpr uint32_t MAX_FRAMEGEN_TARGETS =
@@ -139,6 +146,7 @@ static constexpr uint32_t MAX_FRAMEGEN_TARGETS =
 
 struct VkrLsfg;
 struct VkrWfg;
+struct VkrZeroFg;
 
 struct WindowPushConstants      { float ndcX0, ndcY0, ndcX1, ndcY1; int useTexAlpha;
                                   float _pad[7];
@@ -179,6 +187,8 @@ public:
     VulkanRendererContext(ANativeWindow* window, int cWidth, int cHeight,
                           void* adrenotoolsHandle = nullptr,
                           bool validationEnabled = false);
+    VulkanRendererContext(ANativeWindow* win, int cW, int cH, void* driver, bool validate,
+                          const char* cacheDirectory);
     ~VulkanRendererContext();
 
     void onSurfaceResized(int width, int height);
@@ -190,15 +200,16 @@ public:
     void setCursorVisible(bool visible);
     void setRenderList(const int64_t* ids, const int* xs, const int* ys, int count);
     struct RenderEntry { int64_t id; int x, y; };
-    // X++ drives renderFrame itself. Exchange the prepared list and cursor
-    // together without notifying the Java renderer's idle render thread.
-    void swapExternalScene(std::vector<RenderEntry>& scene, short x, short y, bool visible) {
-        std::lock_guard<std::mutex> lock(renderMutex);
-        renderList.swap(scene);
+    // X++ updates the scene on its render worker after acquire.
+    void setExternalScene(const std::vector<RenderEntry>* changed, short x, short y, bool visible) {
+        if (changed) {
+            std::lock_guard<std::mutex> lock(renderMutex);
+            renderList = *changed;
+            treeDirty = false;
+        }
         pointerX.store(x, std::memory_order_relaxed);
         pointerY.store(y, std::memory_order_relaxed);
         cursorVisible.store(visible, std::memory_order_relaxed);
-        treeDirty = false;
     }
 #ifdef LUDASHI_NATIVE_X11
     void setNativeDiagnostics(bool enabled) {
@@ -263,6 +274,7 @@ public:
     // Engine is selected before enabling and stays fixed for this session.
     void setFrameGenerationEngine(int engine);
     bool frameGenerationDeviceSupported() const {
+        if (frameGenEngine == 2) return zeroFgDeviceSupported;
         return frameGenEngine == 1 ? wfgDeviceSupported : frameGenDeviceSupported;
     }
     void processFrameGeneration(VkCommandBuffer cb, VkImage source, uint32_t generatedCount);
@@ -297,6 +309,9 @@ private:
         VkDeviceSize         cap            = 0;
         int                  w              = 0;
         int                  h              = 0;
+#ifdef LUDASHI_NATIVE_X11
+        unsigned             drawableOwners = 0;
+#endif
         bool                 dirty          = false;
         bool                 isAHB          = false;
         bool                 needsTransition = false;
@@ -363,6 +378,16 @@ public:
     ANativeWindow* window;
     int surfaceWidth, surfaceHeight, containerWidth, containerHeight;
     void* adrenotoolsHandle = nullptr;
+    VkResult createGraphicsPipeline(const VkGraphicsPipelineCreateInfo& info, VkPipeline* output);
+#ifdef LUDASHI_NATIVE_X11
+    VkPipelineCache pipelineCache{};
+    bool pipelinePresented{};
+    NativePipelineStore pipelineStore;
+    void openPipelineCache(const char*);
+    void closePipelineCache();
+#endif
+    FrameHistory ownedFrameHistory;
+    FrameHistory* frameHistory = &ownedFrameHistory;
     bool validationRequested = false;
     VkDebugUtilsMessengerEXT validationMessenger = VK_NULL_HANDLE;
     int filterMode  = 0;
@@ -391,6 +416,10 @@ public:
     uint64_t slotSerial[MAX_FRAMES_IN_FLIGHT] = {};
     std::vector<RenderEntry> renderList;
 
+    struct PendingAHBTransition { AHardwareBuffer* ahb; VkImage image; };
+    struct PendingTexTransition { int64_t id; VkImage image; };
+    std::vector<PendingAHBTransition> framePendingAHB;
+    std::vector<PendingTexTransition> framePendingTex;
     std::vector<DrawEntry>             frameDraws;
     std::vector<VkImageMemoryBarrier>  frameAhbTransitions;
     std::vector<VkImageMemoryBarrier>  framePreUpload;
@@ -444,6 +473,7 @@ public:
     VkPipeline            lanczosPipeline = VK_NULL_HANDLE;
     VkPipeline            stretchPipeline = VK_NULL_HANDLE;
     VkPipeline            postfxPipeline  = VK_NULL_HANDLE;
+    int                   postfxPipelineEffectId = -1;
 
     VkCommandPool                cmdPool = VK_NULL_HANDLE;
     std::vector<VkCommandBuffer> cmdBufs;
@@ -462,9 +492,18 @@ public:
     std::vector<FrameGenTarget> frameGenTargets;
     VkrLsfg* frameGen = nullptr;
     VkrWfg* wfg = nullptr;
-    int frameGenEngine = 0; // 0 = existing LSFG, 1 = WFG
+    VkrZeroFg* zeroFg = nullptr;
+    int frameGenEngine = 0; // 0 = existing LSFG, 1 = WFG, 2 = ZeroFG
     bool wfgDeviceSupported = false;
     bool wfgDispatchReady = false;
+    bool zeroFgDeviceSupported = false;
+    bool displayTimingSupported = false;
+    zerofg::Capabilities zeroFgCaps{};
+    ludashi::zerofg_host::ZeroFgPlan zeroFgActivePlan{};
+    uint32_t zeroFgAcquiredImages[MAX_FRAMEGEN_GENERATIONS] = {};
+    uint32_t zeroFgAcquiredCount = 0;
+    uint32_t zeroFgSwapchainMinImages = 0;
+    std::mutex queueMutex;
     std::string frameGenCachePath;
     bool frameGenDispatchReady = false;
     bool frameGenDeviceSupported = false;
@@ -487,6 +526,12 @@ public:
     VkSampler        sampler    = VK_NULL_HANDLE;
     VkDescriptorPool winTexPool = VK_NULL_HANDLE;
 
+    void requestRender() {
+#ifndef LUDASHI_NATIVE_X11
+        needsRender.store(true);
+        dirtyCV.notify_one();
+#endif
+    }
     std::atomic<bool> needsRender{false};
     std::thread       renderThread;
     std::atomic<bool> isRunning{false};
@@ -539,6 +584,10 @@ public:
     void createSgsrPipeline();
     void createFsr1Pipeline();
     void createLanczosPipeline();
+    VkPipeline lsrPipeline = VK_NULL_HANDLE;
+    void createLsrPipelines();
+    void destroyLsr();
+
     void createStretchPipeline();
     void createPostFXPipeline();
     void createFramebuffers();
@@ -585,7 +634,7 @@ public:
         short curW, short curH, bool curVis,
         VkRect2D scissorRect, uint32_t generatedCount, bool useFrameGeneration);
     void renderLoop();
-    void renderFrame();
+    void renderFrame([[maybe_unused]] bool slotRetired = false);
 
     uint32_t        findMemType(uint32_t filter, VkMemoryPropertyFlags props);
     void            createBuffer(VkDeviceSize sz, VkBufferUsageFlags usage,

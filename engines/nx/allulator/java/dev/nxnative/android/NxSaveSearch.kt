@@ -33,7 +33,7 @@ internal object NxSaveSearch {
         val r = NxSearch.find(ctx, "saves of $key|${save.path}", look::at)
         val pair = SaveStore.hasFiles(SaveStore.device(save))
         val rows = r.hits.filter { it.file.exists() }.sortedByDescending { it.changed }.map { row(ctx, key, g, it, pair && !it.device) }.toMutableList()
-        NxSearch.cut("nx.save.search.cut", r, "put it into the Download folder, or use \"Import a save\"")?.let { rows += it }
+        NxSearch.cut("nx.save.search.cut", r, "put it into the Download folder, or use \"Import save\"")?.let { rows += it }
         if (rows.isEmpty()) rows += Setting.Info(
             "nx.save.search.none", "Nothing was found",
             if (own.isEmpty()) "There is no other save of ${g.name} on this phone or its memory card." else "Besides the backups above, there is no other save of ${g.name} on this phone or its memory card.",

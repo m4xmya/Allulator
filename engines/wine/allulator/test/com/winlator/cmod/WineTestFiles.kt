@@ -11,6 +11,7 @@ import com.winlator.cmod.core.ContainerSessionGate
 import com.winlator.cmod.core.GPUInformation
 import com.winlator.cmod.core.WineInfo
 import com.winlator.cmod.lsfg.LosslessScaling
+import com.winlator.cmod.ui.UiStrings
 import com.winlator.cmod.xenvironment.ImageFs
 import com.winlator.cmod.xenvironment.ImageFsInstaller
 import org.junit.After
@@ -35,6 +36,7 @@ class ShadowGpu {
         @Implementation @JvmStatic fun __staticInitializer__() = Unit
         @Implementation @JvmStatic fun getRenderer(driver: String?, context: Context?): String = "Adreno (TM) 740"
         @Implementation @JvmStatic fun isDriverSupported(driver: String?, context: Context?): Boolean = true
+        @Implementation @JvmStatic fun invalidateStartupDriverCache() = Unit
     }
 }
 
@@ -58,6 +60,7 @@ abstract class WineTest {
 
     @Before fun phone() {
         ShadowLossless.status = LosslessScaling.STATUS_NOT_INSTALLED
+        UiStrings.install(ctx)
         val image = ImageFs.find(ctx)
         image.createImgVersionFile(ImageFsInstaller.LATEST_VERSION.toInt())
         File(image.rootDir, "opt/$runtime/bin").mkdirs()

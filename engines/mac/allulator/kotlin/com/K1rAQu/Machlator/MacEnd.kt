@@ -36,8 +36,9 @@ internal object MacEnd {
         // The first end after the start: a later one is that of a run that only prepared shaders. Android may write it a moment late.
         val end = records(ctx).filter { it.timestamp >= start }.minByOrNull { it.timestamp } ?: return null
         MacPrefs.setEndSeen(ctx, start)
-        if (quitAt(ctx) >= start) return null
         val e = GameLibrary.find(ctx, id) ?: return null
+        MacHome.turn(ctx, e)
+        if (quitAt(ctx) >= start) return null
         val log = MacPrefs.game(ctx, id).getString(LogStorage.KEY_LAST_LOG, null)?.let { File(it) }?.takeIf { it.isFile && it.length() > 0 }
         val text = why(end.reason, end.status, end.importance > ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND, end.timestamp - start,
             log?.let { tail(it) } ?: "") ?: return null

@@ -419,8 +419,16 @@ private fun ValueRow(label: String, value: String) {
 @Composable
 private fun Overview(report: DriverReport) {
     val context = LocalContext.current
-    val details = report.get("overview") + listOf(
-        Capability("Driver", report.driver),
+    val overview = report.get("overview")
+    val resolvedVersion = overview.firstOrNull { it.key == "Driver Version" }?.value
+    val resolvedName = overview.firstOrNull { it.key == "Driver Name" }?.value
+    val driverDisplay = if (report.driver == "System") {
+        listOfNotNull(resolvedName, resolvedVersion).joinToString(" · ").ifBlank { report.driver }
+    } else {
+        report.driver
+    }
+    val details = overview + listOf(
+        Capability("Driver", driverDisplay),
         Capability("Source", if (report.driver == "System") uiStr(R.string.ui_android_system) else "Custom (AdrenoTools)")
     )
     val features = report.get("feature").associate { it.key to it.value }
@@ -441,10 +449,24 @@ private fun Overview(report: DriverReport) {
                     Text(uiStr(R.string.ui_current_driver), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     details.forEach {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        Row(Modifier.fillMaxWidth()) {
-                            Text(it.key, modifier = Modifier.weight(1f),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(it.value, style = MaterialTheme.typography.bodyMedium)
+                        val isLong = it.value.contains('\n') || it.value.length > 26
+                        if (isLong) {
+                            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(it.key, style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(it.value.trim(), style = MaterialTheme.typography.bodyMedium)
+                            }
+                        } else {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(it.key, modifier = Modifier.weight(1f),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(it.value, style = MaterialTheme.typography.bodyMedium,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.End)
+                            }
                         }
                     }
                 }
@@ -468,9 +490,17 @@ private fun Overview(report: DriverReport) {
                 Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(uiStr(R.string.ui_compatibility_checks), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     listOf("storageBuffer16BitAccess", "descriptorIndexing",
-                        "timelineSemaphore", "dynamicRendering").forEach {
+                        "timelineSemaphore", "dynamicRendering", "synchronization2").forEach {
                         SummaryRow(it, features[it] ?: uiStr(R.string.ui_not_queried))
                     }
+                    val vkApi = overview.firstOrNull { it.key == "Vulkan API" }?.value.orEmpty()
+                    val vkParts = vkApi.split(".")
+                    val vkMajor = vkParts.getOrNull(0)?.toIntOrNull() ?: 0
+                    val vkMinor = vkParts.getOrNull(1)?.toIntOrNull() ?: 0
+                    val zeroFgReady = (vkMajor > 1 || (vkMajor == 1 && vkMinor >= 3)) &&
+                        features["synchronization2"] == "Supported"
+                    SummaryRow("ZeroFG",
+                        if (zeroFgReady) "Supported" else "Requires Vulkan 1.3 driver")
                     SummaryRow("VK_KHR_swapchain",
                         if ("VK_KHR_swapchain" in extensions) "Available" else uiStr(R.string.ui_not_reported))
                 }

@@ -345,12 +345,13 @@ static bool BackUpCard(const std::string& card)
 // player data after ALL CLEAR in the test menu, the game writes each page straight over the old one,
 // with no erase command first, then reads it back. A card that ANDs writes into unerased flash gave
 // back something else, so the game wrote the same pages over and over and never finished.
+static constexpr char s_conquest_header[] = "Memory Card for SoulCalibur";
+
 static bool IsConquestCard(std::FILE* fp)
 {
-	static constexpr char header[] = "Memory Card for SoulCalibur";
-	char head[sizeof(header) - 1];
+	char head[sizeof(s_conquest_header) - 1];
 	return FileSystem::FSeek64(fp, 0, SEEK_SET) == 0 && std::fread(head, sizeof(head), 1, fp) == 1 &&
-		std::memcmp(head, header, sizeof(head)) == 0;
+		std::memcmp(head, s_conquest_header, sizeof(head)) == 0;
 }
 
 // --------------------------------------------------------------------------------------
@@ -378,6 +379,8 @@ protected:
 	// it was opened. Close() backs that card up before it tries again.
 	bool m_back_up_first[8] = {};
 	u32 m_chkaddr = 0;
+	// When a failed write was last shown to the player: a full disk refuses every page of a save.
+	std::chrono::steady_clock::time_point m_write_failure_shown[8] = {};
 
 public:
 	FileMemoryCard();
@@ -401,6 +404,7 @@ public:
 protected:
 	std::FILE* OpenRawCard(int slot, const std::string& card);
 	bool Seek(std::FILE* f, u32 adr);
+	void ReportWriteFailure(uint slot);
 	bool Create(const char* mcdFile, uint sizeInMB);
 };
 
@@ -836,7 +840,10 @@ s32 FileMemoryCard::Save(uint slot, const u8* src, u32 adr, int size)
 	}
 
 	if (!Seek(mcfp, adr))
+	{
+		ReportWriteFailure(slot);
 		return 0;
+	}
 
 	if (std::fwrite(m_currentdata.data(), size, 1, mcfp) == 1)
 	{
@@ -846,7 +853,11 @@ s32 FileMemoryCard::Save(uint slot, const u8* src, u32 adr, int size)
 		// -- Android does exactly that -- losing that one sector is a half-written save. This
 		// hands the bytes to the OS; it is not a disk sync, and costs nothing measurable at
 		// memory card write rates.
-		std::fflush(mcfp);
+		if (std::fflush(mcfp) != 0)
+		{
+			ReportWriteFailure(slot);
+			return 0;
+		}
 
 		static auto last = std::chrono::time_point<std::chrono::system_clock>();
 
@@ -862,7 +873,24 @@ s32 FileMemoryCard::Save(uint slot, const u8* src, u32 adr, int size)
 		return 1;
 	}
 
+	ReportWriteFailure(slot);
 	return 0;
+}
+
+// The game is not told: the card protocol's ways of saying a write failed make the console's card driver
+// remap the block or call the card unformatted, and the fault here is the host's, not the card's.
+void FileMemoryCard::ReportWriteFailure(uint slot)
+{
+	const auto now = std::chrono::steady_clock::now();
+	if (now - m_write_failure_shown[slot] < std::chrono::seconds(5))
+		return;
+	m_write_failure_shown[slot] = now;
+
+	Console.Error("(FileMcd) Cannot write to '%s'.", m_filenames[slot].c_str());
+	Host::AddIconOSDMessage(fmt::format("MemoryCardWrite{}", slot), ICON_PF_MEMORY_CARD,
+		fmt::format(TRANSLATE_FS("MemoryCard", "Memory Card '{}' could not be written. The save is incomplete. Free some storage space and save again."),
+			Path::GetFileName(m_filenames[slot])),
+		Host::OSD_ERROR_DURATION);
 }
 
 s32 FileMemoryCard::EraseBlock(uint slot, u32 adr)
@@ -874,12 +902,14 @@ s32 FileMemoryCard::EraseBlock(uint slot, u32 adr)
 		return 1;
 	}
 
-	if (!Seek(mcfp, adr))
-		return 0;
-
 	u8 buf[MC2_ERASE_SIZE];
 	std::memset(buf, 0xff, sizeof(buf));
-	return std::fwrite(buf, sizeof(buf), 1, mcfp) == 1;
+	if (!Seek(mcfp, adr) || std::fwrite(buf, sizeof(buf), 1, mcfp) != 1)
+	{
+		ReportWriteFailure(slot);
+		return 0;
+	}
+	return 1;
 }
 
 u64 FileMemoryCard::GetCRC(uint slot)
@@ -1349,6 +1379,7 @@ bool FileMcd_IsMemoryCardFormatted(std::FILE* fp)
 	static const char formatted_psx[] = "MC";
 	static const char formatted_string[] = "Sony PS2 Memory Card Format";
 	static constexpr size_t read_length = sizeof(formatted_string) - 1;
+	static_assert(sizeof(s_conquest_header) == sizeof(formatted_string));
 
 	const s64 pos = FileSystem::FTell64(fp);
 
@@ -1359,7 +1390,8 @@ bool FileMcd_IsMemoryCardFormatted(std::FILE* fp)
 		return false;
 
 	return (std::memcmp(data, formatted_string, sizeof(formatted_string) - 1) == 0 ||
-			std::memcmp(data, formatted_psx, sizeof(formatted_psx) - 1) == 0);
+			std::memcmp(data, formatted_psx, sizeof(formatted_psx) - 1) == 0 ||
+			std::memcmp(data, s_conquest_header, sizeof(s_conquest_header) - 1) == 0);
 }
 
 std::vector<AvailableMcdInfo> FileMcd_GetAvailableCards(bool include_in_use_cards)

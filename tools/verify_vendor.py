@@ -165,7 +165,7 @@ def main():
                 ok &= good
                 print(f"{'OK  ' if good else 'FAIL'} upstream {e['url']} @ {e['commit'][:12]}: {n} files, {d[:16]}…")
                 for i, m in enumerate(e.get("merged", [])):
-                    d, n = digest(upstream_entries(clone_at(m["url"], m["commit"], Path(tmp) / f"{name}-merged-{i}"), m["commit"], {}))
+                    d, n = digest(upstream_entries(clone_at(m["url"], m["commit"], Path(tmp) / f"{name}-merged-{i}"), m["commit"], subs))
                     good = d == m["digest"] and n == m["files"]
                     ok &= good
                     print(f"{'OK  ' if good else 'FAIL'} merged {m['name']} @ {m['commit'][:12]}: {n} files, {d[:16]}…")

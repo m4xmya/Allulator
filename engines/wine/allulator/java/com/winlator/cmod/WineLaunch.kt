@@ -34,6 +34,7 @@ internal object WineLaunch {
 
     private fun started(ctx: Context, key: String, title: String) {
         last = Session(key, title)
+        turned = null
         WineLibrary.prefs(ctx).edit().putString(LAST_KEY, key).putString(LAST_TITLE, title).apply()
     }
 
@@ -42,6 +43,18 @@ internal object WineLaunch {
         val prefs = WineLibrary.prefs(ctx)
         if (last == null) last = prefs.getString(LAST_KEY, null)?.let { Session(it, prefs.getString(LAST_TITLE, "").orEmpty()) }
     }
+
+    /** The game that was played last has ended: its folder gets what is new, once. */
+    fun afterGame(ctx: Context) {
+        restore(ctx)
+        val key = last?.key ?: return
+        if (turned == key || ContainerSessionGate.hasActiveSessions() || !GameProcess.awaitEnd(0)) return
+        turned = key
+        WineLibrary.open(ctx, key)?.let { WineHome.turn(ctx, it) }
+    }
+
+    /** The key [afterGame] is done with. A start clears it. */
+    @Volatile private var turned: String? = null
 
     fun lastTitle(ctx: Context): String? { restore(ctx); return last?.title?.ifEmpty { null } }
 
@@ -71,6 +84,8 @@ internal object WineLaunch {
         if (WineFiles.within(program, WineFiles.driveC(container)).not()) WineLibrary.mapDrive(container, WineFiles.unix(program))?.let { return Launch.Blocked(it) }
         if (ContainerSessionGate.anyBusy()) return Launch.Blocked("The Windows files are being changed right now. Wait until that is done and try again.")
         if (WineCool.settle(ctx, shortcut)) shortcut.saveData()
+        WineGameSettings.maker(shortcut).let { if (shortcut.getExtra("frameGen") == "1" && shortcut.getExtra("frameGenEngine") != it) { shortcut.putExtra("frameGenEngine", it); shortcut.saveData() } }
+        WineHome.turn(ctx, shortcut)
         if (WineSteam.isOn(shortcut)) try {
             WineSteam.beforeStart(ctx, shortcut)
         } catch (e: Exception) {

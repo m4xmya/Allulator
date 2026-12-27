@@ -3,6 +3,7 @@ package com.K1rAQu.Machlator
 import android.content.Context
 import com.allulator.core.AddResult
 import com.allulator.core.EngineId
+import com.allulator.core.GameFolders
 import com.allulator.core.GameRef
 import com.allulator.core.GameStatus
 import com.allulator.core.Progress
@@ -122,7 +123,7 @@ internal object MacInstall {
             return AddResult.failed("The game can't be installed in ${base.path}: $it. Choose another folder in Settings, under Storage.")
         }
         val title = app.name.dropLast(".app".length)
-        val home = homeFor(base, title, app.name)
+        val home = homeFor(ctx, base, title, app.name)
             ?: return AddResult.failed("$title is already in ${base.path}. Pick that folder to add it, or remove it first.")
         val free = DmgInstallUi.freeBytes(base)
         if (free < app.bytes + SPARE) {
@@ -133,7 +134,7 @@ internal object MacInstall {
         installer.abandon()  // one that was cut off on a drive that is gone; everything else was tidied up at the start of the app
         val made = !home.exists()
         home.mkdirs()
-        fun undo() { if (made) home.delete() }
+        fun undo() { if (made) tidy(home) }
         val plan = try {
             installer.plan(dmg, app.volumePath, home, keepImage = true)
         } catch (e: Exception) {
@@ -196,7 +197,7 @@ internal object MacInstall {
         DmgInstallJob.error = null
         DmgInstallJob.finished = null
         DmgInstallJob.notice = null
-        fun tidy() { if (job.made) dest.parentFile?.delete() }  // goes only when it is empty
+        fun tidy() { if (job.made) dest.parentFile?.let(::tidy) }
         if (!done) {
             DmgInstallJob.installer(ctx).abandon()
             tidy()
@@ -212,7 +213,9 @@ internal object MacInstall {
         }
         last = job.key to e.id
         MacPrefs.migrate(ctx, e)
-        return AddResult.added(MacBridge.ref(ctx, e))
+        val ref = MacBridge.ref(ctx, e)
+        dest.parentFile?.takeIf { it.name == GameFolders.GAME }?.parentFile?.let { GameFolders.settle(ctx, MacBridge, ref, it) }
+        return AddResult.added(ref)
     }
 
     private fun tell(ctx: Context, title: String, result: AddResult) {
@@ -223,16 +226,15 @@ internal object MacInstall {
         } else if (result.game != null) InstallService.say(ctx, "$title is installed", "It is in your library.")
     }
 
-    /** A folder of its own for the game: removing the game deletes all of it. Null when this very app lies there already. */
-    fun homeFor(base: File, title: String, appName: String): File? {
-        val name = title.replace(Regex("[\\\\/:*?\"<>|\\u0000-\\u001f]"), " ").trim(' ', '.').ifEmpty { "Game" }
-        for (n in 1..50) {
-            val d = File(base, if (n == 1) name else "$name $n")
-            if (File(d, appName).exists()) return null
-            if (!d.exists() || d.isDirectory && d.list()?.isEmpty() == true) return d
-        }
-        return null
+    /** The place of the game in a folder of its own ([GameFolders]). Null when this very app lies there already. */
+    fun homeFor(ctx: Context, base: File, title: String, appName: String): File? {
+        val d = File(base, GameFolders.safe(title))
+        if (File(d, appName).exists() || File(d, "${GameFolders.GAME}/$appName").exists()) return null
+        return try { File(GameFolders.make(ctx, EngineId.MACOS, title, emptyList(), base), GameFolders.GAME) } catch (e: java.io.IOException) { null }
     }
+
+    /** Each goes only when it is empty: saves of an earlier time stay. */
+    private fun tidy(home: File) { home.delete(); home.parentFile?.let { GameFolders.unmake(it) } }
 
     /** An installation that the end of the app cut off goes on where it was. One that had not unpacked anything yet is taken back. */
     fun afterRestart(ctx: Context) {
@@ -247,7 +249,7 @@ internal object MacInstall {
             begun && StoragePaths.missingVolume(p.image.path) != null -> Unit  // the drive with the image is only not connected: the next start looks again
             else -> {
                 installer.abandon()
-                p.dest.parentFile?.delete()
+                p.dest.parentFile?.let(::tidy)
                 MacPrefs.setInstallFailure(ctx, p.dest.name.removeSuffix(".app"),
                     if (p.image.isFile) "The installation was cut off at its start. Add the disk image again." else words(DmgTrouble.GONE, ""))
             }

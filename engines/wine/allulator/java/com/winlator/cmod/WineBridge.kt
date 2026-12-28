@@ -67,6 +67,9 @@ object WineBridge : GameEngine {
     override fun importSave(ctx: Context, game: GameRef, folder: Boolean): Setting.Task? =
         WineSaves.importing(ctx, game.key, folder) { c, work -> WineLibrary.work(c, game.key, work) }
 
+    override val hasSpeed get() = true
+    override fun speed(ctx: Context, game: GameRef): Setting.Choice? = WineGameSettings.speed(ctx, game)
+
     override fun gameSettings(ctx: Context, game: GameRef): List<SettingsSection> = WineGameSettings.read(ctx, game)
     override fun settings(ctx: Context): List<SettingsSection> = WineSettings.read(ctx)
     override val drivers: GpuDrivers get() = WineDrivers

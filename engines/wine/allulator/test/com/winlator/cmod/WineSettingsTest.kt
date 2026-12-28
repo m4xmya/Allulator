@@ -39,20 +39,21 @@ class WineSettingsTest : WineTest() {
 
     private fun values(c: com.winlator.cmod.container.Container) = listOf(c.box64Preset, c.fexCorePreset, c.rendererPresentMode)
     private fun values(s: com.winlator.cmod.container.Shortcut) = listOf("box64Preset", "fexcorePreset", "rendererPresentMode").map(s::getExtra)
+    private val usual = listOf("INTERMEDIATE", "INTERMEDIATE", "mailbox")
     private val fast = listOf("PERFORMANCE", "PERFORMANCE", "mailbox")
     private val old = listOf("COMPATIBILITY", "INTERMEDIATE", "fifo")
 
-    @Test fun windowsStartsFast() {
-        assertEquals(fast, values(WineLibrary.containers(ctx).single()))
-        assertEquals(fast, values(WineLibrary.open(ctx, game.key)!!))
+    @Test fun windowsStartsInBetween() {
+        assertEquals(usual, values(WineLibrary.containers(ctx).single()))
+        assertEquals(usual, values(WineLibrary.open(ctx, game.key)!!))
         val config = com.winlator.cmod.container.Container.DEFAULT_DXWRAPPERCONFIG
         assertTrue(config, ",async=1,asyncCache=1," in config)
         assertEquals(listOf(0, 1, 2), listOf("immediate", "mailbox", "fifo").map { com.winlator.cmod.contentdialog.RendererOptionsDialog.toVkPresentMode(it) })
-        assertEquals("PERFORMANCE", chosen("fexcorePreset"))
+        assertEquals("INTERMEDIATE", chosen("fexcorePreset"))
     }
 
-    /** After the update what nobody changed becomes fast, once; what somebody chose stays. */
-    @Test fun oldDefaultsBecomeFastOnce() {
+    /** After the update what nobody changed gets the values of now, once; what somebody chose stays. */
+    @Test fun oldDefaultsChangeOnce() {
         fun older(name: String) = java.io.File(environment(if (name == "One") 1 else 2, name), ".container").run {
             writeText(org.json.JSONObject(readText()).put("box64Preset", old[0]).put("fexcorePreset", old[1]).put("rendererPresentMode", old[2]).toString())
         }
@@ -62,25 +63,41 @@ class WineSettingsTest : WineTest() {
         assertEquals(old, values(WineLibrary.open(ctx, a.key)!!))
         WineLibrary.open(ctx, b.key)!!.run { putExtra("fexcorePreset", "STABILITY"); saveData() }
         WineSpeed.once(ctx)
-        assertEquals(listOf(fast, fast), WineLibrary.containers(ctx).map(::values))
-        assertEquals(fast, values(WineLibrary.open(ctx, a.key)!!))
+        assertEquals(listOf(usual, usual), WineLibrary.containers(ctx).map(::values))
+        assertEquals(usual, values(WineLibrary.open(ctx, a.key)!!))
         assertEquals("somebody chose here", listOf("COMPATIBILITY", "STABILITY", "fifo"), values(WineLibrary.open(ctx, b.key)!!))
         older("One")
         WineSpeed.once(ctx)
         assertEquals("only once", old, values(WineLibrary.containers(ctx).first()))
     }
 
+    /** 0.6.1 made everything fast, and Another Crab's Treasure froze with it. */
+    @Test fun whatWasMadeFastIsInBetweenAgain() {
+        val a = add(exe(File(storage, "Games/B/b.exe")), "B")
+        val b = add(exe(File(storage, "Games/C/c.exe")), "C")
+        WineLibrary.containers(ctx).single().run { box64Preset = fast[0]; fexCorePreset = fast[1]; saveData() }
+        fun set(key: String, to: List<String>) = WineLibrary.open(ctx, key)!!.run { listOf("box64Preset", "fexcorePreset", "rendererPresentMode").forEachIndexed { i, k -> putExtra(k, to[i]) }; saveData() }
+        set(a.key, listOf("PERFORMANCE", "PERFORMANCE", "fifo")); set(b.key, listOf("COMPATIBILITY", "COMPATIBILITY", "mailbox"))
+        WineSpeed.once(ctx)
+        assertEquals(usual, values(WineLibrary.containers(ctx).single()))
+        assertEquals("its own frames stay", listOf("INTERMEDIATE", "INTERMEDIATE", "fifo"), values(WineLibrary.open(ctx, a.key)!!))
+        assertEquals(listOf("COMPATIBILITY", "COMPATIBILITY", "mailbox"), values(WineLibrary.open(ctx, b.key)!!))
+        WineBridge.speed(ctx, a)!!.set.set("PERFORMANCE")
+        WineSpeed.once(ctx)
+        assertEquals("chosen since then", "PERFORMANCE", WineBridge.speed(ctx, a)!!.value)
+    }
+
     @Test fun speedOrStabilityForAllWindowsGames() {
         val a = add(exe(File(storage, "Games/B/b.exe")), "B")
         val b = add(exe(File(storage, "Games/C/c.exe")), "C")
         val row = { WineBridge.settings(ctx).flatMap { it.items }.first { it.key == "win_speed" } as Setting.Choice }
-        assertEquals("PERFORMANCE", row().value)
+        assertEquals("INTERMEDIATE", row().value)
         WineSpeed.careful(WineLibrary.open(ctx, b.key)!!)
         assertTrue(WineSpeed.isCareful(WineLibrary.open(ctx, b.key)!!))
         assertFalse(WineSpeed.isCareful(WineLibrary.open(ctx, a.key)!!))
-        row().set.set("INTERMEDIATE")
-        assertEquals("INTERMEDIATE", row().value)
-        assertEquals(listOf("INTERMEDIATE", "INTERMEDIATE", "mailbox"), values(WineLibrary.open(ctx, a.key)!!))
+        row().set.set("PERFORMANCE")
+        assertEquals("PERFORMANCE", row().value)
+        assertEquals(fast, values(WineLibrary.open(ctx, a.key)!!))
         assertEquals("its own choice", listOf("COMPATIBILITY", "COMPATIBILITY", "mailbox"), values(WineLibrary.open(ctx, b.key)!!))
     }
 

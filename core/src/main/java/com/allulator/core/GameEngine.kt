@@ -75,6 +75,12 @@ interface GameEngine {
      */
     fun importSave(ctx: Context, game: GameRef, folder: Boolean): Setting.Task? = null
 
+    /** Whether a game can be run faster or with more care: [speed]. Quick, any thread. */
+    val hasSpeed: Boolean get() = false
+
+    /** That choice, for the game's own sheet: it is the first thing to try when a game freezes or crashes. */
+    fun speed(ctx: Context, game: GameRef): Setting.Choice? = null
+
     // ---- the game's own folder ([GameFolders]) ----
 
     /** Whether this engine can keep a game's things in one folder. Quick, any thread. */

@@ -128,6 +128,7 @@ public class RepositoryManagerDialog {
             result.add(getStevenMxzRepo());
             result.add(new DriverRepo("Whitebelyash Drivers", "https://api.github.com/repos/whitebelyash/AdrenoToolsDrivers/releases"));
             result.add(new DriverRepo("Weab-Chan Turnip Drivers", "https://api.github.com/repos/Weab-chan/freedreno_turnip-CI/releases"));
+            result.add(new DriverRepo("Rutabaga, the drivers of GameHub", "https://api.github.com/repos/The412Banner/Nightlies/releases/tags/rutabaga-drivers"));   // Allulator
         } else {
             try {
                 JSONArray array = new JSONArray(jsonStr);

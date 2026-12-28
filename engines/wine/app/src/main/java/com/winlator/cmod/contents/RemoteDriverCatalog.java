@@ -77,7 +77,8 @@ public final class RemoteDriverCatalog {
             if (cached != null) return cached;
 
             ArrayList<Entry> result = new ArrayList<>();
-            JSONArray releases = new JSONArray(json);
+            boolean single = json.trim().startsWith("{");   // Allulator: one release that gets every new driver
+            JSONArray releases = single ? new JSONArray().put(new JSONObject(json)) : new JSONArray(json);
             int accepted = 0;
             for (int i = 0; i < releases.length() && accepted < 40; i++) {
                 JSONObject release = releases.optJSONObject(i);
@@ -97,6 +98,7 @@ public final class RemoteDriverCatalog {
                     }
                 }
 
+                if (single) zipAssets.sort((a, b) -> b.optString("name").compareTo(a.optString("name")));   // Allulator: the newest first
                 for (JSONObject asset : zipAssets) {
                     if (accepted >= 40) break;
                     String url = asset.optString("browser_download_url", "");

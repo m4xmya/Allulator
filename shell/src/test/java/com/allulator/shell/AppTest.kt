@@ -161,9 +161,52 @@ class AppTest : ScreenTest() {
         tap("Night Ferry")
         waitFor("ferry.exe")
         tap("Add this folder")
-        compose.onNodeWithText("Which one is the game?").assertIsDisplayed()
+        compose.onNodeWithText("Which ones do you want to add?").assertIsDisplayed()
         picture("add_which")
-        compose.runOnUiThread { model.back(); model.over = null }
+        val before = win.games.size
+        tap("Select all")
+        compose.onNodeWithText("Select none").assertIsDisplayed()
+        tap("ferry")
+        tap("Add to library")
+        assertEquals("only what is ticked", listOf("tool"), win.games.drop(before).map { it.title })
+    }
+
+    /** A folder of games goes into the library in one step, and one that does not work does not stop the others. */
+    @Test fun aFolderOfGamesIsAddedAtOnce() {
+        val dir = File(android.os.Environment.getExternalStorageDirectory(), "Many").apply { mkdirs() }
+        val files = listOf("Anvil", "Bell", "Cedar").map { File(dir, "$it.exe").apply { writeText("x") } }
+        val model = start()
+        val before = win.games.size
+        model.add(files.map { Found(EngineId.WINDOWS, it.path, it.nameWithoutExtension) })
+        compose.waitForIdle()
+        assertEquals(listOf("Anvil", "Bell", "Cedar"), win.games.drop(before).map { it.title })
+        assertEquals("3 games were added.", model.message)
+        model.add(listOf(Found(EngineId.WINDOWS, files[0].path, "Anvil"), Found(EngineId.WINDOWS, File(dir, "gone.exe").path, "Gone")))
+        compose.waitForIdle()
+        compose.onNodeWithText("Gone").assertIsDisplayed()
+        compose.onNodeWithText("It is in the same folder as Anvil", substring = true).assertIsDisplayed()
+    }
+
+    /** The whole phone is looked through: what is in the library already, and what is no game, stays out. */
+    @Test fun gamesOnThePhoneAreFound() {
+        val storage = android.os.Environment.getExternalStorageDirectory()
+        fun put(path: String) = File(storage, path).apply { parentFile!!.mkdirs(); writeText("x") }
+        put("Games/Dune Runner/Dune Runner.exe"); put("Download/Echo.exe"); put("Mine/Fable Hill.exe")
+        put("DCIM/Photo.exe"); put("Android/data/Other.exe"); put("Games/Hollow Harbor/Hollow Harbor.exe")
+        val model = start()
+        compose.runOnUiThread { model.addGame() }
+        compose.waitForIdle()
+        picture("add_places")
+        tap("Find games on this phone")
+        waitFor("Dune Runner")
+        picture("add_phone")
+        val found = (model.over as Over.Pick).found.map { it.title }
+        assertEquals(listOf("Dune Runner", "Echo", "Fable Hill"), found.filter { it in setOf("Dune Runner", "Echo", "Fable Hill", "Photo", "Other", "Hollow Harbor") })
+        compose.onNodeWithText("Add to library").assertIsNotEnabled()
+        val before = win.games.size
+        tap("Echo")
+        tap("Add to library")
+        assertEquals(listOf("Echo"), win.games.drop(before).map { it.title })
     }
 
     @Test fun aFolderWithoutAGameSaysSo() {
@@ -183,6 +226,12 @@ class AppTest : ScreenTest() {
         compose.onNodeWithContentDescription("Hollow Harbor").performTouchInput { longClick() }
         compose.waitForIdle()
         picture("game_sheet")
+        tap("Speed or stability")
+        picture("game_speed")
+        tap("Compatibility")
+        assertEquals("careful", win.care)
+        compose.onNodeWithContentDescription("Hollow Harbor").performTouchInput { longClick() }
+        compose.waitForIdle()
         tap("Remove from library")
         picture("game_remove")
         tap("Also delete its files. This cannot be undone.")
@@ -232,7 +281,7 @@ class AppTest : ScreenTest() {
         val uid = "win:${old.path}"
         assertTrue(ArtStore(File(app.filesDir, "art")).keepOwn(uid, ArtKind.COVER, png()))
         val fresh = File(storage, "Download/New Mill.exe").apply { writeText("new") }
-        model.add(Found(EngineId.WINDOWS, fresh.path, "New Mill"))
+        model.add(listOf(Found(EngineId.WINDOWS, fresh.path, "New Mill")))
         compose.waitForIdle()
         val home = File(storage, "Games/New Mill")
         assertEquals("new", File(home, "game/New Mill.exe").readText())

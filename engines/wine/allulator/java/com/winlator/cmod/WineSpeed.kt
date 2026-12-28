@@ -8,19 +8,28 @@ import com.winlator.cmod.container.Container
 import com.winlator.cmod.container.Shortcut
 import com.winlator.cmod.core.ContainerSessionGate
 import com.winlator.cmod.fexcore.FEXCorePreset
+import com.winlator.cmod.ui.settings.readConfig
+import com.winlator.cmod.ui.settings.writeConfig
 
 /**
- * How the PC's processor code is translated: fast, or careful for a game that the fast way breaks. Fast is where everything begins since 0.6.1;
- * until then it was Compatibility for one translator and Intermediate for the other. A game that closes by itself is offered Compatibility ([GameWatch]).
+ * How the PC's processor code is translated: fast, or careful for a game that the fast way breaks. A game that closes by itself or is stuck is offered Compatibility ([GameWatch]).
+ *
+ * Everything begins in between. In 0.6.1 and 0.7.0 it was fast, and that leaves out the order in which a PC's cores see each other's changes to the memory: the parts of
+ * Another Crab's Treasure then waited for each other for ever, black after its intro (29 December 2026, OnePlus 15). With Compatibility it went on.
  */
 internal object WineSpeed {
     const val FRAMES = "rendererPresentMode"
     private const val BOX = "box64Preset"
     private const val FEX = "fexcorePreset"
     private const val DONE = "faster_defaults"
+    private const val DONE_STEADY = "steady_defaults"
+    private const val DONE_ASYNC = "async_shaders"
+    private const val DIRECTX = "dxwrapperConfig"
+    /** Each DXVK that waits for its shaders, and the same version that does not. */
+    private val ASYNC = mapOf("2.3.1" to "2.3.1-gplasync", "1.10.3" to "1.10.3-async")
 
     /** What a new environment starts with. "mailbox": the newest picture is shown, and a game never waits for an older one. */
-    val NOW = mapOf(BOX to Box64Preset.PERFORMANCE, FEX to FEXCorePreset.PERFORMANCE, FRAMES to "mailbox")
+    val NOW = mapOf(BOX to Box64Preset.INTERMEDIATE, FEX to FEXCorePreset.INTERMEDIATE, FRAMES to "mailbox")
     /** What it started with until 0.6.0. */
     val BEFORE = mapOf(BOX to Box64Preset.COMPATIBILITY, FEX to FEXCorePreset.INTERMEDIATE, FRAMES to "fifo")
 
@@ -35,9 +44,38 @@ internal object WineSpeed {
      */
     fun once(ctx: Context) {
         val prefs = WineLibrary.prefs(ctx)
-        if (prefs.getBoolean(DONE, false)) return
-        if (!move(ctx, { it == BEFORE }, NOW)) return   // a game runs: the next time
-        prefs.edit().putBoolean(DONE, true).apply()
+        if (!prefs.getBoolean(DONE, false)) {
+            if (!move(ctx, { it == BEFORE }, NOW)) return   // a game runs: the next time
+            prefs.edit().putBoolean(DONE, true).apply()
+        }
+        // What 0.6.1 made fast. Fast can be chosen again, and stays then.
+        if (!prefs.getBoolean(DONE_STEADY, false)) {
+            val steady = NOW - FRAMES
+            if (move(ctx, { it[BOX] == Box64Preset.PERFORMANCE && it[FEX] == FEXCorePreset.PERFORMANCE }, steady)) prefs.edit().putBoolean(DONE_STEADY, true).apply()
+        }
+    }
+
+    /**
+     * Once after the update: what still has DXVK as it came gets the one that does not wait for shaders. Until then "async" was
+     * switched on in the settings that came with the app and off in every choice of a version, so what somebody chose is known by that.
+     */
+    fun asyncOnce(ctx: Context) {
+        val prefs = WineLibrary.prefs(ctx)
+        if (prefs.getBoolean(DONE_ASYNC, false)) return
+        val done = WineLibrary.containers(ctx).all { c ->
+            WineLibrary.editing(c.id) {
+                for (game in WineLibrary.shortcuts(ctx, c)) async(game.getExtra(DIRECTX))?.let { game.putExtra(DIRECTX, it); game.saveData() }
+                async(c.dxWrapperConfig)?.let { c.dxWrapperConfig = it; c.saveData() }
+                true
+            } ?: false
+        }
+        if (done) prefs.edit().putBoolean(DONE_ASYNC, true).apply()
+    }
+
+    /** null: it stays as it is */
+    fun async(config: String?): String? {
+        val to = ASYNC[readConfig(config, "version", ',')] ?: return null
+        return if (readConfig(config, "async", ',') == "1" && readConfig(config, "asyncCache", ',') == "1") writeConfig(config, "version", to, ',') else null
     }
 
     /** @return false when an environment was in use */
@@ -52,7 +90,7 @@ internal object WineSpeed {
     /** For every Windows game: those that were like the others follow. */
     fun row(ctx: Context): Setting {
         val now = WineLibrary.defaultContainer(ctx)?.let(::of) ?: NOW
-        return Setting.Choice("win_speed", "Speed or stability", "For all Windows games. Faster can make a game crash, and each game can have its own choice.", listOf(
+        return Setting.Choice("win_speed", "Speed or stability", "For all Windows games. Faster can make a game freeze or crash, and each game can have its own choice.", listOf(
             Option(Box64Preset.PERFORMANCE, "Fast"), Option(Box64Preset.INTERMEDIATE, "In between"), Option(Box64Preset.COMPATIBILITY, "Compatibility", "Slower"), Option(Box64Preset.STABILITY, "Stability", "Slowest")),
             now[BOX].orEmpty()) { v ->
             check(!ContainerSessionGate.anyBusy()) { WineLibrary.BUSY }

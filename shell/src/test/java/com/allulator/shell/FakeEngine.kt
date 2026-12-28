@@ -52,6 +52,10 @@ class FakeEngine(override val id: EngineId, private val ending: String, vararg t
         return now
     }
     override fun settle(ctx: Context, game: GameRef, folder: File, progress: Progress): String? { log += "settle ${folder.name}"; return null }
+    var care = "fast"
+    override val hasSpeed get() = id == EngineId.WINDOWS
+    override fun speed(ctx: Context, game: GameRef) =
+        Setting.Choice("care", "Speed or stability", "Faster can make a game freeze or crash.", listOf(Option("fast", "Performance"), Option("careful", "Compatibility")), care) { care = it }
     override fun importSave(ctx: Context, game: GameRef, folder: Boolean) =
         if (game.title == "No saves") null else Setting.Task("save", if (folder) "Import save folder" else "Import save", pick = FilePick(if (folder) "Pick the folder" else "Pick the save", folder)) { _, input, _ ->
             log += "save ${File(input.path!!).name}"

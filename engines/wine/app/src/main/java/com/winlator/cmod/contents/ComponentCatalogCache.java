@@ -91,6 +91,15 @@ public final class ComponentCatalogCache {
         return null;
     }
 
+    /** Allulator: releases, or one release that has the files itself */
+    public static boolean isList(String json) {
+        try {
+            if (json.trim().startsWith("{")) return new org.json.JSONObject(json).has("assets");
+            new JSONArray(json);
+            return true;
+        } catch (org.json.JSONException e) { return false; }
+    }
+
     public static String refresh(Context context, String key, String url) {
         if (url == null || url.isEmpty()) return null;
         Object lock = LOCKS[(key.hashCode() & Integer.MAX_VALUE) % LOCKS.length];
@@ -111,7 +120,7 @@ public final class ComponentCatalogCache {
                 if (source.request(MAX_BYTES + 1L))
                     throw new java.io.IOException("Catalog too large");
                 String json = source.readUtf8();
-                new JSONArray(json);
+                if (!isList(json)) throw new java.io.IOException("Not a catalog");   // Allulator
                 writeDiskPayload(context, key, json);
                 memoryCache.put(requestKey, json);
                 p.edit().putString(key + "_url", url)

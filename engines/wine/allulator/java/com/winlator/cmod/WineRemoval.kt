@@ -56,6 +56,7 @@ internal object WineRemoval {
         val container = shortcut.container
         val icon = shortcut.iconFile?.takeIf { WineFiles.within(it, File(container.rootDir, ".local")) }
         ShortcutsFragment.disableShortcutOnScreen(ctx, shortcut)
+        WineRuns.forget(ctx, WineLibrary.key(shortcut))
         if (WineLibrary.entryFiles(shortcut).any { !it.delete() }) return "The game could not be taken out of the library. Try again."
         if (icon != null && WineLibrary.shortcuts(ctx, container).none { it.iconFile == icon }) icon.delete()
         return ""

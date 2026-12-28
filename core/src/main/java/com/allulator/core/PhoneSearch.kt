@@ -24,6 +24,11 @@ object PhoneSearch {
         return listOf(Environment.getExternalStorageDirectory()) + cards
     }
 
+    /** The folders at the top of [roots] that may hold a game. */
+    fun folders(roots: List<File> = roots()): List<File> = roots.flatMap { root ->
+        root.listFiles().orEmpty().filter { it.isDirectory && !it.name.startsWith(".") && it.name.lowercase() !in NEVER && it.name.lowercase() != "android" }.sortedBy { it.name.lowercase() }
+    }
+
     /**
      * Calls [look] with every file and folder below [roots]. What it answers is a hit, and a folder that is a hit is not entered.
      *

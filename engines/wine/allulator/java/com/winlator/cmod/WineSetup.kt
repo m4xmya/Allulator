@@ -148,5 +148,6 @@ internal object WineSetup {
         File(SettingsFragment.DEFAULT_WINLATOR_PATH).mkdirs()
         WineLibrary.cleanUp(app)
         WineSpeed.once(app)
+        WineSpeed.asyncOnce(app)
     }
 }

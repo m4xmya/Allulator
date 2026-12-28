@@ -40,7 +40,7 @@ internal object WineComponents {
         Kind("dxvk", "DirectX 8 to 11 (DXVK)", "Draws most games.", ContentType.CONTENT_TYPE_DXVK),
         Kind("vkd3d", "DirectX 12 (VKD3D)", "Draws the newest games.", ContentType.CONTENT_TYPE_VKD3D),
         Kind("d7vk", "DirectX 7 (D7VK)", "Draws games from around the year 2000.", ContentType.CONTENT_TYPE_D7VK),
-        Kind("fexcore", "PC processor (FEXCore)", "Runs the program code of PC games.", ContentType.CONTENT_TYPE_FEXCORE),
+        Kind("fexcore", "PC processor (FEXCore, Cross86)", "Runs the program code of PC games.", ContentType.CONTENT_TYPE_FEXCORE),
         Kind("box64", "PC processor (Box64)", "Another way to run the program code of PC games.", ContentType.CONTENT_TYPE_WOWBOX64, ContentType.CONTENT_TYPE_BOX64),
         Kind("freedreno", "OpenGL driver (Freedreno)", "For Adreno graphics.", ContentType.CONTENT_TYPE_FREEDRENO),
         Kind("gladio", "OpenGL driver (Gladio)", "Draws with the phone's own OpenGL ES.", ContentType.CONTENT_TYPE_GLADIO),
@@ -88,7 +88,7 @@ internal object WineComponents {
     private fun bundled(ctx: Context, type: ContentType): List<String> = when (type) {
         ContentType.CONTENT_TYPE_DXVK -> ctx.resources.getStringArray(R.array.dxvk_version_entries).toList()
         ContentType.CONTENT_TYPE_VKD3D -> ctx.resources.getStringArray(R.array.vkd3d_version_entries).toList()
-        ContentType.CONTENT_TYPE_FEXCORE -> listOf(DefaultVersion.FEXCORE)
+        ContentType.CONTENT_TYPE_FEXCORE -> listOf(DefaultVersion.FEXCORE, WineCross86.VERSION)
         ContentType.CONTENT_TYPE_BOX64 -> listOf(DefaultVersion.BOX64)
         ContentType.CONTENT_TYPE_WOWBOX64 -> listOf(DefaultVersion.WOWBOX64)
         else -> emptyList()

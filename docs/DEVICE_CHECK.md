@@ -166,7 +166,7 @@ Leave the phone alone for ten minutes before each measurement, and compare two s
 | 101 | A GameCube game the first time it is played. | No stops when something new appears. |
 | 102 | Settings, Older consoles, Resolution of the older consoles: High, then Native, for a PlayStation 2 and a GameCube game. | The picture changes, and Native is cooler. A game with a resolution of its own keeps it. |
 | 103 | A Windows game that ran in 0.6.0, as it comes, then with "Speed or stability" on Compatibility. | It still starts. Write down the frame rate of both. |
-| 104 | A Windows game that does not start with the fast values. | The message at its end offers Compatibility, and it starts then. |
+| 104 | A Windows game that does not start as it comes. | The message at its end offers Compatibility, and it starts then. |
 | 105 | A Mac game for ten minutes, the first time after the installation. | "Preparing shaders: N left" is among the numbers and counts down. The game is not held at 30 by a short peak of heat. |
 | 106 | A Razer Kishi V3 Pro with Razer Nexus closed: Settings, Controllers, Try your controller. | Android asks for the USB device once. Both handles vibrate, also in a game. |
 | 107 | Turn the phone's performance mode off for Allulator, start a game, answer, start another. Then turn it on in the phone's game panel and look at Settings, Performance. | "Performance mode is off" comes before the first game only. The row in Performance is there while it is off and gone when it is on (`adb shell cmd game list-modes com.allulator.app`). |
@@ -192,6 +192,24 @@ Keep a copy of the saves of each game before these.
 | 120 | A Switch 2 game that ran in 0.6.1. | It starts without preparing again. |
 | 121 | A Switch game with motion controls, docked, "The game sees your controller as": A pair of Joy-Con. | The game shows a pair, and takes the controller's motion. |
 | 122 | One game of PlayStation 2, PSP, PS Vita, GameCube and Game Boy, each with a save from 0.6.1. | The game's own save loads. A saved moment of a GameCube game says that it may be from an older version, and nothing breaks. |
+
+## What GameHub 7 has (P72)
+
+| # | Do | Passes when |
+|---|---|---|
+| 123 | A game with side bars: look at the camera, then turn the phone around. | The ring goes around the camera, on both sides. |
+| 124 | A Windows game that nobody changed DXVK for, two starts. Look at its settings, DirectX. | It says 2.3.1-gplasync. The second start stutters less than the first. A thing can appear a moment late, but none stays away. |
+| 125 | A 64-bit and a 32-bit Windows game: Processor, Runs with, Cross86. Then back to FEXCore. | Both start with each. The first minutes with Cross86 are slower. |
+| 126 | Settings, Performance, Download a driver. | Rutabaga is a group of its own, with the newest first. One installs, and a game starts with it. |
+| 127 | Play a Windows game for five minutes, change its resolution, play again. Then "Speed on this phone" in its settings. | Both times are there with their frame rates. "Use" on the first brings its resolution back, and the controls stay. |
+| 128 | Pick a folder with several games in "Add a game", tick some of them. | Only these are added, each in its folder. |
+| 129 | "Add a game", "Find games on this phone", with games in several folders and on a card. | Within two minutes it lists the games that are not in the library. Nothing is ticked. What is ticked is added. |
+| 130 | Another Crab's Treasure with "Speed or stability" on Intermediate ("In between"). Then its frame rate with Intermediate and with Compatibility, in the same place. | It gets past its intro. Write down both frame rates. |
+| 131 | A Windows game that is stuck, for example Another Crab's Treasure on Fast. Then a game that loads for long, and a paused game, each for more than a minute. | The message comes after about a minute, and "Use Compatibility" is kept for the next start. It never comes while a game loads or is paused. |
+| 132 | A Windows game: long press, "Speed or stability". Then look in its settings, Performance. | Both show and change the same value. |
+| 133 | The test apps named `com.antutu.ABenchMark` and `com.primatelabs.geekbench6` beside `com.allulator.app`: the same game in the same place, one after the other, each from a cool phone. | Write down the clock limits of the middle and fast cores and the frame rate of each. |
+
+For 133: the OnePlus 15's own list (`sys_thermal_control_config.xml`, version 2026081510, as published by TheMuppets) has two rules for benchmarks. AnTuTu and Ludashi share one. 3DMark and Geekbench share the other, which holds back the processor one heat step later but dims the screen from step 9. On a realme GT 7, 3DMark is held back from the start and Geekbench is not.
 
 ## If something fails
 

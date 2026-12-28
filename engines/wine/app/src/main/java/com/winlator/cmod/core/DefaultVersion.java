@@ -6,7 +6,7 @@ public abstract class DefaultVersion {
     public static final String FEXCORE = "2611";
     public static final String WRAPPER = "System";
     public static final String WRAPPER_ADRENO = "turnip27.0.0";
-    public static final String DXVK = GPUInformation.getRenderer(null, null).contains("Mali") ? "1.10.3" : "2.3.1";
+    public static final String DXVK = GPUInformation.getRenderer(null, null).contains("Mali") ? "1.10.3-async" : "2.3.1-gplasync";   // Allulator: the same versions, but a picture does not wait for its shaders
     public static final String D8VK = "1.0";
     public static final String VKD3D = "None";
 }

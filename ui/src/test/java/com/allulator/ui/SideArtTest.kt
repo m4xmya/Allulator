@@ -23,7 +23,7 @@ import org.robolectric.annotation.GraphicsMode
 class SideArtTest {
     private val view = View(RuntimeEnvironment.getApplication()).apply { layout(0, 0, W, H) }
     private val buttons = listOf(SideButton(Glyph.MENU, "Menu"), SideButton(Glyph.PAUSE, "Pause"), SideButton(Glyph.TOUCH_ON, "Touch"), SideButton(Glyph.SIDE, "Side"))
-    private val hole = RectF(42f, 588f, 138f, 684f)
+    private val hole = RectF(42f, 595f, 124f, 677f)   // the OnePlus 15's
 
     private fun art(platform: PlatformLook, camera: RectF? = hole) = SideArt(view, platform) { camera }.apply {
         title = when (platform) { PlatformLook.WINDOWS -> "Stray"; PlatformLook.SWITCH2 -> "ELDEN RING Tarnished Edition"; else -> "Control" }

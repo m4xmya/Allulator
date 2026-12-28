@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.ImageSearch
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Undo
 import androidx.compose.material3.Button
@@ -72,7 +73,7 @@ import com.allulator.shell.ui.statusLabel
 fun GameSheet(
     game: HomeGame, ownArt: Boolean, close: () -> Unit, play: () -> Unit, settings: () -> Unit, findArt: () -> Unit, pickArt: () -> Unit, clearArt: () -> Unit, remove: () -> Unit,
     rename: () -> Unit, pin: () -> Unit, prepares: Boolean = false, preparing: Preparing? = null, prepare: (Setting.Task) -> Unit = {},
-    importSave: ((folder: Boolean) -> Unit)? = null, moveIn: (() -> Unit)? = null,
+    importSave: ((folder: Boolean) -> Unit)? = null, moveIn: (() -> Unit)? = null, speed: (() -> Unit)? = null,
 ) {
     Sheet(game.ref.title, close, Modifier.moreKey(close)) {   // Y opened it, and Y closes it
         Row(horizontalArrangement = Arrangement.spacedBy(Space.l), verticalAlignment = Alignment.CenterVertically) {
@@ -97,6 +98,7 @@ fun GameSheet(
         if (importSave != null) Halves("Import save", { importSave(false) }, "Import save folder", { importSave(true) })
         Column {
             Line(Icons.Rounded.Tune, "Game settings", settings)
+            if (speed != null) Line(Icons.Rounded.Speed, "Speed or stability", speed)
             if (moveIn != null) Line(Icons.AutoMirrored.Rounded.DriveFileMove, "Move to its own folder", moveIn)
             Line(Icons.Rounded.Edit, "Rename", rename)
             Line(Icons.Rounded.ImageSearch, "Find a cover", findArt)

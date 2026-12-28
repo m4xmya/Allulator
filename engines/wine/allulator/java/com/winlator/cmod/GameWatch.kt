@@ -3,6 +3,8 @@ package com.winlator.cmod
 import android.app.Activity
 import android.util.Log
 import androidx.appcompat.app.AlertDialog
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
 import com.winlator.cmod.container.Shortcut
 import com.winlator.cmod.core.ProcessHelper
 import java.io.File
@@ -10,11 +12,11 @@ import java.util.function.IntSupplier
 import java.util.function.LongSupplier
 
 /**
- * Says so when nothing of a game runs any more. Windows itself goes on, so all that is left on the screen is an empty desktop: black.
+ * Says so when nothing of a game runs any more, or when it is stuck. Windows itself goes on, so all that is left on the screen is an empty desktop: black.
  * Also for a game that Windows ended before it showed anything.
  */
 internal class GameWatch {
-    enum class End { NEVER_STARTED, CLOSED }
+    enum class End { NEVER_STARTED, CLOSED, STUCK }
 
     private var seen = false
     private var empty = 0
@@ -47,12 +49,31 @@ internal class GameWatch {
 
     fun found(game: Map<Int, String>) { known = game; quick = 0 }
 
+    /** Knows a game whose parts wait for each other: it draws nothing for a minute, and does next to nothing either. One that loads is busy. */
+    class Stuck {
+        private var frames = -1L
+        private var since = 0L
+        private var spent = 0L
+
+        /** @param cpu the milliseconds that the game's programs have worked so far, null when that is not known, or the game is paused or not in front */
+        fun look(now: Long, drawn: Long, cpu: Long?): Boolean {
+            if (cpu == null || drawn != frames || cpu < spent) { frames = drawn; since = now; spent = cpu ?: Long.MAX_VALUE; return false }
+            if (now - since < STUCK_MS) return false
+            val idle = cpu - spent < (now - since) * IDLE
+            if (!idle) { since = now; spent = cpu }
+            return idle && drawn > 0
+        }
+    }
+
     companion object {
         const val STEP_MS = 2000L
         /** Quick looks between two whole ones: one in a minute. */
         const val WHOLE_EVERY = 29
         const val CLOSED_AFTER = 4      // a launcher ends before the game that it started is there
         const val NEVER_AFTER = 12
+        const val STUCK_MS = 60_000L
+        /** Of one core. The sound and the controllers of a game that is stuck go on, and take some. */
+        const val IDLE = 0.2
         private const val STARTER = "winhandler.exe"
 
         private val WINDOWS = setOf(
@@ -80,6 +101,17 @@ internal class GameWatch {
             pid.toInt() to runCatching { names(File("/proc/$pid/stat").readText(), File("/proc/$pid/cmdline").readText()) }.getOrDefault(emptySet())
         }
 
+        private fun worked(pids: Set<Int>): Long? = runCatching { worked(pids.map { File("/proc/$it/stat").readText() }) }.getOrNull()
+
+        /**
+         * How long programs have worked, in milliseconds: the 14th and 15th value of "stat", in hundredths of a second.
+         * null when one of them is stopped ("T"): that is how "Pause" holds a game, and it is not stuck then.
+         */
+        fun worked(stats: List<String>): Long? {
+            val values = stats.map { it.substringAfterLast(')').trim().split(' ') }
+            return if (values.isEmpty() || values.any { it[0] == "T" }) null else values.sumOf { it[11].toLong() + it[12].toLong() } * 10
+        }
+
         /** The one that all others talk to: it stays as it is. */
         private fun isServer(names: Set<String>) = names.any { WineFiles.lower(it).startsWith("wineserver") }
 
@@ -95,10 +127,19 @@ internal class GameWatch {
             Thread({
                 val watch = GameWatch()
                 val threads = if (WineThreads.wanted(shortcut)) WineThreads(WineThreads.real) else null
+                val runs = WineRuns.Recorder(activity.applicationContext, shortcut)
+                val stuck = Stuck()
                 var dialog: AlertDialog? = null
+                var said = false
                 try {
                     while (!activity.isFinishing && !activity.isDestroyed) {
                         Thread.sleep(STEP_MS)
+                        runs.look(android.os.SystemClock.elapsedRealtime(), frames.asLong)
+                        val inFront = (activity as? LifecycleOwner)?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) != false
+                        if (stuck.look(android.os.SystemClock.elapsedRealtime(), frames.asLong, if (inFront) worked(watch.known.keys) else null)) {
+                            if (!said) { said = true; Log.i("GameWatch", "${End.STUCK}"); dialog = show(activity, End.STUCK, emptyList(), shortcut, leave) }
+                            continue
+                        }
                         if (threads == null && watch.stillThere(::own)) continue
                         val programs = running()
                         val end = watch.look(programs.values.toList())
@@ -117,6 +158,8 @@ internal class GameWatch {
                 } catch (_: InterruptedException) {
                 } catch (e: RuntimeException) {
                     Log.w("GameWatch", e)
+                } finally {
+                    runs.save()
                 }
             }, "game-watch").apply { isDaemon = true }.start()
         }
@@ -124,6 +167,7 @@ internal class GameWatch {
         private const val CAREFUL = "Some games need Compatibility, which is slower. The next start of this game uses it if you choose it here."
 
         fun words(end: End, missing: List<String>): Pair<String, String> = when {
+            end == End.STUCK -> "The game is stuck" to "It has drawn nothing for a minute, and it is not loading either."
             end == End.CLOSED -> "The game has closed" to "Nothing of it is running any more. If you did not close it yourself, something in it went wrong."
             missing.isNotEmpty() -> "The game did not start" to WineNeeds.words(missing)
             else -> "The game did not start" to "Windows closed it right away. Most often a file of the game is missing or damaged. Copy the whole game to the phone again from your own copy."

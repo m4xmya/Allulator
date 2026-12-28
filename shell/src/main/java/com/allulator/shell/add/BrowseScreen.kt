@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -43,6 +44,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -70,11 +72,12 @@ import kotlinx.coroutines.withContext
  *
  * @param endings the files to show, empty to pick a folder
  * @param folderButton the button that takes the open folder, or null when only a file will do
+ * @param findAll looks through the whole phone, or null where that makes no sense
  */
 @Composable
 fun BrowseScreen(
     title: String, hint: String, places: List<Entry>, start: File?, endings: List<String>, folderButton: String?,
-    close: () -> Unit, moved: (File?) -> Unit, pick: (File) -> Unit, reader: CoroutineDispatcher = Dispatchers.IO,
+    close: () -> Unit, moved: (File?) -> Unit, pick: (File) -> Unit, findAll: (() -> Unit)? = null, reader: CoroutineDispatcher = Dispatchers.IO,
 ) {
     var at by rememberSaveable { mutableStateOf(start?.takeIf(File::isDirectory)?.path) }
     val dir = at?.let(::File)
@@ -110,6 +113,7 @@ fun BrowseScreen(
         LaunchedEffect(entries, mode) { if (!entries.isNullOrEmpty() && mode == InputMode.Keyboard) rows.take() }
         LazyColumn(Modifier.widthIn(max = 720.dp).weight(1f).fillMaxWidth().focusRequester(rows).focusGroup(), list, PaddingValues(horizontal = Space.m)) {
             val shown = entries
+            if (dir == null && findAll != null) item { Row("Find games on this phone", Icons.Rounded.Search, scheme.primary, findAll) }
             if (shown != null && shown.isEmpty()) item {
                 Text(
                     if (endings.isEmpty()) "No folders in here." else "No folders or matching files in here.",
@@ -133,7 +137,15 @@ internal fun shortPath(dir: File, places: List<Entry>): String {
 }
 
 @Composable
-private fun Row(e: Entry, click: () -> Unit) = Ringed {
+private fun Row(e: Entry, click: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val game = !e.folder && GAME_FILES.any { e.file.name.endsWith(it, ignoreCase = true) }
+    val icon = when { e.folder -> Icons.Rounded.Folder; game -> Icons.Rounded.SportsEsports; else -> Icons.AutoMirrored.Rounded.InsertDriveFile }
+    Row(e.label, icon, if (game) scheme.primary else scheme.onSurfaceVariant, click)
+}
+
+@Composable
+private fun Row(label: String, icon: ImageVector, tint: Color, click: () -> Unit) = Ringed {
     val scheme = MaterialTheme.colorScheme
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
@@ -143,11 +155,7 @@ private fun Row(e: Entry, click: () -> Unit) = Ringed {
             .heightIn(min = 56.dp).padding(horizontal = Space.m, vertical = Space.s),
         Arrangement.spacedBy(Space.l), Alignment.CenterVertically,
     ) {
-        val game = !e.folder && GAME_FILES.any { e.file.name.endsWith(it, ignoreCase = true) }
-        Icon(
-            when { e.folder -> Icons.Rounded.Folder; game -> Icons.Rounded.SportsEsports; else -> Icons.AutoMirrored.Rounded.InsertDriveFile }, null,
-            tint = if (game) scheme.primary else scheme.onSurfaceVariant,
-        )
-        Text(e.label, style = MaterialTheme.typography.bodyLarge, color = scheme.onSurface, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
+        Icon(icon, null, tint = tint)
+        Text(label, style = MaterialTheme.typography.bodyLarge, color = scheme.onSurface, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
     }
 }

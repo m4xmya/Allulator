@@ -228,6 +228,7 @@ private fun Above(model: Model, app: Application, screen: Screen) {
                 endings = if (pick == null) GAME_FILES else if (!pick.folder && pick.extensions.isEmpty()) ANY_FILE else pick.extensions,
                 folderButton = if (pick == null) "Add this folder" else if (pick.folder) "Use this folder" else null,
                 close = { model.back() }, moved = { model.prefs.lastFolder = it?.path.orEmpty() }, pick = screen.then,
+                findAll = if (pick == null) model::findGames else null,
             )
         }
         is Screen.Reading -> ReadingScreen(screen.title, screen.text) { model.back() }
@@ -298,6 +299,7 @@ private fun OverSheet(model: Model, over: Over) {
                 prepares = model.prepares(game), preparing = model.preparing, prepare = { model.prepare(game, it) },
                 importSave = if (model.keepsFolders(game)) ({ folder -> close(); model.importSave(game, folder) }) else null,
                 moveIn = if (remember(game) { model.canMoveIn(game) }) ({ model.moveIn(game) }) else null,
+                speed = if (model.hasSpeed(game)) ({ model.speed(game) }) else null,
             )
         }
         is Over.ConfirmRemove -> RemoveSheet(over.game, over.files, leave) { chosen(); model.remove(over.game, it) }
@@ -314,7 +316,7 @@ private fun OverSheet(model: Model, over: Over) {
                 if (i == 0) Button(go, Modifier.fillMaxWidth()) { Text(o.label) } else FilledTonalButton(go, Modifier.fillMaxWidth()) { Text(o.label) }
             }
         }
-        is Over.Pick -> FoundSheet(over.found, leave, model::add)
+        is Over.Pick -> FoundSheet(over.found, over.whole, leave, model::add)
         is Over.Type -> TypeSheet(over, leave) { chosen(); over.then(it) }
         Over.Colours -> ColoursSheet(model, leave)
         is Over.Options -> Sheet(over.setting.title, leave) {

@@ -85,7 +85,7 @@ class SideKey @JvmOverloads constructor(@JvmField val name: String, @JvmField va
  *
  * The camera is part of it: in the panel a row is kept free at its height, and the ring around it shows how hot the phone is.
  */
-class SideArt @JvmOverloads constructor(private val view: View, private val platform: PlatformLook, private val camera: (View) -> RectF? = ::cameraOf) {
+class SideArt @JvmOverloads constructor(private val view: View, private val platform: PlatformLook, private val camera: (View) -> RectF? = CameraHole::of) {
     enum class Side { BLACK, PATTERN, GUIDE, STATS }
 
     @JvmField val readings = SideReadings()
@@ -213,7 +213,10 @@ class SideArt @JvmOverloads constructor(private val view: View, private val plat
         if (w < 30f * u) return
         val r = min(w * 0.34f, 26f * u)
         if (hole != null && hole.centerX() in x0..x1) {
+            c.save()
+            c.clipRect(x0, 0f, x1, h)   // a narrow bar: not over the picture
             ring(c, hole, own)
+            c.restore()
             return
         }
         val cx = (x0 + x1) / 2f
@@ -231,16 +234,23 @@ class SideArt @JvmOverloads constructor(private val view: View, private val plat
         if (i != null && x0 > 0f) picture(c, i, cx - r * 0.62f, cy - r * 0.62f, r * 1.24f, r * 0.34f) else platform.mark.draw(c, cx, cy, r * 1.05f, own, pen)
     }
 
+    /** The hole and a narrow edge around it are black, as if they were one, and the ring goes around that. */
     private fun ring(c: Canvas, hole: RectF, color: Int) {
-        val r = max(hole.width(), hole.height()) / 2f
         plain()
+        pen.color = android.graphics.Color.BLACK
+        around(c, hole, 2.7f * u)
         pen.style = Paint.Style.STROKE
         pen.strokeWidth = 1.6f * u
         pen.color = alpha(color, 0.85f)
-        c.drawCircle(hole.centerX(), hole.centerY(), r + 3.5f * u, pen)
+        around(c, hole, 3.5f * u)
         pen.strokeWidth = 1f * u
         pen.color = alpha(color, 0.28f)
-        c.drawCircle(hole.centerX(), hole.centerY(), r + 7f * u, pen)
+        around(c, hole, 7f * u)
+    }
+
+    private fun around(c: Canvas, hole: RectF, gap: Float) {
+        val r = min(hole.width(), hole.height()) / 2f + gap   // two cameras beside each other have a long one
+        c.drawRoundRect(hole.left - gap, hole.top - gap, hole.right + gap, hole.bottom + gap, r, r, pen)
     }
 
     // ---- the panel ----
@@ -607,15 +617,4 @@ class SideArt @JvmOverloads constructor(private val view: View, private val plat
         /** The four choices, as every engine saves them. */
         @JvmStatic fun side(mode: Int): Side = Side.entries.getOrElse(mode) { Side.BLACK }
     }
-}
-
-/** The camera's hole in the view's own pixels, or null where there is none. */
-private fun cameraOf(view: View): RectF? {
-    val cut = view.rootWindowInsets?.displayCutout ?: return null
-    val at = IntArray(2).also(view::getLocationInWindow)
-    val r = RectF()
-    cut.cutoutPath?.computeBounds(r, true)
-    if (r.isEmpty) cut.boundingRects.firstOrNull { !it.isEmpty }?.let(r::set) ?: return null
-    r.offset(-at[0].toFloat(), -at[1].toFloat())
-    return r.takeUnless { it.isEmpty }
 }

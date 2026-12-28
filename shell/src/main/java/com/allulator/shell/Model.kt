@@ -30,6 +30,7 @@ import com.allulator.core.GameRef
 import com.allulator.core.GameStatus
 import com.allulator.core.Launch
 import com.allulator.core.LibraryIndex
+import com.allulator.core.PhoneSearch
 import com.allulator.core.Preparing
 import com.allulator.core.Progress
 import com.allulator.core.Setting
@@ -38,6 +39,7 @@ import com.allulator.core.TaskInput
 import com.allulator.shell.art.ArtKind
 import com.allulator.shell.art.ArtSearch
 import com.allulator.shell.art.ArtStore
+import com.allulator.shell.add.placesOfGames
 import com.allulator.shell.art.FoundCover
 import com.allulator.shell.art.Http
 import com.allulator.shell.art.HttpError
@@ -92,7 +94,8 @@ sealed interface Over {
     class Note(val title: String, val text: String, val action: String? = null, val then: (() -> Unit)? = null) : Over
     class Choose(val title: String, val options: List<Launch.Pick>, val game: HomeGame) : Over
     /** What was found in a picked file or folder. */
-    class Pick(val found: List<Found>) : Over
+    /** @param whole found by looking through the whole phone */
+    class Pick(val found: List<Found>, val whole: Boolean = false) : Over
     class Type(val title: String, val value: String, val multiline: Boolean, val note: String = "", val then: (String) -> Unit) : Over
     class Options(val setting: Setting.Choice, val then: (String) -> Unit) : Over
     /** The icon and its colour. */
@@ -441,9 +444,7 @@ class Model(
     private fun look(picked: File) {
         run("Looking at ${picked.name}", null, { work ->
             work.step("Finding out what this is", -1)
-            running.map { engine -> FutureTask { engine.find(app, picked) }.also { workers.of(engine).execute(it) } }
-                .flatMap { f -> runCatching { f.answer() }.onFailure { Log.w(TAG, "find", it) }.getOrDefault(emptyList()) }
-                .sortedWith(compareBy({ it.problem != null }, { it.rank }))
+            ask(picked).sortedWith(compareBy({ it.problem != null }, { it.rank }))
         }) { found ->
             val playable = found.filter { it.problem == null }
             when {
@@ -455,22 +456,61 @@ class Model(
         }
     }
 
-    fun add(found: Found) {
-        val engine = running.firstOrNull { it.id == found.engine } ?: return
+    private fun ask(picked: File): List<Found> = running.map { engine -> FutureTask { engine.find(app, picked) }.also { workers.of(engine).execute(it) } }
+        .flatMap { f -> runCatching { f.answer() }.onFailure { Log.w(TAG, "find", it) }.getOrDefault(emptyList()) }
+
+    /** Every game on the phone and its cards that is not in the library. */
+    fun findGames() {
+        val names = games.orEmpty().mapTo(HashSet()) { it.ref.engine to PhoneSearch.plain(it.ref.title) }
+        val folders = games.orEmpty().mapNotNull { GameFolders.of(app, it.ref.uid)?.path }
+        run("Looking for games", null, { work ->
+            val end = System.nanoTime() + SCAN_MS * 1_000_000
+            val places = placesOfGames()
+            val found = LinkedHashMap<String, Found>()
+            for ((i, place) in places.withIndex()) {
+                if (work.cancelled() || System.nanoTime() > end) break
+                if (folders.any { it == place.path }) continue
+                work.step(place.name, i * 100 / places.size)
+                // the tools and launchers beside a game stay out
+                for (f in ask(place).sortedBy { it.rank }) if (f.problem == null && f.rank < BESIDE && f.engine to PhoneSearch.plain(f.title) !in names && folders.none { File(f.path).startsWith(it) }) found.putIfAbsent(f.path, f)
+            }
+            found.values.sortedBy { it.title.lowercase() }
+        }) { found -> if (found.isEmpty()) failed("No new games found", "Every game that Allulator recognised is in the library.") else show(Over.Pick(found, whole = true)) }
+    }
+
+    fun add(found: List<Found>) {
         over = null
-        run("Adding ${found.title}", engine, { GameFolders.add(app, engine, found, it) }) { result: AddResult ->
+        add(found, emptyList(), emptyList())
+    }
+
+    /** One after the other: each moves its files. @param wrong the titles of those that were not added, and why */
+    private fun add(left: List<Found>, added: List<GameRef>, wrong: List<Pair<String, String>>) {
+        val next = left.firstOrNull() ?: return added(added, wrong)
+        val engine = running.firstOrNull { it.id == next.engine } ?: return add(left.drop(1), added, wrong)
+        run("Adding ${next.title}", engine, {
+            // A second program out of a folder that has just moved
+            if (added.isNotEmpty() && !File(next.path).exists()) AddResult.failed("It is in the same folder as ${added.last().title}, which has its own place now. Add it from there.")
+            else try { GameFolders.add(app, engine, next, it) } catch (e: Exception) { Log.e(TAG, "add", e); AddResult.failed(words(e)) }
+        }) { result: AddResult ->
             val game = result.game
             when {
-                game != null -> {
-                    screens.clear()
-                    prefs.lastFocused = game.uid
-                    message = if (game.status == GameStatus.BUSY) "${game.title} is being prepared. You can keep using the app." else "${game.title} was added."
-                    sounds.play(Cue.DONE)
-                    refresh()
-                }
-                result.error != null -> failed(found.title, result.error!!)
+                game != null -> add(left.drop(1), added + game, wrong)
+                result.error != null -> add(left.drop(1), added, wrong + (next.title to result.error!!))
+                else -> added(added, wrong)   // cancelled
             }
         }
+    }
+
+    private fun added(games: List<GameRef>, wrong: List<Pair<String, String>>) {
+        games.lastOrNull()?.let { last ->
+            screens.clear()
+            prefs.lastFocused = last.uid
+            message = if (games.size > 1) "${games.size} games were added." else if (last.status == GameStatus.BUSY) "${last.title} is being prepared. You can keep using the app." else "${last.title} was added."
+            sounds.play(Cue.DONE)
+            refresh()
+        }
+        if (wrong.size == 1) failed(wrong[0].first, wrong[0].second)
+        else if (wrong.isNotEmpty()) failed("${wrong.size} games were not added", wrong.joinToString("\n") { "${it.first}: ${it.second}" })
     }
 
     // ---- one game ----
@@ -524,6 +564,16 @@ class Model(
         on(engine, { engine.importSave(app, game.ref, folder) }) { r ->
             val task = r.getOrNull()
             if (task != null) task(engine, task, null) else failed(game.ref.title, r.exceptionOrNull()?.let(::words) ?: "Saves can't be brought into this game.")
+        }
+    }
+
+    fun hasSpeed(game: HomeGame): Boolean = engineOf(game.ref)?.hasSpeed == true
+
+    fun speed(game: HomeGame) {
+        val engine = engineOf(game.ref) ?: return
+        on(engine, { engine.speed(app, game.ref) }) { r ->
+            val row = r.getOrNull()
+            if (row != null) show(Over.Options(row) { value -> change(null, engine) { row.set.set(value) } }) else r.exceptionOrNull()?.let { failed(game.ref.title, words(it)) }
         }
     }
 
@@ -803,6 +853,9 @@ class Model(
         const val EXTRA_GAME = "com.allulator.game"
         private const val TAG = "Allulator"
         private const val BUSY = "busy"
+        private const val SCAN_MS = 120_000L
+        /** From this rank on, what an engine found is a program beside a game. */
+        private const val BESIDE = 10
         private const val BAD_KEY = "SteamGridDB does not accept your key. Check it in Settings, Game art."
     }
 }

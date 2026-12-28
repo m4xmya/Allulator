@@ -517,6 +517,22 @@ Rules for every patch:
   - *Held back*: SwanStation, which was written anew within three days and has no release of it, and Azahar 2128, an alpha.
   - *Not seen on a phone*: all of it. Checks 108 to 122 of `DEVICE_CHECK.md`.
 
+- **P72 What GameHub 7 has.** The owner's wish: its good features, but no Steam.
+  - *Shaders*: Windows games start with async DXVK. A game that still had DXVK as it came moves over once; one with a chosen version stays.
+  - *Cross86*: a third way to run a PC game's code, beside FEXCore and Box64. Not the default: others measured it as fast as FEXCore, and slower at a game's first start.
+  - *Rutabaga*: GameHub's GPU drivers are among the drivers to download.
+  - *Speed on this phone*: every time a Windows game is played for two minutes or more, its frame rate and settings are kept, and the settings of any of the last twelve times can be used again. GameHub shows the results of other people from its server; these are the phone's own.
+  - *A folder of games* can be added in one step, for every platform.
+  - *Not taken*: GSFG, GameHub's frame generation, is closed. ZeroFG, WFG and Lossless Scaling are here. Its server's settings are not ours to copy.
+  - *The camera's ring in the side bars*: many phones, the OnePlus 15 among them, report a box from the screen's edge and not the hole. `CameraHole` finds the hole in it.
+  - *Find games on this phone*: "Add a game" has a row that looks through the storage and the cards, for at most two minutes, and lists every game that is not in the library. Nothing is ticked beforehand. GameHub's page calls it auto scan.
+  - *A black screen*: on 29 December 2026 the owner's Another Crab's Treasure stayed black after its intro (OnePlus 15, Allulator 0.7.0). Every thread of the game slept and only the sound went on: its parts waited for each other. With "Speed or stability" on Compatibility it went on. So Fast, the start value since 0.6.1, was the cause in this game: it leaves out the memory order that PC games expect (`FEX_TSOENABLED=0`).
+  - *In between again*: Windows games begin with Intermediate ("In between"), and what 0.6.1 had made fast changes once. A game with another choice stays. Fast can still be chosen. Not measured: whether Intermediate alone also cures that game, and what it costs in frames.
+  - *A stuck game* is noticed (`GameWatch.Stuck`): no new frame for a minute while the game takes less than a fifth of one core. Then Allulator says so and offers Compatibility.
+  - *In the game's sheet*: "Speed or stability" is also in the sheet of a Windows game (long press), because the owner could not find it in the settings (`GameEngine.speed`).
+  - *Which GameHub*: the one that was looked at was BannerHub 7, a rebuild of GameHub 7.0.0 by XiaoJi. The owner named gamehub.xiaoji.com afterwards, and it is the same app.
+  - *Not seen on a phone*: all of it. Checks 123 to 133 of `DEVICE_CHECK.md`.
+
 *Done* means: written, and its unit tests pass on a computer. What P57 does not name has not been seen on a phone.
 
 ---

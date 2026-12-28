@@ -325,6 +325,8 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
 
         addBox64EnvVars(execEnvVars, enableBox64Logs);
         execEnvVars.putAll(FEXCorePresetManager.getEnvVars(context, fexcorePreset));
+        String translator = shortcut != null ? shortcut.getExtra("fexcoreVersion", container.getFEXCoreVersion()) : container.getFEXCoreVersion();   // Allulator
+        if (com.winlator.cmod.WineCross86.isIt(translator)) execEnvVars.put("CROSS86_PRESET", com.winlator.cmod.WineCross86.preset(fexcorePreset));   // Allulator
 
         String renderer = GPUInformation.getStartupSystemRenderer();
 

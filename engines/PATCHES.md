@@ -232,7 +232,7 @@ What was found, changed and measured, point by point, is in [`docs/AUDIT_2026-12
 | `nx/.../Rumble.java`, `mac/.../Rumble.kt` | A controller with motors that Android does not know of counts as one that vibrates (`PadFeel.hasOwn`; `KishiMotors`, new, in `:core`). | Razer Kishi V3 Pro. |
 | `mac/android-app/CMakeLists.txt` | The processor level is `MLR_ARCH`; `-PmacArch=high` builds with the level of the owner's own Machlator. | ARMv8.2 stays the level of a release, see the review. |
 | `mac/.../GameActivity.kt`, `GameHud.kt` | Only heat that lasts counts (`ChipHeat`). "Preparing shaders: N left" is among the numbers while a game still makes some (`ShaderWork`, new, in `mac/allulator`). | One reading of 95 degrees held a game at 30 for minutes. Nobody saw why a first run stutters. |
-| `wine/.../container/Container.java`, `Shortcut.java`, `OnboardingActivity.java`, `ui/onboarding/OnboardingComposeHost.kt`, `contentdialog/RendererOptionsDialog.java` | A new environment starts fast: Box64 and FEXCore on Performance, DXVK `async=1,asyncCache=1`, Mailbox. "Immediate" can be chosen. | `WineSpeed` (new, in `wine/allulator`) has the values, and moves environments that still have the old ones, once. |
+| `wine/.../container/Container.java`, `Shortcut.java`, `OnboardingActivity.java`, `ui/onboarding/OnboardingComposeHost.kt`, `contentdialog/RendererOptionsDialog.java` | A new environment starts with Box64 and FEXCore on Intermediate (on Performance in 0.6.1 and 0.7.0, changed in P72), DXVK `async=1,asyncCache=1`, Mailbox. "Immediate" can be chosen. | `WineSpeed` (new, in `wine/allulator`) has the values, and moves environments that still have the old ones, once. |
 | `wine/.../core/ProcessHelper.java` | The files it reads in `/proc` are closed. | One was left open for each process at each look. |
 | `wine/.../contents/RemoteDriverCatalog.java` | `download(url, file)`: the package alone. | A driver is installed once, for every engine. |
 | `retro/dolphin/Source/Core/DolphinLibretro/Boot.cpp` | Dolphin compiles shaders on as many threads as the phone has to spare. | It had one, and the GameCube now draws with ubershaders until a shader is there. |
@@ -304,3 +304,14 @@ Held back: SwanStation (its core was written anew in C between the 25th and the 
 | `nx/.../AppStorage.java` | `pack()`: the prepared data of a game with a folder is in there. | Same |
 
 `GameFolders` in `:core` says what goes where; `NxHome`, `WineHome`, `MacHome` and `Home` (`retro/allulator`) do it for each engine.
+
+## What GameHub 7 has, in `wine` (P72)
+
+| File | Change | Why |
+|---|---|---|
+| `core/DefaultVersion.java`, `res/values/arrays.xml`, `assets/dxwrapper/dxvk-2.3.1-gplasync.tzst`, `dxvk-1.10.3-async.tzst` | Games start with DXVK that does not wait for its shaders. The versions without it are still there. | Less stutter. The files are the builds of the two projects themselves (`allulator/licenses/DXVK.txt`), compared by SHA-256 on 28 December 2026. |
+| `assets/fexcore/fexcore-Cross86-0.1.0.tzst` | Cross86 (`allulator/licenses/CROSS86.txt`), out of `Cross86-0.1.0-7e979943.wcp`, SHA-256 `68c46a0b5af37d6d954586314870096f01ad9c3660b03bb4222acf2496ad2cf6`. | A second translator in FEXCore's place |
+| `xenvironment/components/GuestProgramLauncherComponent.java` | `CROSS86_PRESET` says what "Speed or stability" says. | Cross86 reads none of FEXCore's settings. |
+| `contentdialog/RepositoryManagerDialog.java`, `contents/RemoteDriverCatalog.java`, `contents/ComponentCatalogCache.java` | The Rutabaga drivers are among the downloads. One release that gets every new file can be a list too. | GameHub's Turnip with repairs for single games. Not packed with the app. |
+
+`WineRuns` keeps the speed and the settings of the last twelve times a game was played, `WineCross86` is the name for that version of FEXCore, and `WineSpeed.asyncOnce` moves the games that nobody had chosen a DXVK for.

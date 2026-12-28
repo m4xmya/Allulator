@@ -59,6 +59,7 @@ internal class WineGameSettings private constructor(private val ctx: Context, pr
         private const val OFF = "off"
 
         fun read(ctx: Context, game: GameRef): List<SettingsSection> = open(ctx, game.key)?.sections().orEmpty()
+        fun speed(ctx: Context, game: GameRef): Setting.Choice? = open(ctx, game.key)?.care()
 
         private fun open(ctx: Context, key: String): WineGameSettings? {
             val app = ctx.applicationContext
@@ -260,15 +261,12 @@ internal class WineGameSettings private constructor(private val ctx: Context, pr
     // ---- performance ----
 
     private fun speed(): List<Setting> {
-        val fex = emulator() == "FEXCore"
-        val presets = if (fex) FEXCorePresetManager.getPresets(ctx).map { Option(it.id, it.name) } else Box64PresetManager.getPresets("box64", ctx).map { Option(it.id, it.name) }
         val cool = "At most 30 frames per second, a smaller picture that is enlarged again, simpler textures and a calmer screen."
         return listOfNotNull(
             Setting.Choice("cool", "Keep the phone cooler", cool, listOf(
                 Option(SAME, "Same as Allulator's setting", if (WineCool.forAll(ctx)) "On" else "Off"), Option("1", "On"), Option("0", "Off")), s.getExtra(WineCool.CHOICE).ifEmpty { SAME },
             ) { v -> edit { WineCool.choose(ctx, this, if (v == SAME) null else v == "1") } },
-            choice(if (fex) "fexcorePreset" else "box64Preset", "Speed or stability", "Faster can make a game crash. Choose Compatibility when it does.", presets,
-                if (fex) s.container.fexCorePreset.orEmpty() else s.container.box64Preset.orEmpty()),
+            care(),
             if (output == "DisplayX" || WineCool.isOn(s)) null
             else Setting.Toggle("performanceBoost", "Performance mode", "Asks the phone for more speed when the game falls behind", s.performanceBoost) { on -> edit { performanceBoost = on } },
             driver(),
@@ -276,9 +274,18 @@ internal class WineGameSettings private constructor(private val ctx: Context, pr
                 Option("dxvk+vkd3d", "DXVK and VKD3D", "Fast. For most games"), Option("wined3d", "WineD3D", "Slower. For old games that show errors")),
                 StringUtils.parseIdentifier(s.getExtra("dxwrapper", s.container.dxWrapper))) { v -> edit { putExtra("dxwrapper", v) } },
             WineShaders.page(key, ::saveWork),
+            WineRuns.page(ctx, s),
             choice("startupSelection", "Windows services", "Fewer leave more memory for the game. Some games need them.", listOf(
                 Option("0", "All"), Option("1", "Only the needed ones"), Option("2", "As few as possible")), "${s.container.startupSelection}"),
         )
+    }
+
+    /** The same row in the game's own sheet. */
+    private fun care(): Setting.Choice {
+        val fex = emulator() == "FEXCore"
+        val presets = if (fex) FEXCorePresetManager.getPresets(ctx).map { Option(it.id, it.name) } else Box64PresetManager.getPresets("box64", ctx).map { Option(it.id, it.name) }
+        return choice(if (fex) "fexcorePreset" else "box64Preset", "Speed or stability", "Faster can make a game freeze or crash. Choose Compatibility when it does.", presets,
+            if (fex) s.container.fexCorePreset.orEmpty() else s.container.box64Preset.orEmpty())
     }
 
     private fun driver(): Setting {
@@ -296,6 +303,17 @@ internal class WineGameSettings private constructor(private val ctx: Context, pr
     /** "FEXCore" or "Box64". Only an ARM build of Wine can use the first. */
     private fun emulator(of: Shortcut = s): String =
         if (arm64 && StringUtils.parseIdentifier(of.getExtra("emulator", of.container.emulator)).equals("FEXCore", true)) "FEXCore" else "Box64"
+
+    private fun fexVersion(of: Shortcut = s): String = of.getExtra("fexcoreVersion", of.container.fexCoreVersion.orEmpty())
+    private fun cross86() = emulator() == "FEXCore" && WineCross86.isIt(fexVersion())
+
+    /** Cross86 stands in FEXCore's place, so going to another one also means another version of it. */
+    private fun runWith(game: Shortcut, name: String) {
+        game.putExtra("emulator", if (name == "Box64") "Box64" else "FEXCore")
+        val own = game.container.fexCoreVersion.orEmpty()
+        if (name == "Cross86") { if (!WineCross86.isIt(fexVersion(game))) game.putExtra("fexcoreVersion", WineCross86.VERSION) }
+        else if (WineCross86.isIt(fexVersion(game))) game.putExtra("fexcoreVersion", own.takeIf { it.isNotEmpty() && !WineCross86.isIt(it) } ?: DefaultVersion.FEXCORE)
+    }
 
     // ---- controls ----
 
@@ -445,7 +463,7 @@ internal class WineGameSettings private constructor(private val ctx: Context, pr
     private fun details(): List<Setting> = listOfNotNull(
         page("page_directx", "DirectX", "") { directxPage() },
         page("page_graphics", "GPU driver options", "For games with a wrong picture") { graphicsPage() },
-        page("page_processor", "Processor", "", if (emulator() == "FEXCore") "FEXCore" else "Box64") { processorPage() },
+        page("page_processor", "Processor", "", if (cross86()) "Cross86" else emulator()) { processorPage() },
         page("page_output", "Picture output", "") { outputPage() },
         page("page_libraries", "Windows libraries", "") { librariesPage() },
         WineAddOns.page(s.container),
@@ -599,15 +617,17 @@ internal class WineGameSettings private constructor(private val ctx: Context, pr
     }
 
     private fun processorPage(): List<SettingsSection> {
-        val now = emulator()
-        val fexVersions = WineComponents.versions(ctx, ContentType.CONTENT_TYPE_FEXCORE).map { Option(it, it) }
+        val now = if (cross86()) "Cross86" else emulator()
+        val fexVersions = WineComponents.versions(ctx, ContentType.CONTENT_TYPE_FEXCORE).filter { WineCross86.isIt(it) == (now == "Cross86") }.map { Option(it, it) }
         val boxVersions = WineComponents.versions(ctx, if (arm64) ContentType.CONTENT_TYPE_WOWBOX64 else ContentType.CONTENT_TYPE_BOX64).map { Option(it, it) }
         val cores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
         val used = s.getExtra("cpuList", s.container.getCPUList(true)).split(',').mapNotNull { it.trim().toIntOrNull() }.toSet()
         return listOf(
             advanced("Program code", listOf(
-                if (arm64) Setting.Choice("emulator", "Runs with", "Try the other one when a game does not start.", listOf(Option("FEXCore", "FEXCore"), Option("Box64", "Box64")), now) { v -> edit { putExtra("emulator", v) } } else null,
-                if (arm64) choice("fexcoreVersion", "FEXCore version", "Runs 64-bit programs in any case", fexVersions, s.container.fexCoreVersion.orEmpty()) else null,
+                if (arm64) Setting.Choice("emulator", "Runs with", "Try another one when a game does not start.",
+                    listOf(Option("FEXCore", "FEXCore"), Option("Box64", "Box64"), Option("Cross86", "Cross86", "New. Slower in the first minutes of a game")), now) { v -> edit { runWith(this, v) } } else null,
+                if (!arm64) null else if (now == "Cross86") { if (fexVersions.size < 2) null else choice("fexcoreVersion", "Cross86 version", "", fexVersions, WineCross86.VERSION) }
+                else choice("fexcoreVersion", "FEXCore version", "Runs 64-bit programs in any case", fexVersions, s.container.fexCoreVersion.orEmpty()),
                 if (now == "Box64") choice("box64Version", "Box64 version", "", boxVersions, s.container.box64Version.orEmpty()) else null,
                 if (arm64) Setting.Choice("forceSsbs", "Memory order fix for new processors", "Faster on some of them", listOf(Option("", "As its environment", if (s.container.isForceSsbs) "On" else "Off"), Option("1", "On"), Option("0", "Off")), s.getExtra("forceSsbs")) { v ->
                     edit { putExtra("forceSsbs", v.ifEmpty { null }) }

@@ -101,4 +101,38 @@ class GameWatchTest {
             GameProcess.javaClass.getDeclaredField("file").apply { isAccessible = true }.set(null, null)
         }
     }
+
+    /** Another Crab's Treasure on 29 December 2026: all its threads slept, and only the sound went on. */
+    @Test fun aGameWhosePartsWaitForEachOtherIsStuck() {
+        val stuck = GameWatch.Stuck()
+        assertFalse(stuck.look(0, 500, 40_000))
+        for (t in 2..58 step 2) assertFalse(stuck.look(t * 1000L, 500, 40_000 + t * 70L))
+        assertTrue(stuck.look(60_000, 500, 44_200))
+        assertTrue(stuck.look(62_000, 500, 44_300))
+        assertFalse("it goes on", stuck.look(64_000, 501, 44_400))
+    }
+
+    @Test fun aGameThatLoadsOrIsNotInFrontIsNotStuck() {
+        val loading = GameWatch.Stuck()
+        for (t in 0..300 step 2) assertFalse(loading.look(t * 1000L, 500, t * 900L))
+        val away = GameWatch.Stuck()
+        for (t in 0..300 step 2) assertFalse(away.look(t * 1000L, 500, null))
+        assertFalse(away.look(302_000, 500, 10))
+        assertFalse("the minute begins when it is in front again", away.look(340_000, 500, 20))
+        val first = GameWatch.Stuck()
+        for (t in 0..300 step 2) assertFalse("before its first picture", first.look(t * 1000L, 0, 10))
+    }
+
+    /** "Pause" stops every program of the game while it stays in front. */
+    @Test fun aPausedGameIsNotStuck() {
+        fun stat(state: String) = "31151 (Another (x) Crab) $state 1 2 3 4 5 6 7 8 9 10 400 123 0 0 20 0"
+        assertEquals(5_230L, GameWatch.worked(listOf(stat("S"))))
+        assertEquals(10_460L, GameWatch.worked(listOf(stat("S"), stat("R"))))
+        assertEquals(null, GameWatch.worked(listOf(stat("S"), stat("T"))))
+        assertEquals(null, GameWatch.worked(emptyList()))
+        val stuck = GameWatch.Stuck()
+        for (t in 0..300 step 2) assertFalse(stuck.look(t * 1000L, 500, GameWatch.worked(listOf(stat("T")))))
+        for (t in 302..360 step 2) assertFalse("a minute from when it goes on", stuck.look(t * 1000L, 500, GameWatch.worked(listOf(stat("S")))))
+        assertTrue(stuck.look(362_000, 500, GameWatch.worked(listOf(stat("S")))))
+    }
 }

@@ -50,14 +50,15 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.em
 import com.allulator.ui.Accent
 import com.allulator.ui.Cue
 import com.allulator.ui.LocalSounds
 import com.allulator.ui.take
 
 /** A controller that was connected just now. @param id Android's, for as long as it stays */
-class Engaged(val id: Int, val name: String)
+class Engaged(val id: Int, val name: String) {
+    val title get() = name.ifEmpty { "Controller" }
+}
 
 /** What the animation and the app under it both follow. */
 internal class EngageStage(private val look: Float = LOOK) {
@@ -75,7 +76,7 @@ internal class EngageStage(private val look: Float = LOOK) {
 }
 
 /**
- * The app while a controller is engaged: a little smaller until the two halves hit, then inside the A's screen, where the camera dives into it.
+ * The app while the animation is there: as it was until the two halves have closed over it, then inside the A's screen, where the camera moves into it.
  * It is the real app, whatever is open in it.
  */
 internal fun Modifier.engagedWith(stage: EngageStage, ground: Color): Modifier = this
@@ -87,21 +88,16 @@ internal fun Modifier.engagedWith(stage: EngageStage, ground: Color): Modifier =
     }
     .graphicsLayer {
         val t = stage.time
+        if (!EngageHole.inside(t)) return@graphicsLayer
+        val camera = stage.hole(size, density).camera
+        camera.at(t)
         transformOrigin = TransformOrigin(0f, 0f)
         clip = true
         alpha = EngageHole.seen(t)
-        val camera = stage.hole(size, density).camera
-        if (EngageHole.inside(t)) {
-            camera.at(t)
-            scaleX = camera.appScale
-            translationX = camera.appAt.x
-            translationY = camera.appAt.y
-        } else {
-            scaleX = EngageHole.back(t)
-            translationX = size.width / 2 * (1 - scaleX)
-            translationY = size.height / 2 * (1 - scaleX)
-        }
+        scaleX = camera.appScale
         scaleY = scaleX
+        translationX = camera.appAt.x
+        translationY = camera.appAt.y
     }
     .background(ground)
     .then(if (stage.home) Modifier else Modifier.clearAndSetSemantics { })
@@ -129,9 +125,9 @@ internal fun Modifier.pressEnds(stage: EngageStage, end: () -> Unit): Modifier =
 private val VOLUME = setOf(Key.VolumeUp, Key.VolumeDown, Key.VolumeMute)
 
 /**
- * A controller was connected: the two halves of one close over the app, its buttons are pressed one after the other, and the camera flies back
- * from what turns out to be Allulator's own icon, and into its screen, where the app is. It has its own clock, not the phone's animation speed:
- * the sound has one length. A tap or any button ends it.
+ * A controller was connected: the two halves of one close over the app, the camera moves back from what turns out to be Allulator's own icon, with
+ * the controller's name under it, and then into its screen, where the app is. It has its own clock, not the phone's animation speed: the sound has
+ * one length. A tap or any button ends it.
  *
  * @param playing false once it is over or was ended: what is left of the picture only fades
  * @param done called once it is over or ended, and when its window goes
@@ -178,23 +174,19 @@ internal fun ControllerEngaged(who: Engaged, stage: EngageStage, accent: Accent,
 
     Box(
         Modifier.fillMaxSize()
-            .semantics { contentDescription = listOf("Controller engaged", who.name).filter(String::isNotEmpty).joinToString(", "); liveRegion = LiveRegionMode.Polite }
+            .semantics { contentDescription = "${who.title} connected"; liveRegion = LiveRegionMode.Polite }
             .focusRequester(focus)
             .focusable()   // a button is heard only while something has the focus
             .drawWithCache {
                 val camera = EngageCamera(size, density)
-                val picture = EngagePicture(accent, camera, texts.words(camera, this), texts.name(who.name, camera, this))
+                val picture = EngagePicture(accent, camera, texts.line(who.title, camera.large, FontWeight.SemiBold, camera, this), texts.line("Connected", camera.small, FontWeight.Medium, camera, this))
                 onDrawBehind { with(picture) { draw(stage.time) } }
             },
     )
 }
 
-private fun TextMeasurer.words(camera: EngageCamera, density: Density) = listOf("Controller", "engaged").map {
-    measure(it, with(density) { TextStyle(fontSize = camera.letters.toSp(), fontWeight = FontWeight.SemiBold, letterSpacing = (-0.025).em) }, softWrap = false, maxLines = 1, density = density)
-}
-
-/** On one line. A long one ends in "…". */
-private fun TextMeasurer.name(name: String, camera: EngageCamera, density: Density) = if (name.isEmpty()) null else measure(
-    name, with(density) { TextStyle(fontSize = camera.small.toSp(), fontWeight = FontWeight.Medium) }, TextOverflow.Ellipsis, softWrap = false, maxLines = 1,
+/** One line. A long one ends in "…". */
+private fun TextMeasurer.line(text: String, size: Float, weight: FontWeight, camera: EngageCamera, density: Density) = measure(
+    text, with(density) { TextStyle(fontSize = size.toSp(), fontWeight = weight) }, TextOverflow.Ellipsis, softWrap = false, maxLines = 1,
     constraints = Constraints(maxWidth = (camera.size.width * 0.92f).toInt()), density = density,
 )

@@ -258,10 +258,10 @@ internal object NxGameSettings {
         fun own(k: String) = p.contains(Prefs.gameKey(k, id))
         fun clear(k: String) = p.edit().remove(Prefs.gameKey(k, id)).commit()
         val rows = mutableListOf<Setting>(NxRows.switch(
-            "nx.overlay", "Numbers over the game", "", NxRows.shared(NxRows.onOff(Prefs.overlay(ctx))), if (own("overlay")) Prefs.overlay(ctx, id) else null,
+            "nx.overlay", "Performance overlay", "", NxRows.shared(NxRows.onOff(Prefs.overlay(ctx))), if (own("overlay")) Prefs.overlay(ctx, id) else null,
         ) { if (it == null) clear("overlay") else Prefs.overlay(ctx, id, it) })
         if (Prefs.overlay(ctx, id)) rows += NxRows.numbered(
-            "nx.hud", "What they show", "", NxRows.shared(NxAppSettings.HUD[Overlay.style(ctx, null)]), NxAppSettings.HUD, if (own("hud_style")) Overlay.style(ctx, id) else null,
+            "nx.hud", "What it shows", "", NxRows.shared(NxAppSettings.HUD[Overlay.style(ctx, null)]), NxAppSettings.HUD, if (own("hud_style")) Overlay.style(ctx, id) else null,
         ) { if (it == null) clear("hud_style") else p.edit().putInt(Prefs.gameKey("hud_style", id), it).commit() }
         rows += NxRows.switch(
             "nx.hud.tag", "The words SWITCH 2 at the top", "", NxRows.shared(NxRows.onOff(Prefs.showBuildVersion(ctx))), if (own("overlay_tag")) Prefs.showBuildVersion(ctx, id) else null,
@@ -270,7 +270,7 @@ internal object NxGameSettings {
             "nx.hud.shaders", "Shaders being built", "A small count at the top while the game makes shaders it lacks", NxRows.shared(NxAppSettings.BUILDING[Prefs.layerLabel(ctx)]), NxAppSettings.BUILDING,
             if (Prefs.ownLayerLabel(ctx, id)) Prefs.layerLabel(ctx, id) else null,
         ) { Prefs.layerLabel(ctx, id, it) }
-        return SettingsSection(Topic.PICTURE, "Numbers over the game", rows)
+        return SettingsSection(Topic.PICTURE, "Performance overlay", rows)
     }
 
     // ---- Sound ----
@@ -413,7 +413,7 @@ internal object NxGameSettings {
         val turn = Prefs.rotationAuto(ctx)
         val input = TouchControls.touchInput(ctx, id)
         return SettingsSection(Topic.CONTROLS, "Touch and motion", mouse(ctx, id, input) + listOfNotNull(
-            if (input != TouchControls.INPUT_PAD) null else NxRows.numbered("nx.touch", NxAppSettings.TOUCH_TITLE, "", NxRows.shared(modes[TouchControls.mode(ctx)]), modes, if (TouchControls.ownMode(ctx, id)) TouchControls.mode(ctx, id) else null) { TouchControls.mode(ctx, id, it) },
+            if (input != TouchControls.INPUT_PAD) null else NxRows.numbered("nx.touch", NxAppSettings.TOUCH_TITLE, NxAppSettings.TOUCH_NOTE, NxRows.shared(modes[TouchControls.mode(ctx)]), modes, if (TouchControls.ownMode(ctx, id)) TouchControls.mode(ctx, id) else null) { TouchControls.mode(ctx, id, it) },
             NxRows.numbered(
                 "nx.motion", "Motion sensitivity", "How far the game turns when you turn the phone. 100% is the real turn", "$DEFAULT (${Prefs.MOTION_NAMES[Prefs.MOTION_DEFAULT]})", Prefs.MOTION_NAMES,
                 if (Prefs.ownMotionSens(ctx, id)) Prefs.motionSens(ctx, id) else null,

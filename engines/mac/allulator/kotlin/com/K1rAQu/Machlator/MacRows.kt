@@ -154,9 +154,9 @@ internal class MacRows(private val ctx: Context, private val rows: SettingRows, 
         if (run != null) " After turning it on, choose HDR in the game's own settings again." else "", s.hdrOutput) { hdrOutput = it }
 
     fun numbers(): List<Setting> = listOfNotNull(
-        rows.shared(LiveSettings.K_HUD_MODE, "Numbers over the game", "Frames per second, heat and more.", listOf(Option("0", "Off"), Option("1", "On")),
+        rows.shared(LiveSettings.K_HUD_MODE, "Performance overlay", "Frames per second, heat and more.", listOf(Option("0", "Off"), Option("1", "On")),
             s, if (s.hudOn) 1 else 0, if (SharedDefaults.overlay(ctx)) 1 else 0) { hudOn = it != 0 },
-        if (s.hudOn) Setting.Page("hud_look", "Which numbers, and how they look", "", "", rows.livePage { hudPage() }) else null,
+        if (s.hudOn) Setting.Page("hud_look", "What it shows, and how it looks", "", "", rows.livePage { hudPage() }) else null,
     )
 
     /** One look for all Mac games ([HudSettings]). */
@@ -168,7 +168,7 @@ internal class MacRows(private val ctx: Context, private val rows: SettingRows, 
             SettingsSection(Topic.PICTURE, "Numbers", HudGroup.values().flatMap { g -> g.runs.flatMap { it.items.toList() } }.filter { it in offered }.map { item ->
                 rows.toggle("hud_item_${item.key}", NUMBERS.getValue(item), "", item in shown) { on ->
                     val next = HudItem.switched(hud.items, item, on, offered)
-                    require(on || next != hud.items) { "One number always stays. To hide them all, turn off the numbers over the game." }
+                    require(on || next != hud.items) { "One number always stays. To hide them all, turn off the performance overlay." }
                     hud.items = next
                 }
             } + if (HudItem.POWER !in shown) emptyList() else listOf(Setting.Choice("hud_batteries", "Batteries in the phone", "If the watts are half of what they should be, choose two.",
@@ -181,9 +181,9 @@ internal class MacRows(private val ctx: Context, private val rows: SettingRows, 
                 rows.choice("hud_place", "Place", "", HUD_PLACES.mapIndexed { i, l -> Option("$i", l) } + if (place == null) listOf(Option(MOVED, "Where you moved them")) else emptyList(),
                     place?.toString() ?: MOVED) { v -> v.toIntOrNull()?.let { HudPlace.ofCorner(it) }?.let { (x, y) -> hud.x = x; hud.y = y } },
                 rows.toggle("hud_move", "Move them with a finger", "A tap on them opens their settings.", !s.hud.locked) { hud.locked = !it },
-                rows.range("hud_scale", "Size of the numbers", "", HudPlace.SCALE_MIN, HudPlace.SCALE_MAX, 5, s.hud.scale, "%") { hud.scale = it },
-                rows.range("hud_opacity", "How visible the numbers are", "", HudSettings.OPACITY_MIN, 100, 5, s.hud.opacity, "%") { hud.opacity = it },
-                rows.toggle("hud_background", "Dark card behind the numbers", "", s.hud.background) { hud.background = it },
+                rows.range("hud_scale", "Overlay size", "", HudPlace.SCALE_MIN, HudPlace.SCALE_MAX, 5, s.hud.scale, "%") { hud.scale = it },
+                rows.range("hud_opacity", "Overlay opacity", "", HudSettings.OPACITY_MIN, 100, 5, s.hud.opacity, "%") { hud.opacity = it },
+                rows.toggle("hud_background", "Dark card behind the overlay", "", s.hud.background) { hud.background = it },
             )),
         )
     }
@@ -194,7 +194,7 @@ internal class MacRows(private val ctx: Context, private val rows: SettingRows, 
         rows.choice("record_quality", "Quality of the video", "", listOf(Option("0", "Small file"), Option("1", "Good"), Option("2", "Best")),
             s.recordQuality) { recordQuality = it },
         rows.toggle("record_hevc", "Smaller files with H.265", "Older programs can't open them.", s.recordHevc) { recordHevc = it },
-        rows.toggle("record_hud", "Numbers in the video", "", s.recordHud) { recordHud = it },
+        rows.toggle("record_hud", "Overlay in the video", "", s.recordHud) { recordHud = it },
         rows.toggle("record_mic", "Your voice in the video", "Use headphones, or the game's sound is heard twice.",
             s.recordMic) { recordMic = it },
     )
@@ -202,7 +202,7 @@ internal class MacRows(private val ctx: Context, private val rows: SettingRows, 
     // ---- performance ----
 
     fun speed(): List<Setting> = listOfNotNull(
-        rows.choice("fps_limit", "Frames per second, at most", "A steady lower number feels smoother and keeps the phone cooler.",
+        rows.choice("fps_limit", "FPS limit", "A steady lower number feels smoother and keeps the phone cooler.",
             listOf(Option("0", "No limit")) + (LiveSettings.FPS_LIMIT_MIN..LiveSettings.FPS_LIMIT_MAX step LiveSettings.FPS_STEP).map { Option("$it", "$it") },
             s.fpsLimit) { fpsLimit = it },
         rows.shared(LiveSettings.K_SCREEN_RATE, "Screen refresh rate", "What the game is told about the screen. From the next start.",
@@ -326,7 +326,7 @@ internal class MacRows(private val ctx: Context, private val rows: SettingRows, 
         rows.toggle("overlay_pause", "Pause while the menu is open", "Works in many games.", s.overlay.pauseOnOpen) { overlay.pauseOnOpen = it }
 
     fun hudPipelines(): Setting =
-        rows.toggle("hud_pipelines", "Shaders in the numbers over the game", "", s.hud.pipelines) { hud.pipelines = it }
+        rows.toggle("hud_pipelines", "Shaders in the overlay", "", s.hud.pipelines) { hud.pipelines = it }
 
     fun waitForShaders(): Setting =
         rows.toggle("wait_for_shaders", "Wait for every shader", "The picture stands still until a shader is ready.", s.waitForShaders) { waitForShaders = it }

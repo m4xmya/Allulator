@@ -120,7 +120,7 @@ The current list, each conflict with the patch that removes it, is `tools/audit_
 - A bridge never shows a screen. A start is an answer: start, ask this first, choose one of these, or cannot start because.
 - **Settings are data** (`Setting.Toggle`, `Choice`, `Range`, `Text`, `Task`, ...) under a topic: Picture, Performance, Controls, Sound,
   Saves, Storage, System, Advanced. One screen draws them all. Rows of different engines on one subject sit on one page.
-- What holds for every game (side bars, the numbers over the game, the highest refresh rate) is one value in `SharedDefaults`. An engine
+- What holds for every game (side bars, the performance overlay, the highest refresh rate) is one value in `SharedDefaults`. An engine
   reads it when the game has no value of its own.
 - **One menu over every game** (`GameMenu` in `:ui`). An engine gives its rows (`GameMenuSource`); it has no menu of its own.
 - **One set of controller settings** (`Pads` in `:core`) that each engine's game window asks before the game gets a button or a stick.
@@ -532,6 +532,25 @@ Rules for every patch:
   - *In the game's sheet*: "Speed or stability" is also in the sheet of a Windows game (long press), because the owner could not find it in the settings (`GameEngine.speed`).
   - *Which GameHub*: the one that was looked at was BannerHub 7, a rebuild of GameHub 7.0.0 by XiaoJi. The owner named gamehub.xiaoji.com afterwards, and it is the same app.
   - *Not seen on a phone*: all of it. Checks 123 to 133 of `DEVICE_CHECK.md`.
+
+- **P73 Buttons on the screen: Auto.** The owner's report: a Windows game showed the touch buttons with a controller connected, while its settings said "None".
+  - *The cause*: "None" was not kept. Such a game took the layout that was used last in any game, and nothing looked for a controller.
+  - *Now*: Auto, Always or Never, and the layout is a row of its own. Auto is what a game begins with. The buttons go when a controller is connected and come back when it is gone.
+  - *The other systems* hid theirs already. Their first choice is called Auto now too.
+  - *A change*: a Windows game that had "None" shows buttons when no controller is connected. "Never" is kept.
+  - *Not seen on a phone*. Checks 134 and 135 of `DEVICE_CHECK.md`.
+
+- **P74 The overlay and the FPS limit of Windows games.** The owner's report: the numbers stayed although they were turned off, their name was odd, and the FPS limit was not to be found.
+  - *The overlay*: the first start of a game with the overlay on saved "Modern" as that game's own choice, which nobody had made. It is no longer saved, and once after the update it is taken out of the games. Somebody who chose "Modern" for one game on purpose has to choose it again if Allulator's own setting is off.
+  - *The names*: "Numbers over the game" is "Performance overlay" and "Frames per second, at most" is "FPS limit", on every system.
+  - *The FPS limit* of a Windows game was under Picture, and is under Performance now like on the other systems, in the settings and in the menu over a game.
+  - *Not seen on a phone*. Checks 136 to 138 of `DEVICE_CHECK.md`.
+- **P75 A calmer controller animation.** The owner asked for the one of P68 with less of what looks generated. It was reviewed by the rules of Emil Kowalski's `improve-animations` skill (github.com/emilkowalski/skills, MIT).
+  - *Gone*: the buttons that press themselves with their rings, the crosses and dots, the flash and the bounce when the halves meet, the outlines that fly out, the shaking screen, the words that spring in.
+  - *Kept*: the two halves, one hit, the screen that becomes the A, the way back through the A's screen, and that any button or a touch ends it.
+  - *Changed*: it shows the controller's name and "Connected". 2.15 seconds, not 2.9, at the same speed the owner chose. The camera starts and stops softly. Three beats are left in the sound and the vibration. The sounds come from `tools/engage_sound.py`.
+  - *Seen* as pictures from the app's own drawing, upright and sideways. *Not seen on a phone*. Check 140 of `DEVICE_CHECK.md`.
+- **Open: the movies of Persona 4 Arena Ultimax.** Measured on the owner's phone: about one new picture in 0.9 seconds during a movie, with the game's main thread at 100%. The game itself held its limit of 30. Shaders are not the cause, and decoding the movie takes little. The first suspect is the ordered memory access of Intermediate, the start value since 0.8.0, and it is not proven: DXVK 2.3.1 asks for cached memory for the pictures a game writes, where that access was fast in a test. Check 139 decides it.
 
 *Done* means: written, and its unit tests pass on a computer. What P57 does not name has not been seen on a phone.
 

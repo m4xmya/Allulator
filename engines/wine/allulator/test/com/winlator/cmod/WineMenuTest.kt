@@ -31,6 +31,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.robolectric.Robolectric
@@ -162,10 +163,22 @@ class WineMenuTest : WineTest() {
         call("setupSidebarHudControls")
         call("setupSidebarGraphicsControls")
         call("setupSidebarInputControls")
+        TouchButtons.controller = { controller }
+        start()
         menu.ready()
         game.windowManager.addView(game.window.decorView, game.window.attributes)   // some of the old menu's parts wait for the window
         idle()
     }
+
+    private var controller = false
+    private val realController = TouchButtons.controller
+    @After fun realControllers() { TouchButtons.controller = realController }
+
+    /** What the window does with the buttons on the screen when a game starts. */
+    private fun start() { ReflectionHelpers.callInstanceMethod<Any?>(game, "readTouchButtons") }
+    private fun connect(on: Boolean) { controller = on; game.padsChanged(); idle() }
+    private val buttons get() = game.inputControlsView
+    private fun seen() = buttons.visibility == View.VISIBLE && buttons.profile != null && buttons.isShowTouchscreenControls
 
     private fun rows(from: List<Setting> = menu.sections().flatMap { it.items }): Map<String, Setting> = from.associateBy { it.key }
     private fun page(key: String) = rows((rows()[key] as Setting.Page).sections.read(game).flatMap { it.items })
@@ -246,11 +259,29 @@ class WineMenuTest : WineTest() {
         assertEquals(11, page("hudShow").size)
     }
 
+    @Test fun theLimitIsUnderPerformance() {
+        val at = menu.sections().filter { part -> part.items.any { it.key == "nativeFpsLimit" } }
+        assertEquals(listOf(com.allulator.core.Topic.PERFORMANCE), at.map { it.topic })
+    }
+
+    @Test fun theOverlayFollowsTheAppUntilTheGameHasItsOwn() {
+        // The old list says its choice by itself when it is drawn for the first time
+        val style = game.findViewById<Spinner>(R.id.SPHudStyle)
+        style.onItemSelectedListener!!.onItemSelected(style, null, style.selectedItemPosition, 0)
+        assertEquals("", Shortcut(shortcut.container, shortcut.file).getExtra("hudMode"))
+        choose("hudMode", "0")
+        assertEquals("0", Shortcut(shortcut.container, shortcut.file).getExtra("hudMode"))
+        choose("hudMode", "2")
+        assertEquals("2", Shortcut(shortcut.container, shortcut.file).getExtra("hudMode"))
+    }
+
     @Test fun rowsComeAndGoLikeTheSwitches() {
         assertFalse("frameGenFlowScale" in rows())
         assertFalse("graphicsSharpness" in rows())
         choose("hudMode", "0")
         assertFalse("hudShow" in rows())
+        choose("touchButtons", "off")
+        assertFalse("controlsProfile" in rows())
         assertFalse("controlsEdit" in rows())
         choose("rendererFilterMode", "2")
         assertTrue("graphicsSharpness" in rows())
@@ -366,12 +397,90 @@ class WineMenuTest : WineTest() {
         turn("enableRelativeMouse", false)
         assertEquals("", shortcut.getExtra("enableRelativeMouse"))
         choose("controlsProfile", "1")
-        assertTrue(shortcut.getExtra("controlsProfile").isNotEmpty())
+        assertEquals("1", shortcut.getExtra("controlsProfile"))
+        assertEquals("1", value("controlsProfile"))
         assertTrue("controlsEdit" in rows())
-        choose("controlsProfile", "0")
-        assertEquals("", shortcut.getExtra("controlsProfile"))
+        choose("touchButtons", "on")
+        assertEquals("on", shortcut.getExtra("touchButtons"))
+        choose("touchButtons", "auto")
+        assertEquals("", shortcut.getExtra("touchButtons"))
         (page("vibration")["vibration0"] as Setting.Toggle).set.set(false)
         assertFalse(game.winHandler.isVibrationEnabledForSlot(0))
+    }
+
+    @Test fun theButtonsGoAwayForAController() {
+        assertEquals("auto", value("touchButtons"))
+        assertTrue(seen())
+        connect(true)
+        assertFalse(seen())
+        assertEquals(null, buttons.profile)
+        connect(false)
+        assertTrue(seen())
+        choose("touchButtons", "on")
+        connect(true)
+        assertTrue(seen())
+        choose("touchButtons", "auto")
+        assertFalse(seen())
+    }
+
+    @Test fun aGameStartsWithoutThemWhenAControllerIsThere() {
+        PreferenceManager.getDefaultSharedPreferences(ctx).edit().putInt("selected_profile_index", 1).commit()   // used in another game, with 0.8.0
+        controller = true
+        start()
+        assertFalse(seen())
+        controller = false
+        start()
+        assertTrue(seen())
+        assertEquals(game.touchLayouts[1].id, buttons.profile.id)
+    }
+
+    @Test fun neverIsNeverWhateverAnotherGameUsed() {
+        choose("controlsProfile", "1")
+        choose("touchButtons", "off")
+        assertFalse(seen())
+        connect(true)
+        connect(false)
+        assertFalse(seen())
+        start()
+        assertFalse(seen())
+        assertEquals("off", value("touchButtons"))
+    }
+
+    @Test fun windowsOwnDesktopHasNoButtonsUntilTheyAreWanted() {
+        ReflectionHelpers.setField(game, "shortcut", null)
+        start()
+        assertFalse(seen())
+        choose("touchButtons", "auto")
+        assertTrue(seen())
+        start()
+        assertTrue(seen())
+        assertEquals("auto", shortcut.container.getExtra("touchButtons"))
+    }
+
+    @Test fun aLayoutsOwnButtonsForAControllerStay() {
+        val file = com.winlator.cmod.inputcontrols.ControlsProfile.getProfileFile(ctx, 1)
+        val pad = org.json.JSONObject("""{"id":"pad","name":"Pad","controllerBindings":[{"keyCode":96,"binding":"KEY_A"}]}""")
+        file.writeText(org.json.JSONObject(file.readText()).put("controllers", org.json.JSONArray().put(pad)).toString())
+        choose("controlsProfile", "1")
+        connect(true)
+        assertFalse(seen())
+        assertEquals(View.GONE, buttons.visibility)
+        assertEquals(1, buttons.profile.id)
+        choose("touchButtons", "off")
+        assertEquals(null, buttons.profile)
+    }
+
+    @Test fun aTouchedButtonIsLetGoOfWhenAControllerComes() {
+        choose("controlsProfile", "1")
+        buttons.touchpadView = ReflectionHelpers.getField(game, "touchpadView")
+        buttons.layout(0, 0, 1280, 720)
+        buttons.draw(android.graphics.Canvas(android.graphics.Bitmap.createBitmap(1280, 720, android.graphics.Bitmap.Config.ARGB_8888)))
+        val key = buttons.profile.elements.first { it.type == com.winlator.cmod.inputcontrols.ControlElement.Type.BUTTON && it.getBindingAt(0).isKeyboard }
+        val at = key.boundingBox
+        buttons.onTouchEvent(android.view.MotionEvent.obtain(1, 1, android.view.MotionEvent.ACTION_DOWN, at.exactCenterX(), at.exactCenterY(), 0))
+        assertTrue(pressed().isNotEmpty())
+        connect(true)
+        assertTrue(pressed().isEmpty())
     }
 
     @Test fun aHeldButtonIsLetGoOfWhenTheMenuOpens() {

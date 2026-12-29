@@ -99,15 +99,18 @@ public class WinHandler {
         this.inputDeviceListener = new InputManager.InputDeviceListener() {
             @Override
             public void onInputDeviceAdded(int deviceId) {
+                activity.padsChanged();   // Allulator
             }
 
             @Override
             public void onInputDeviceRemoved(int deviceId) {
                 releaseSlot(deviceId);
+                activity.padsChanged();   // Allulator
             }
 
             @Override
             public void onInputDeviceChanged(int deviceId) {
+                activity.padsChanged();   // Allulator
             }
         };
         if (inputManager != null) {

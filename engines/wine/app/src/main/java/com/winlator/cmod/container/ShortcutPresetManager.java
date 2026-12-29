@@ -32,7 +32,7 @@ public final class ShortcutPresetManager {
         {"screenSize","fullscreenStretched","frameGen","frameGenMultiplier",
          "frameGenTargetRate","frameGenFlowScale","sharpnessEffect","sharpnessLevel",
          "sharpnessDenoise"},
-        {"controlsProfile","inputType","exclusiveXInput","disableXinput",
+        {"controlsProfile","touchButtons","inputType","exclusiveXInput","disableXinput",
          "enableRelativeMouse","disableMouse","hideCursor","simTouchScreen","syncCpuTopology","cpuList"}
     };
 

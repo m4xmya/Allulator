@@ -402,6 +402,17 @@ public class InputControlsView extends View {
         else this.profile = null;
     }
 
+    /** Allulator: what a finger holds is let go of before the buttons go away. The game would never hear that the finger was lifted. */
+    public void letGo() {
+        ControlsProfile now = getProfile();
+        if (now == null || getVisibility() != VISIBLE) return;
+        for (int finger = 0; finger < 10; finger++) for (ControlElement element : now.getElements()) element.handleTouchUp(finger);
+        long time = android.os.SystemClock.uptimeMillis();
+        MotionEvent end = MotionEvent.obtain(time, time, MotionEvent.ACTION_CANCEL, 0f, 0f, 0);
+        if (touchpadView != null) touchpadView.onTouchEvent(end);
+        end.recycle();
+    }
+
     public boolean isShowTouchscreenControls() {
         return showTouchscreenControls;
     }

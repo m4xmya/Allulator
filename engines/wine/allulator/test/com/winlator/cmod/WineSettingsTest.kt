@@ -256,7 +256,7 @@ class WineSettingsTest : WineTest() {
         choose("controlsProfile", "$id")
         val delete = rows(WineBridge.settings(ctx)).first { it.path == listOf("win_layouts", "win_layout_$id", "win_layout_delete") }.setting as Setting.Task
         assertTrue(delete.run.run(ctx, TaskInput("", null), Progress.None).ok)
-        assertEquals("0", chosen("controlsProfile"))
+        assertEquals("the usual one again", "3", chosen("controlsProfile"))
         assertEquals("", WineLibrary.open(ctx, game.key)!!.getExtra("controlsProfile"))
     }
 

@@ -49,7 +49,7 @@ internal class EngageFeel(private val ctx: Context, private val pad: Int) {
 
     companion object {
         val BEATS = listOf(
-            Beat(240, 90, 100), Beat(330, 20, 40), Beat(460, 30, 50), Beat(580, 25, 35), Beat(660, 25, 40), Beat(740, 25, 45), Beat(1100, 160, 70), Beat(2240, 20, 25),
+            Beat(240, 90, 100), Beat(680, 30, 35), Beat(1620, 20, 25),
         )
 
         private fun real(ms: Int) = (ms / EngageTime.SPEED).roundToInt()

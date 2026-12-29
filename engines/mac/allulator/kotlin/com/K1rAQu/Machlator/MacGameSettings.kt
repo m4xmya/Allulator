@@ -34,7 +34,7 @@ internal class MacGameSettings(private val ctx: Context, private val e: GameEntr
             SettingsSection(Topic.PICTURE, "Sharper picture", live.sharper()),
             SettingsSection(Topic.PICTURE, "Frame generation", live.frameGeneration()),
             SettingsSection(Topic.PICTURE, "Textures and detail", detail()),
-            SettingsSection(Topic.PICTURE, "Numbers over the game", live.numbers()),
+            SettingsSection(Topic.PICTURE, "Performance overlay", live.numbers()),
             recordings().section(),
             SettingsSection(Topic.PERFORMANCE, "Speed", live.speed()),
             SettingsSection(Topic.PERFORMANCE, "Heat and battery", live.heat()),

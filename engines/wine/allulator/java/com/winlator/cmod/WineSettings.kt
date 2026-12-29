@@ -150,7 +150,7 @@ internal object WineSettings {
                         TaskResult.done("Saved as $name.")
                     } catch (_: IOException) { TaskResult.failed("Nothing can be saved in this folder. Pick another one.") }
                 },
-                task("delete", "Delete", danger = true, confirm = "Games that use \"${layout.name}\" have no buttons on the screen afterwards.") { c, all, now, _ ->
+                task("delete", "Delete", danger = true, confirm = "Games that use \"${layout.name}\" get the usual buttons again.") { c, all, now, _ ->
                     all.removeProfile(now)
                     for (e in WineLibrary.containers(c)) for (game in WineLibrary.shortcuts(c, e)) if (game.getExtra("controlsProfile") == "$id") {   // its number is given to a new layout
                         game.putExtra("controlsProfile", null)

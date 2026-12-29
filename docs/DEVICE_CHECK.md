@@ -133,7 +133,7 @@ Copy the saves out first.
 | 80 | One row by platform: swipe up and down, then the same with a controller, quickly. | The next platform slides in from that side. Coming back, the row is where it was. |
 | 81 | Hold a cover › Find a cover: write another name, search, pick a cover. | The cover changes, and is still there after the app is closed and opened. |
 | 82 | A Mac game that ran before this version: start it, play for ten minutes, start it again. | The first start takes longer, the second does not. The picture and the speed are as before or better. |
-| 83 | In a Mac game: Numbers over the game, choose three of them, move them with a finger. | Only those three are shown, there, also in the next Mac game. |
+| 83 | In a Mac game: Performance overlay, choose three of them, move them with a finger. | Only those three are shown, there, also in the next Mac game. |
 | 84 | A Mac game with a camera and a controller that has a gyroscope: Aim by moving the phone or controller. | Turning the controller moves the camera, the right way round. |
 
 ## Controller engaged and Switch 2 games (P68 and P69)
@@ -208,6 +208,13 @@ Keep a copy of the saves of each game before these.
 | 131 | A Windows game that is stuck, for example Another Crab's Treasure on Fast. Then a game that loads for long, and a paused game, each for more than a minute. | The message comes after about a minute, and "Use Compatibility" is kept for the next start. It never comes while a game loads or is paused. |
 | 132 | A Windows game: long press, "Speed or stability". Then look in its settings, Performance. | Both show and change the same value. |
 | 133 | The test apps named `com.antutu.ABenchMark` and `com.primatelabs.geekbench6` beside `com.allulator.app`: the same game in the same place, one after the other, each from a cool phone. | Write down the clock limits of the middle and fast cores and the frame rate of each. |
+| 134 | A Windows game with "Buttons on the screen" on Auto: start it with a controller connected, disconnect it, connect it again. | No buttons at the start. They come within a second and go again. The controller is player 1 each time. |
+| 135 | The same game on Never, after another game was played with a layout. Then on Always with a controller. | Never: no buttons, also after a restart. Always: buttons and controller. |
+| 136 | Settings, Picture, Performance overlay off. Then a Windows game that showed the overlay before. | No overlay. On again: it is back at the next start. |
+| 137 | The same game with its own Performance overlay on Off, and Allulator's on. | No overlay in this game, also after a restart. |
+| 138 | FPS limit under Performance, in a Windows game's settings and in the menu over it. | Both show the same value, and a change in the menu works at once. |
+| 139 | Persona 4 Arena Ultimax, the opening movie: with "Speed or stability" on Intermediate, then on Performance. | Write down whether the movie runs smoothly with each. |
+| 140 | On Home, connect a controller, with the phone sideways and upright, in each sound set. | One hit that is seen, heard and felt together. The controller's name with "Connected", then Home. Nothing stutters. |
 
 For 133: the OnePlus 15's own list (`sys_thermal_control_config.xml`, version 2026081510, as published by TheMuppets) has two rules for benchmarks. AnTuTu and Ludashi share one. 3DMark and Geekbench share the other, which holds back the processor one heat step later but dims the screen from step 9. On a realme GT 7, 3DMark is held back from the start and Geekbench is not.
 

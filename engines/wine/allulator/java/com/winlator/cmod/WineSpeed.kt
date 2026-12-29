@@ -24,6 +24,8 @@ internal object WineSpeed {
     private const val DONE = "faster_defaults"
     private const val DONE_STEADY = "steady_defaults"
     private const val DONE_ASYNC = "async_shaders"
+    private const val DONE_OVERLAY = "overlay_follows"
+    private const val OVERLAY = "hudMode"
     private const val DIRECTX = "dxwrapperConfig"
     /** Each DXVK that waits for its shaders, and the same version that does not. */
     private val ASYNC = mapOf("2.3.1" to "2.3.1-gplasync", "1.10.3" to "1.10.3-async")
@@ -70,6 +72,22 @@ internal object WineSpeed {
             } ?: false
         }
         if (done) prefs.edit().putBoolean(DONE_ASYNC, true).apply()
+    }
+
+    /**
+     * Once after the update: until 0.8.0 a game that was played with Allulator's overlay kept "Modern" as a choice of its own, which nobody had made,
+     * and showed it when Allulator's was off. Those follow Allulator again. "Off" and the other looks were chosen, and stay.
+     */
+    fun overlayOnce(ctx: Context) {
+        val prefs = WineLibrary.prefs(ctx)
+        if (prefs.getBoolean(DONE_OVERLAY, false)) return
+        val done = WineLibrary.containers(ctx).all { c ->
+            WineLibrary.editing(c.id) {
+                for (game in WineLibrary.shortcuts(ctx, c)) if (game.getExtra(OVERLAY) == "2") { game.putExtra(OVERLAY, null); game.saveData() }
+                true
+            } ?: false
+        }
+        if (done) prefs.edit().putBoolean(DONE_OVERLAY, true).apply()
     }
 
     /** null: it stays as it is */

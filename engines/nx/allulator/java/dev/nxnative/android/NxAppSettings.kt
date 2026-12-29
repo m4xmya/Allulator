@@ -18,8 +18,9 @@ import java.io.IOException
 internal object NxAppSettings {
 
     val SIDE_BARS = arrayOf("Black", "Pattern", "Button guide", "Live numbers")
-    val TOUCH = arrayOf("When no controller is connected", "Always", "Never")
-    const val CAP = "Frames per second, at most"
+    val TOUCH = arrayOf("Auto", "Always", "Never")
+    const val TOUCH_NOTE = "Auto: when no controller is connected."
+    const val CAP = "FPS limit"
     const val ADDED = "Added frames"
     const val ENLARGE = "Enlarge the picture with"
     const val TOUCH_TITLE = "Buttons on the screen"
@@ -66,8 +67,8 @@ internal object NxAppSettings {
         if (!Prefs.overlay(ctx, id) && !Prefs.showBuildVersion(ctx, id)) return emptyList()   // the label has the same size and strength
         val p = Prefs.of(ctx)
         return listOf(
-            Setting.Range("nx.hud.size", "Size of the numbers", "", 50, 150, 10, p.getInt("hud_size_pct", 70), "%") { p.edit().putInt("hud_size_pct", it).commit() },
-            Setting.Range("nx.hud.opacity", "How visible the numbers are", "", 10, 100, 10, Overlay.opacity(p), "%") { p.edit().putInt("hud_opacity_pct", it).commit() },
+            Setting.Range("nx.hud.size", "Overlay size", "", 50, 150, 10, p.getInt("hud_size_pct", 70), "%") { p.edit().putInt("hud_size_pct", it).commit() },
+            Setting.Range("nx.hud.opacity", "Overlay opacity", "", 10, 100, 10, Overlay.opacity(p), "%") { p.edit().putInt("hud_opacity_pct", it).commit() },
         )
     }
 
@@ -76,10 +77,10 @@ internal object NxAppSettings {
         val rows = mutableListOf<Setting>()
         // The row for every game stands on the same page, and each game has its own. This one is only for who had set it apart for the Switch
         if (p.contains("overlay")) rows += NxRows.switch(
-            "nx.overlay", "Numbers over the game", "", NxRows.shared(NxRows.onOff(SharedDefaults.overlay(ctx))), Prefs.overlay(ctx),
+            "nx.overlay", "Performance overlay", "", NxRows.shared(NxRows.onOff(SharedDefaults.overlay(ctx))), Prefs.overlay(ctx),
         ) { if (it == null) p.edit().remove("overlay").commit() else Prefs.overlay(ctx, it) }
         if (Prefs.overlay(ctx)) {
-            rows += Setting.Choice("nx.hud", "What they show", "", HUD.mapIndexed { i, n -> Option("$i", n) }, Overlay.style(p).toString()) { p.edit().putInt("hud_style", it.toInt()).commit() }
+            rows += Setting.Choice("nx.hud", "What it shows", "", HUD.mapIndexed { i, n -> Option("$i", n) }, Overlay.style(p).toString()) { p.edit().putInt("hud_style", it.toInt()).commit() }
         }
         rows += look(ctx, null)
         rows += Setting.Toggle("nx.hud.tag", "The words SWITCH 2 at the top", "", Prefs.showBuildVersion(ctx)) { p.edit().putBoolean("overlay_tag", it).commit() }
@@ -189,7 +190,7 @@ internal object NxAppSettings {
     // ---- Controls ----
 
     private fun touch(ctx: Context) = SettingsSection(Topic.CONTROLS, "", listOf(
-        Setting.Choice("nx.touch.all", TOUCH_TITLE, "", TOUCH.mapIndexed { i, n -> Option(i.toString(), n) }, TouchControls.mode(ctx).toString()) { TouchControls.mode(ctx, it.toInt()) },
+        Setting.Choice("nx.touch.all", TOUCH_TITLE, TOUCH_NOTE, TOUCH.mapIndexed { i, n -> Option(i.toString(), n) }, TouchControls.mode(ctx).toString()) { TouchControls.mode(ctx, it.toInt()) },
         Setting.Choice(
             "nx.touch.kind", "Kind of buttons", "",
             listOf(

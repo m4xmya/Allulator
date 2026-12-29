@@ -48,7 +48,7 @@ import org.junit.Test
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
-/** "Controller engaged": when it plays, how it ends, and what has the controller afterwards. */
+/** The animation for a connected controller: when it plays, how it ends, and what has the controller afterwards. */
 @OptIn(ExperimentalTestApi::class)
 class ControllerEngagedTest : ScreenTest() {
     private val app: Application get() = RuntimeEnvironment.getApplication()
@@ -87,14 +87,14 @@ class ControllerEngagedTest : ScreenTest() {
     private fun pass(ms: Long) = compose.mainClock.advanceTimeBy(ms)
     /** What a moment of the design is on the clock. */
     private fun design(ms: Long) = (ms / EngageTime.SPEED).toLong()
-    private fun shown(name: String = ", Xbox Wireless Controller") = compose.onAllNodesWithContentDescription("Controller engaged$name").fetchSemanticsNodes().size
+    private fun shown(name: String = "Xbox Wireless Controller") = compose.onAllNodesWithContentDescription("$name connected").fetchSemanticsNodes().size
     private fun focused() = compose.onAllNodes(isFocused()).fetchSemanticsNodes()
     private fun onIt() = focused().single().config.let { it.getOrNull(SemanticsProperties.Text)?.joinToString() to it.getOrNull(SemanticsProperties.ContentDescription) }
     private fun started() = win.log.filter { it.startsWith("start ") }
 
     private fun moments(name: String) {
         var at = 0L
-        for (ms in listOf(120L, 245L, 480L, 755L, 960L, 1130L, 1700L, 2100L, 2240L)) { val real = design(ms); pass(real - at); at = real; picture("engaged_${name}_%04d".format(ms)) }
+        for (ms in listOf(120L, 245L, 400L, 510L, 600L, 700L, 1290L, 1480L, 1620L)) { val real = design(ms); pass(real - at); at = real; picture("engaged_${name}_%04d".format(ms)) }
     }
 
     @Test @Config(qualifiers = PHONE_WIDE) fun onceAndThenHomeHasTheController() {
@@ -127,8 +127,8 @@ class ControllerEngagedTest : ScreenTest() {
         for (accent in Accent.entries) {
             compose.runOnUiThread { model.prefs.accent = accent; model.prefs.theme = if (accent == Accent.RED) ThemeChoice.LIGHT else ThemeChoice.DARK }
             model.connect(if (accent == Accent.ICE) "A controller with a name that is so long that it can not stand in one line under the A, whoever made it and why ever they did" else "DualSense Wireless Controller")
-            pass(design(480)); picture("engaged_${accent.name}_0480")
-            pass(design(1220)); picture("engaged_${accent.name}_1700")
+            pass(design(330)); picture("engaged_${accent.name}_0330")
+            pass(design(960)); picture("engaged_${accent.name}_1290")
             pass(1200)
             assertNull(model.engaged)
         }
@@ -155,7 +155,7 @@ class ControllerEngagedTest : ScreenTest() {
 
     @Test fun aTapEndsItAlsoWhereTheAppLiesOverIt() {
         val model = home(controller = false)
-        for (ms in listOf(200L, 1700L, 2200L).map(::design)) {
+        for (ms in listOf(200L, 1200L, 1660L).map(::design)) {
             model.connect()
             pass(ms)
             compose.onRoot().performTouchInput { click(Offset(width * 0.25f, height * 0.2f)) }   // a game is there
@@ -194,8 +194,8 @@ class ControllerEngagedTest : ScreenTest() {
         compose.waitForIdle()
         pass(600)
         model.connect()
-        pass(design(1700))
-        picture("engaged_settings_1700")
+        pass(design(1290))
+        picture("engaged_settings_1290")
         pass(1200)
         assertNull(model.engaged)
         assertEquals(1, focused().size)
@@ -228,7 +228,7 @@ class ControllerEngagedTest : ScreenTest() {
         val model = home()
         model.connect("")
         pass(500)
-        assertEquals(1, shown(""))   // a controller without a name
+        assertEquals(1, shown("Controller"))   // one without a name
         here = false; compose.mainClock.autoAdvance = true; compose.waitForIdle()
         assertNull(model.engaged)
         assertEquals(listOf(Cue.ENGAGE), ended)
@@ -252,11 +252,11 @@ class ControllerEngagedTest : ScreenTest() {
 
     @Test fun theVibrationHasTheSameBeats() {
         val (ms, power) = EngageFeel.line(100)
-        // at the design's own speed: 240, 90, 0, 20, 110, 30, 90, 25, 55, 25, 55, 25, 335, 160, 980, 20
-        assertArrayEquals(longArrayOf(300, 113, 0, 25, 137, 38, 112, 31, 69, 31, 69, 31, 419, 200, 1225, 25), ms)
-        assertEquals(2825L, ms.sum())
-        assertEquals(listOf(100, 40, 50, 35, 40, 45, 70, 25).map { it * 255 / 100 }, power.filter { it > 0 })
-        assertEquals(listOf(EngageTime.HIT, EngageTime.LATCH, EngageTime.PAD, *EngageTime.BUTTONS.toTypedArray(), EngageTime.LAND, EngageTime.HOME), EngageFeel.BEATS.map { it.at / 1000f })
+        // at the design's own speed: 240, 90, 350, 30, 910, 20
+        assertArrayEquals(longArrayOf(300, 113, 437, 38, 1137, 25), ms)
+        assertEquals(2050L, ms.sum())
+        assertEquals(listOf(100, 35, 25).map { it * 255 / 100 }, power.filter { it > 0 })
+        assertEquals(listOf(EngageTime.HIT, EngageTime.LAND, EngageTime.HOME), EngageFeel.BEATS.map { it.at / 1000f })
         assertEquals(ms.size, power.size)
         assertEquals(50 * 255 / 100, EngageFeel.line(50).second.max())
     }

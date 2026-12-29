@@ -705,18 +705,12 @@ public class XServerDisplayActivity extends AppCompatActivity {
             }
         }
 
-        String controlsProfile = shortcut != null ? shortcut.getExtra("controlsProfile", "") : "";
-
         com.winlator.cmod.services.NotificationService.start(this);   // Allulator: one notification, by the service
 
         Runnable runnable = () -> {
             if (exiting.get()) return;
             setupUI();
             setupSidebarInputControls();
-            if (controlsProfile.isEmpty()) {
-
-                simulateConfirmInputControlsDialog();
-            }
             Executors.newSingleThreadExecutor().execute(() -> {
                 synchronized (startupLock) {
                     if (exiting.get()) return;
@@ -1737,11 +1731,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
                 if (inputControlsView.getVisibility() == View.VISIBLE) {
                     hideInputControls();
                 } else {
-                    ControlsProfile cur = inputControlsView.getProfile();
-                    if (cur == null && inputControlsManager != null) {
-                        java.util.ArrayList<ControlsProfile> list = inputControlsManager.getProfiles();
-                        if (list != null && !list.isEmpty()) cur = list.get(0);
-                    }
+                    ControlsProfile cur = touchLayout;   // Allulator: the game's own
                     if (cur != null) showInputControls(cur);
                     else if (modernSidebar != null) modernSidebar.open();
                 }
@@ -1803,11 +1793,6 @@ public class XServerDisplayActivity extends AppCompatActivity {
         inputControlsView.setVisibility(View.GONE);
         rootView.addView(inputControlsView);
 
-        boolean isTimeoutEnabled = preferences.getBoolean("touchscreen_timeout_enabled", false);
-        if (isTimeoutEnabled) {
-            startTouchscreenTimeout();
-        }
-
         if (container != null) {
             int hudMode = getHudMode();
 
@@ -1861,19 +1846,14 @@ public class XServerDisplayActivity extends AppCompatActivity {
         }
 
         if (shortcut != null) {
-            String controlsProfile = shortcut.getExtra("controlsProfile");
-            if (!controlsProfile.isEmpty()) {
-                ControlsProfile profile = inputControlsManager.getProfile(Integer.parseInt(controlsProfile));
-                if (profile != null)
-                    showInputControls(profile);
-            }
-
             String simTouchScreen = shortcut.getExtra("simTouchScreen");
             touchpadView.setSimTouchScreen(simTouchScreen.equals("1"));
             if (simulateTouchScreen) {
                 renderer.setCursorVisible(false);
             }
         }
+
+        readTouchButtons();   // Allulator
 
         AppUtils.observeSoftKeyboardVisibility(drawerLayout, renderer::setScreenOffsetYRelativeToCursor);
 
@@ -2746,6 +2726,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
                     public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
                         if (swHudMaster == null || !swHudMaster.isChecked()) return;
                         int newStyle = pos + 1;
+                        if (newStyle == getHudMode()) return;   // Allulator: a list says its choice by itself when it is first drawn
                         if (classicHud != null) classicHud.disableByUser(false);
                         if (modernHud  != null) modernHud.disableByUser(false);
                         enableHudLazily(newStyle);
@@ -3592,39 +3573,15 @@ public class XServerDisplayActivity extends AppCompatActivity {
         private void setupSidebarInputControls() {
         if (inputControlsView == null || inputControlsManager == null) return;
 
-        Spinner spInputControlsProfile = findViewById(R.id.SPInputControlsProfile);
+        // Allulator: when the buttons are there and in which layout is chosen in the app's own menu (setTouchButtons), not in the list that was here
         Switch swShowTouchscreenControls = findViewById(R.id.SWShowTouchscreenControls);
         Switch swEnableTimeout = findViewById(R.id.SWEnableTouchscreenTimeout);
         Switch swEnableHaptics = findViewById(R.id.SWEnableTouchscreenHaptics);
         View btInputControlsSettings = findViewById(R.id.BTInputControlsSettings);
         SeekBar sbControlsOpacity = findViewById(R.id.SBControlsOpacity);
 
-        if (spInputControlsProfile == null)
-            return;
-
-        Runnable loadProfileSpinner = () -> {
-            ArrayList<ControlsProfile> profiles = inputControlsManager.getProfiles(true);
-            ArrayList<String> profileItems = new ArrayList<>();
-            int selectedPosition = 0;
-            profileItems.add("-- " + getString(R.string.disabled) + " --");
-            for (int i = 0; i < profiles.size(); i++) {
-                ControlsProfile profile = profiles.get(i);
-                if (inputControlsView.getProfile() != null && profile.id == inputControlsView.getProfile().id)
-                    selectedPosition = i + 1;
-                profileItems.add(profile.getName());
-            }
-
-            int[] profileLabels = new int[profileItems.size()];
-            profileLabels[0] = R.string.sidebar_disabled_profile;
-            ArrayAdapter<String> adapter = createSidebarSpinnerAdapter(profileItems.toArray(new String[0]), profileLabels);
-            adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-            spInputControlsProfile.setAdapter(adapter);
-            spInputControlsProfile.setSelection(selectedPosition, false);
-        };
-        loadProfileSpinner.run();
-
         if (swShowTouchscreenControls != null)
-            swShowTouchscreenControls.setChecked(inputControlsView.isShowTouchscreenControls());
+            swShowTouchscreenControls.setChecked(preferences.getBoolean(TouchButtons.DRAWN, true));
         if (swEnableTimeout != null)
             swEnableTimeout.setChecked(preferences.getBoolean("touchscreen_timeout_enabled", false));
         if (swEnableHaptics != null)
@@ -3641,53 +3598,13 @@ public class XServerDisplayActivity extends AppCompatActivity {
         }
 
         Runnable applySidebarInputControls = () -> {
-            if (swShowTouchscreenControls != null) {
-                boolean showControls = swShowTouchscreenControls.isChecked();
-                inputControlsView.setShowTouchscreenControls(showControls);
-                preferences.edit().putBoolean("show_touchscreen_controls_enabled", showControls).apply();
-            }
-
-            boolean isTimeoutEnabled = swEnableTimeout != null && swEnableTimeout.isChecked();
-            boolean isHapticsEnabled = swEnableHaptics != null && swEnableHaptics.isChecked();
             SharedPreferences.Editor editor = preferences.edit();
-            editor.putBoolean("touchscreen_timeout_enabled", isTimeoutEnabled);
-            editor.putBoolean("touchscreen_haptics_enabled", isHapticsEnabled);
-            editor.putInt("selected_profile_index", spInputControlsProfile.getSelectedItemPosition() - 1);
+            if (swShowTouchscreenControls != null) editor.putBoolean(TouchButtons.DRAWN, swShowTouchscreenControls.isChecked());
+            editor.putBoolean("touchscreen_timeout_enabled", swEnableTimeout != null && swEnableTimeout.isChecked());
+            editor.putBoolean("touchscreen_haptics_enabled", swEnableHaptics != null && swEnableHaptics.isChecked());
             editor.apply();
-
-            int position = spInputControlsProfile.getSelectedItemPosition();
-            ArrayList<ControlsProfile> profiles = inputControlsManager.getProfiles();
-            ControlsProfile selectedProfile = null;
-            if (position > 0 && position - 1 < profiles.size()) {
-                selectedProfile = profiles.get(position - 1);
-                showInputControls(selectedProfile);
-            } else {
-                hideInputControls();
-            }
-            persistControlsProfileToShortcut(selectedProfile);
-
-            if (isTimeoutEnabled && inputControlsView.getVisibility() == View.VISIBLE) {
-                startTouchscreenTimeout();
-            } else if (touchpadView != null) {
-                touchpadView.setOnTouchListener(null);
-            }
+            applyTouchButtons();
         };
-
-        final boolean[] sidebarProfileSpinnerReady = {false};
-        spInputControlsProfile.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override
-            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
-                if (!sidebarProfileSpinnerReady[0]) {
-                    sidebarProfileSpinnerReady[0] = true;
-                    return;
-                }
-                applySidebarInputControls.run();
-            }
-
-            @Override
-            public void onNothingSelected(AdapterView<?> parent) {
-            }
-        });
 
         if (swShowTouchscreenControls != null)
             swShowTouchscreenControls.setOnCheckedChangeListener((buttonView, isChecked) -> applySidebarInputControls.run());
@@ -3698,27 +3615,63 @@ public class XServerDisplayActivity extends AppCompatActivity {
 
         if (btInputControlsSettings != null) {
             btInputControlsSettings.setOnClickListener(v -> {
-                int position = spInputControlsProfile.getSelectedItemPosition();
-                ArrayList<ControlsProfile> profiles = inputControlsManager.getProfiles();
-                if (position <= 0 || position > profiles.size() || inputControlsView == null) {
-                    AppUtils.showToast(this, R.string.no_profile_selected);
-                    return;
-                }
-                // Allulator: only the editor over the game
-                ControlsProfile activeProfile = profiles.get(position - 1);
-                openInGameControlsEditor(activeProfile, applySidebarInputControls);
+                openInGameControlsEditor(touchLayout, this::applyTouchButtons);   // Allulator: only the editor over the game
             });
         }
     }
 
-    private void persistControlsProfileToShortcut(ControlsProfile profile) {
-        if (shortcut == null) return;
-        String newValue = profile != null ? String.valueOf(profile.id) : "";
-        String currentValue = shortcut.getExtra("controlsProfile", "");
-        if (!newValue.equals(currentValue)) {
-            shortcut.putExtra("controlsProfile", newValue.isEmpty() ? null : newValue);
-            shortcut.saveData();
+    // ---- Allulator: when the buttons are on the screen, and in which layout (TouchButtons) ----
+
+    private String touchMode = TouchButtons.AUTO;
+    private ControlsProfile touchLayout;
+    private boolean touchShown;
+    private final Runnable padsLook = () -> {
+        if (touchLayout != null && TouchButtons.shown(touchMode) != touchShown) applyTouchButtons();
+    };
+
+    public String getTouchMode() { return touchMode; }
+    public ControlsProfile getTouchLayout() { return touchLayout; }
+    public ArrayList<ControlsProfile> getTouchLayouts() { return inputControlsManager.getProfiles(true); }
+
+    private String touchExtra(String key) {
+        return shortcut != null ? shortcut.getExtra(key) : container != null ? container.getExtra(key) : "";
+    }
+
+    private void readTouchButtons() {
+        touchMode = TouchButtons.mode(touchExtra(TouchButtons.MODE), shortcut != null);
+        touchLayout = TouchButtons.layout(preferences, getTouchLayouts(), touchExtra(TouchButtons.LAYOUT));
+        applyTouchButtons();
+    }
+
+    public void setTouchButtons(String mode, ControlsProfile layout) {
+        touchMode = mode;
+        touchLayout = layout;
+        if (layout != null) preferences.edit().putInt(TouchButtons.LAST, layout.id).apply();
+        applyTouchButtons();
+    }
+
+    /** A controller came or went. It comes as several devices, one after the other. */
+    public void padsChanged() {
+        timeoutHandler.removeCallbacks(padsLook);
+        if (!exiting.get()) timeoutHandler.postDelayed(padsLook, 400);
+    }
+
+    private void applyTouchButtons() {
+        if (exiting.get() || inputControlsView == null || inGameControlsEditorOverlay != null) return;
+        touchShown = touchLayout != null && TouchButtons.shown(touchMode);
+        if (touchShown) {
+            inputControlsView.setShowTouchscreenControls(preferences.getBoolean(TouchButtons.DRAWN, true));
+            showInputControls(touchLayout);
+        } else {
+            hideInputControls();
+            if (touchLayout != null && TouchButtons.AUTO.equals(touchMode) && TouchButtons.changesControllers(touchLayout)) {
+                inputControlsView.setShowTouchscreenControls(false);
+                inputControlsView.setProfile(touchLayout);
+            }
         }
+        if (touchShown && preferences.getBoolean("touchscreen_timeout_enabled", false)) startTouchscreenTimeout();
+        else touchpadView.setOnTouchListener(null);
+        if (aspectFrameView != null) aspectFrameView.refreshState();
     }
 
     private View inGameControlsEditorOverlay;
@@ -3776,136 +3729,6 @@ public class XServerDisplayActivity extends AppCompatActivity {
             inputControlsView.setTranslucentEditBackground(false);
             inputControlsView.invalidate();
         }
-    }
-
-    private void showInputControlsDialog() {
-        final ContentDialog dialog = new ContentDialog(this, R.layout.input_controls_dialog);
-        dialog.setTitle(R.string.input_controls);
-        dialog.setIcon(R.drawable.icon_input_controls);
-
-        final Spinner sProfile = dialog.findViewById(R.id.SProfile);
-
-        dialog.getWindow().setBackgroundDrawableResource(
-                isDarkMode ? R.drawable.content_dialog_background_dark : R.drawable.content_dialog_background);
-        sProfile.setPopupBackgroundResource(
-                isDarkMode ? R.drawable.content_dialog_background_dark : R.drawable.content_dialog_background);
-
-        int textColor = ContextCompat.getColor(this, isDarkMode ? R.color.white : R.color.black);
-        ViewGroup dialogViewGroup = (ViewGroup) dialog.getWindow().getDecorView().findViewById(android.R.id.content);
-        setTextColorForDialog(dialogViewGroup, textColor);
-
-        Runnable loadProfileSpinner = () -> {
-            ArrayList<ControlsProfile> profiles = inputControlsManager.getProfiles(true);
-            ArrayList<String> profileItems = new ArrayList<>();
-            int selectedPosition = 0;
-            profileItems.add("-- " + getString(R.string.disabled) + " --");
-            for (int i = 0; i < profiles.size(); i++) {
-                ControlsProfile profile = profiles.get(i);
-                if (inputControlsView.getProfile() != null && profile.id == inputControlsView.getProfile().id)
-                    selectedPosition = i + 1;
-                profileItems.add(profile.getName());
-            }
-
-            sProfile.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, profileItems));
-            sProfile.setSelection(selectedPosition);
-        };
-        loadProfileSpinner.run();
-
-        final CheckBox cbShowTouchscreenControls = dialog.findViewById(R.id.CBShowTouchscreenControls);
-        cbShowTouchscreenControls.setChecked(inputControlsView.isShowTouchscreenControls());
-
-        final CheckBox cbEnableTimeout = dialog.findViewById(R.id.CBEnableTimeout);
-        cbEnableTimeout.setChecked(preferences.getBoolean("touchscreen_timeout_enabled", false));
-
-        final CheckBox cbEnableHaptics = dialog.findViewById(R.id.CBEnableHaptics);
-        cbEnableHaptics.setChecked(preferences.getBoolean("touchscreen_haptics_enabled", false));
-
-        final Runnable updateProfile = () -> {
-            int position = sProfile.getSelectedItemPosition();
-            if (position > 0) {
-                showInputControls(inputControlsManager.getProfiles().get(position - 1));
-            } else
-                hideInputControls();
-        };
-
-        dialog.findViewById(R.id.BTSettings).setOnClickListener((v) -> {
-            int position = sProfile.getSelectedItemPosition();
-            ArrayList<ControlsProfile> profiles = inputControlsManager.getProfiles();
-            if (position <= 0 || position > profiles.size() || inputControlsView == null) {
-                AppUtils.showToast(this, R.string.no_profile_selected);
-                return;
-            }
-            // Allulator: only the editor over the game
-            ControlsProfile activeProfile = profiles.get(position - 1);
-            persistControlsProfileToShortcut(activeProfile);
-            dialog.dismiss();
-            openInGameControlsEditor(activeProfile, updateProfile);
-        });
-
-        dialog.setOnConfirmCallback(() -> {
-            inputControlsView.setShowTouchscreenControls(cbShowTouchscreenControls.isChecked());
-            boolean isTimeoutEnabled = cbEnableTimeout.isChecked();
-            boolean isHapticsEnabled = cbEnableHaptics.isChecked();
-            SharedPreferences.Editor editor = preferences.edit();
-            editor.putBoolean("touchscreen_timeout_enabled", isTimeoutEnabled);
-            editor.putBoolean("touchscreen_haptics_enabled", isHapticsEnabled);
-            editor.apply();
-
-            if (isTimeoutEnabled) {
-                startTouchscreenTimeout();
-            } else {
-                touchpadView.setOnTouchListener(null);
-            }
-            int position = sProfile.getSelectedItemPosition();
-            ArrayList<ControlsProfile> profiles = inputControlsManager.getProfiles();
-            ControlsProfile selectedProfile = (position > 0 && position - 1 < profiles.size())
-                    ? profiles.get(position - 1) : null;
-            if (selectedProfile != null) {
-                showInputControls(selectedProfile);
-            } else {
-                hideInputControls();
-            }
-            persistControlsProfileToShortcut(selectedProfile);
-        });
-
-        dialog.setOnCancelCallback(updateProfile::run);
-
-        dialog.setCanceledOnTouchOutside(false);
-        dialog.show();
-    }
-
-    private void simulateConfirmInputControlsDialog() {
-
-        boolean isShowTouchscreenControls = preferences.getBoolean("show_touchscreen_controls_enabled", false);
-
-        inputControlsView.setShowTouchscreenControls(isShowTouchscreenControls);
-
-        boolean isTimeoutEnabled = preferences.getBoolean("touchscreen_timeout_enabled", false);
-        boolean isHapticsEnabled = preferences.getBoolean("touchscreen_haptics_enabled", false);
-
-        SharedPreferences.Editor editor = preferences.edit();
-        editor.putBoolean("touchscreen_timeout_enabled", isTimeoutEnabled);
-        editor.putBoolean("touchscreen_haptics_enabled", isHapticsEnabled);
-        editor.apply();
-
-        int selectedProfileIndex = preferences.getInt("selected_profile_index", -1);
-
-        if (selectedProfileIndex >= 0 && selectedProfileIndex < inputControlsManager.getProfiles().size()) {
-
-            ControlsProfile profile = inputControlsManager.getProfiles().get(selectedProfileIndex);
-            showInputControls(profile);
-        } else {
-
-            hideInputControls();
-        }
-
-        if (isTimeoutEnabled && inputControlsView.getVisibility() == View.VISIBLE) {
-            startTouchscreenTimeout();
-        } else {
-            touchpadView.setOnTouchListener(null);
-        }
-
-        Log.d("XServerDisplayActivity", "Input controls simulated confirmation executed.");
     }
 
     private void startTouchscreenTimeout() {
@@ -3979,6 +3802,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
             timeoutHandler.removeCallbacks(hideControlsRunnable);
         }
 
+        inputControlsView.letGo();   // Allulator
         inputControlsView.setShowTouchscreenControls(true);
         inputControlsView.setVisibility(View.GONE);
         inputControlsView.setProfile(null);

@@ -292,7 +292,7 @@ internal class Rows(private val ctx: Context, private val v: Values, private val
         toggle(Values.WHOLE, "Only whole sizes", "The picture may be smaller."),
         Setting.Choice(Values.SIDES, "Side bars", "", (if (v.game == null || v[Values.SIDES].isEmpty()) listOf(Option("", "Same as Allulator's setting")) else emptyList()) +
             listOf(Option("0", "Black"), Option("1", "Pattern"), Option("2", "Button guide"), Option("3", "Live numbers", "Speed, heat and battery")), v[Values.SIDES]) { put(Values.SIDES, it) },
-        Setting.Toggle(Values.NUMBERS, "Numbers over the game", "Frames per second, speed and heat", numbers(ctx, v)) { put(Values.NUMBERS, "$it") },
+        Setting.Toggle(Values.NUMBERS, "Performance overlay", "Frames per second, speed and heat", numbers(ctx, v)) { put(Values.NUMBERS, "$it") },
     )
 
     fun sound(): List<Setting> = listOfNotNull(
@@ -302,7 +302,7 @@ internal class Rows(private val ctx: Context, private val v: Values, private val
     )
 
     fun touch(): List<Setting> = listOf(
-        choice(Values.TOUCH, "Buttons on the screen", "", listOf(Option("auto", "When no controller is connected"), Option("on", "Always"), Option("off", "Never"))),
+        choice(Values.TOUCH, "Buttons on the screen", "", listOf(Option("auto", "Auto", "When no controller is connected"), Option("on", "Always"), Option("off", "Never"))),
         Setting.Range(Values.TOUCH_SIZE, "Size of the buttons", "", 60, 160, 5, v.int(Values.TOUCH_SIZE), "%") { put(Values.TOUCH_SIZE, "$it") },
         Setting.Range(Values.TOUCH_SEEN, "How visible the buttons are", "", 10, 100, 5, v.int(Values.TOUCH_SEEN), "%") { put(Values.TOUCH_SEEN, "$it") },
         toggle(Values.TOUCH_TICK, "Vibrate when a button is touched"),

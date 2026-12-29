@@ -88,7 +88,7 @@ internal class MacMenu(private val activity: Activity, private val live: LiveSet
         val here = if (facts.warmupRun) emptyList() else listOf(SettingsSection(Topic.PICTURE, "Recording a video", listOf(record()) + r.video(),
             if (live.hdrOutput) "While the game shows HDR, nothing can be recorded: turn HDR off first." else ""))
         return listOf(
-            SettingsSection(Topic.PICTURE, "Numbers over the game", r.numbers()),
+            SettingsSection(Topic.PICTURE, "Performance overlay", r.numbers()),
             SettingsSection(Topic.PICTURE, "Graphics", r.gamePicture()),
             SettingsSection(Topic.PICTURE, "Sharper picture", r.sharper()),
             SettingsSection(Topic.PICTURE, "Frame generation", r.frameGeneration()),

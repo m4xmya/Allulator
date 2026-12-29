@@ -102,7 +102,7 @@ internal class WineGameSettings private constructor(private val ctx: Context, pr
             Option("2", "Fill it softly", "The middle keeps its shape, the sides get wider"), Option("3", "Whole steps", "Every pixel the same size, for old games"),
         ).take(if (all) 4 else 2)
         val BARS = listOf(Option("0", "Black"), Option("1", "Pattern"), Option("2", "Button guide"), Option("3", "Live numbers", "Speed, heat and battery"))
-        const val LIMIT_TITLE = "Frames per second, at most"
+        const val LIMIT_TITLE = "FPS limit"
         const val LIMIT_NOTE = "A limit keeps the phone cooler and the speed steadier."
         const val LIMIT_WRONG = "Enter a number from 10 to 500."
         val OWN_LIMIT = 10..500
@@ -191,7 +191,6 @@ internal class WineGameSettings private constructor(private val ctx: Context, pr
     // ---- picture ----
 
     private fun screen(): List<Setting> {
-        val limit = if (s.getExtra("nativeFpsLimiterEnabled") == "0") 0 else s.getExtra("nativeFpsLimit").toIntOrNull() ?: 0
         val bars = s.getExtra("aspectFrameMode")
         val hud = s.getExtra("hudMode")
         return listOf(
@@ -207,20 +206,12 @@ internal class WineGameSettings private constructor(private val ctx: Context, pr
                 listOf(Option(SAME, "Same as Allulator's setting", BARS[SharedDefaults.sideBars(ctx).coerceIn(0, 3)].label)) + BARS, bars.ifEmpty { SAME },
             ) { v -> edit { putExtra("aspectFrameMode", v.takeIf { it != SAME }) } },
             Setting.Choice(
-                "hudMode", "Numbers over the game", "Frames per second and more",
+                "hudMode", "Performance overlay", "Frames per second and more",
                 listOf(
                     Option(SAME, "Same as Allulator's setting", if (SharedDefaults.overlay(ctx)) "On" else "Off"),
                     Option("0", "Off"),
                 ) + NUMBERS, hud.ifEmpty { SAME },
             ) { v -> edit { putExtra("hudMode", v.takeIf { it != SAME }) } },
-            Setting.Choice(
-                "nativeFpsLimit", LIMIT_TITLE, LIMIT_NOTE, LIMITS, "$limit",
-            ) { v -> edit { putExtra("nativeFpsLimit", v); putExtra("nativeFpsLimiterEnabled", null) } },
-            Setting.Task("nativeFpsLimitOwn", "Another limit", "", input = LIMIT_TITLE, inputValue = if (limit > 0) "$limit" else "", run = { c, input, _ ->
-                val frames = input.text.trim().toIntOrNull()
-                if (frames == null || frames !in OWN_LIMIT) TaskResult.failed(LIMIT_WRONG)
-                else { WineLibrary.edit(c, key) { putExtra("nativeFpsLimit", "$frames"); putExtra("nativeFpsLimiterEnabled", null) }; TaskResult.done() }
-            }),
         )
     }
 
@@ -261,8 +252,17 @@ internal class WineGameSettings private constructor(private val ctx: Context, pr
     // ---- performance ----
 
     private fun speed(): List<Setting> {
+        val limit = if (s.getExtra("nativeFpsLimiterEnabled") == "0") 0 else s.getExtra("nativeFpsLimit").toIntOrNull() ?: 0
         val cool = "At most 30 frames per second, a smaller picture that is enlarged again, simpler textures and a calmer screen."
         return listOfNotNull(
+            Setting.Choice(
+                "nativeFpsLimit", LIMIT_TITLE, LIMIT_NOTE, LIMITS, "$limit",
+            ) { v -> edit { putExtra("nativeFpsLimit", v); putExtra("nativeFpsLimiterEnabled", null) } },
+            Setting.Task("nativeFpsLimitOwn", "Another limit", "", input = LIMIT_TITLE, inputValue = if (limit > 0) "$limit" else "", run = { c, input, _ ->
+                val frames = input.text.trim().toIntOrNull()
+                if (frames == null || frames !in OWN_LIMIT) TaskResult.failed(LIMIT_WRONG)
+                else { WineLibrary.edit(c, key) { putExtra("nativeFpsLimit", "$frames"); putExtra("nativeFpsLimiterEnabled", null) }; TaskResult.done() }
+            }),
             Setting.Choice("cool", "Keep the phone cooler", cool, listOf(
                 Option(SAME, "Same as Allulator's setting", if (WineCool.forAll(ctx)) "On" else "Off"), Option("1", "On"), Option("0", "Off")), s.getExtra(WineCool.CHOICE).ifEmpty { SAME },
             ) { v -> edit { WineCool.choose(ctx, this, if (v == SAME) null else v == "1") } },
@@ -319,13 +319,11 @@ internal class WineGameSettings private constructor(private val ctx: Context, pr
 
     private fun touch(): List<Setting> {
         val layouts = InputControlsManager(ctx).getProfiles(true)
-        val now = s.getExtra("controlsProfile", "0").ifEmpty { "0" }
-        val chosen = layouts.firstOrNull { "${it.id}" == now }
+        val mode = TouchButtons.mode(s.getExtra(TouchButtons.MODE), true)
+        val chosen = TouchButtons.layout(GameProcess.fresh(ctx), layouts, s.getExtra(TouchButtons.LAYOUT)).takeIf { mode != TouchButtons.NEVER }
         return listOfNotNull(
-            Setting.Choice("controlsProfile", "Buttons on the screen", "Without buttons a finger moves the mouse.",
-                listOf(Option("0", "None")) + layouts.map { Option("${it.id}", it.name) }, if (chosen == null) "0" else now) { v ->
-                edit { putExtra("controlsProfile", v.takeIf { it != "0" }) }
-            },
+            Setting.Choice(TouchButtons.MODE, TouchButtons.TITLE, "", TouchButtons.MODES, mode) { v -> edit { putExtra(TouchButtons.MODE, v.takeIf { it != TouchButtons.standard(true) }) } },
+            chosen?.let { Setting.Choice(TouchButtons.LAYOUT, "Layout", "", layouts.map { l -> Option("${l.id}", l.name) }, "${it.id}") { v -> edit { putExtra(TouchButtons.LAYOUT, v) } } },
             chosen?.let { layout -> Setting.Action("controlsEdit", "Change these buttons", "Changes them for every game that uses \"${layout.name}\"") { a ->
                 a.startActivity(Intent(a, ControlsEditorActivity::class.java).putExtra("profile_id", layout.id))
             } },
@@ -708,6 +706,6 @@ private val SETTINGS = listOf(
     "displayXPresentMode", "displayXDynamicRange", "displayXPrecisePresentation", "rendererPresentMode", "rendererDriverId", "rendererDriver", "rendererFilterMode",
     "graphicsFilterMode", "rendererSwapRB", "graphicsSharpness", "graphicsPostFXMode", "graphicsColorMode", "frameGenEngine", "frameGen", "frameGenMultiplier",
     "frameGenTargetRate", "frameGenFlowScale", "alsaAudioApi", "alsaBufferSize", "pulseLatencyMs", "nativeFpsLimit", "nativeFpsLimiterEnabled", "graphicsFpsPreset",
-    "envVars", "autoMesaGlVersionOverride", "forceSsbs", "sharpnessEffect", "sharpnessLevel", "sharpnessDenoise", "controlsProfile", "enableRelativeMouse",
+    "envVars", "autoMesaGlVersionOverride", "forceSsbs", "sharpnessEffect", "sharpnessLevel", "sharpnessDenoise", TouchButtons.MODE, TouchButtons.LAYOUT, "enableRelativeMouse",
     "gladioVersion", "performanceBoost", VulkanPacer.EXTRA_ENABLED, "screenEffects", "disableMouse", "hideCursor", "simTouchScreen", "execArgs", "blacklistedExtensions", WineCool.CHOICE, WineCool.BEFORE, WineThreads.ALWAYS,
 )

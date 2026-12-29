@@ -118,6 +118,18 @@ class WineRunsTest : WineTest() {
         assertNull(WineSpeed.async(null))
     }
 
+    @Test fun theOverlayNobodyChoseFollowsTheAppOnce() {
+        val b = add(exe(File(storage, "Games/B/b.exe")), "B").key
+        fun own(k: String, value: String?) = WineLibrary.edit(ctx, k) { putExtra("hudMode", value) }
+        fun now(k: String) = WineLibrary.open(ctx, k)!!.getExtra("hudMode")
+        own(key, "2"); own(b, "0")
+        WineSpeed.overlayOnce(ctx)
+        assertEquals(listOf("", "0"), listOf(now(key), now(b)))
+        own(key, "2")
+        WineSpeed.overlayOnce(ctx)
+        assertEquals("only once", "2", now(key))
+    }
+
     @Test fun cross86StandsInFexcoresPlace() {
         assertEquals("FEXCore", (page("page_processor").first { it.key == "emulator" } as Setting.Choice).value)
         choose(page("page_processor"), "emulator", "Cross86")

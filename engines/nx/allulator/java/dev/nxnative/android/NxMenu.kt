@@ -88,7 +88,7 @@ internal class NxMenu(private val a: GameActivity, private val controls: TouchCo
             SettingsSection(Topic.PICTURE, "Resolution", resolution(rows)),
             SettingsSection(Topic.PICTURE, "Sharper picture", sharper(rows)),
             SettingsSection(Topic.PICTURE, "Screen", screen(rows)),
-            SettingsSection(Topic.PICTURE, "Numbers over the game", numbers(rows)),
+            SettingsSection(Topic.PICTURE, "Performance overlay", numbers(rows)),
             SettingsSection(Topic.PERFORMANCE, "Frame rate", frameRate(rows, cap)),
             SettingsSection(Topic.PERFORMANCE, "Graphics of the game", detail(rows)),
             SettingsSection(Topic.PERFORMANCE, "Shaders", shaders(rows)),
@@ -146,7 +146,7 @@ internal class NxMenu(private val a: GameActivity, private val controls: TouchCo
             Setting.Choice("nx.position", "Place of the picture", "When the picture leaves room above or below", PLACES + if (PLACES.any { it.value == at }) emptyList() else listOf(Option(at, "Where you put it")), at) {
                 controls.setPicturePosition(it.toFloat())
             },
-            Setting.Toggle("nx.clean", "Only the game's picture", "Hides the numbers, the buttons and everything else over it. Back opens this menu", Prefs.clean(a)) { a.clean(it) },
+            Setting.Toggle("nx.clean", "Only the game's picture", "Hides the overlay, the buttons and everything else over it. Back opens this menu", Prefs.clean(a)) { a.clean(it) },
         )
     }
 
@@ -156,7 +156,7 @@ internal class NxMenu(private val a: GameActivity, private val controls: TouchCo
         rows["nx.hud.size"]?.let { NxRows.live(it) { hud.resize(Prefs.of(a).getInt("hud_size_pct", 70)) } },
         rows["nx.hud.opacity"]?.let { NxRows.live(it) { a.hudOpacity(Overlay.opacity(Prefs.of(a))) } },
         rows["nx.hud.tag"]?.let { NxRows.live(it, after = a::refreshHud) },
-        if (hud.shows()) Setting.Action("nx.hud.move", "Move the numbers", "Drag them, or move them with the controller") { menu.close(); editor.open() } else null,
+        if (hud.shows()) Setting.Action("nx.hud.move", "Move the overlay", "Drag them, or move them with the controller") { menu.close(); editor.open() } else null,
     )
 
     // ---- performance ----

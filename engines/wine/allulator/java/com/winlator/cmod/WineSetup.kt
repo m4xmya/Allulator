@@ -149,5 +149,6 @@ internal object WineSetup {
         WineLibrary.cleanUp(app)
         WineSpeed.once(app)
         WineSpeed.asyncOnce(app)
+        WineSpeed.overlayOnce(app)
     }
 }

@@ -315,3 +315,22 @@ Held back: SwanStation (its core was written anew in C between the 25th and the 
 | `contentdialog/RepositoryManagerDialog.java`, `contents/RemoteDriverCatalog.java`, `contents/ComponentCatalogCache.java` | The Rutabaga drivers are among the downloads. One release that gets every new file can be a list too. | GameHub's Turnip with repairs for single games. Not packed with the app. |
 
 `WineRuns` keeps the speed and the settings of the last twelve times a game was played, `WineCross86` is the name for that version of FEXCore, and `WineSpeed.asyncOnce` moves the games that nobody had chosen a DXVK for.
+
+## The buttons on the screen of a Windows game (P73)
+
+| File | Change | Why |
+|---|---|---|
+| `XServerDisplayActivity.java` | When the touch buttons are there is decided in one place, `applyTouchButtons`, by `TouchButtons` (new, in `wine/allulator`): Auto, Always or Never, and the layout. The old list of layouts and its dialog are gone. | A game with "None" got the layout that was used last in any game, its menu still said "None", and a connected controller changed nothing. |
+| `winhandler/WinHandler.java` | Says when a controller comes or goes. | Auto |
+| `widget/InputControlsView.java` | `letGo`: what a finger holds is let go of before the buttons go away. | A key stayed pressed. |
+| `container/ShortcutPresetManager.java` | `touchButtons` is among the settings of the controls. | A preset keeps it. |
+
+A layout that gives a controller's own buttons another meaning still does so with Auto, out of sight. Whether the buttons are drawn is kept under a new name, `touch_buttons_drawn`: with 0.8.0 people turned the old one off to get rid of them.
+
+## The overlay of a Windows game (P74)
+
+| File | Change | Why |
+|---|---|---|
+| `XServerDisplayActivity.java` | The old list of the overlay's looks does nothing when it names the look that is already there. | An Android list says its choice by itself when it is first drawn. That was saved as the game's own choice, so a game that was played once with the overlay on kept it when Allulator's setting was turned off. |
+
+`WineSpeed.overlayOnce` (ours) takes that choice out of the games once, after the update.

@@ -283,7 +283,7 @@ class MacMenuTest : MacTest() {
         for ((key, title) in here) there[key]?.let { assertEquals(key, it, title) }
         assertEquals(setOf("record", "gpu_turbo", "frame_probe", "log_tail", "log_again", "log_file", "run_info", "run_again", "fg_flow", "fg_performance", "fg_repair"),
             (here.keys - there.keys - shared).filterNot { it.startsWith("run ") }.toSet())
-        assertEquals(listOf("Picture on the screen", "Side bars", "Numbers over the game", "Frames per second, at most", "Added frames", "Accuracy of the added frames",
+        assertEquals(listOf("Picture on the screen", "Side bars", "Performance overlay", "FPS limit", "Added frames", "Accuracy of the added frames",
             "Enlarge the picture with", "Buttons on the screen", "Vibrate when a button is touched", "How visible the buttons are"),
             listOf("aspect_mode", "side_bars", "hud_mode", "fps_limit", "frame_gen", "fg_flow", "spatial", "pad_enabled", "pad_haptics", "pad_opacity").map { here[it] })
         start(facts(metalFx = true))

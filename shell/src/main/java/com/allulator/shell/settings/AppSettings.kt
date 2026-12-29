@@ -98,7 +98,7 @@ private fun Model.sharedRows(app: Application, topic: Topic): List<SettingsSecti
 private fun overEveryGame(app: Application): List<Setting> {
     val shared = SharedDefaults.prefs(app)
     return listOf(
-        Setting.Toggle(SharedDefaults.OVERLAY, "Numbers over the game", "Frames per second and more", SharedDefaults.overlay(app)) { shared.edit().putBoolean(SharedDefaults.OVERLAY, it).commit() },
+        Setting.Toggle(SharedDefaults.OVERLAY, "Performance overlay", "Frames per second and more", SharedDefaults.overlay(app)) { shared.edit().putBoolean(SharedDefaults.OVERLAY, it).commit() },
         Setting.Toggle(SharedDefaults.MAX_REFRESH, "Highest refresh rate", "", SharedDefaults.maxRefresh(app)) { shared.edit().putBoolean(SharedDefaults.MAX_REFRESH, it).commit() },
     )
 }

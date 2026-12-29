@@ -137,10 +137,11 @@ internal class WineMenu private constructor(private val game: XServerDisplayActi
 
     override fun sections(): List<SettingsSection> = listOf(
         SettingsSection(Topic.PICTURE, "Screen", screen()),
-        SettingsSection(Topic.PICTURE, "Numbers over the game", numbers()),
+        SettingsSection(Topic.PICTURE, "Performance overlay", numbers()),
         SettingsSection(Topic.PICTURE, "Sharper picture", sharper()),
         SettingsSection(Topic.PICTURE, "Colours and effects", effects()),
         SettingsSection(Topic.PICTURE, "Frame generation", frames()),
+        SettingsSection(Topic.PERFORMANCE, "Speed", listOf(limit { hold(it) }, limitOwn { hold(it) })),
         SettingsSection(Topic.CONTROLS, "Touch controls", touch()),
         SettingsSection(Topic.CONTROLS, "Controller in every game", Pads.settings(game)),
         SettingsSection(Topic.CONTROLS, "Controller and mouse in this game", input()),
@@ -207,8 +208,6 @@ internal class WineMenu private constructor(private val game: XServerDisplayActi
                 game.setAspectFrameMode(v.toInt())   // a stretched picture gets its shape back
                 saveShape()
             },
-            limit { hold(it) },
-            limitOwn { hold(it) },
             action(R.id.BTItemMagnifier, "magnifier", "Magnifier", "Two buttons that make the picture larger"),
             action(R.id.BTItemPipMode, "pip", "Small window", "The game goes on in a corner of the screen"),
         )
@@ -241,7 +240,7 @@ internal class WineMenu private constructor(private val game: XServerDisplayActi
     private fun limit(apply: (Int) -> Unit) =
         Setting.Choice("nativeFpsLimit", WineGameSettings.LIMIT_TITLE, WineGameSettings.LIMIT_NOTE, WineGameSettings.LIMITS, "${nowLimit()}") { setLimit(it.toInt(), apply) }
 
-    private fun limitOwn(apply: (Int) -> Unit) = Setting.Task("nativeFpsLimitOwn", "Another limit", "", input = "Frames per second, at most",
+    private fun limitOwn(apply: (Int) -> Unit) = Setting.Task("nativeFpsLimitOwn", "Another limit", "", input = WineGameSettings.LIMIT_TITLE,
         inputValue = nowLimit().takeIf { it > 0 }?.toString().orEmpty(), run = { _, input, _ ->
             val frames = input.text.trim().toIntOrNull()
             if (frames == null || frames !in WineGameSettings.OWN_LIMIT) TaskResult.failed(WineGameSettings.LIMIT_WRONG)
@@ -253,16 +252,16 @@ internal class WineMenu private constructor(private val game: XServerDisplayActi
         val style = game.findViewById<Spinner>(R.id.SPHudStyle)
         val now = if (!master.isChecked) 0 else style.selectedItemPosition + 1
         return listOfNotNull(
-            Setting.Choice("hudMode", "Numbers over the game", "Frames per second and more", listOf(Option("0", "Off")) + WineGameSettings.NUMBERS, "$now") { v ->
+            Setting.Choice("hudMode", "Performance overlay", "Frames per second and more", listOf(Option("0", "Off")) + WineGameSettings.NUMBERS, "$now") { v ->
                 val want = v.toInt()
                 if (want == 0) master.isChecked = false else { select(style, want - 1); master.isChecked = true }
             },
             if (now == 3) fullLayout() else null,
-            if (now < 2) null else Setting.Page("hudShow", "What they show") { listOf(SettingsSection(Topic.PICTURE, "", if (now == 3) shownInFull() else shownNumbers())) },
-            range(R.id.SBHudScale, "hudScale", "Size of the numbers", min = 20, max = 200, step = 10, per = 2),
-            range(R.id.SBHudAlpha, "hudAlpha", "How visible the numbers are"),
+            if (now < 2) null else Setting.Page("hudShow", "What it shows") { listOf(SettingsSection(Topic.PICTURE, "", if (now == 3) shownInFull() else shownNumbers())) },
+            range(R.id.SBHudScale, "hudScale", "Overlay size", min = 20, max = 200, step = 10, per = 2),
+            range(R.id.SBHudAlpha, "hudAlpha", "Overlay opacity"),
             if (now < 2) null else old<View>(R.id.BTResetHud)?.let { reset ->
-                Setting.Action("hudReset", "Reset the numbers", "Their place, size and contents") { reset.performClick() }
+                Setting.Action("hudReset", "Reset the overlay", "Its place, size and contents") { reset.performClick() }
             },
         )
     }
@@ -273,7 +272,7 @@ internal class WineMenu private constructor(private val game: XServerDisplayActi
     }?.also { it.syncLayout() }
 
     private fun fullLayout(): Setting? = full()?.let { all -> (0 until all.childCount).firstNotNullOfOrNull { all.getChildAt(it) as? Spinner } }?.let { view ->
-        Setting.Choice("hudLayout", "Shape of the numbers", "", listOf(Option("0", "Below each other"), Option("1", "Side by side"), Option("2", "Small")), "${view.selectedItemPosition}") {
+        Setting.Choice("hudLayout", "Overlay layout", "", listOf(Option("0", "Below each other"), Option("1", "Side by side"), Option("2", "Small")), "${view.selectedItemPosition}") {
             select(view, it.toInt())
         }
     }
@@ -395,13 +394,19 @@ internal class WineMenu private constructor(private val game: XServerDisplayActi
     // ---- controls ----
 
     private fun touch(): List<Setting> {
-        val layout = old<Spinner>(R.id.SPInputControlsProfile)
-        val chosen = (layout?.selectedItemPosition ?: 0) > 0
+        val mode = game.touchMode
+        val layout = game.touchLayout
+        val chosen = layout != null && mode != TouchButtons.NEVER
         return listOfNotNull(
-            choice(R.id.SPInputControlsProfile, "controlsProfile", "Buttons on the screen", "Without buttons a finger moves the mouse.", listOf(Option("", "None"))) {
-                save("controlsProfile", game.inputControlsView?.profile?.id?.toString())
+            if (layout == null) null else Setting.Choice(TouchButtons.MODE, TouchButtons.TITLE, "", TouchButtons.MODES, mode) { v ->
+                game.setTouchButtons(v, layout)
+                save(TouchButtons.MODE, v.takeIf { it != TouchButtons.standard(game.shortcut != null) })
             },
-            if (chosen) toggle(R.id.SWShowTouchscreenControls, "touchShown", "Show the buttons") else null,
+            if (!chosen) null else Setting.Choice(TouchButtons.LAYOUT, "Layout", "", game.touchLayouts.map { Option("${it.id}", it.name) }, "${layout!!.id}") { v ->
+                game.setTouchButtons(mode, game.touchLayouts.first { "${it.id}" == v })
+                save(TouchButtons.LAYOUT, v)
+            },
+            if (chosen) toggle(R.id.SWShowTouchscreenControls, "touchShown", "Draw the buttons", "Off: only those for keys and the mouse work, unseen.") else null,
             if (chosen) action(R.id.BTInputControlsSettings, "controlsEdit", "Change these buttons", "Changes them for every game that uses them") else null,
             range(R.id.SBControlsOpacity, "win_overlay_opacity", "How visible the buttons are", min = 10),
             toggle(R.id.SWEnableTouchscreenHaptics, "win_touchscreen_haptics_enabled", "Vibrate when a button is touched"),

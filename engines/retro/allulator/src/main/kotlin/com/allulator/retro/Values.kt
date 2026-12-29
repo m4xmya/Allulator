@@ -111,9 +111,11 @@ internal object Resolution {
     fun of(ctx: Context): Map<String, String> = when (chosen(ctx)) { SHARP -> HIGH; OWN -> NATIVE; else -> if (strong(ctx)) HIGH else MIDDLE }
 
     /** Two or three times a console's pixels, sixty times a second, beside the work of its processor: phones of the upper class since about 2021. */
-    fun strong(ctx: Context): Boolean = strong(clock, ActivityManager.MemoryInfo().also { ctx.getSystemService(ActivityManager::class.java).getMemoryInfo(it) }.totalMem)
+    fun strong(ctx: Context): Boolean = strong(told ?: clock, ActivityManager.MemoryInfo().also { ctx.getSystemService(ActivityManager::class.java).getMemoryInfo(it) }.totalMem)
     internal fun strong(kHz: Long, memory: Long) = (kHz == 0L || kHz >= 2_800_000) && (memory == 0L || memory >= 7L shl 30)
 
+    /** Instead of this machine's clock: the tests run on computers of any speed. */
+    internal var told: Long? = null
     private val clock: Long by lazy {
         (0 until Runtime.getRuntime().availableProcessors()).maxOfOrNull { c -> runCatching { File("/sys/devices/system/cpu/cpu$c/cpufreq/cpuinfo_max_freq").readText().trim().toLong() }.getOrDefault(0) } ?: 0
     }

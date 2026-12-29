@@ -113,6 +113,7 @@ abstract class ConsoleTest {
 
     @Before fun phone() {
         ShadowFiles.allowed = true
+        Resolution.told = 0   // the computer's own clock says nothing about a phone
         ctx.applicationInfo.nativeLibraryDir = "/lib"
         ShadowHost.told.clear()
         ShadowHost.wrong = ""

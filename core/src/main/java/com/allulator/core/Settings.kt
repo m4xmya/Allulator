@@ -102,11 +102,13 @@ fun interface Sections { fun read(ctx: Context): List<SettingsSection> }
 /** What a [Setting.Task] was given. */
 class TaskInput(val text: String, val path: String?)
 
-class TaskResult private constructor(val message: String, val ok: Boolean) {
+class TaskResult private constructor(val message: String, val ok: Boolean, val open: Setting.Page? = null) {
     companion object {
         /** @param message shown for a moment, or empty */
         @JvmStatic @JvmOverloads fun done(message: String = "") = TaskResult(message, true)
         @JvmStatic fun failed(message: String) = TaskResult(message, false)
+        /** Opens [page] so the person can pick among several choices the task found. */
+        @JvmStatic @JvmOverloads fun open(page: Setting.Page, message: String = "") = TaskResult(message, true, page)
     }
 }
 

@@ -35,11 +35,11 @@ object PhoneSearch {
      * @param enter false for a folder that is not worth entering
      */
     @JvmOverloads
-    fun <T : Any> find(roots: List<File> = roots(), limit: Int = 40, timeMs: Long = TIME_MS, enter: (File) -> Boolean = { true }, look: (File) -> T?): Result<T> {
+    fun <T : Any> find(roots: List<File> = roots(), limit: Int = 40, timeMs: Long = TIME_MS, maxDepth: Int = DEPTH, enter: (File) -> Boolean = { true }, look: (File) -> T?): Result<T> {
         val end = System.nanoTime() + timeMs * 1_000_000
         val hits = ArrayList<T>()
         var level = roots
-        for (depth in 0 until DEPTH) {
+        for (depth in 0 until maxDepth) {
             val next = ArrayList<File>()
             for (dir in level) {
                 val inside = dir.listFiles() ?: continue

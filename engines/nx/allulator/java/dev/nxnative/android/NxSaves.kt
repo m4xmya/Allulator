@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Environment
 import com.allulator.core.FilePick
 import com.allulator.core.GameFolders
+import com.allulator.core.Progress
 import com.allulator.core.Setting
 import com.allulator.core.SettingsSection
 import com.allulator.core.TaskResult
@@ -12,6 +13,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.util.Locale
 
 /** Saves: back up, restore, export and import, what SaveUi does behind dialogs. A restore always backs the current save up first. */
 internal object NxSaves {
@@ -119,16 +121,23 @@ internal object NxSaves {
     }
 
     /** Both rows, here and in the game's own sheet. */
-    fun importRow(ctx: Context, key: String, folder: Boolean) = Setting.Task(
-        if (folder) "nx.save.import.dir" else "nx.save.import", if (folder) "Import save folder" else "Import save", "",
+    fun importRow(ctx: Context, key: String, folder: Boolean) = if (folder) Setting.Task(
+        "nx.save.import.dir", "Find save in folder", "Looks through a folder and its subfolders",
+        pick = FilePick("Pick a folder to search for saves", true),
+    ) { c, input, p ->
+        val from = input.path?.let(::File) ?: return@Task TaskResult.failed("Nothing was picked.")
+        if (!NxLibrary.mayRead(c, from)) return@Task TaskResult.failed(NxLibrary.NO_ACCESS)
+        NxRows.alone(c, key) { importFromFolder(c, key, from, p) }
+    } else Setting.Task(
+        "nx.save.import", "Import save", "",
         confirm = if (hasSave(NxLibrary.of(ctx, key)?.let { Folders.userSave(ctx, it) })) "The save of this game is replaced by the one you picked. The save as it is now is backed up first." else null,
-        pick = if (folder) FilePick("Pick the folder with the save", true) else FilePick("Pick the save", false, listOf(".zip")),
+        pick = FilePick("Pick the save", false, listOf(".zip")),
     ) { c, input, p ->
         val from = input.path?.let(::File) ?: return@Task TaskResult.failed("Nothing was picked.")
         if (!NxLibrary.mayRead(c, from)) return@Task TaskResult.failed(NxLibrary.NO_ACCESS)
         NxRows.alone(c, key) {
             p.step("Reading the save", -1)
-            importSave(c, key, from).also { if (it.ok) GameFolders.putAway(c, NxHome.uid(key), listOf(from, SaveStore.device(from))) }
+            importSave(c, key, from).also { if (it.ok) GameFolders.putAway(c, NxHome.uid(key), listOf(from)) }
         }
     }
 
@@ -189,29 +198,89 @@ internal object NxSaves {
         return TaskResult.done("Saved as ${out.name}.")
     }
 
-    fun importSave(ctx: Context, key: String, from: File): TaskResult {
+    /**
+     * Scans [folder] and its subfolders for saves belonging to this game, never copying the whole folder blindly and never
+     * modifying [folder]. Imports directly when one save is found, or opens a list to choose from when several are found.
+     */
+    fun importFromFolder(ctx: Context, key: String, folder: File, progress: Progress = Progress.None): TaskResult {
+        val g = NxLibrary.of(ctx, key) ?: return TaskResult.failed(NxPrepareRows.GONE)
+        if (!folder.isDirectory) return TaskResult.failed("Pick a folder.")
+        val save = Folders.userSave(ctx, g)
+        if (SaveStore.inside(folder, save) || SaveStore.inside(folder, SaveStore.device(save)))
+            return TaskResult.failed("This is the save folder the game uses already. Pick another one.")
+        progress.step("Looking in ${folder.name}", -1)
+        val r = NxSaveSearch.findInFolder(ctx, g, folder, progress)
+        if (progress.cancelled()) return TaskResult.failed("Stopped. Nothing was changed.")
+        val pair = SaveStore.hasFiles(SaveStore.device(save))
+        val usable = r.hits
+            .filter { !pair || it.device }
+            .sortedWith(compareByDescending<NxSaveSearch.Copy> { it.confidence }.thenByDescending { it.changed })
+        if (usable.isEmpty()) return TaskResult.failed(when {
+            r.hits.isNotEmpty() -> "A save of ${g.name} was found in ${folder.name}, but this game keeps a second save next to its own and that copy does not have it. Nothing was changed."
+            !r.complete -> "No save for ${g.name} was found, and ${folder.name} is too big to search all of it. Pick a folder closer to the save."
+            else -> "No save for ${g.name} was found in ${folder.name}. Nothing was changed."
+        })
+        if (usable.size == 1) {
+            val hit = usable.single()
+            progress.step("Importing the save", -1)
+            val res = applyCopy(ctx, key, hit)
+            return if (res.ok && !SaveStore.same(hit.file, folder)) TaskResult.done("${res.message} (${relativeLabel(folder, hit.file)})") else res
+        }
+        return TaskResult.open(Setting.Page("nx.save.in." + folder.path, "Saves in ${folder.name}") { c ->
+            val current = NxLibrary.of(c, key) ?: return@Page emptyList()
+            val has = hasSave(Folders.userSave(c, current))
+            val items = usable.map { hit ->
+                val label = relativeLabel(folder, hit.file)
+                val note = "${hit.kind}. ${files(hit.files)}, ${SaveStore.size(hit.bytes)}. From ${NxSearch.time(hit.changed)}"
+                Setting.Task(
+                    "nx.save.pick." + hit.file.path, label, note, danger = has,
+                    confirm = if (has) "The save of ${current.name} is replaced by this one. The save as it is now is backed up first. If that does not work, nothing is changed." else null,
+                ) { x, _, p ->
+                    NxRows.alone(x, key) {
+                        p.step("Importing the save", -1)
+                        if (!hit.file.exists()) TaskResult.failed("It is not there any more.") else applyCopy(x, key, hit)
+                    }
+                }
+            }
+            val note = if (r.complete) "Pick the save to copy into ${current.name}. The folder you searched is not changed." else "Not every subfolder could be searched. Pick a save below, or pick a closer folder."
+            listOf(SettingsSection(Topic.SAVES, "Found in ${folder.name}", items, note))
+        })
+    }
+
+    private fun applyCopy(ctx: Context, key: String, hit: NxSaveSearch.Copy): TaskResult =
+        if (hit.backup) restore(ctx, key, hit.file) else importSave(ctx, key, hit.file, hit.deviceDir)
+
+    private fun relativeLabel(root: File, file: File): String = runCatching {
+        val rel = file.canonicalFile.relativeTo(root.canonicalFile).path.replace('\\', '/')
+        rel.ifEmpty { file.name }
+    }.getOrElse { file.name }
+
+    fun importSave(ctx: Context, key: String, from: File, deviceDir: File? = null): TaskResult {
         val g = NxLibrary.of(ctx, key) ?: return TaskResult.failed(NxPrepareRows.GONE)
         val save = Folders.userSave(ctx, g)
         val base = File(AppStorage.root(ctx), "save-import")
         val stage = File(base, SaveUi.stamp())
         try {
-            if (from.isDirectory) {
+            val root = if (from.isDirectory) {
                 if (SaveStore.refuseSource(from, save) != null) return TaskResult.failed("This is the save folder the game uses already. Pick another one.")
-                val dev = SaveStore.device(from)
-                val size = measure(from) + if (dev.isDirectory) measure(dev) else 0
-                if (size < 0 || size > SaveZip.MAX_BYTES) return TaskResult.failed("This folder is too large to be a save. Pick the folder with the save itself.")
+                val dev = deviceDir ?: SaveStore.device(from)
+                val hasDev = dev.isDirectory && SaveStore.hasFiles(dev)
+                val size = measure(from) + if (hasDev) measure(dev) else 0
+                if (size < 0 || size > SaveZip.MAX_BYTES) return TaskResult.failed("This folder is too large to be a save. Pick a folder closer to the save.")
                 NxRows.noRoom(base, size + (64L shl 20))?.let { return it }
                 SaveStore.copyTree(from, File(stage.apply { mkdirs() }, from.name))
-                if (dev.isDirectory) SaveStore.copyTree(dev, File(stage, dev.name))
-            } else try {
-                FileInputStream(from).use { SaveZip.unpack(it, stage) }
-            } catch (e: IOException) {
-                return NxRows.failed("This file is not a save that can be read", e)
+                if (hasDev) SaveStore.copyTree(dev, File(stage, from.name + SaveStore.DEVICE_SUFFIX))
+                SaveZip.importRoot(stage)
+            } else {
+                try {
+                    FileInputStream(from).use { SaveZip.unpack(it, stage) }
+                } catch (e: IOException) {
+                    return NxRows.failed("This file is not a save that can be read", e)
+                }
+                val (resolved, problem) = resolveZipStage(stage, NxSaveSearch.idsOf(g))
+                if (problem != null) return TaskResult.failed(problem)
+                resolved!!
             }
-            // an emulator's or a card's whole tree in one file: the save is the folder with the game's number
-            val inside = if (from.isDirectory) emptyList() else stage.walkTopDown().filter { it.isDirectory && it.name.equals(g.titleId, true) }.toList()
-            if (inside.size > 1) return TaskResult.failed("There is more than one save of this game in the file. Unpack it, then import the folder of the one you want.")
-            val root = inside.firstOrNull() ?: SaveZip.importRoot(stage)
             File(root, META).delete()
             if (!hasSave(root)) return TaskResult.failed("No save was found in what you picked. Nothing was changed.")
             return restore(ctx, key, root)
@@ -220,8 +289,59 @@ internal object NxSaves {
         }
     }
 
+    /** Finds the save root inside an unpacked .zip (Allulator export, Ryujinx ExtraData0, emulator NAND/title-ID tree, or JKSV metadata). */
+    private fun resolveZipStage(stage: File, ids: Set<String>): Pair<File?, String?> {
+        // 1. Allulator exported zip with a top-level manifest
+        val topManifests = stage.listFiles().orEmpty().filter { it.isFile && it.name.endsWith(SaveStore.MANIFEST) }
+        if (topManifests.size == 1) return SaveZip.importRoot(stage) to null
+
+        // 2. Ryujinx ExtraData0 / ExtraData1 inside the zip
+        val ryuAccount = ArrayList<File>()
+        val ryuDevice = ArrayList<File>()
+        for (d in stage.walkTopDown().filter { it.isDirectory }) {
+            val extra = File(d, "ExtraData0").takeIf { it.isFile } ?: File(d, "ExtraData1").takeIf { it.isFile } ?: continue
+            val m = NxSaveSearch.readRyujinxMeta(extra) ?: continue
+            if (m.titleId !in ids || !m.isGameSave) continue
+            val data = NxSaveSearch.ryujinxDataDir(d) ?: continue
+            if (m.isAccount) ryuAccount += data else ryuDevice += data
+        }
+        if (ryuAccount.size > 1 || ryuAccount.isEmpty() && ryuDevice.size > 1)
+            return null to "There is more than one save of this game in the file. Unpack it, then use Find save in folder."
+        if (ryuAccount.size == 1) {
+            val main = ryuAccount[0]
+            if (ryuDevice.size == 1 && !SaveStore.device(main).exists()) SaveStore.copyTree(ryuDevice[0], SaveStore.device(main))
+            return main to null
+        }
+        if (ryuDevice.size == 1) return ryuDevice[0] to null
+
+        // 3. Title-ID directory inside the zip (emulator NAND or card tree)
+        val rawIds = stage.walkTopDown().filter { it.isDirectory && it.name.uppercase(Locale.ROOT) in ids && SaveStore.list(it).isEmpty() }.toList()
+        val leafIds = rawIds.filter { d -> rawIds.none { other -> other != d && other.toPath().startsWith(d.toPath()) } }
+        if (leafIds.isNotEmpty()) {
+            val (devDirs, userDirs) = leafIds.partition { it.parentFile?.name == NxSaveSearch.ZERO_UID }
+            val chosen = when {
+                userDirs.size > 1 -> return null to "There is more than one save of this game in the file. Unpack it, then use Find save in folder."
+                userDirs.size == 1 -> userDirs[0].also { main ->
+                    if (devDirs.size == 1 && !SaveStore.device(main).exists()) SaveStore.copyTree(devDirs[0], SaveStore.device(main))
+                }
+                devDirs.size > 1 -> return null to "There is more than one save of this game in the file. Unpack it, then use Find save in folder."
+                else -> devDirs[0]
+            }
+            return chosen to null
+        }
+
+        // 4. JKSV .nx_save_meta.bin inside the zip
+        val jksvDirs = stage.walkTopDown().filter { it.isFile && it.name.equals(META, true) }
+            .mapNotNull { f -> NxSaveSearch.readJksvMeta(f)?.takeIf { it.titleId in ids && it.isGameSave }?.let { f.parentFile } }
+            .distinct().toList()
+        if (jksvDirs.size > 1) return null to "There is more than one save of this game in the file. Unpack it, then use Find save in folder."
+        if (jksvDirs.size == 1) return jksvDirs[0] to null
+
+        return SaveZip.importRoot(stage) to null
+    }
+
     /** What a save manager of the console adds to its copies */
-    private const val META = ".nx_save_meta.bin"
+    private const val META = NxSaveSearch.META
 
     /** Bytes in a folder; far too many files count as endless */
     private fun measure(dir: File): Long {

@@ -108,11 +108,26 @@ class WineHomeTest : WineTest() {
         assertEquals("new", File(home, "saves/AppData/Local/NightFerry/Saves/slot1.sav").readText())
         assertFalse("it does not stay outside", File(storage, "Download/slot1.sav").exists())
         assertNotNull("those of before were copied", GameSaveManager.getLatestBackup(shortcut(g)))
-        // A folder
+        // A folder (scanned without moving it away)
         val folder = write(File(storage, "Download/Saves/slot2.sav"), "two").parentFile!!
         bring(g, folder, true).let { assertTrue(it.message, it.ok) }
         assertEquals("two", File(save.parentFile, "slot2.sav").readText())
-        assertFalse(folder.exists())
+        assertTrue("scanned folder stays where it is", folder.exists())
+        // A parent folder containing nested saves, unrelated files, and another game's folder
+        val mixed = File(storage, "Download/OldPc")
+        write(File(mixed, "AppData/Local/NightFerry/Saves/slot1.sav"), "nested")
+        write(File(mixed, "OtherGame/secret.sav"), "other")
+        write(File(mixed, "notes.txt"), "junk")
+        bring(g, mixed, true).let { assertTrue(it.message, it.ok) }
+        assertEquals("nested", save.readText())
+        assertFalse("unrelated files are not copied", File(user(g), "AppData/Local/NightFerry/notes.txt").exists())
+        assertFalse(File(user(g), "AppData/Local/NightFerry/OtherGame").exists())
+        assertTrue(File(mixed, "OtherGame/secret.sav").isFile)
+        // An unrelated folder is never blindly copied into the save folder
+        val junk = File(storage, "Download/EmptyJunk").apply { mkdirs() }
+        write(File(junk, "photo.jpg"), "pic")
+        assertFalse(bring(g, junk, true).ok)
+        assertFalse(File(user(g), "AppData/Local/NightFerry/photo.jpg").exists())
         // A zip with the whole path, as other programs make them
         val zip = File(storage, "Download/copy.zip")
         ZipOutputStream(zip.outputStream()).use { it.putNextEntry(ZipEntry("AppData/Local/NightFerry/Saves/slot1.sav")); it.write("three".toByteArray()); it.closeEntry() }

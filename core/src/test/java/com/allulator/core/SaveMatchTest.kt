@@ -32,4 +32,23 @@ class SaveMatchTest {
         assertNull(place("other.dat"))
         assertNull(SaveMatch.place(listOf("a.sav"), emptyList(), roots))
     }
+
+    @Test fun siblingFoldersAreLeftBehind() {
+        assertEquals(
+            mapOf("Backups/EldenRing/765/ER0000.sl2" to "AppData/Roaming/EldenRing/765/ER0000.sl2", "Backups/EldenRing/new.txt" to "AppData/Roaming/EldenRing/new.txt"),
+            place("Backups/EldenRing/765/ER0000.sl2", "Backups/EldenRing/new.txt", "Backups/OtherGame/1.sav", "Backups/photo.jpg"),
+        )
+        assertEquals(
+            mapOf("Backups/111/ER0000.sl2" to "AppData/Roaming/EldenRing/765/ER0000.sl2", "Backups/111/extra.sl2" to "AppData/Roaming/EldenRing/765/extra.sl2"),
+            place("Backups/111/ER0000.sl2", "Backups/111/extra.sl2", "Backups/OtherGame/x.dat"),
+        )
+        assertEquals(
+            mapOf("Backups/Moon/Slot3/b.sav" to "Documents/Moon/Slot3/b.sav"),
+            place("Backups/Moon/Slot3/b.sav", "Backups/Other/readme.txt"),
+        )
+        assertEquals(
+            mapOf("Backups/Sub/other.sl2" to "AppData/Roaming/EldenRing/765/other.sl2"),
+            place("Backups/Sub/other.sl2", "Backups/photo.jpg"),
+        )
+    }
 }

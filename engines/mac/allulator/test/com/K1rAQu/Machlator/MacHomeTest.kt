@@ -98,12 +98,20 @@ class MacHomeTest : MacTest() {
         assertEquals("one", own.readText())
         assertEquals("picked", File(moon, "saves/Library/Application Support/Moon/2.sav").readText())
         assertFalse("it does not stay outside", pick.exists())
-        // A folder, and a .zip of one
+        // A folder (scanned without moving it away), and a nested parent folder with unrelated files
         Thread.sleep(1100)   // older saves are named by the second
         val dir = file(File(storage, "Download/Moon/1.sav"), "folder").parentFile!!
         bring(g, dir, true).let { assertTrue(it.message, it.ok) }
         assertEquals("folder", own.readText())
-        assertFalse(dir.exists())
+        assertTrue("scanned folder stays where it is", dir.exists())
+        Thread.sleep(1100)
+        val parent = File(storage, "Download/MacBackup")
+        file(File(parent, "deep/Moon/1.sav"), "nested")
+        file(File(parent, "Other/junk.txt"), "junk")
+        bring(g, parent, true).let { assertTrue(it.message, it.ok) }
+        assertEquals("nested", own.readText())
+        assertFalse(save(g, "Library/Application Support/Moon/junk.txt").exists())
+        assertTrue(File(parent, "Other/junk.txt").isFile)
         val zip = File(storage, "Download/moon.zip")
         ZipOutputStream(zip.outputStream()).use { it.putNextEntry(ZipEntry("Moon/1.sav")); it.write("zip".toByteArray()) }
         Thread.sleep(1100)

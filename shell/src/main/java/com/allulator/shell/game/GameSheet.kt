@@ -95,7 +95,7 @@ fun GameSheet(
             }
         }
         if (prepares) Prepare(preparing, prepare)
-        if (importSave != null) Halves("Import save", { importSave(false) }, "Import save folder", { importSave(true) })
+        if (importSave != null) Halves("Import save", { importSave(false) }, "Find save in folder", { importSave(true) })
         Column {
             Line(Icons.Rounded.Tune, "Game settings", settings)
             if (speed != null) Line(Icons.Rounded.Speed, "Speed or stability", speed)

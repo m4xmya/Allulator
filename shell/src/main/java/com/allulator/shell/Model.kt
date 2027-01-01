@@ -763,7 +763,15 @@ class Model(
     /** Asks for what the task needs, one after the other, and runs it. */
     fun task(engine: GameEngine?, task: Setting.Task, page: SettingsPage?) {
         fun go(text: String, file: File?) = run(task.title, engine, { task.run.run(app, TaskInput(text, file?.path), it) }) { result ->
-            if (result.ok) { message = result.message.ifEmpty { null }; sounds.play(Cue.DONE) } else failed(task.title, result.message)
+            val next = result.open
+            when {
+                next != null -> {
+                    open(SettingsPage(next.title, listOf(engine to { next.sections.read(app) })))
+                    sounds.play(Cue.SELECT)
+                }
+                result.ok -> { message = result.message.ifEmpty { null }; sounds.play(Cue.DONE) }
+                else -> failed(task.title, result.message)
+            }
             page?.let(::load)
             refresh()
         }

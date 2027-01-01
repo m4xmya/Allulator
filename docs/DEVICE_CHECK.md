@@ -215,6 +215,7 @@ Keep a copy of the saves of each game before these.
 | 138 | FPS limit under Performance, in a Windows game's settings and in the menu over it. | Both show the same value, and a change in the menu works at once. |
 | 139 | Persona 4 Arena Ultimax, the opening movie: with "Speed or stability" on Intermediate, then on Performance. | Write down whether the movie runs smoothly with each. |
 | 140 | On Home, connect a controller, with the phone sideways and upright, in each sound set. | One hit that is seen, heard and felt together. The controller's name with "Connected", then Home. Nothing stutters. |
+| 141 | A Switch 2 game (and a Windows/Mac/console game): long press, "Find save in folder", and pick a parent folder holding saves of several games in subfolders. | Only this game's save is imported into its save folder (or a list opens when several copies exist). The searched folder is not modified, and an unrelated folder imports nothing. |
 
 For 133: the OnePlus 15's own list (`sys_thermal_control_config.xml`, version 2026081510, as published by TheMuppets) has two rules for benchmarks. AnTuTu and Ludashi share one. 3DMark and Geekbench share the other, which holds back the processor one heat step later but dims the screen from step 9. On a realme GT 7, 3DMark is held back from the start and Geekbench is not.
 

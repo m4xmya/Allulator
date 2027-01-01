@@ -76,9 +76,10 @@ internal class Saves(private val ctx: Context, private val g: Game, private val 
 
     /** The row in the game's settings, and the button on its sheet. */
     fun importing(folder: Boolean, note: String = ""): Setting.Task? = if (g.console == Console.N3DS && title == null) null else Setting.Task(
-        if (folder) "saves_import_dir" else "saves_import", if (folder) "Import save folder" else "Import save", note,
-        confirm = if (files().isEmpty()) null else "The saves that ${if (g.console == Console.PS2 && home == null) "all PlayStation 2 games have" else "this game has"} now go to Older saves.",
-        pick = if (folder) FilePick("Pick the folder with the saves", true) else FilePick("Pick the save", false, listOf(".zip") + CARDS.getValue(g.console)),
+        if (folder) "saves_import_dir" else "saves_import", if (folder) "Find save in folder" else "Import save",
+        if (folder && note.isEmpty()) "Looks through a folder and its subfolders" else note,
+        confirm = if (folder || files().isEmpty()) null else "The saves that ${if (g.console == Console.PS2 && home == null) "all PlayStation 2 games have" else "this game has"} now go to Older saves.",
+        pick = if (folder) FilePick("Pick a folder to search for saves", true) else FilePick("Pick the save", false, listOf(".zip") + CARDS.getValue(g.console)),
     ) { _, input, _ -> input.path?.let { bring(File(it)) } ?: TaskResult.failed("Nothing was picked.") }
 
     private val olderDir get() = home?.let { File(it, GameFolders.OLDER) } ?: Dirs.older(ctx)
@@ -119,7 +120,7 @@ internal class Saves(private val ctx: Context, private val g: Game, private val 
                 older().drop(KEEP).forEach(File::delete)
             }
             for ((path, data) in new) File(base, path).writeSafely(data)
-            GameFolders.putAway(ctx, Home(ctx, g).uid, if (from.isDirectory) chosen.mapNotNull { it.first.file } else listOf(from))
+            if (!from.isDirectory) GameFolders.putAway(ctx, Home(ctx, g).uid, listOf(from))
             TaskResult.done("The saves are there")
         } catch (e: IOException) {
             note("saves of ${g.id}: $e")
@@ -133,18 +134,37 @@ internal class Saves(private val ctx: Context, private val g: Game, private val 
 
     private fun sources(from: File): List<Source> = when {
         from.isDirectory -> {
-            val all = from.walkTopDown().maxDepth(DEPTH).filter { it.isFile }.take(MOST_FILES + 1).toList()
-            if (all.size > MOST_FILES) throw Unclear("This folder has too many files in it. Pick the folder with the saves itself.")
+            val own = home?.canonicalFile
+            val out = ArrayList<Source>()
+            var seen = 0
             // A folder that is the save of a PS Vita game, under any name
             val top = if (g.console == Console.VITA && File(from, "sce_sys").isDirectory && vita !in from.absolutePath.replace('\\', '/').split('/')) vita else null
-            all.map { f -> Source(if (top == null) f.absolutePath else "$top/${f.relativeTo(from).path}", f.length(), f.lastModified(), f, f::readBytes) }
+            for (f in from.walkTopDown().maxDepth(DEPTH).onEnter { d ->
+                !java.nio.file.Files.isSymbolicLink(d.toPath()) &&
+                    (own == null || d.canonicalFile != own) &&
+                    !d.name.startsWith(".thumb", true) && !d.name.startsWith(".trash", true)
+            }) {
+                if (!f.isFile) continue
+                if (++seen > MOST_FILES) break
+                if (f.extension.equals("zip", ignoreCase = true) && f.length() in 22..MOST) {
+                    runCatching { out += zipSources(f, nested = true) }
+                } else if (f.length() in 1..MOST) {
+                    val path = if (top == null) f.absolutePath else "$top/${f.relativeTo(from).path}"
+                    if (fits(path, f.length())) out += Source(path, f.length(), f.lastModified(), f, f::readBytes)
+                }
+            }
+            out
         }
-        from.extension.equals("zip", ignoreCase = true) -> ZipFile(from).use { z ->
-            // Read at once: the file is closed when they are needed
-            z.entries().toList().filter { !it.isDirectory && it.size in 1..MOST && fits(it.name, it.size) }.map { e -> z.getInputStream(e).use { s -> s.readBytes() }.let { d -> Source(e.name, e.size, e.time, null) { d } } }
-        }
+        from.extension.equals("zip", ignoreCase = true) -> zipSources(from, nested = false)
         else -> listOf(Source(from.name, from.length(), from.lastModified(), from, from::readBytes))
     }.filter { it.size in 1..MOST && fits(it.path, it.size) }
+
+    private fun zipSources(zip: File, nested: Boolean): List<Source> = ZipFile(zip).use { z ->
+        // Read at once: the file is closed when they are needed
+        val prefix = if (nested) "${zip.nameWithoutExtension}/" else ""
+        z.entries().toList().filter { !it.isDirectory && it.size in 1..MOST && fits(prefix + it.name, it.size) }
+            .map { e -> z.getInputStream(e).use { s -> s.readBytes() }.let { d -> Source(prefix + e.name, e.size, e.time, null) { d } } }
+    }
 
     /** Whether a file can be a save of this console, by its name and size. */
     private fun fits(path: String, size: Long): Boolean {
@@ -163,7 +183,16 @@ internal class Saves(private val ctx: Context, private val g: Game, private val 
         val one = g.console in ONE_FILE
         return placed.groupBy { (s, to) -> if (g.console == Console.N64) s.path.substringAfterLast('.').lowercase() else to }.values.map { same ->
             if (same.size == 1 || !one) return@map same.maxBy { it.first.time }
-            fun called(test: (String, String) -> Boolean) = same.filter { (s, _) -> val n = s.path.replace('\\', '/').substringAfterLast('/').substringBeforeLast('.'); names.any { test(n, it) } }
+            fun called(test: (String, String) -> Boolean) = same.filter { (s, _) ->
+                val parts = s.path.replace('\\', '/').split('/').filter(String::isNotEmpty)
+                val labels = buildList {
+                    parts.lastOrNull()?.let { add(it.substringBeforeLast('.')) }
+                    val parent = parts.getOrNull(parts.lastIndex - 1)
+                    if (parent != null) add(parent)
+                    if (parent.equals("saves", true)) parts.getOrNull(parts.lastIndex - 2)?.let(::add)
+                }
+                labels.any { label -> names.any { test(label, it) } }
+            }
             called { a, b -> PhoneSearch.plain(a) == PhoneSearch.plain(b) }.ifEmpty { called(PhoneSearch::sameGame) }.maxByOrNull { it.first.time }
                 ?: throw Unclear("There are saves of several games here, and none has the name of this one. Use Import save and pick the right file.")
         }

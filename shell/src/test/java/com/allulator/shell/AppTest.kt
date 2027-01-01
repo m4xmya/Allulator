@@ -257,11 +257,21 @@ class AppTest : ScreenTest() {
         assertEquals("save slot1.sav", win.log.last())
         assertTrue(model.screens.isEmpty())
         sheet()
-        tap("Import save folder")
+        tap("Find save in folder")
         waitFor("My saves")
         tap("My saves")
         tap("Use this folder")
         assertEquals("save My saves", win.log.last())
+        // several saves in one folder open a list to choose from
+        win.multiSave = true
+        sheet()
+        tap("Find save in folder")
+        tap("Use this folder")
+        compose.onNodeWithText("Backup 2").assertIsDisplayed()
+        tap("Backup 2")
+        assertEquals("pick Backup 2", win.log.last())
+        compose.runOnUiThread { model.back() }
+        compose.waitForIdle()
         // the Mac engine here has no folders: its games have neither button
         compose.onNodeWithContentDescription("Glass Garden").performTouchInput { longClick() }
         compose.waitForIdle()

@@ -3,6 +3,8 @@ package com.K1rAQu.Machlator
 import android.content.Context
 import com.allulator.core.FilePick
 import com.allulator.core.GameFolders
+import com.allulator.core.PhoneSearch
+import com.allulator.core.Progress
 import com.allulator.core.SaveMatch
 import com.allulator.core.SavePick
 import com.allulator.core.Setting
@@ -12,6 +14,7 @@ import com.allulator.core.Topic
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.nio.file.Files
 import java.util.zip.ZipFile
 
 /** Keeping, taking along and bringing back one game's saves ([SaveArchive]); what SavesUi does with windows of its own. */
@@ -38,12 +41,117 @@ internal class MacSaves(private val ctx: Context, private val e: GameEntry) {
     }
 
     /** Both rows, here and in the game's own sheet. */
-    fun importing(folder: Boolean): Setting.Task = Setting.Task(if (folder) "saves_import_dir" else "saves_import", if (folder) "Import save folder" else "Import save", "",
-        confirm = if (home.isDirectory && SaveArchive.collect(home).isNotEmpty()) "Put these saves into $shown? The saves of now are kept in Older saves." else null,
-        pick = if (folder) FilePick("Pick the folder with the saves", true) else FilePick("Pick the save", false)) { _, input, _ ->
+    fun importing(folder: Boolean): Setting.Task = if (folder) Setting.Task(
+        "saves_import_dir", "Find save in folder", "Looks through a folder and its subfolders",
+        pick = FilePick("Pick a folder to search for saves", true),
+    ) { _, input, progress ->
         val from = input.path?.let(::File)
-        if (from == null) TaskResult.failed(if (folder) "Pick a folder." else "Pick a file.")
+        if (from == null) TaskResult.failed("Pick a folder.") else takeFromFolder(from, progress)
+    } else Setting.Task("saves_import", "Import save", "",
+        confirm = if (home.isDirectory && SaveArchive.collect(home).isNotEmpty()) "Put these saves into $shown? The saves of now are kept in Older saves." else null,
+        pick = FilePick("Pick the save", false)) { _, input, _ ->
+        val from = input.path?.let(::File)
+        if (from == null) TaskResult.failed("Pick a file.")
         else take(from).also { if (it.ok) GameFolders.putAway(ctx, MacHome.uid(e.id), listOf(from)) }
+    }
+
+    /** Scans [folder] and its subfolders for saves of this game, without copying unrelated files or modifying [folder]. */
+    private fun takeFromFolder(folder: File, progress: Progress): TaskResult {
+        if (!folder.isDirectory) return TaskResult.failed("Pick a folder.")
+        if (GameRemoval.gameRunning(ctx)) return TaskResult.failed("Quit the running game first.")
+        progress.step("Looking in ${folder.name}", -1)
+        val finder = MacSavesFound(e, home)
+        val now = if (home.isDirectory) SaveArchive.collect(home) else emptyList()
+        val nowRels = now.map { it.rel }
+        val own = GameFolders.of(ctx, MacHome.uid(e.id))?.canonicalFile
+
+        fun skip(d: File): Boolean = Files.isSymbolicLink(d.toPath()) || d.canonicalFile == own || d.name.endsWith(".app", true)
+        fun matchZip(f: File): MacSavesFound.Copy? {
+            if (!f.isFile || !f.name.endsWith(".zip", true) || f.length() !in 22L..(512L shl 20)) return null
+            finder.look(f)?.let { return it }
+            val entries = runCatching {
+                ZipFile(f).use { z -> z.entries().asSequence().filter { !it.isDirectory }.take(500).map { it.name.replace('\\', '/').trimStart('/') }.filter { !SaveArchive.isExcluded(it) }.toList() }
+            }.getOrNull() ?: return null
+            if (entries.isEmpty()) return null
+            val placed = SaveMatch.place(entries, nowRels, MacSavesFound.ROOTS)?.filterValues { SaveArchive.safeRelative(SaveArchive.PREFIX + it) != null }
+            return if (!placed.isNullOrEmpty()) MacSavesFound.Copy(f, "", placed.size, f.length(), f.lastModified(), "") else null
+        }
+
+        val scan = { f: File ->
+            when {
+                progress.cancelled() -> null
+                f.isDirectory -> if (skip(f)) null else finder.look(f)
+                else -> matchZip(f)
+            }
+        }
+        val direct = scan(folder)
+        val r = if (direct != null) PhoneSearch.Result(listOf(direct), true) else PhoneSearch.find(
+            roots = listOf(folder), limit = 40, timeMs = 30_000L, maxDepth = 14,
+            enter = { !progress.cancelled() && !skip(it) },
+            look = scan,
+        )
+        if (progress.cancelled()) return TaskResult.failed("Stopped. Nothing was changed.")
+        val hits = pruneAncestors(r.hits.filter { it.file.exists() }).sortedByDescending { it.time }
+
+        if (hits.size == 1) {
+            progress.step("Putting the saves in place", -1)
+            return applyCopy(hits.single())
+        }
+        if (hits.size > 1) {
+            val has = now.isNotEmpty()
+            return TaskResult.open(Setting.Page("mac.save.in.${folder.path}", "Saves in ${folder.name}") {
+                val items = hits.map { c ->
+                    val label = runCatching { c.file.canonicalFile.relativeTo(folder.canonicalFile).path.replace('\\', '/') }.getOrDefault(c.file.name).ifEmpty { c.file.name }
+                    val what = if (c.file.isFile) "A .zip file" else "A folder"
+                    val detail = "$what, ${filesText(c.files)}. From ${MacSearch.day(c.time)}"
+                    Setting.Task(
+                        "mac.save.pick.${c.file.path}", label, detail, sizeText(c.size), danger = has,
+                        confirm = if (has) "Put these saves into $shown? The present saves are backed up first." else null,
+                    ) { _, _, _ -> applyCopy(c) }
+                }
+                listOf(SettingsSection(Topic.SAVES, "Found in ${folder.name}", items, "Pick the save to copy into $shown. The folder you searched is not changed."))
+            })
+        }
+
+        // Fallback: look for matching save files in subfolders via SaveMatch (which scopes to the matched folder only)
+        if (now.isNotEmpty()) {
+            val picked = LinkedHashMap<String, File>()
+            var bytes = 0L
+            for (f in folder.walkTopDown().maxDepth(12).onEnter { !skip(it) }) {
+                if (!f.isFile) continue
+                val rel = folder.name + "/" + f.relativeTo(folder).path.replace('\\', '/')
+                if (SaveArchive.isExcluded(rel)) continue
+                bytes += f.length()
+                if (picked.size >= 5_000 || bytes > (2L shl 30)) break
+                picked[rel] = f
+            }
+            val places = SaveMatch.place(picked.keys, nowRels, MacSavesFound.ROOTS)?.filterValues { SaveArchive.safeRelative(SaveArchive.PREFIX + it) != null }
+            if (!places.isNullOrEmpty()) return put("this folder") { staging ->
+                for (i in now) i.file.copyTo(File(staging, i.rel).also { it.parentFile?.mkdirs() }, true).setLastModified(i.file.lastModified())
+                for ((p, rel) in places) picked.getValue(p).let { f -> f.copyTo(File(staging, rel).also { it.parentFile?.mkdirs() }, true).setLastModified(f.lastModified()) }
+                null
+            }
+        }
+        return TaskResult.failed(when {
+            now.isEmpty() -> "No save for $shown was found in ${folder.name}. Start the game and save in it once, so that Allulator knows where its saves belong, then try again."
+            !r.complete -> "No save for $shown was found, and ${folder.name} is too big to search all of it. Pick a folder closer to the save."
+            else -> "No save for $shown was found in ${folder.name}. Nothing was changed."
+        })
+    }
+
+    private fun pruneAncestors(hits: List<MacSavesFound.Copy>): List<MacSavesFound.Copy> {
+        if (hits.size < 2) return hits
+        val paths = hits.map { c -> runCatching { c.file.canonicalPath }.getOrElse { c.file.absolutePath } }
+        return hits.filterIndexed { i, c ->
+            if (!c.file.isDirectory) true else paths.indices.none { j -> j != i && paths[j].startsWith(paths[i] + File.separator) }
+        }
+    }
+
+    private fun applyCopy(c: MacSavesFound.Copy): TaskResult = when {
+        c.file.isFile && c.place == null -> replace("this file") { c.file.inputStream() }
+        c.file.isFile -> take(c.file)
+        c.place != null -> bring(c.file, c.place)
+        else -> take(c.file)
     }
 
     /** A copy made here says what belongs where. For others the game's own saves tell it. */

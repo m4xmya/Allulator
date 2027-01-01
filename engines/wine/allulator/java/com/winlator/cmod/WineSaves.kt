@@ -4,6 +4,7 @@ import android.content.Context
 import com.allulator.core.FilePick
 import com.allulator.core.GameFolders
 import com.allulator.core.PhoneSearch
+import com.allulator.core.Progress
 import com.allulator.core.SaveMatch
 import com.allulator.core.SavePick
 import com.allulator.core.Setting
@@ -20,6 +21,7 @@ import java.nio.file.Files
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 
 /** "Search for game saves": where a Windows game's saves are, in its environment, beside its files and as copies on the phone. */
@@ -154,11 +156,18 @@ internal object WineSaves {
     /** Both rows, here and in the game's own sheet. */
     fun importing(ctx: Context, key: String, folder: Boolean, work: (Context, (Shortcut) -> TaskResult) -> TaskResult): Setting.Task? {
         val game = WineLibrary.open(ctx, key) ?: return null
+        if (folder) return Setting.Task(
+            "saveImportFolder", "Find save in folder", "Looks through a folder and its subfolders",
+            pick = FilePick("Pick a folder to search for saves", true),
+        ) { c, input, progress ->
+            val from = input.path?.let(::File) ?: return@Task TaskResult.failed("Pick a folder.")
+            work(c) { g -> bringFromFolder(c, g, key, from, progress, work) }
+        }
         val some = here(game).any { d -> d.walkTopDown().onEnter { !Files.isSymbolicLink(it.toPath()) }.any { it.isFile } }
-        return Setting.Task(if (folder) "saveImportFolder" else "saveImport", if (folder) "Import save folder" else "Import save", "",
+        return Setting.Task("saveImport", "Import save", "",
             confirm = if (some) "The game's saves of now are copied first. Then these take their place." else null,
-            pick = if (folder) FilePick("Pick the folder with the saves", true) else FilePick("Pick the save", false)) { c, input, progress ->
-            val from = input.path?.let(::File) ?: return@Task TaskResult.failed(if (folder) "Pick a folder." else "Pick a file.")
+            pick = FilePick("Pick the save", false)) { c, input, progress ->
+            val from = input.path?.let(::File) ?: return@Task TaskResult.failed("Pick a file.")
             progress.step("Putting the saves in place", -1)
             work(c) { g ->
                 bring(c, g, from).also {
@@ -167,6 +176,131 @@ internal object WineSaves {
                     GameFolders.putAway(c, WineHome.uid(key), listOf(from))
                 }
             }
+        }
+    }
+
+    /** Scans [folder] and its subfolders for saves of [game], without copying unrelated files or modifying [folder]. */
+    private fun bringFromFolder(
+        ctx: Context,
+        game: Shortcut,
+        key: String,
+        folder: File,
+        progress: Progress,
+        work: (Context, (Shortcut) -> TaskResult) -> TaskResult,
+    ): TaskResult {
+        if (!folder.isDirectory) return TaskResult.failed("Pick a folder.")
+        progress.step("Looking in ${folder.name}", -1)
+        val names = names(game)
+        val own = GameFolders.around(WineFiles.program(game) ?: File(""))?.canonicalFile
+        val home = WineHome(ctx, game)
+        val top = WineFiles.program(game)?.let { WineFiles.gameFolder(it) ?: it.parentFile }
+        val now = home.files().keys + if (top == null) emptyList() else beside(game).flatMap { d -> d.walkTopDown().filter { it.isFile }.map { BESIDE + it.relativeTo(top).path.replace(File.separatorChar, '/') } }
+
+        fun skip(d: File): Boolean = Files.isSymbolicLink(d.toPath()) || d.canonicalFile == own || isGameFolder(d, 0)
+        fun matchZip(f: File): Hit? {
+            if (!f.isFile || WineFiles.lower(f.extension) != "zip" || f.length() !in 22L..(512L shl 20)) return null
+            look(f, names)?.let { return it }
+            val entries = runCatching {
+                ZipFile(f).use { z -> z.entries().asSequence().filter { !it.isDirectory }.take(500).map { it.name.replace('\\', '/').trimStart('/') }.toList() }
+            }.getOrNull() ?: return null
+            if (entries.isEmpty()) return null
+            val fitsPath = SaveMatch.place(entries, now, WineHome.ROOTS)?.isNotEmpty() == true
+            val namedInside = isCopy(f) && entries.any { e -> e.split('/').any { seg -> names.any { PhoneSearch.sameGame(seg, it) } } }
+            return if (fitsPath || namedInside) Hit(Kind.ARCHIVE, f, f.length(), f.lastModified(), entries.size) else null
+        }
+
+        val scan = { f: File ->
+            when {
+                progress.cancelled() -> null
+                f.isDirectory -> if (skip(f)) null else look(f, names)
+                else -> matchZip(f)
+            }
+        }
+        val direct = scan(folder)
+        val r = if (direct != null) PhoneSearch.Result(listOf(direct), true) else PhoneSearch.find(
+            roots = listOf(folder), limit = 40, timeMs = 30_000L, maxDepth = 14,
+            enter = { !progress.cancelled() && !skip(it) },
+            look = scan,
+        )
+        if (progress.cancelled()) return TaskResult.failed("Stopped. Nothing was changed.")
+        val hits = pruneWineAncestors(r.hits.filter { it.file.exists() }).sortedByDescending { it.changed }
+
+        if (hits.size == 1) {
+            progress.step("Putting the saves in place", -1)
+            return applyFound(ctx, game, hits.single()).also { if (it.ok) WineHome.turn(ctx, game) }
+        }
+        if (hits.size > 1) {
+            val some = here(game).any { d -> d.walkTopDown().onEnter { !Files.isSymbolicLink(it.toPath()) }.any { it.isFile } }
+            return TaskResult.open(Setting.Page("wine.save.in.${folder.path}", "Saves in ${folder.name}") { _ ->
+                val items = hits.map { hit ->
+                    val label = runCatching { hit.file.canonicalFile.relativeTo(folder.canonicalFile).path.replace('\\', '/') }.getOrDefault(hit.file.name).ifEmpty { hit.file.name }
+                    val detail = listOfNotNull(size(hit), date(hit.changed)).joinToString()
+                    Setting.Task(
+                        "wine.save.pick.${hit.file.path}", label, detail, danger = some,
+                        confirm = if (some) "The game's saves of now are copied first. Then these take their place." else null,
+                    ) { c, _, p ->
+                        p.step("Putting the saves in place", -1)
+                        work(c) { g -> applyFound(c, g, hit).also { if (it.ok) WineHome.turn(c, g) } }
+                    }
+                }
+                listOf(SettingsSection(Topic.SAVES, "Found in ${folder.name}", items, "Pick the save to copy into ${WineLibrary.title(game)}. The folder you searched is not changed."))
+            })
+        }
+
+        // Fallback when nothing matched by game name or archive: match subfolders by the game's existing save files/names via SaveMatch
+        val matched = matchFolderByExisting(ctx, game, folder, home, top, now, ::skip)
+        if (matched != null) return matched.also { if (it.ok) WineHome.turn(ctx, game) }
+        return TaskResult.failed(when {
+            now.isEmpty() -> "No save for ${WineLibrary.title(game)} was found in ${folder.name}. Start the game and save in it once, so that Allulator knows where its saves belong, then try again."
+            !r.complete -> "No save for ${WineLibrary.title(game)} was found, and ${folder.name} is too big to search all of it. Pick a folder closer to the save."
+            else -> "No save for ${WineLibrary.title(game)} was found in ${folder.name}. Nothing was changed."
+        })
+    }
+
+    private fun pruneWineAncestors(hits: List<Hit>): List<Hit> {
+        if (hits.size < 2) return hits
+        val paths = hits.map { hit -> runCatching { hit.file.canonicalPath }.getOrElse { hit.file.absolutePath } }
+        return hits.filterIndexed { i, h ->
+            if (!h.file.isDirectory) true else paths.indices.none { j -> j != i && paths[j].startsWith(paths[i] + File.separator) }
+        }
+    }
+
+    private fun applyFound(ctx: Context, game: Shortcut, hit: Hit): TaskResult =
+        if (hit.kind == Kind.ARCHIVE && !isCopy(hit.file)) bring(ctx, game, hit.file) else use(game, hit)
+
+    private fun matchFolderByExisting(
+        ctx: Context,
+        game: Shortcut,
+        folder: File,
+        home: WineHome,
+        top: File?,
+        now: Collection<String>,
+        skip: (File) -> Boolean,
+    ): TaskResult? {
+        if (now.isEmpty()) return null
+        val picked = LinkedHashMap<String, File>()
+        var bytes = 0L
+        for (f in folder.walkTopDown().maxDepth(12).onEnter { !skip(it) }) {
+            if (!f.isFile) continue
+            bytes += f.length()
+            if (picked.size >= 5_000 || bytes > (2L shl 30)) break
+            picked[folder.name + "/" + f.relativeTo(folder).path.replace('\\', '/')] = f
+        }
+        if (picked.isEmpty()) return null
+        val places = SaveMatch.place(picked.keys, now, WineHome.ROOTS)?.mapNotNull { (p, rel) ->
+            (if (rel.startsWith(BESIDE)) File(top!!, rel.removePrefix(BESIDE)) else home.place(rel))?.let { picked.getValue(p) to it }
+        }
+        if (places.isNullOrEmpty()) return null
+        if (!keep(game)) return TaskResult.failed("The saves of now could not be copied first, so nothing was changed. Check the free space.")
+        return try {
+            for ((f, to) in places) {
+                to.parentFile!!.mkdirs()
+                f.copyTo(to, overwrite = true)
+                to.setLastModified(f.lastModified())
+            }
+            TaskResult.done("${files(places.size)} put in place.")
+        } catch (e: IOException) {
+            TaskResult.failed("The saves could not be read or copied. Check the free space.")
         }
     }
 
@@ -185,7 +319,6 @@ internal object WineSaves {
                 (if (rel.startsWith(BESIDE)) File(top!!, rel.removePrefix(BESIDE)) else home.place(rel))?.let { picked.getValue(p) to it }
             }
             if (places.isNullOrEmpty()) return when {
-                from.isDirectory && target(game, from) != null -> use(game, measure(Kind.FOLDER, from))
                 now.isEmpty() -> TaskResult.failed("Start the game and save in it once, so that Allulator knows where its saves belong. Then try again.")
                 else -> TaskResult.failed("There are no saves of ${WineLibrary.title(game)} in ${if (from.isDirectory) "this folder" else "this file"}.")
             }

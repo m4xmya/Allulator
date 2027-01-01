@@ -56,10 +56,17 @@ class FakeEngine(override val id: EngineId, private val ending: String, vararg t
     override val hasSpeed get() = id == EngineId.WINDOWS
     override fun speed(ctx: Context, game: GameRef) =
         Setting.Choice("care", "Speed or stability", "Faster can make a game freeze or crash.", listOf(Option("fast", "Performance"), Option("careful", "Compatibility")), care) { care = it }
+    var multiSave = false
     override fun importSave(ctx: Context, game: GameRef, folder: Boolean) =
-        if (game.title == "No saves") null else Setting.Task("save", if (folder) "Import save folder" else "Import save", pick = FilePick(if (folder) "Pick the folder" else "Pick the save", folder)) { _, input, _ ->
-            log += "save ${File(input.path!!).name}"
-            TaskResult.done("The save is in place.")
+        if (game.title == "No saves") null else Setting.Task("save", if (folder) "Find save in folder" else "Import save", pick = FilePick(if (folder) "Pick a folder to search for saves" else "Pick the save", folder)) { _, input, _ ->
+            val name = File(input.path!!).name
+            log += "save $name"
+            if (folder && multiSave) TaskResult.open(Setting.Page("found", "Saves in $name") {
+                listOf(SettingsSection(Topic.SAVES, "Found", listOf(
+                    Setting.Task("pick1", "Backup 1") { _, _, _ -> log += "pick Backup 1"; TaskResult.done("The save is in place.") },
+                    Setting.Task("pick2", "Backup 2") { _, _, _ -> log += "pick Backup 2"; TaskResult.done("The save is in place.") },
+                )))
+            }) else TaskResult.done("The save is in place.")
         }
 
     override fun needsSetup(ctx: Context) = !ready

@@ -102,7 +102,7 @@ class HomeTest : ConsoleTest() {
     }
 
     private fun GameRef.import(folder: Boolean, from: File) = (bridge(Console.entries.first { it.id == engine }).importSave(ctx, this, folder) as Setting.Task).let { t ->
-        assertEquals(if (folder) "Import save folder" else "Import save", t.title)
+        assertEquals(if (folder) "Find save in folder" else "Import save", t.title)
         assertEquals(folder, t.pick!!.folder)
         t.run(from)
     }
@@ -115,10 +115,9 @@ class HomeTest : ConsoleTest() {
         assertTrue(ref.import(true, from).ok)
         val home = GameFolders.of(ctx, ref.uid)!!
         assertEquals(7, File(home, "saves/card.srm").readBytes()[5].toInt())
-        // It does not stay outside, and the other game's does
-        assertFalse(own.exists())
-        assertEquals(listOf("Other Game.srm"), names(from))
-        assertEquals(1, names(File(home, "older")).size)
+        // Scanning a folder leaves the scanned folder and its saves intact
+        assertTrue(own.exists())
+        assertEquals(listOf("Night Ferry (USA).srm", "Other Game.srm"), names(from))
         // A single file, over the one that is there: that one can be had again
         val single = File(phone, "Download/b.sav").with(ByteArray(32768) { 9 })
         assertTrue(ref.import(false, single).ok)
